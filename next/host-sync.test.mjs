@@ -1,0 +1,87 @@
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+
+const source=readFileSync(new URL('./workspace.js',import.meta.url),'utf8');
+const code='A1B2C3D4', nextCode='AA22BB44';
+const room=(phase='lobby',roomCode=code)=>({code:roomCode,room_id:roomCode,phase,control_revision:'rev-'+phase});
+const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r});return {promise,resolve};};
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+function fixture(read,write){
+ const messages=[], updates=[], events=[], deadlines=new Map();
+ const state={roomCode:code,room:room(),db:{rpc(method,args){
+  return method==='qwiz_party_state'?read(args.p_code):write(args);
+ }},channel:{send(e){events.push(e);return Promise.resolve()}}};
+ const vm=runInNewContext(source.slice(source.indexOf('async function refreshLive('),source.indexOf('function updateLiveMarkup'))+
+ source.slice(source.indexOf('let controlRequestBusy='),source.indexOf('let audienceWindow='))+
+ '\n;({refreshLive,control,isBusy:()=>controlRequestBusy})',{
+  state,AbortController,queueMicrotask,confirm:()=>true,disable(){},roomReadiness(){},
+  setTimeout(fn,ms){const id=Symbol();deadlines.set(id,{fn,ms});return id;},
+  clearTimeout(id){deadlines.delete(id)},
+  renderLive(s){updates.push(s)},msg(id,text,error){messages.push({id,text,error})},
+  rpc:async(method,args)=>(await state.db.rpc(method,args)).data,
+  QwizStage:{phaseLabel:x=>x}
+ });
+ return {...vm,state,messages,updates,events,deadlines};
+}
+test('start waits for server phase even when a pre-start poll is in flight',async()=>{
+ const stale=deferred(), fresh=deferred();let reads=0,writes=0;
+ const f=fixture(()=>++reads===1?stale.promise:fresh.promise,async()=>{writes++;return {data:{}};});
+ const before=f.refreshLive();
+ const start=f.control('start');await tick();
+ assert.equal(f.isBusy(),true,'the host must not receive a false failure while the old poll is pending');
+ assert.equal(reads,1);
+ stale.resolve({data:room()});await tick();
+ assert.equal(reads,2);
+ assert.equal(f.isBusy(),true);
+ fresh.resolve({data:room('countdown')});
+ await Promise.all([start,before]);
+ assert.equal(f.state.room.phase,'countdown');
+ assert.equal(writes,1);
+ assert.equal(f.events.length,1);
+ assert.equal(f.messages.some(x=>x.error),false);
+ assert.match(f.messages.at(-1).text,/Запуск подтверждён/);
+});
+
+test('40 duplicate background refreshes share one server read',async()=>{
+ const pending=deferred();let reads=0;
+ const f=fixture(()=>{reads++;return pending.promise;});
+ const checks=Array.from({length:40},()=>f.refreshLive());
+ pending.resolve({data:room()});
+ await Promise.all(checks);await tick();
+ assert.equal(reads,1);
+});
+
+test('switching rooms during a poll waits for the new room and ignores the old one',async()=>{
+ const stale=deferred(), fresh=deferred();const reads=[];
+ const f=fixture(c=>{reads.push(c);return c===code?stale.promise:fresh.promise;});
+ const before=f.refreshLive();f.state.roomCode=nextCode;
+ const switched=f.refreshLive();
+ stale.resolve({data:room()});await tick();
+ assert.deepEqual(reads,[code,nextCode]);
+ assert.equal(f.updates.length,0);
+ fresh.resolve({data:room('countdown',nextCode)});
+ const latest=await switched;await before;
+ assert.equal(latest?.code,nextCode);
+ assert.equal(f.state.room.code,nextCode);
+});
+
+test('stalled control unlocks and checks the room without retrying the write',async()=>{
+ let writes=0,reads=0,signal;const never=deferred();
+ const f=fixture(async()=>{reads++;return {data:room('countdown')};},()=>{
+  writes++;return {then:never.promise.then.bind(never.promise),abortSignal(value){signal=value;return this}};
+ });
+ const start=f.control('start');await tick();
+ const deadline=[...f.deadlines.values()].find(x=>x.ms===10000);
+ assert.ok(deadline,'control needs a bounded wait');
+ deadline.fn();
+ await start;
+ assert.equal(signal?.aborted,true);
+ assert.equal(f.isBusy(),false);
+ assert.equal(reads,1);
+ assert.equal(writes,1);
+ assert.equal(f.state.room.phase,'countdown');
+ assert.equal(f.events.length,1);
+ assert.match(f.messages.at(-1).text,/Запуск подтверждён/);
+});
