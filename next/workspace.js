@@ -247,11 +247,12 @@ async function loadQuestions(){
  const geo=isGeoTopic(topic),flags=isFlagTopic(topic);
  updateBankHeading();renderTopics();msg('bankMessage','');
  try{
-  const data=geo
-   ?await rpc('qwiz_geo_questions',{p_search:search,p_mode:mode,p_sort:sort,p_offset:offset,p_limit:limit})
-   :await studio('questions',{search,topic_id:topic,kind:flags?'flag':'',mode:flags?mode:'',sort,offset,limit});
+  const args=geo?{p_search:search,p_mode:mode,p_sort:sort,p_offset:offset,p_limit:limit}
+   :{search,topic_id:topic,kind:flags?'flag':'',mode:flags?mode:'',sort,offset,limit};
+  const data=geo?await rpc('qwiz_geo_questions',args):await studio('questions',args);
   if(request!==state.bankRequest)return;
   state.questions=data.items||[];state.questionTotal=Number(data.total)||0;
+  state.bankView={geo,args,offset,limit};
   $('navQuestionCount').textContent=fmt(state.questionTotal);
   $('questionsTotal').textContent='('+fmt(state.questionTotal)+')';
   const totalPages=Math.max(1,Math.ceil(state.questionTotal/limit));
@@ -270,42 +271,49 @@ function scheduleBankSearch(){
  clearTimeout(state.bankTimer);state.bankOffset=0;state.bankRequest++;state.bankLoaded=false;state.bankLoading=false;
  disableBankPaging();state.bankTimer=setTimeout(()=>void loadQuestions(),350);
 }
-let previewWindow=null,previewPage=[],previewOffset=0,previewIndex=0,previewTotal=0;
-function previewFilter(offset){
- const geo=isGeoTopic(),flags=isFlagTopic();
- const search=$('bankSearch').value.trim().slice(0,90),mode=$('bankMode').value,sort=$('bankSort').value;
- return geo?{p_search:search,p_mode:mode,p_sort:sort,p_limit:25,p_offset:offset}
-  :{search,topic_id:$('bankTopic').value,kind:flags?'flag':'',mode:flags?mode:'',sort,limit:25,offset};
-}
-function previewSend(){
- if(!previewWindow||previewWindow.closed||!previewPage[previewIndex])return;
- previewWindow.postMessage({type:'qwiz-preview-data',question:previewPage[previewIndex],index:previewOffset+previewIndex+1,total:previewTotal},location.origin);
+let previewWindow=null,previewSession=null;
+function previewSend(session=previewSession){
+ if(!session||session!==previewSession||!previewWindow||previewWindow.closed)return;
+ const items=session.pages.get(session.offset);
+ const question=items?.[session.index];
+ if(question)previewWindow.postMessage({type:'qwiz-preview-data',question,index:session.offset+session.index+1,total:session.total},location.origin);
 }
 function previewQuestion(id){
- const index=state.questions.findIndex(q=>q.id===id);
- if(index<0)return;
- previewPage=state.questions.slice();previewIndex=index;previewOffset=state.bankOffset;previewTotal=state.questionTotal;
+ const view=state.bankView,index=state.questions.findIndex(q=>q.id===id);
+ if(!view||index<0)return;
  const url=new URL('./question-preview.html',location.href);
- previewWindow=window.open(url.href,'qwiz_party_question_preview','popup=yes,width=1020,height=780,resizable=yes,scrollbars=yes');
- if(!previewWindow){msg('bankMessage','Браузер заблокировал окно. Разрешите всплывающие окна для сайта.',true);return}
+ const popup=window.open(url.href,'qwiz_party_question_preview','popup=yes,width=1020,height=780,resizable=yes,scrollbars=yes');
+ if(!popup){msg('bankMessage','Браузер заблокировал окно. Разрешите всплывающие окна для сайта.',true);return}
+ previewWindow=popup;
+ previewSession={view,index,offset:view.offset,total:state.questionTotal,pending:false,pages:new Map([[view.offset,state.questions.slice()]])};
  previewWindow.focus();
 }
 window.addEventListener('message',async e=>{
- if(e.origin!==location.origin||e.source!==previewWindow)return;
- if(e.data?.type==='qwiz-preview-ready'){previewSend();return}
- if(e.data?.type==='qwiz-preview-edit'){const question=previewPage[previewIndex];if(question)editQuestion(question.id);return}
- if(e.data?.type!=='qwiz-preview-step')return;
- const step=Number(e.data.step)===-1?-1:1;
- const next=previewIndex+step;
- if(next>=0&&next<previewPage.length){previewIndex=next;previewSend();return}
- const target=previewOffset+next;
- if(target<0||target>=previewTotal)return;
+ const session=previewSession;
+ if(!session||e.origin!==location.origin||e.source!==previewWindow)return;
+ if(e.data?.type==='qwiz-preview-ready'){previewSend(session);return}
+ const items=session.pages.get(session.offset);
+ if(e.data?.type==='qwiz-preview-edit'){const q=items?.[session.index];if(q)editQuestion(q.id,q);return}
+ if(e.data?.type!=='qwiz-preview-step'||session.pending)return;
+ const target=session.offset+session.index+(Number(e.data.step)===-1?-1:1);
+ if(target<0||target>=session.total)return;
+ if(items?.[target-session.offset]){session.index=target-session.offset;previewSend(session);return}
+ const {view}=session,offset=Math.floor(target/view.limit)*view.limit;
+ session.pending=true;
  try{
-  const offset=Math.floor(target/25)*25;
-  const page=isGeoTopic()?await rpc('qwiz_geo_questions',previewFilter(offset)):await studio('questions',previewFilter(offset));
-  if(!page.items?.length)return;
-  previewPage=page.items;previewOffset=offset;previewIndex=target-offset;previewSend();
- }catch(error){msg('bankMessage','Ошибка предпросмотра: '+error.message,true)}
+  let page=session.pages.get(offset);
+  if(!page){
+   const data=view.geo?await rpc('qwiz_geo_questions',{...view.args,p_offset:offset}):await studio('questions',{...view.args,offset});
+   if(session!==previewSession||!previewWindow||previewWindow.closed)return;
+   page=data.items||[];
+   if(!page[target-offset])return;
+   if(session.pages.size>=4)session.pages.delete(session.pages.keys().next().value);
+   session.pages.set(offset,page);
+  }
+  if(!page[target-offset])return;
+  session.offset=offset;session.index=target-offset;previewSend(session);
+ }catch(error){if(session===previewSession)msg('bankMessage','Ошибка предпросмотра: '+error.message,true)}
+ finally{session.pending=false;}
 });
 function renderQuestions(){
  $('bankItems').innerHTML=state.questions.length?state.questions.map(q=>{
@@ -393,8 +401,9 @@ function answerEditor(mode,question){
  (mode==='fragments'?'<label>Размер блоков, пикселей<input id="visualPixels" type="number" min="14" max="48" value="'+esc(sol.flag_visual?.pixels??24)+'"></label>':'')+'</div></div>':''):
  '<p class="small-help">На экране студент увидит изображения без названий стран. Названия нужны только для проверки и раскрытия ответа.</p>');
 }
-function editQuestion(id=null){
- const question=state.questions.find(q=>q.id===id)||null;
+function editQuestion(id=null,previewed=null){
+ const question=previewed?.id===id?previewed:(state.questions.find(q=>q.id===id)||null);
+ if(id&&!question)return;
  if(question&&!flagModes.some(x=>x[0]===question.solution?.flag_mode)){msg('bankMessage','Этот старый формат не доступен в новой библиотеке.',true);return}
  state.editingQuestion=question?.id||null;
  $('questionDialogTitle').textContent=question?'Редактирование вопроса':'Создание вопроса';
