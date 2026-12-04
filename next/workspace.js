@@ -69,7 +69,7 @@ const arcadeGames={
  captain:{title:'Мэмори капитанов',icon:'arcade_captain',seconds:100,help:'Все капитаны одновременно ищут пары среди 12 плиток. Побеждает завершивший за наименьшее время; при равенстве выигрывает меньшее число ходов. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
  sequence_memory:{title:'Секретный код',icon:'arcade_secret',seconds:45,help:'30 испытаний. Запомните и повторите 4–8 символов. Каждый игрок отвечает один раз; команда соревнуется по среднему результату. Победа даёт 10 очков рейтинга по умолчанию.'}
 };
-const state={db:null,accountId:null,topics:[],builds:[],questions:[],questionTotal:0,cards:[],buildId:null,editingQuestion:null,editingCard:null,roomCode:null,room:null,bankOffset:0,bankPageSize:25,bankRequest:0,channel:null,insights:null,bankTimer:null,roomTimer:null,activePage:'bank',buildsReady:false,dragFrom:null,selectedCard:null,clockOffset:0,liveKey:'',lastDeadlineRefresh:0};
+const state={db:null,accountId:null,topics:[],builds:[],questions:[],questionTotal:0,cards:[],buildId:null,editingQuestion:null,editingCard:null,roomCode:null,room:null,bankOffset:0,bankPageSize:25,bankRequest:0,bankLoaded:false,bankLoading:false,channel:null,insights:null,bankTimer:null,roomTimer:null,activePage:'bank',buildsReady:false,dragFrom:null,selectedCard:null,clockOffset:0,liveKey:'',lastDeadlineRefresh:0};
 function msg(id,text='',isError=false){const el=$(id);if(!el)return;el.textContent=text;el.classList.toggle('error',!!isError)}
 function disable(id,value){const el=$(id);if(el)el.disabled=value}
 function fmt(x){return Math.round(Number(x)||0).toLocaleString('ru-RU',{maximumFractionDigits:0})}
@@ -172,7 +172,7 @@ async function restorePosition(last=readPosition()){
   configureBankModes();
   if(typeof last.mode==='string'&&[...$('bankMode').options].some(o=>o.value===last.mode))$('bankMode').value=last.mode;
   state.bankOffset=Math.max(0,Math.floor(Number(last.bankOffset)||0));
-  await loadQuestions();
+  if(last.section==='bank')await loadQuestions();
   if(last.section==='builder'){
    const id=last.buildId&&state.builds.some(b=>b.id===last.buildId)?last.buildId:lastAvailableBuild();
    if(id)await loadBuild(id);
@@ -189,14 +189,17 @@ async function restorePosition(last=readPosition()){
 function section(section){state.activePage=section;for(const id of ['bank','builder','rooms','insights','bonuses'])$(id+'Page').hidden=id!==section;
  for(const n of all('[data-section]')){const selected=n.dataset.section===section;n.classList.toggle('selected',selected);if(selected)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current')}
  animatePage($(section+'Page'));
+ if(section==='bank'&&state.buildsReady&&!state.bankLoaded&&!state.bankLoading&&!state.bankTimer)void loadQuestions();
  if(section==='rooms')loadRooms();if(section==='insights')loadInsights();if(section==='bonuses')window.QwizBonusSettings?.loadIfNeeded();if(section==='builder')void ensureLastBuildOpen();
  window.scrollTo({top:0,behavior:'instant'});if(!restoringView)history.replaceState(null,'','#'+section);savePosition()}
 function createOption(value,label){const n=document.createElement('option');n.value=value;n.textContent=label;return n}
 function fillSelect(select,options,placeholder,selected=''){select.replaceChildren();if(placeholder!==null)select.add(createOption('',placeholder));for(const [value,title]of options)select.add(createOption(value,title));select.value=selected}
 function nameTopic(id){return state.topics.find(t=>t.id===id)?.name||'Все темы'}
-async function overview(){
+async function overview({loadBank=true}={}){
  const d=await studio('overview');state.topics=d.topics||[];state.builds=d.builds||[];state.buildsReady=true;window.QwizTeamLab?.refreshBuilds();window.QwizBonusSettings?.refreshBuilds(state.builds);
- updateSelectors();configureBankModes();renderTopics();renderBuilds();await loadQuestions();
+ updateSelectors();configureBankModes();renderTopics();renderBuilds();
+ state.bankLoaded=false;
+ if(loadBank&&state.activePage==='bank')await loadQuestions();
 }
 function updateSelectors(){
  const items=state.topics.map(t=>[t.id,t.name]);
@@ -235,6 +238,8 @@ function updateBankHeading(){
     :'Все темы и игровые задания в одной библиотеке. Выберите тему для фильтрации.';
 }
 async function loadQuestions(){
+ clearTimeout(state.bankTimer);state.bankTimer=null;
+ state.bankLoading=true;state.bankLoaded=false;disableBankPaging();
  const request=++state.bankRequest;
  const topic=$('bankTopic').value,mode=$('bankMode').value;
  const search=$('bankSearch').value.trim().slice(0,90),sort=$('bankSort').value;
@@ -252,13 +257,18 @@ async function loadQuestions(){
   const totalPages=Math.max(1,Math.ceil(state.questionTotal/limit));
   $('bankPageInfo').textContent='Страница '+(Math.floor(offset/limit)+1)+' из '+totalPages;
   $('bankPrevious').disabled=offset===0;$('bankNext').disabled=offset+limit>=state.questionTotal;
-  renderQuestions();savePosition();
+  renderQuestions();state.bankLoaded=true;savePosition();
  }catch(e){
   if(request!==state.bankRequest)return;
   state.questions=[];state.questionTotal=0;
   $('bankItems').innerHTML='<div class="empty">Не удалось загрузить вопросы. Обновите раздел.</div>';
   msg('bankMessage',e.message,true);
- }
+ }finally{if(request===state.bankRequest)state.bankLoading=false;}
+}
+function disableBankPaging(){$('bankPrevious').disabled=true;$('bankNext').disabled=true;}
+function scheduleBankSearch(){
+ clearTimeout(state.bankTimer);state.bankOffset=0;state.bankRequest++;state.bankLoaded=false;state.bankLoading=false;
+ disableBankPaging();state.bankTimer=setTimeout(()=>void loadQuestions(),350);
 }
 let previewWindow=null,previewPage=[],previewOffset=0,previewIndex=0,previewTotal=0;
 function previewFilter(offset){
@@ -1378,7 +1388,7 @@ function wire(){
  window.addEventListener('pagehide',savePosition);
  $('refreshAll').onclick=refreshWorkspace;
  document.addEventListener('keydown',event=>{if(event.key!=='/'||event.ctrlKey||event.metaKey||event.altKey||event.target.closest('input,textarea,select,[contenteditable="true"]')||document.querySelector('dialog[open]')||state.activePage!=='bank')return;event.preventDefault();$('bankSearch').focus()});
- $('bankSearch').oninput=()=>{clearTimeout(state.bankTimer);state.bankOffset=0;state.bankTimer=setTimeout(loadQuestions,350)};
+ $('bankSearch').oninput=scheduleBankSearch;
  for(const id of ['bankTopic','bankMode','bankSort'])$(id).onchange=()=>{if(id==='bankTopic')configureBankModes();state.bankOffset=0;loadQuestions()};
  $('topicChips').onclick=e=>{const b=e.target.closest('[data-topic]');if(!b)return;$('bankTopic').value=b.dataset.topic;configureBankModes();state.bankOffset=0;loadQuestions()};
  $('bankPrevious').onclick=()=>{state.bankOffset=Math.max(0,state.bankOffset-state.bankPageSize);loadQuestions()};
@@ -1531,13 +1541,14 @@ async function init(){
   const buildsLoadingTimeout=setTimeout(()=>{
    if(!state.buildsReady)window.QwizTeamLab?.loadError('Сервер не ответил за 15 секунд.');
   },15000);
-  try{await overview()}finally{clearTimeout(buildsLoadingTimeout)}await loadRooms();
+  try{await overview({loadBank:false})}finally{clearTimeout(buildsLoadingTimeout)}await loadRooms();
   if(savedBeforeBoot){await restorePosition(savedBeforeBoot)}
   else{
    const hash=location.hash.slice(1);
    const code=sessionStorage.getItem('qwiz-host-room');
    if(code){section('rooms');await selectRoom(code)}
    else if(['bank','builder','rooms','insights'].includes(hash))section(hash);
+   else await loadQuestions();
    restoringView=false;savePosition();
   }
   state.roomTimer=setInterval(()=>{if(state.roomCode&&!document.hidden&&navigator.onLine)refreshLive()},4500);

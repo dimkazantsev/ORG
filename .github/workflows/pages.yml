@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --test next/test.mjs next/host-sync.test.mjs
+          node --test next/test.mjs next/host-sync.test.mjs next/question-bank.test.mjs
           for js in next/app.js next/workspace.js next/presenter.js next/profile.js next/stage.js next/arcade.js next/russia-geo.js; do
             node --check "$js"
           done
