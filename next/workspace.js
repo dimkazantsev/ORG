@@ -177,7 +177,7 @@ async function restorePosition(last=readPosition()){
    const id=last.buildId&&state.builds.some(b=>b.id===last.buildId)?last.buildId:lastAvailableBuild();
    if(id)await loadBuild(id);
    else section('builder');
-  }else section(last.section);
+  }else await section(last.section);
   if(last.section==='rooms'&&last.roomCode&&state.hostRooms?.some(r=>r.code===last.roomCode))await selectRoom(last.roomCode);
   const target=Math.max(0,Number(last.scrollY)||0);
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -190,8 +190,8 @@ function section(section){state.activePage=section;for(const id of ['bank','buil
  for(const n of all('[data-section]')){const selected=n.dataset.section===section;n.classList.toggle('selected',selected);if(selected)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current')}
  animatePage($(section+'Page'));
  if(section==='bank'&&state.buildsReady&&!state.bankLoaded&&!state.bankLoading&&!state.bankTimer)void loadQuestions();
- if(section==='rooms')loadRooms();if(section==='insights')loadInsights();if(section==='bonuses')window.QwizBonusSettings?.loadIfNeeded();if(section==='builder')void ensureLastBuildOpen();
- window.scrollTo({top:0,behavior:'instant'});if(!restoringView)history.replaceState(null,'','#'+section);savePosition()}
+ const roomsRead=section==='rooms'?loadRooms():null;if(section==='insights')loadInsights();if(section==='bonuses')window.QwizBonusSettings?.loadIfNeeded();if(section==='builder')void ensureLastBuildOpen();
+ window.scrollTo({top:0,behavior:'instant'});if(!restoringView)history.replaceState(null,'','#'+section);savePosition();return roomsRead}
 function createOption(value,label){const n=document.createElement('option');n.value=value;n.textContent=label;return n}
 function fillSelect(select,options,placeholder,selected=''){select.replaceChildren();if(placeholder!==null)select.add(createOption('',placeholder));for(const [value,title]of options)select.add(createOption(value,title));select.value=selected}
 function nameTopic(id){return state.topics.find(t=>t.id===id)?.name||'Все темы'}
@@ -1557,7 +1557,7 @@ async function init(){
   const buildsLoadingTimeout=setTimeout(()=>{
    if(!state.buildsReady)window.QwizTeamLab?.loadError('Сервер не ответил за 15 секунд.');
   },15000);
-  try{await overview({loadBank:false})}finally{clearTimeout(buildsLoadingTimeout)}await loadRooms();
+  try{await overview({loadBank:false})}finally{clearTimeout(buildsLoadingTimeout)}
   if(savedBeforeBoot){await restorePosition(savedBeforeBoot)}
   else{
    const hash=location.hash.slice(1);
