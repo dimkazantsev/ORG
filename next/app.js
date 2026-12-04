@@ -175,12 +175,12 @@ function signal(event){
  }
 }
 function scheduleRefresh(delay=800){if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=setTimeout(()=>refreshRoom(false),delay)}
-async function refreshRoom(showError=true){
+async function refreshRoom(showError=true,{queueIfChecking=true}={}){
  if(!ctx.roomCode||!ctx.client)return;
  if(!navigator.onLine){updateConnectionHealth(false);return null;}
  // Keep one request in flight. Events received during it request one fresh read,
- // rather than being lost until the next 20-second poll.
- if(ctx.refreshPromise){ctx.refreshQueued=true;return ctx.refreshPromise;}
+ // rather than being lost until the next poll. A periodic poll is not an event.
+ if(ctx.refreshPromise){if(queueIfChecking)ctx.refreshQueued=true;return ctx.refreshPromise;}
  ctx.refreshing=true;
  const task=(async()=>{
   let latest=null;
@@ -788,11 +788,11 @@ function attach(){q('#logoHome').addEventListener('click',home);
   const active=ctx.mode==='game'&&room&&['question','result','countdown','intermission'].includes(room.phase);
   const delay=(active?5400:13000)+Math.floor(Math.random()*(active?1800:3500));
   setTimeout(()=>{
-   if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer)refreshRoom(false);
+   if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer)refreshRoom(false,{queueIfChecking:false});
    periodicPoll();
   },delay);
  };
- setTimeout(()=>{if(ctx.roomCode&&!document.hidden&&navigator.onLine)refreshRoom(false);periodicPoll()},Math.floor(roomPollOffset()/4));
+ setTimeout(()=>{if(ctx.roomCode&&!document.hidden&&navigator.onLine)refreshRoom(false,{queueIfChecking:false});periodicPoll()},Math.floor(roomPollOffset()/4));
  ctx.clock=setInterval(updateClocks,500);
  renderQrPanels();
  const incoming=new URLSearchParams(location.search).get('room');
