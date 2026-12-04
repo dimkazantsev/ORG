@@ -108,3 +108,26 @@ test('projector skips overlapping background polls but preserves a phase signal'
  next.resolve({data:room('question')});await tick();
  assert.deepEqual(seen,['lobby','lobby','question']);
 });
+
+test('player keeps answers locked until a snapshot requested after reconnection',async()=>{
+ const src=readFileSync(new URL('./app.js',import.meta.url),'utf8');
+ const old=deferred(), fresh=deferred(), seen=[], health=[];
+ let reads=0;
+ const ctx={roomCode:code,client:{},connectionEpoch:0},navigator={onLine:true};
+ const {refreshRoom}=runInNewContext(src.slice(src.indexOf('async function refreshRoom('),src.indexOf('async function joinRoom('))+'\n;({refreshRoom})',{
+  ctx,navigator,queueMicrotask,notice(){}, updateConnectionHealth:ok=>health.push(ok),
+  fetchRoomSnapshot:()=>++reads===1?old.promise:fresh.promise,dataState:data=>seen.push(data.phase)
+ });
+ const pending=refreshRoom(false);
+ // Browser briefly goes offline, then online again before the old read settles.
+ navigator.onLine=false;ctx.connectionEpoch++;
+ navigator.onLine=true;
+ const reconnect=refreshRoom(false);
+ old.resolve(room('lobby'));await tick();
+ assert.equal(reads,2);
+ assert.deepEqual(seen,[],'old snapshot must not be rendered');
+ assert.deepEqual(health,[],'old snapshot must not unlock answers');
+ fresh.resolve(room('question'));await Promise.all([pending,reconnect]);
+ assert.deepEqual(seen,['question']);
+ assert.deepEqual(health,[true]);
+});

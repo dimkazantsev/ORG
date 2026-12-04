@@ -186,7 +186,7 @@ async function refreshRoom(showError=true){
   let latest=null;
   do{
    ctx.refreshQueued=false;
-   const code=ctx.roomCode;
+   const code=ctx.roomCode, connectionEpoch=ctx.connectionEpoch;
    if(!code)break;
    try{
     const data=await fetchRoomSnapshot(code);
@@ -194,11 +194,13 @@ async function refreshRoom(showError=true){
     if(!navigator.onLine){updateConnectionHealth(false);ctx.refreshQueued=false;break;}
     // A slow response from room A must never overwrite room B after a switch.
     if(code!==ctx.roomCode){ctx.refreshQueued=Boolean(ctx.roomCode);continue;}
-    ctx.lastRefresh=Date.now();dataState(data);updateConnectionHealth(true);latest=data;
+    if(connectionEpoch!==ctx.connectionEpoch){ctx.refreshQueued=true;continue;}
+     ctx.lastRefresh=Date.now();dataState(data);updateConnectionHealth(true);latest=data;
     if(showError)notice('hostNotice','');
    }catch(error){
     if(code!==ctx.roomCode){ctx.refreshQueued=Boolean(ctx.roomCode);continue;}
-    // A timed-out poll may have accumulated many phase signals. Do not turn
+    if(navigator.onLine&&connectionEpoch!==ctx.connectionEpoch){ctx.refreshQueued=true;continue;}
+     // A timed-out poll may have accumulated many phase signals. Do not turn
     // them into immediate failing RPCs; use the bounded retry backoff instead.
     ctx.refreshQueued=false;
     updateConnectionHealth(false);
@@ -774,7 +776,7 @@ function attach(){q('#logoHome').addEventListener('click',home);
  QwizStage.bindFullscreen($('gameFullscreen'));
  $('leaveGame').onclick=async()=>{await QwizStage.exitFullscreen();cleanupRoom();home()};
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ctx.roomCode)scheduleRefresh(200)});
- window.addEventListener('offline',()=>{if(ctx.roomCode)updateConnectionHealth(false)});
+ window.addEventListener('offline',()=>{if(ctx.roomCode){ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;updateConnectionHealth(false)}});
  window.addEventListener('online',()=>{if(ctx.roomCode){updateConnectionHealth(false);scheduleRefresh(100)}});
  addQuestion();
  // Spread otherwise synchronized room polls across a full period. With 40 phones,
