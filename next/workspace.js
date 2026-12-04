@@ -861,9 +861,15 @@ async function clearFinishedArchive(){
 }
 async function loadBuild(id){
  if(!id)return false;
- const serial=++requestedBuildSerial;
+ const serial=++requestedBuildSerial,loads=state.buildRequests??=new Map();
+ let request=loads.get(id);
  try{
-  const r=await studio('build_get',{id});
+  if(!request){
+   const response=studio('build_get',{id});let timeout;
+   request=Promise.race([response,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Сборка не загрузилась. Попробуйте ещё раз.')),12000)})]).finally(()=>clearTimeout(timeout));
+   loads.set(id,request);
+  }
+  const r=await request;
   // Slow responses may not replace a more recently opened game or new draft.
   if(serial!==requestedBuildSerial)return false;
   if(!r?.build?.id||!Array.isArray(r.cards))throw Error('Сервер не вернул содержание сохранённой игры.');
@@ -880,6 +886,7 @@ async function loadBuild(id){
   if(inferred)msg('buildMessage','Темы '+inferred+' карточек восстановлены по выбранным механикам. Сохраните сборку, чтобы применить изменения.');
   return true;
  }catch(e){if(serial===requestedBuildSerial)msg('buildMessage',e.message,true);return false}
+ finally{if(loads.get(id)===request)loads.delete(id);}
 }
 function validBuildActivity(card){
  if(card?.type==='round'&&card?.settings?.arcade_mode!=='russia_map')return true;

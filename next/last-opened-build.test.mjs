@@ -76,3 +76,23 @@ test('Builder entry and boot reuse last game without creating a new one',()=>{
  assert.match(source,/forgetLastBuild\(id\)/);
  assert.match(source,/state.accountId=session.user\?\.id\|\|null/);
 });
+
+test('rapid repeated openings of one build share a single read',async()=>{
+ const loader=take('async function loadBuild(id){','function validBuildActivity(');
+ const state={},fields={composer:{},buildTitle:{}};
+ let complete,calls=0,rendered=0;
+ const build=()=>({build:{id:'A',title:'A'},cards:[]});
+ const api=new Function('state','$','studio','gameTitle','synchronizeCardTopic',
+  'ensureFinale','rememberLastBuild','renderCards','renderBuilds','section','savePosition','msg',
+  'let requestedBuildSerial=0;'+loader+';return {loadBuild}')(
+  state,id=>fields[id],()=>{calls++;return new Promise(resolve=>{complete=resolve;});},
+  c=>c.title,()=>false,()=>{},()=>{},()=>{rendered++},()=>{},()=>{},()=>{},()=>{});
+ const first=api.loadBuild('A'),second=api.loadBuild('A');
+ assert.equal(calls,1);
+ complete(build());
+ await Promise.all([first,second]);
+ assert.equal(rendered,1);
+ const fresh=api.loadBuild('A');
+ assert.equal(calls,2,'a later explicit open asks the server again');
+ complete(build());assert.equal(await fresh,true);
+});
