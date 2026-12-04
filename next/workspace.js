@@ -575,6 +575,7 @@ function renderCards(){state.cards=state.cards.filter(c=>c.settings?.arcade_mode
  }).join('');updateCardSelection();}
 
 // This preview never creates a room or modifies a score. Question reads happen once per open.
+const sandboxQuestionReads=new Map();
 async function loadSandboxQuestions(card){
  const settings=card.settings||{},topic=state.topics.find(t=>t.id===card.topic_id)?.name||'';
  if(!card.topic_id)throw Error('Сначала выберите тему в настройках карточки.');
@@ -585,9 +586,16 @@ async function loadSandboxQuestions(card){
  const load=async mode=>{
   const params={search:'',sort:order,offset:Math.max(0,Number(settings.offset)||0),
    limit:Math.min(100,Math.max(5,Math.ceil(requested/Math.max(1,selected.length))+3))};
-  const response=topic==='География России'
-   ?await rpc('qwiz_geo_questions',{p_search:'',p_mode:mode,p_sort:order,p_offset:params.offset,p_limit:params.limit})
-   :await studio('questions',{...params,topic_id:card.topic_id,kind:topic==='Флаги мира'?'flag':'',mode});
+  const key=JSON.stringify([state.accountId,card.topic_id,topic,mode,order,params.offset,params.limit]);
+  let pending=sandboxQuestionReads.get(key);
+  if(!pending){
+   pending=(topic==='География России'
+    ?rpc('qwiz_geo_questions',{p_search:'',p_mode:mode,p_sort:order,p_offset:params.offset,p_limit:params.limit})
+    :studio('questions',{...params,topic_id:card.topic_id,kind:topic==='Флаги мира'?'flag':'',mode}))
+    .finally(()=>sandboxQuestionReads.delete(key));
+   sandboxQuestionReads.set(key,pending);
+  }
+  const response=await pending;
   return (response?.items||[]).filter(q=>topic!=='Флаги мира'||q.tags?.includes('fw:published'));
  };
  // Read at most three selected mechanics concurrently; never poll as the host navigates.
