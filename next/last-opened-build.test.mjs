@@ -96,3 +96,24 @@ test('rapid repeated openings of one build share a single read',async()=>{
  assert.equal(calls,2,'a later explicit open asks the server again');
  complete(build());assert.equal(await fresh,true);
 });
+
+test('restoring rooms uses the same list request to find the saved room',async()=>{
+ const restore=take('async function restorePosition(','function createOption(');
+ let finish;
+ const open=[];
+ const state={buildsReady:true,builds:[],hostRooms:[]};
+ const fields=new Map(),$=id=>{if(!fields.has(id))fields.set(id,{hidden:true,options:[]});return fields.get(id);};
+ const api=new Function('state','$','all','animatePage','configureBankModes','loadRooms','selectRoom',
+  'window','savePosition','requestAnimationFrame','history',
+  'let restoringView=true;'+restore+';return {restorePosition}')(
+  state,$,()=>[],()=>{},()=>{},()=>new Promise(resolve=>{finish=()=>{state.hostRooms=[{code:'ABCDEF12'}];resolve();};}),
+  async code=>open.push(code),{scrollTo(){}},()=>{},fn=>fn(),{replaceState(){}});
+ const task=api.restorePosition({section:'rooms',roomCode:'ABCDEF12'});
+ assert.deepEqual(open,[]);
+ finish();await task;
+ assert.deepEqual(open,['ABCDEF12']);
+});
+test('boot does not fetch the rooms list before knowing the destination',()=>{
+ const boot=take('async function init(){',"window.addEventListener('DOMContentLoaded'");
+ assert.doesNotMatch(boot,/clearTimeout\(buildsLoadingTimeout\)\}await loadRooms\(\)/);
+});
