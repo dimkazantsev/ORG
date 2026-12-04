@@ -34,3 +34,27 @@ test('typing invalidates an earlier response before the debounce completes',asyn
  assert.deepEqual(f.rendered,['new']);
  assert.equal(calls,2);
 });
+
+test('preview keeps its displayed filters, reuses pages, and edits the actual question',async()=>{
+ const fields={bankSearch:{value:'wrong'},bankTopic:{value:'other'},bankSort:{value:'newest'},bankMode:{value:'country'}};
+ const sent=[], edited=[], calls=[];
+ const state={questions:[{id:'q25'}],bankOffset:24,bankPageSize:1,questionTotal:30,
+  bankView:{offset:24,limit:1,geo:false,args:{search:'saved',topic_id:'original',limit:1,offset:24}}};
+ const popup={closed:false,focus(){},postMessage(packet){sent.push(packet);}};
+ let handler;
+ const {previewQuestion}=runInNewContext(slice('let previewWindow=', 'function renderQuestions')+'\n;({previewQuestion})',{
+   state,location:{origin:'https://example.org',href:'https://example.org/next/workspace.html'},URL,$:id=>fields[id],
+   isGeoTopic:()=>false,isFlagTopic:()=>true,window:{open:()=>popup,addEventListener(type,fn){handler=fn}},
+   studio:async(action,args)=>{calls.push(args);return{items:[{id:'q'+(args.offset+1)}]};},
+   editQuestion:(id,question)=>edited.push([id,question?.id]),msg(){},
+ });
+ const send=(type,step)=>handler({origin:'https://example.org',source:popup,data:{type,step}});
+ previewQuestion('q25');
+ await send('qwiz-preview-step',1);
+ await send('qwiz-preview-edit');
+ await send('qwiz-preview-step',-1);
+ await send('qwiz-preview-step',1);
+ assert.deepEqual(calls.map(x=>[x.search,x.topic_id,x.offset]),[['saved','original',25]]);
+ assert.deepEqual(sent.map(x=>x.question.id),['q26','q25','q26']);
+ assert.deepEqual(edited,[['q26','q26']]);
+});
