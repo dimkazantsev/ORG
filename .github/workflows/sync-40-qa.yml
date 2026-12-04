@@ -10,6 +10,7 @@ on:
       - 'next/presenter.html'
       - 'next/workspace.html'
       - 'next/sync-reliability.test.mjs'
+      - 'next/host-sync.test.mjs'
       - 'next/sync-40-browser.spec.mjs'
       - 'next/connection-outage.spec.mjs'
       - 'next/migrations/20261026_idempotent_arcade_tap_batches.sql'
@@ -30,7 +31,7 @@ jobs:
         with:
           node-version: '22'
       - name: Verify source, retry and idempotency invariants
-        run: node --test next/sync-reliability.test.mjs
+        run: node --test next/sync-reliability.test.mjs next/host-sync.test.mjs
       - name: Check SQL patch syntax (no writes to production)
         run: |
           python3 -m pip install --quiet pglast

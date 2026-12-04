@@ -558,10 +558,10 @@ function render(state){
 
  updateProjectorClock(state);QwizStage.hydrateIllustrations($('projectionMain'));scheduleFitProjection();
 }
-async function refresh(){
+async function refresh({queueIfChecking=true}={}){
  if(!ctx.client||!room)return;
  // Never discard a live phase update that arrives while a slow poll is pending.
- if(ctx.checking){ctx.refreshQueued=true;return;}
+ if(ctx.checking){if(queueIfChecking)ctx.refreshQueued=true;return;}
  ctx.checking=true;
  try{
   const sentAt=Date.now(),controller=new AbortController();
@@ -618,7 +618,7 @@ async function init(){
  ctx.client=window.supabase.createClient(SUPABASE_URL,KEY);
  subscribe();await refresh();
  // Realtime phase broadcasts remain immediate; HTTP is a staggered recovery fallback.
-  setInterval(()=>{if(!document.hidden&&navigator.onLine)refresh()},4500);
+  setInterval(()=>{if(!document.hidden&&navigator.onLine)refresh({queueIfChecking:false})},4500);
  setInterval(()=>{
   const s=ctx.last;if(!s||document.hidden)return;
   if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0&&Date.now()-ctx.lastReleaseAttempt>2600){ctx.lastReleaseAttempt=Date.now();refresh()}}

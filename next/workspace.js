@@ -69,7 +69,7 @@ const arcadeGames={
  captain:{title:'Мэмори капитанов',icon:'arcade_captain',seconds:100,help:'Все капитаны одновременно ищут пары среди 12 плиток. Побеждает завершивший за наименьшее время; при равенстве выигрывает меньшее число ходов. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
  sequence_memory:{title:'Секретный код',icon:'arcade_secret',seconds:45,help:'30 испытаний. Запомните и повторите 4–8 символов. Каждый игрок отвечает один раз; команда соревнуется по среднему результату. Победа даёт 10 очков рейтинга по умолчанию.'}
 };
-const state={db:null,accountId:null,topics:[],builds:[],questions:[],questionTotal:0,cards:[],buildId:null,editingQuestion:null,editingCard:null,roomCode:null,room:null,roomBusy:false,bankOffset:0,bankPageSize:25,bankRequest:0,channel:null,insights:null,bankTimer:null,roomTimer:null,activePage:'bank',buildsReady:false,dragFrom:null,selectedCard:null,clockOffset:0,liveKey:'',lastDeadlineRefresh:0};
+const state={db:null,accountId:null,topics:[],builds:[],questions:[],questionTotal:0,cards:[],buildId:null,editingQuestion:null,editingCard:null,roomCode:null,room:null,bankOffset:0,bankPageSize:25,bankRequest:0,channel:null,insights:null,bankTimer:null,roomTimer:null,activePage:'bank',buildsReady:false,dragFrom:null,selectedCard:null,clockOffset:0,liveKey:'',lastDeadlineRefresh:0};
 function msg(id,text='',isError=false){const el=$(id);if(!el)return;el.textContent=text;el.classList.toggle('error',!!isError)}
 function disable(id,value){const el=$(id);if(el)el.disabled=value}
 function fmt(x){return Math.round(Number(x)||0).toLocaleString('ru-RU',{maximumFractionDigits:0})}
@@ -1042,7 +1042,7 @@ async function launch(){if(launchRequestBusy)return;launchRequestBusy=true;disab
 let roomEventTimer=null;
 function scheduleRoomRefresh(){
  if(roomEventTimer)clearTimeout(roomEventTimer);
- roomEventTimer=setTimeout(()=>{roomEventTimer=null;if(state.roomCode)refreshLive();},
+ roomEventTimer=setTimeout(()=>{roomEventTimer=null;if(state.roomCode)refreshLive(true);},
   250+Math.floor(Math.random()*450));
 }
 function subscribeRoom(code){if(state.channel){state.db.removeChannel(state.channel);state.channel=null}
@@ -1057,25 +1057,52 @@ function subscribeRoom(code){if(state.channel){state.db.removeChannel(state.chan
  });
 }
 async function selectRoom(code){state.roomCode=code;sessionStorage.setItem('qwiz-host-room',code);
- $('liveConsole').hidden=false;subscribeRoom(code);await refreshLive();void loadProjectorPreferences();
+ $('liveConsole').hidden=false;subscribeRoom(code);await refreshLive();if(state.roomCode!==code)return;void loadProjectorPreferences();
  $('liveConsole').scrollIntoView({behavior:'instant',block:'start'});savePosition()}
-async function refreshLive(){if(!state.roomCode)return;if(state.roomBusy){state.roomRefreshQueued=true;return;}state.roomBusy=true;const code=state.roomCode;
+async function refreshLive(afterChange=false){
+ const code=state.roomCode;
+ if(!code)return null;
+ const running=state.roomRead;
+ if(running){
+  if(!afterChange&&running.code===code)return running.promise;
+  // A mutation or room switch needs a snapshot started after the old read.
+  // Coalesce that trailing read, but never make background ticks queue one.
+  running.next??=running.promise.then(()=>refreshLive());
+  return running.next;
+ }
+ const current={code};
+ state.roomRead=current;
+ current.promise=readLiveRoom(code).finally(()=>{if(state.roomRead===current)state.roomRead=null;});
+ return current.promise;
+}
+async function boundedRoomRpc(method,args,timeoutMessage){
+ const controller=new AbortController();
+ const query=state.db.rpc(method,args);
+ const request=typeof query?.abortSignal==='function'?query.abortSignal(controller.signal):query;
+ let timer;
  try{
-  const controller=new AbortController();
-  const query=state.db.rpc('qwiz_party_state',{p_code:code});
-  const request=typeof query?.abortSignal==='function'?query.abortSignal(controller.signal):query;
-  let timer;
-  let result;
-  try{result=await Promise.race([request,new Promise((_,reject)=>{
-   timer=setTimeout(()=>{controller.abort();reject(Error('Сервер не ответил за 10 секунд'));},10000);
-  })]);}finally{clearTimeout(timer);}
+  const result=await Promise.race([request,new Promise((_,reject)=>{
+   timer=setTimeout(()=>{
+    const error=Object.assign(Error(timeoutMessage),{roomRequestTimedOut:true});
+    reject(error);controller.abort();
+   },10000);
+  })]);
   if(result?.error)throw Error(result.error.message);
-  const s=result?.data;
-  if(code!==state.roomCode||!s)return;
+  return result?.data;
+ }finally{clearTimeout(timer);}
+}
+async function readLiveRoom(code){
+ try{
+  const s=await boundedRoomRpc('qwiz_party_state',{p_code:code},'Сервер не ответил за 10 секунд');
+  if(code!==state.roomCode||s?.code!==code)return null;
   if(s.server_now)state.clockOffset=Date.parse(s.server_now)-Date.now();
   state.room=s;renderLive(s);msg('liveMessage','');
- }catch(e){msg('liveMessage',e.message,true)}
- finally{state.roomBusy=false;if(state.roomRefreshQueued){state.roomRefreshQueued=false;queueMicrotask(refreshLive);}}}
+  return s;
+ }catch(e){
+  if(code===state.roomCode)msg('liveMessage',e.message,true);
+  return null;
+ }
+}
 function updateLiveMarkup(id,html){const node=$(id);if(node.__qwizMarkup===html)return;node.innerHTML=html;node.__qwizMarkup=html;}
 function renderLive(s){
  if(s?.activity)s={...s,activity:hostArcadeActivity(s.activity)};
@@ -1116,6 +1143,7 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
  $('liveRoundStats').textContent='Вопрос '+completed+' / '+s.total+' · Ответов '+(s.answers_count||0)+(latest?' · Верных '+latest.correct+'/'+latest.answered:'')+(s.paused?' · Игра на паузе':'');
  updateLiveMarkup('liveRoster',(s.players||[]).map(p=>'<div class="live-line"><span>'+esc(p.name)+'</span><small>'+
  esc(s.teams.find(t=>t.id===p.team_id)?.name||'Ожидает распределения')+'</small></div>').join(''));renderTeamManager(s);window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db);
+ if(controlRequestBusy)for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish'])disable(id,true);
  void updateModeratorSlides(s);
 }
 let moderatorDeckKey='',moderatorDeckBusy=false;
@@ -1260,14 +1288,27 @@ async function control(action){
   const completingGeography=action==='next'&&state.room.phase==='intermission'&&state.room.activity?.settings?.arcade_mode==='russia_map';
   const completingIntro=action==='next'&&state.room.phase==='intermission'&&state.room.activity?.type==='card_intro';
   if(!revision){await refreshLive();throw Error('Состояние комнаты обновлено. Повторите действие.');}
-  await rpc('qwiz_party_control_checked',{p_room:roomId,p_action:action,p_revision:revision});
-  // A slow response for a previous room must not signal the newly selected room.
+  let timedOut=false;
+  try{
+   await boundedRoomRpc('qwiz_party_control_checked',{p_room:roomId,p_action:action,p_revision:revision},
+    'Сервер не подтвердил команду за 10 секунд.');
+  }catch(error){
+   if(!error.roomRequestTimedOut)throw error;
+   timedOut=true;
+  }
+  // Never repeat a write that may already have been applied by the server.
   if(roomCode===state.roomCode){
-   state.channel?.send({type:'broadcast',event:'phase',payload:{room:roomCode}})?.catch(()=>{});
-   await refreshLive();
+   if(!timedOut)state.channel?.send({type:'broadcast',event:'phase',payload:{room:roomCode}})?.catch(()=>{});
+   const latest=await refreshLive(true);
+   if(roomCode!==state.roomCode)return;
+   if(timedOut){
+    if(action!=='start'||latest?.room_id!==roomId||latest.phase==='lobby')
+     throw Error('Сервер не подтвердил команду. Проверьте текущую фазу игры перед повторным нажатием.');
+    state.channel?.send({type:'broadcast',event:'phase',payload:{room:roomCode}})?.catch(()=>{});
+   }
    if(action==='start'){
-    if(!state.room||state.room.phase==='lobby')throw Error('Запуск не подтверждён сервером: комната осталась в ожидании. Проверьте распределение игроков и повторите запуск.');
-    msg('liveMessage','Запуск подтверждён сервером. Комната перешла в этап «'+QwizStage.phaseLabel(state.room.phase)+'».');
+    if(!latest||latest.room_id!==roomId||latest.phase==='lobby')throw Error('Не удалось подтвердить запуск. Проверьте текущую фазу комнаты перед повторным нажатием.');
+    msg('liveMessage','Запуск подтверждён сервером. Комната перешла в этап «'+QwizStage.phaseLabel(latest.phase)+'».');
    }
    if(completingGeography&&state.room?.activity?.type==='round_stats')
     msg('liveMessage','Раунд «Регионы» завершён. На экране идут итоги; следующий этап откроется автоматически.');
@@ -1276,7 +1317,7 @@ async function control(action){
   }
  }catch(e){
   if(roomCode===state.roomCode){
-   if(/Состояние игры изменилось/.test(e.message))await refreshLive();
+   if(/Состояние игры изменилось/.test(e.message))await refreshLive(true);
    msg('liveMessage',e.message,true);
   }
  }
