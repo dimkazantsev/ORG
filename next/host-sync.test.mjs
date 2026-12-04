@@ -131,3 +131,26 @@ test('player keeps answers locked until a snapshot requested after reconnection'
  assert.deepEqual(seen,['question']);
  assert.deepEqual(health,[true]);
 });
+
+test('periodic player polling does not queue while a snapshot is pending, but a phase update does',async()=>{
+ const src=readFileSync(new URL('./app.js',import.meta.url),'utf8');
+ const ctx={roomCode:code,client:{},connectionEpoch:0};
+ const seen=[], pendingReads=[];
+ const {refreshRoom}=runInNewContext(src.slice(src.indexOf('async function refreshRoom('),src.indexOf('async function joinRoom('))+'\n;({refreshRoom})',{
+  ctx,navigator:{onLine:true},queueMicrotask,notice(){},updateConnectionHealth(){},
+  fetchRoomSnapshot:()=>{const next=deferred();pendingReads.push(next);return next.promise},
+  dataState:data=>seen.push(data.phase)
+ });
+ const first=refreshRoom(false);
+ const periodic=Array.from({length:40},()=>refreshRoom(false,{queueIfChecking:false}));
+ pendingReads[0].resolve(room('lobby'));await tick();
+ assert.equal(pendingReads.length,1,'background timer must not queue the second read');
+ await Promise.all([first,...periodic]);
+ const second=refreshRoom(false);
+ const event=refreshRoom(false);
+ pendingReads[1].resolve(room('lobby'));await tick();
+ assert.equal(pendingReads.length,3,'explicit update must preserve the follow-up read');
+ pendingReads[2].resolve(room('question'));
+ await Promise.all([second,event]);
+ assert.deepEqual(seen,['lobby','lobby','question']);
+});
