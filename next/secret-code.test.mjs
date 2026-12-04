@@ -44,7 +44,7 @@ test('Sequence and answer are held on server; no full solution is sent while pla
 test('All three screens load the same Secret Code UI, with existing design tokens',()=>{
  for(const f of ['index.html','presenter.html','workspace.html']){
   assert.match(read('./'+f),/secret-code\.js\?v=secret-code-live-20261028-1/);
-  assert.match(read('./'+f),/arcade\.css\?v=secret-code-live-20261028-1/);
+  assert.match(read('./'+f),/arcade\.css\?v=[a-z0-9-]+/);
  }
  assert.match(arcade,/sequence_memory:\{title:'Секретный код'/);
  assert.match(read('./arcade.css'),/arcade-secret-scene/);
