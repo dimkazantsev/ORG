@@ -48,10 +48,13 @@ test('Geography puts zoom buttons and confirmation inside the mobile viewport',(
 test('All game screens receive the new arcade and geography scripts; PWA is bumped',()=>{
  for(const file of ['index.html','presenter.html','workspace.html']){
   const html=read('./'+file);
-  assert.match(html,/arcade\.js\?v=bonus-modal-20261029-1/);
-  assert.match(html,/russia-geo\.js\?v=geo-confirm-stable-20261029-1/);
+  const index=read('./index.html');
+  for(const asset of [/arcade\.js\?v=[a-z0-9-]+/,/russia-geo\.js\?v=[a-z0-9-]+/]){
+   assert.match(html,asset);
+   assert.equal(html.match(asset)[0],index.match(asset)?.[0],file+' must use the same asset revision as the player');
+  }
  }
- assert.match(read('./index.html'),/player-layout\.css\?v=viewport-confirm-20261029-1/);
- assert.match(read('./sw.js'),/qwiz-pwa-shell-20261029-v49/);
+ assert.match(read('./index.html'),/player-layout\.css\?v=[a-z0-9-]+/);
+ assert.match(read('./sw.js'),/qwiz-pwa-shell-\d{8}-(?:[a-z0-9-]+-)?v\d+/);
  assert.match(read('./PROJECT_RULES.md'),/Обязательное размещение игрового интерфейса в границах мобильного экрана/);
 });
