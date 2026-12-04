@@ -85,3 +85,26 @@ test('stalled control unlocks and checks the room without retrying the write',as
  assert.equal(f.events.length,1);
  assert.match(f.messages.at(-1).text,/Запуск подтверждён/);
 });
+
+test('projector skips overlapping background polls but preserves a phase signal',async()=>{
+ const src=readFileSync(new URL('./presenter.js',import.meta.url),'utf8');
+ const first=deferred(), next=deferred(), seen=[];
+ let reads=0;
+ const ctx={client:{rpc(){return ++reads===1?first.promise:next.promise;}}};
+ const {refresh}=runInNewContext(src.slice(src.indexOf('async function refresh('),src.indexOf('let presenterEventTimer'))+'\n;({refresh})',{
+  ctx,room:code,AbortController,queueMicrotask,setTimeout,clearTimeout,
+  render:data=>seen.push(data.phase),clearError(){},showError:e=>assert.fail(e)
+ });
+ let pending=refresh();
+ await Promise.all(Array.from({length:40},()=>refresh({queueIfChecking:false})));
+ first.resolve({data:room('lobby')});await pending;await tick();
+ assert.equal(reads,1,'only an explicit phase signal needs a follow-up read');
+ const slow=deferred();ctx.client.rpc=()=>{reads++;return reads===2?slow.promise:next.promise;};
+ pending=refresh();
+ await refresh();
+ await refresh();
+ slow.resolve({data:room('lobby')});await pending;await tick();
+ assert.equal(reads,3);
+ next.resolve({data:room('question')});await tick();
+ assert.deepEqual(seen,['lobby','lobby','question']);
+});
