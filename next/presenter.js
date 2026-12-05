@@ -532,11 +532,12 @@ function render(state){
      (names.length>5?'<span>Ещё команд: '+(names.length-5)+'</span>':'');
     $('projectionMain').innerHTML='<section class="projection-welcome shared-game-start" aria-label="Общее начало игры" data-start-stage="intro">'+
      '<span class="start-kicker">QWIZ-PARTY · КОМАНДНОЕ ИСПЫТАНИЕ</span>'+
-     '<div class="start-orbit" aria-hidden="true"><i>✦</i><i>★</i><i>✧</i><i>✦</i></div>'+
+     '<div class="welcome-orbit" aria-hidden="true"><span>✦</span><span>★</span><span>✧</span></div>'+
      '<h1>'+escapeText(activity.title||'Начало игры')+'</h1>'+
      '<p class="start-subtitle">Все команды начинают одновременно. Приготовьтесь к первому раунду.</p>'+
      '<div class="start-countdown-label">ДО НАЧАЛА</div>'+
      '<strong class="start-countdown" data-round-intro-count><span id="countdownNumber">'+seconds(state.ends_at)+'</span><small>сек.</small></strong>'+
+     '<div class="welcome-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>'+
      (roster?'<div class="start-team-list" aria-label="Команды игры">'+roster+'</div>':'')+
      '</section>';
     scheduleFitProjection();return;

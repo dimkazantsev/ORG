@@ -267,6 +267,10 @@ test('Device lab preserves a real device viewport and previews a real read-only 
  expect(a.x).toBeGreaterThanOrEqual(b.x+b.width);
  const intro=student.locator('#gameContent .shared-game-start');
  await expect(intro.locator('h1')).toHaveText('Начало игры');
+ await expect(intro.locator('.welcome-orbit span')).toHaveCount(3);
+ await expect(intro.locator('.welcome-dots i')).toHaveCount(5);
+ await expect(intro.locator('.start-orbit')).toHaveCount(0);
+ expect(await intro.locator('.welcome-orbit span').first().evaluate(n=>getComputedStyle(n).animationName)).toBe('qwiz-float');
  const viewport=frame=>frame.evaluate(e=>[e.contentWindow.innerWidth,e.contentWindow.innerHeight]);
  expect(await viewport(page.locator('#cardStudentFrame'))).toEqual([390,844]);
  const roster=await intro.evaluate(n=>({visible:n.querySelector('.start-team-list').getBoundingClientRect().bottom<=n.getBoundingClientRect().bottom+1}));
@@ -280,6 +284,9 @@ test('Device lab preserves a real device viewport and previews a real read-only 
  expect(await viewport(page.locator('#cardStudentFrame'))).toEqual([1280,800]);
  await page.getByRole('button',{name:'ТВ в аудитории',exact:true}).click();
  await expect(tv.locator('#projectionMain .shared-game-start h1')).toHaveText('Начало игры');
+ await expect(tv.locator('#projectionMain .welcome-dots i')).toHaveCount(5);
+ await page.emulateMedia({reducedMotion:'reduce'});
+ expect(await tv.locator('#projectionMain .welcome-orbit span').first().evaluate(n=>getComputedStyle(n).animationName)).toBe('none');
  await expect(tv.locator('#projectionPlay')).toBeHidden();
  expect(await viewport(page.locator('#cardAudienceFrame'))).toEqual([1280,720]);
  await page.screenshot({path:'/tmp/qwiz-device-tv.png'});
@@ -289,4 +296,27 @@ test('Device lab preserves a real device viewport and previews a real read-only 
  await page.getByRole('button',{name:'iPhone',exact:true}).click();
  await expect(intro.locator('h1')).toHaveText('Начало игры');
  expect(live).toEqual([]);
+});
+
+
+test('Preview controls have centered SVGs in equally sized buttons at phone and desktop widths',async({page})=>{
+ for(const width of [320,768,1440]){
+  await page.setViewportSize({width,height:800});
+  await page.locator('[data-play-card="0"]').click();
+  const buttons=page.locator('.card-play-header-actions button');
+  await expect(buttons).toHaveCount(4);
+  const positions=await buttons.evaluateAll(nodes=>nodes.map(b=>{
+   const r=b.getBoundingClientRect(),g=b.querySelector('svg').getBoundingClientRect();
+   return {x:g.x+g.width/2-r.x-r.width/2,y:g.y+g.height/2-r.y-r.height/2,w:r.width,h:r.height,icon:g.width,row:r.y};
+  }));
+  for(const p of positions){
+   expect(Math.abs(p.x)).toBeLessThanOrEqual(.5);
+   expect(Math.abs(p.y)).toBeLessThanOrEqual(.5);
+   expect(Math.abs(p.w-p.h)).toBeLessThanOrEqual(.5);
+   expect(Math.abs(p.w-positions[0].w)).toBeLessThanOrEqual(.5);
+   expect(Math.abs(p.row-positions[0].row)).toBeLessThanOrEqual(.5);
+   expect(Math.abs(p.icon-20)).toBeLessThanOrEqual(.5);
+  }
+  await page.locator('[data-card-close]').click();
+ }
 });
