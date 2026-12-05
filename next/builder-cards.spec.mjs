@@ -466,7 +466,8 @@ test('Projector, sound and music buttons retain crisp SVG icons through toggles'
   const size=await button.locator('.projector-pref-icon svg').evaluate(node=>({
    width:parseFloat(getComputedStyle(node).width),height:parseFloat(getComputedStyle(node).height)
   }));
-  expect(size).toEqual({width:18,height:18});
+  const side=id==="hostProjectorSound"?24:18;
+  expect(size).toEqual({width:side,height:side});
  }
  const sound=page.locator('#hostProjectorSound'),music=page.locator('#hostProjectorMusic');
  await expect(sound).toHaveAttribute('aria-pressed','true');

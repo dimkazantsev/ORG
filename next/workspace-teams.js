@@ -2,11 +2,11 @@
 const teamUI={key:'',dragged:null,busy:false,setupKey:''};
 const teamSetupHints={
  random:'Участники распределяются случайно.',
- captain:'Первыми входят капитаны. Команды собираются по их QR-кодам.',
- election:'Сначала случайное распределение. Затем каждая команда голосует за своего капитана.',
+ captain:'Капитаны входят первыми и собирают команды по QR.',
+ election:'Случайные команды голосуют за своих капитанов.',
  manual:'Распределите участников вручную.'
 };
-const teamWheelRow=36;
+const teamWheelRow=44;
 function teamWheelItems(id){
  if(id==='teamCount')return Array.from({length:15},(_,i)=>[String(i+1),String(i+1)]);
  return Array.from($('teamMode').options).filter(o=>!o.hidden&&!o.disabled).map(o=>[o.value,o.textContent]);
@@ -36,11 +36,16 @@ function refreshTeamWheels(){
   }
   wheel.setAttribute('aria-disabled',String(input.disabled));
   wheel.tabIndex=input.disabled?-1:0;
+  wheel.nextElementSibling.disabled=input.disabled;
   markTeamWheel(id,items.findIndex(([value])=>value===input.value),true);
  }
 }
 function wireTeamWheel(id){
  const input=$(id),wheel=$(id+'Wheel');
+ wheel.nextElementSibling.addEventListener('click',()=>{
+  const rows=[...wheel.children],index=rows.findIndex(row=>row.dataset.value===input.value);
+  if(rows.length&&!input.disabled)markTeamWheel(id,(index+1)%rows.length,true);
+ });
  wheel.addEventListener('scroll',()=>{
   if(input.disabled||!wheel.clientHeight)return;
   const index=Math.round(wheel.scrollTop/teamWheelRow);

@@ -60,3 +60,49 @@ test('Analytics coalesces requests and distinguishes registration from results',
  await expect(page.locator('#insightDataNotice')).toContainText('ни одного ответа');
  await expect(page.locator('#studentRows')).toContainText('рейтинг не сформирован');
 });
+
+for(const width of [320,768,1440]){
+ test('Previous game uses a single lazy read per finished room at '+width,async({page})=>{
+  await boot(page,width);
+  await page.evaluate(()=>{
+   window.roomReads={catalog:0,snapshot:[]};
+   const previous=rpc;
+   rpc=async method=>{
+    if(method!=='qwiz_host_rooms')return previous(method);
+    window.roomReads.catalog++;
+    return [
+     {title:'Действующая',code:'LIVE',phase:'question'},
+     {title:'Последняя завершённая',code:'FINAL1',phase:'finished'},
+     {title:'Более ранняя',code:'FINAL2',phase:'finished'}
+    ];
+   };
+   boundedRoomRpc=async(method,args)=>{
+    if(method!=='qwiz_party_state')throw Error('Unexpected method '+method);
+    const code=args.p_code;
+    window.roomReads.snapshot.push(code);
+    return {host:true,code,phase:'finished',teams:[{name:'Север',score:15},{name:'Юг',score:-2}],
+     public_stats:{players:code==='FINAL1'?[{nickname:'Анна',score:15,answers:6,correct:5}]:[]}};
+   };
+  });
+  expect(await page.evaluate(()=>window.roomReads)).toEqual({catalog:0,snapshot:[]});
+  await page.getByRole('button',{name:'Достижения'}).click();
+  await expect(page.locator('#studentChart')).toBeVisible();
+  await page.getByRole('button',{name:'Прошлые игры'}).click();
+  await expect(page.locator('#insightRoom option')).toHaveCount(2);
+  await expect(page.locator('#insightRoom')).toHaveValue('FINAL1');
+  await expect(page.locator('#insightRoomResults')).toContainText('Верных: 5 из 6');
+  await expect(page.locator('#insightRoomResults')).toContainText('Север');
+  await expect(page.locator('#insightRoomResults')).toContainText('-2');
+  await page.locator('#insightRoom').selectOption('FINAL2');
+  await expect(page.locator('#insightRoomResults')).toContainText('Нет сохранённых личных итогов.');
+  await page.locator('#insightRoom').selectOption('FINAL1');
+  await expect(page.locator('#insightRoomResults')).toContainText('Анна');
+  await page.getByRole('button',{name:'Достижения'}).click();
+  await page.getByRole('button',{name:'Прошлые игры'}).click();
+  await expect(page.locator('#insightRoomResults')).toContainText('Анна');
+  expect(await page.locator('#insightHistory').evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
+  expect(await page.evaluate(()=>window.roomReads)).toEqual({catalog:1,snapshot:['FINAL1','FINAL2']});
+  if(width===1440)await page.screenshot({path:'/tmp/qwiz-compact-analytics.png',animations:'disabled'});
+  expect(await page.evaluate(()=>window.analyticsCalls)).toBe(1);
+ });
+}

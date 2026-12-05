@@ -101,16 +101,16 @@ test('rapid repeated openings of one build share a single read',async()=>{
 });
 
 test('restoring rooms uses the same list request to find the saved room',async()=>{
- const restore=take('async function restorePosition(','function createOption(');
+ const restore=take('async function restorePosition(','function createOption(')+take('async function enterHostRooms(','async function openRememberedHostRoom(');
  let finish;
  const open=[];
  const state={buildsReady:true,builds:[],hostRooms:[]};
  const fields=new Map(),$=id=>{if(!fields.has(id))fields.set(id,{hidden:true,options:[]});return fields.get(id);};
- const api=new Function('state','$','all','animatePage','configureBankModes','loadRooms','selectRoom',
+ const api=new Function('state','$','all','animatePage','configureBankModes','loadRooms','openRememberedHostRoom','storedHostRoom','legacyHostRoom',
   'window','savePosition','requestAnimationFrame','history',
   'let restoringView=true;'+restore+';return {restorePosition}')(
   state,$,()=>[],()=>{},()=>{},()=>new Promise(resolve=>{finish=()=>{state.hostRooms=[{code:'ABCDEF12'}];resolve();};}),
-  async code=>open.push(code),{scrollTo(){}},()=>{},fn=>fn(),{replaceState(){}});
+  async code=>open.push(code),()=>null,last=>state.hostRooms.find(r=>r.code===last.roomCode)?.code,{scrollTo(){}},()=>{},fn=>fn(),{replaceState(){}});
  const task=api.restorePosition({section:'rooms',roomCode:'ABCDEF12'});
  assert.deepEqual(open,[]);
  finish();await task;

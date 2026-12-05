@@ -1,0 +1,113 @@
+import {test,expect} from '@playwright/test';
+
+test.use({serviceWorkers:'block'});
+const base=(process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8080')+'/next/workspace.html';
+const saved='CAFE0001', linked='CAFE0002', old='CAFE0003';
+const key='qwiz-studio-last-opened-room-v1:teacher-A';
+const fixture=code=>({code,room_id:code,host:true,title:'Комната '+code,phase:'lobby',total:3, index:-1,teams:[],players:[]});
+async function mock(page,{known=[saved,linked],seed=saved,section=null,status='Комната не найдена'}={}){
+ const log=[];
+ await page.context().route('https://cdn.jsdelivr.net/**',route=>route.fulfill({
+  contentType:'application/javascript',
+  body:`window.supabase={createClient:()=>({
+   auth:{getSession:async()=>({data:{session:{user:{id:'teacher-A'}}}})},
+   rpc:(name,args)=>fetch('/__host_rpc/'+name,{method:'POST',body:JSON.stringify(args||{})}).then(r=>r.json()),
+   channel:()=>({on(){return this},subscribe(fn){fn('SUBSCRIBED');return this},send:async()=>{}}),
+   removeChannel(){}
+  })};`
+ }));
+ await page.context().route('**/__host_rpc/**',async route=>{
+  const command=new URL(route.request().url()).pathname.split('/').at(-1);
+  const input=route.request().postDataJSON();
+  log.push([command,input.p_code||null]);
+  let data=[],error=null;
+  if(command==='org_quiz_is_admin_check')data=true;
+  if(command==='qwiz_studio')data={topics:[],builds:[]};
+  if(command==='qwiz_host_rooms')data=known.map(fixture);
+  if(command==='qwiz_clear_finished_rooms')data={count:0};
+  if(command==='qwiz_party_state'){
+   if(known.includes(input.p_code))data=fixture(input.p_code);
+   else{data=null;error={message:status};}
+  }
+  await route.fulfill({json:{data,error}});
+ });
+ await page.addInitScript(({key,seed,section})=>{
+  if(sessionStorage.getItem('host-resume-test-initialized'))return;
+  sessionStorage.setItem('host-resume-test-initialized','1');
+  if(seed)localStorage.setItem(key,seed);
+  if(section)sessionStorage.setItem('qwiz-studio-position-v3',JSON.stringify({section}));
+ },{key,seed,section});
+ return log;
+}
+const calls=(log,name)=>log.filter(([command])=>command===name).map(([,arg])=>arg);
+async function opened(page,code){
+ await expect(page.locator('#activeRoomName')).toHaveText('Комната '+code);
+ await expect(page.locator('#workspaceLoading')).toBeHidden();
+ await expect(page.locator('#liveConsole')).toBeVisible();
+ await expect(page.locator('#hostRoomDirectory')).toBeHidden();
+}
+
+test('known last room opens on ordinary entry without loading a directory or repeating the snapshot',async({page})=>{
+ const log=await mock(page);
+ await page.goto(base);
+ await opened(page,saved);
+ await page.waitForTimeout(800); // The initial socket-subscribe must not duplicate the fresh read.
+ expect(calls(log,'qwiz_party_state')).toEqual([saved]);
+ expect(calls(log,'qwiz_host_rooms')).toHaveLength(0);
+ expect(calls(log,'qwiz_clear_finished_rooms')).toHaveLength(0);
+});
+
+test('an explicit room link overrides saved room and saved builder',async({page})=>{
+ const log=await mock(page,{section:'builder'});
+ await page.goto(base+'?room='+linked.toLowerCase()+'#builder');
+ await opened(page,linked);
+ expect(await page.evaluate(key=>localStorage.getItem(key),key)).toBe(linked);
+ expect(calls(log,'qwiz_party_state')).toEqual([linked]);
+ expect(calls(log,'qwiz_host_rooms')).toHaveLength(0);
+});
+
+test('removed remembered room falls back to the directory with one load',async({page})=>{
+ const log=await mock(page,{seed:old});
+ await page.goto(base);
+ await expect(page.locator('#workspaceLoading')).toBeHidden();
+ await expect(page.locator('#hostRoomDirectory')).toBeVisible();
+ await expect(page.locator('#launchMessage')).toContainText('Комната не найдена');
+ expect(await page.evaluate(key=>localStorage.getItem(key),key)).toBeNull();
+ expect(calls(log,'qwiz_party_state')).toEqual([old]);
+ expect(calls(log,'qwiz_host_rooms')).toHaveLength(1);
+});
+
+test('temporary failed direct link does not erase another last room',async({page})=>{
+ const log=await mock(page,{status:'Network request failed'});
+ await page.goto(base+'?room='+old);
+ await expect(page.locator('#hostRoomDirectory')).toBeVisible();
+ await expect(page.locator('#launchMessage')).toContainText('Network request failed');
+ expect(await page.evaluate(key=>localStorage.getItem(key),key)).toBe(saved);
+ expect(calls(log,'qwiz_party_state')).toEqual([old]);
+});
+
+test('the back button keeps explicit directory after an ordinary refresh',async({page})=>{
+ const log=await mock(page);
+ await page.goto(base);
+ await opened(page,saved);
+ await page.locator('#hostBackRooms').click();
+ await expect(page.locator('#hostRoomDirectory')).toBeVisible();
+ await page.reload();
+ await expect(page.locator('#workspaceLoading')).toBeHidden();
+ await expect(page.locator('#hostRoomDirectory')).toBeVisible();
+ expect(calls(log,'qwiz_party_state')).toEqual([saved]);
+ expect(await page.evaluate(key=>localStorage.getItem(key),key)).toBe(saved);
+});
+
+test('deliberately leaving an explicitly linked room removes the link for refresh',async({page})=>{
+ const log=await mock(page);
+ await page.goto(base+'?room='+linked);
+ await opened(page,linked);
+ await page.locator('#hostBackRooms').click();
+ expect(new URL(page.url()).searchParams.has('room')).toBe(false);
+ await page.reload();
+ await expect(page.locator('#workspaceLoading')).toBeHidden();
+ await expect(page.locator('#hostRoomDirectory')).toBeVisible();
+ expect(calls(log,'qwiz_party_state')).toEqual([linked]);
+ expect(await page.evaluate(key=>localStorage.getItem(key),key)).toBe(linked);
+});
