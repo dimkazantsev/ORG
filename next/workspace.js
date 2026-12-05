@@ -553,9 +553,22 @@ function cardDesc(c){const settings=c.settings||{};
  return 'Дополнительная активность · настройки в карточке'}
 function renderCards(){state.cards=state.cards.filter(c=>c.settings?.arcade_mode!=='rocket');ensureFinale();if(!state.cards.includes(state.selectedCard))state.selectedCard=null;$('roundCards').innerHTML=state.cards.map((c,i)=>{
  const final=c.type==='finale',emblem=final?'<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M15 7h18v13c0 13-18 13-18 0V7ZM15 11H7v6c0 7 8 10 12 8M33 11h8v6c0 7-8 10-12 8M24 30v10M16 41h16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>':cardIconSvg(c.type,arcadeGames[c.settings?.arcade_mode]?.icon||(c.settings?.arcade_mode==='russia_map'?'map':c.icon));
- return '<article class="round-card'+(c===state.selectedCard?' is-selected':'')+'" data-index="'+i+'" data-type="'+esc(c.type)+'" data-mechanic="'+esc(c.settings?.arcade_mode||'')+'" tabindex="0" role="group" aria-current="'+(c===state.selectedCard?'true':'false')+'" aria-label="'+esc(gameTitle(c))+'. Выбрать позицию вставки; двойное нажатие — настройки" draggable="'+!final+'"><div class="round-card-heading"><span class="round-icon" aria-hidden="true">'+emblem+'</span><span class="small-help">'+(final?'ФИНАЛ ИГРЫ':'КАРТОЧКА '+(i+1).toString().padStart(2,'0'))+'</span></div><h3>'+esc(gameTitle(c))+'</h3><p class="round-sub">'+esc(cardDesc(c))+'</p>'+
- (final?'<div class="finale-card-tags"><span>Команды</span><span>Участники</span><span>3 + 3 вопроса</span></div>':'')+'<div class="round-actions">'+(!final?'<button type="button" data-move="'+i+':-1" aria-label="Раньше" '+(i===0?'disabled':'')+'>'+moveIconLeft+'</button><button type="button" data-move="'+i+':1" aria-label="Позже" '+(i>=state.cards.length-2?'disabled':'')+'>'+moveIconRight+'</button>':'')+'<button type="button" class="round-edit" data-edit-card="'+i+'">'+(final?'Настроить финал':c.type==='intro'?'Настроить старт':c.type==='round'?'Настроить раунд':'Настроить игру')+'</button></div>'+'<div class="round-card-tools"><button type="button" class="card-play round-play" data-play-card="'+i+'" title="Проверить карточку в тестовом режиме" aria-label="Проверить карточку '+esc(gameTitle(c))+' в тестовом режиме">'+playCardSvg+'</button>'+(final?'':'<button type="button" class="card-copy round-copy" data-duplicate-card="'+i+'" title="Дублировать карточку" aria-label="Дублировать карточку '+esc(c.title)+'">'+copySvg+'</button><button type="button" class="card-trash round-trash" data-delete-card="'+i+'" title="Удалить карточку" aria-label="Удалить карточку '+esc(c.title)+'">'+trashSvg+'</button>')+'</div>'+'</article>';
- }).join('');updateCardSelection();setBuildEditorTab(state.editorTab||'rounds');}
+ const title=esc(gameTitle(c)),desc=esc(cardDesc(c)),mode=c.settings?.arcade_mode;
+ const shortDesc=final?'Итоги команд и игроков':mode==='russia_map'?
+  esc((c.settings.geo_count||15)+' субъектов · '+(c.settings.seconds||30)+' с на выбор · '+(c.settings.answer_seconds||10)+' с на ответ'):
+  mode&&arcadeGames[mode]&&mode!=='sequence_memory'?
+  esc(Math.max(30,Math.min(120,Number(c.settings.arcade_seconds)||arcadeGames[mode].seconds))+' с · голосование за эффект'):desc;
+ const editLabel=final?'Настроить финал':c.type==='intro'?'Настроить старт':c.type==='round'?'Настроить раунд':'Настроить игру';
+ return '<article class="round-card'+(c===state.selectedCard?' is-selected':'')+'" data-index="'+i+'" data-type="'+esc(c.type)+'" data-mechanic="'+esc(c.settings?.arcade_mode||'')+'" tabindex="0" role="group" aria-current="'+(c===state.selectedCard?'true':'false')+'" aria-label="'+title+'. Выбрать позицию вставки; двойное нажатие — настройки" draggable="'+!final+'">'+
+ '<div class="round-card-heading"><span class="round-icon" aria-hidden="true">'+emblem+'</span><h3 title="'+title+'">'+title+'</h3><span class="small-help" aria-label="Карточка '+(i+1)+'">'+(i+1).toString().padStart(2,'0')+'</span></div>'+
+ '<p class="round-sub" title="'+desc+'">'+shortDesc+'</p>'+
+ '<div class="round-actions">'+
+ (!final?'<button type="button" data-move="'+i+':-1" aria-label="Раньше" title="Раньше" '+(i===0?'disabled':'')+'>'+moveIconLeft+'</button><button type="button" data-move="'+i+':1" aria-label="Позже" title="Позже" '+(i>=state.cards.length-2?'disabled':'')+'>'+moveIconRight+'</button>':'')+
+ '<button type="button" class="round-edit" data-edit-card="'+i+'" aria-label="'+editLabel+'">Настроить</button>'+
+ '<div class="round-card-tools"><button type="button" class="card-play round-play" data-play-card="'+i+'" title="Предпросмотр" aria-label="Проверить карточку '+title+' в тестовом режиме">'+playCardSvg+'</button>'+
+ (final?'':'<details class="round-more"><summary aria-label="Ещё: '+title+'" title="Ещё"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></summary><div class="round-more-menu">'+
+ '<button type="button" class="card-copy round-copy" data-duplicate-card="'+i+'" aria-label="Дублировать карточку '+title+'">'+copySvg+' Дублировать</button>'+
+ '<button type="button" class="card-trash round-trash" data-delete-card="'+i+'" aria-label="Удалить карточку '+title+'">'+trashSvg+' Удалить</button></div></details>')+'</div></div></article>'; }).join('');updateCardSelection();setBuildEditorTab(state.editorTab||'rounds');}
 
 // This preview never creates a room or modifies a score. Question reads happen once per open.
 const sandboxQuestionReads=new Map();
@@ -867,9 +880,7 @@ async function copySavedBuild(button){
   if(state.accountId!==account)return;
   if(!result?.id||result.id===id)throw Error('Сервер не подтвердил создание копии.');
   copiedId=result.id;
-  state.builds=[{id:copiedId,title,description:build.description||'',updated_at:new Date().toISOString()},...state.builds.filter(b=>b.id!==copiedId)];
-  updateSelectors();
-  window.QwizTeamLab?.refreshBuilds();
+  rememberSavedSummary(copiedId,title,build.description||'');
   msg('savedBuildNotice','Копия сохранена: «'+title+'».');
  }catch(e){msg('savedBuildNotice',e?.message||'Не удалось создать копию сборки.',true)}
  finally{
@@ -881,6 +892,16 @@ async function copySavedBuild(button){
   }
  }
 }
+function refreshBuildChoices(){
+ updateSelectors();
+ window.QwizTeamLab?.refreshBuilds();
+}
+function rememberSavedSummary(id,title,description){
+ // The server has confirmed the write. Do not reload unrelated topics or the question library.
+ const old=state.builds.find(b=>b.id===id);
+ state.builds=[{...old,id,title,description,updated_at:new Date().toISOString()},...state.builds.filter(b=>b.id!==id)];
+ refreshBuildChoices();
+}
 async function deleteBuild(id){
  const build=state.builds.find(b=>b.id===id);if(!build)return;
  if(!confirm('Удалить сборку «'+build.title+'»? Сыгранные комнаты и результаты сохранятся.'))return;
@@ -888,7 +909,8 @@ async function deleteBuild(id){
   await studio('build_delete',{id});
   forgetLastBuild(id);
   if(state.buildId===id){requestedBuildSerial++;state.buildId=null;state.cards=[];state.selectedCard=null;$('composer').hidden=true;savePosition()}
-  await overview();
+  state.builds=state.builds.filter(b=>b.id!==id);
+  refreshBuildChoices();renderBuilds();
   msg('buildMessage','Сборка удалена. История сыгранных комнат сохранена.');
  }catch(error){msg('buildMessage',error.message,true)}
 }
@@ -1025,12 +1047,11 @@ async function saveBuild(){
   state.buildId=result.id;
   rememberLastBuild(result.id);
   state.savedBuildSignature=buildSignature();
-  renderCards();
+  rememberSavedSummary(result.id,title,state.buildDescription||'');
+  renderBuilds();renderCards();
   savePosition();
   buildSaveNotice('Сборка сохранена. Игры можно запускать без обычных раундов вопросов.');
-  try{await overview();}
-  catch(e){console.warn('Build saved; refreshing overview failed:',e);
-   buildSaveNotice('Сборка сохранена, но список сборок не обновился. Обновите страницу.');}
+
  }catch(e){
   buildSaveNotice(e?.message||'Не удалось сохранить сборку.',true);
  }finally{$('composer').inert=false;disable('saveBuild',false)}
@@ -1539,12 +1560,23 @@ function wire(){
  };
  let lastCardTap=null;
  $('roundCards').onclick=e=>{
-  if(e.target.closest('button,a,input,select,textarea'))lastCardTap=null;
+  if(e.target.closest('button,summary,a,input,select,textarea'))lastCardTap=null;
+  const toggle=e.target.closest('.round-more summary');
+  if(toggle){
+   for(const d of $('roundCards').querySelectorAll('.round-more[open]'))if(d!==toggle.parentElement)d.open=false;
+   return;
+  }
+  if(!e.target.closest('.round-more'))for(const d of $('roundCards').querySelectorAll('.round-more[open]'))d.open=false;
   const play=e.target.closest('[data-play-card]');if(play){playCardPreview(Number(play.dataset.playCard));return}
   const edit=e.target.closest('[data-edit-card]');if(edit){editCard(Number(edit.dataset.editCard));return}
   const copy=e.target.closest('[data-duplicate-card]');if(copy){duplicateCard(Number(copy.dataset.duplicateCard));return}
   const del=e.target.closest('[data-delete-card]');if(del){const i=Number(del.dataset.deleteCard),c=state.cards[i];if(c&&confirm('Удалить раунд «'+c.title+'» из сборки? Для сохранения изменений нажмите «Сохранить сборку».')){if(state.selectedCard===c)state.selectedCard=null;state.cards.splice(i,1);renderCards();msg('buildMessage','Раунд удалён из конструктора. Сохраните сборку, чтобы применить изменения.')}return}
-  const move=e.target.closest('[data-move]');if(move){const [a,d]=move.dataset.move.split(':').map(Number);moveCard(a,a+d);return}
+  const move=e.target.closest('[data-move]');if(move){
+   const [a,d]=move.dataset.move.split(':').map(Number);moveCard(a,a+d);
+   const moved=$('roundCards').querySelector('.round-card[data-index="'+(a+d)+'"]');
+   const next=moved?.querySelector('[data-move="'+(a+d)+':'+d+'"]:not(:disabled)');
+   (next||moved)?.focus({preventScroll:true});return;
+  }
   const element=e.target.closest('.round-card');
   if(element&&!e.target.closest('button,a,input,select,textarea')){
    const index=Number(element.dataset.index),ref=state.cards[index],now=performance.now();
@@ -1554,12 +1586,14 @@ function wire(){
   }
  };
  $('roundCards').addEventListener('keydown',e=>{
+  const openMenu=e.target.closest('.round-more[open]');
+  if(e.key==='Escape'&&openMenu){openMenu.open=false;openMenu.querySelector('summary').focus();return}
   if(!e.target.matches('.round-card')||(e.key!=='Enter'&&e.key!==' '))return;
   e.preventDefault();
   if(e.shiftKey&&e.key==='Enter')editCard(Number(e.target.dataset.index));
   else selectCard(Number(e.target.dataset.index));
  });
- $('roundCards').addEventListener('dragstart',e=>{if(e.target.closest('button')){e.preventDefault();return}const x=e.target.closest('.round-card');if(!x||x.dataset.type==='finale')return;
+ $('roundCards').addEventListener('dragstart',e=>{if(e.target.closest('button,summary')){e.preventDefault();return}const x=e.target.closest('.round-card');if(!x||x.dataset.type==='finale')return;
  state.dragFrom=Number(x.dataset.index);x.classList.add('dragging');e.dataTransfer.effectAllowed='move'});
  $('roundCards').addEventListener('dragover',e=>{const x=e.target.closest('.round-card');if(!x||x.dataset.type==='finale')return;e.preventDefault();x.classList.add('drop-here')});
  $('roundCards').addEventListener('dragleave',e=>e.target.closest('.round-card')?.classList.remove('drop-here'));

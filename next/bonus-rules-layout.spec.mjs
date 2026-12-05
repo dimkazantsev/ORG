@@ -25,6 +25,7 @@ async function boot(page,screen=width){
    window.calls.push([method,structuredClone(args)]);
    if(args?.p_action==='build_get')return {data:fixture};
    if(args?.p_action==='build_save')return {data:{id:fixture.build.id}};
+   if(args?.p_action==='build_delete')return {data:{ok:true}};
    if(args?.p_action==='overview')return {data:{builds:[fixture.build],topics:[]}};
    if(method==='qwiz_host_rooms')return {data:[]};
    if(method==='qwiz_clear_finished_rooms'&&args.p_confirm===false)return {data:{count:0}};
@@ -97,7 +98,7 @@ test('Shared time only changes the same draft on Apply and saves together, retai
  await expect(page.locator('#buildSaveNotice')).toContainText('Сборка сохранена');
  await expect(page.locator('#buildGoLaunch')).toBeEnabled();
  const calls=await page.evaluate(()=>window.calls);
- expect(calls.map(c=>c[1].p_action)).toEqual(['build_save','overview']);
+ expect(calls.map(c=>c[1].p_action)).toEqual(['build_save']);
  const saved=calls[0][1].p_input;
  expect(saved.description).toBe('Не потерять');
  expect(saved.cards[1].settings).toEqual({arcade_mode:'blitz',arcade_score_points:7,bonus_min_points:1,bonus_vote_seconds:60});
@@ -172,4 +173,18 @@ test('One roster setting applies to all four mini-games without changing other c
  expect(cards[0].settings.adaptive_team_size).toBeUndefined();
  await control.uncheck();
  await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(0);
+});
+
+test('Save and delete refresh the build list without fetching the question bank or overview',async({page})=>{
+ await boot(page);
+ await page.locator('#buildTitle').fill('ОРГ короткий');
+ await page.locator('#saveBuild').click();
+ await expect(page.locator('#buildSaveNotice')).toContainText('Сборка сохранена');
+ await expect(page.locator('#savedBuilds [data-load-build="saved"]')).toContainText('ОРГ короткий');
+ await expect(page.locator('#launchBuild option[value=saved]')).toHaveText('ОРГ короткий');
+ page.once('dialog',dialog=>dialog.accept());
+ await page.locator('#savedBuilds [data-delete-build="saved"]').click();
+ await expect(page.locator('#savedBuilds [data-load-build]')).toHaveCount(0);
+ await expect(page.locator('#launchBuild option[value=saved]')).toHaveCount(0);
+ expect(await page.evaluate(()=>window.calls.map(([,args])=>args.p_action))).toEqual(['build_save','build_delete']);
 });
