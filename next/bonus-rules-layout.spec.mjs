@@ -1,192 +1,111 @@
 import {test,expect} from '@playwright/test';
-
-test.beforeEach(async({page})=>{
- await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({
-  status:200,contentType:'application/javascript',
-  body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'
- }));
- await page.goto('http://127.0.0.1:8080/next/workspace.html',{waitUntil:'load'});
+const width=390;
+const stateFixture={
+ build:{id:'saved',title:'ОРГ',description:'Не потерять'},
+ cards:[
+  {type:'intro',title:'Начало игры',settings:{}},
+  {type:'bonus',title:'Блиц-консенсус',settings:{arcade_mode:'blitz',arcade_score_points:9,bonus_min_points:1}},
+  {type:'bonus',title:'Секретный код',settings:{arcade_mode:'sequence_memory',arcade_score_points:8,bonus_min_points:3,bonus_percent:75,bonus_lead:0,bonus_vote_seconds:23}},
+  {type:'finale',title:'Финал игры',settings:{}}
+ ]
+};
+async function boot(page,screen=width){
+ const production=[];
+ page.on('request',r=>{if(r.url().includes('supabase.co'))production.push(r.url())});
+ await page.route('https://*.supabase.co/**',r=>r.abort());
+ await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',
+  body:`window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};`}));
+ await page.setViewportSize({width:screen,height:900});
+ await page.goto((process.env.QWIZ_TEST_URL||'http://127.0.0.1:8080/next/')+'workspace.html',{waitUntil:'load'});
  await expect(page.locator('#workspaceLoading')).toBeHidden();
- await page.evaluate(()=>{document.getElementById('bonusesPage').hidden=false});
-});
-
-for(const width of [320,390,768,1440]){
- test('Bonus steps fit and align at '+width+'px',async({page})=>{
-  await page.setViewportSize({width,height:900});
-  const state=await page.locator('.team-lab-rules').evaluate(root=>{
-   const outer=root.getBoundingClientRect();
-   const cards=[...root.children].map(node=>{
-    const rect=node.getBoundingClientRect();
-    return {left:rect.left,right:rect.right,top:rect.top,height:rect.height,
-      paddingLeft:getComputedStyle(node).paddingLeft,
-      textAlign:getComputedStyle(node).textAlign,display:getComputedStyle(node).display,
-      number:node.querySelector('.bonus-rule-number')?.getBoundingClientRect().toJSON(),
-      label:node.querySelector('.bonus-rule-text')?.getBoundingClientRect().toJSON()};
-   });
-   return {left:outer.left,right:outer.right,cards};
-  });
-  expect(state.cards).toHaveLength(4);
-  expect(state.cards.every(card=>card.left>=state.left-1&&card.right<=state.right+1)).toBe(true);
-  expect(state.cards.every(card=>card.textAlign==='left'&&card.display==='grid')).toBe(true);
-  expect(new Set(state.cards.map(card=>card.paddingLeft)).size).toBe(1);
-  expect(state.cards.every(card=>card.number&&card.label)).toBe(true);
-  expect(state.cards.every(card=>Math.abs(card.number.y-card.label.y)<2)).toBe(true);
-  for(const card of state.cards){
-   expect(card.label.x).toBeGreaterThan(card.number.x);
-   expect(card.label.y).toBeGreaterThanOrEqual(card.top+9);
-   expect(card.label.y).toBeLessThanOrEqual(card.top+16);
-  }
-
-  for(const card of state.cards){
-   const row=state.cards.filter(other=>Math.abs(other.top-card.top)<1);
-   expect(row.every(other=>Math.abs(other.height-card.height)<1)).toBe(true);
-  }
+ await page.evaluate(async fixture=>{
+  window.calls=[];
+  state.builds=[fixture.build];state.buildsReady=true;
+  state.db={rpc:async(method,args)=>{
+   window.calls.push([method,structuredClone(args)]);
+   if(args?.p_action==='build_get')return {data:fixture};
+   if(args?.p_action==='build_save')return {data:{id:fixture.build.id}};
+   if(args?.p_action==='overview')return {data:{builds:[fixture.build],topics:[]}};
+   if(method==='qwiz_host_rooms')return {data:[]};
+   if(method==='qwiz_clear_finished_rooms'&&args.p_confirm===false)return {data:{count:0}};
+   throw Error('Unexpected '+method);
+  }};
+  await loadBuild(fixture.build.id);
+  window.calls=[];
+ },stateFixture);
+ return production;
+}
+const bonusTab=p=>p.getByRole('button',{name:'Бонусы и штрафы',exact:true});
+const checkTab=p=>p.getByRole('button',{name:'Проверка и запуск',exact:true});
+for(const w of [320,768,1440]){
+ test('Unified editor fits '+w+'px and only opens details on demand',async({page})=>{
+  await boot(page,w);
+  await bonusTab(page).click();
+  await expect(page.locator('#roundCards')).toBeHidden();
+  const rows=page.locator('.build-bonus-row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator('summary')).toContainText('Правильный ответ');
+  await expect(rows.first().locator('input')).toBeHidden();
+  await expect(page.locator('#teamLabBonusPositive')).toBeHidden();
+  await rows.last().locator('summary').click();
+  await expect(rows.last().locator('input').first()).toBeVisible();
+  expect(await page.locator('#composer').evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
+  expect(await page.evaluate(()=>window.calls)).toEqual([]);
  });
 }
-
-test('Second step is a real button, other steps are informational and explained',async({page})=>{
- const root=page.locator('.team-lab-rules');
- await expect(root.locator(':scope > button')).toHaveCount(1);
- await expect(root.locator(':scope > span')).toHaveCount(3);
- await page.locator('.bonus-rules-explainer > summary').first().click();
- await expect(page.locator('.bonus-rules-explainer ol > li')).toHaveCount(4);
- await page.locator('#bonusRulesJump').click();
- await expect(page.locator('#bonusRulesEditor')).toBeVisible();
+test('Shared time only changes the same draft on Apply and saves together, retaining game limits',async({page})=>{
+ await boot(page);
+ await bonusTab(page).click();
+ const vote=page.locator('#buildVoteTime');
+ await expect(vote.locator('option:checked')).toHaveText('Разное по играм');
+ await expect(page.locator('#buildApplyVote')).toBeDisabled();
+ await vote.selectOption('20');
+ expect(await page.evaluate(()=>state.cards[1].settings.bonus_vote_seconds)).toBeUndefined();
+ await page.locator('#buildApplyVote').click();
+ const rows=page.locator('.build-bonus-row');
+ await rows.last().locator('summary').click();
+ await rows.last().locator('select').selectOption('24');
+ await rows.first().locator('summary').click();
+ const reward=rows.first().locator('[data-bonus-key="arcade_score_points"]');
+ await expect(reward).toHaveAttribute('max','10');
+ await reward.fill('11');
+ await page.locator('#saveBuild').click();
+ await expect(page.locator('#buildSaveNotice')).toContainText('от 0 до 10');
+ expect(await page.evaluate(()=>window.calls)).toEqual([]);
+ await reward.fill('7');
+ await checkTab(page).click();
+ await expect(page.locator('#buildGoLaunch')).toBeDisabled();
+ await page.locator('#saveBuild').click();
+ await expect(page.locator('#buildSaveNotice')).toContainText('Сборка сохранена');
+ await expect(page.locator('#buildGoLaunch')).toBeEnabled();
+ const calls=await page.evaluate(()=>window.calls);
+ expect(calls.map(c=>c[1].p_action)).toEqual(['build_save','overview']);
+ const saved=calls[0][1].p_input;
+ expect(saved.description).toBe('Не потерять');
+ expect(saved.cards[1].settings).toEqual({arcade_mode:'blitz',arcade_score_points:7,bonus_min_points:1,bonus_vote_seconds:20});
+ expect(saved.cards[2].settings).toMatchObject({bonus_min_points:3,bonus_percent:75,bonus_vote_seconds:24});
+ await page.locator('#buildGoLaunch').click();
+ await expect(page.locator('#launchBuild')).toHaveValue('saved');
+ await expect(page.locator('#launchPlanCards li')).toHaveCount(4);
+ expect((await page.evaluate(()=>window.calls)).some(([method])=>method==='qwiz_prepare_room')).toBe(false);
 });
-
-test('Editor actions share width and height on desktop, stack on mobile',async({page})=>{
- await page.evaluate(()=>{document.getElementById('bonusRulesForm').hidden=false});
- const buttons=page.locator('.bonus-rules-editor-actions > button');
- await expect(buttons).toHaveCount(2);
- for(const width of [1440,390]){
-  await page.setViewportSize({width,height:900});
-  const boxes=await buttons.evaluateAll(items=>items.map(item=>{
-   const r=item.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};
-  }));
-  expect(Math.abs(boxes[0].width-boxes[1].width)).toBeLessThan(2);
-  expect(Math.abs(boxes[0].height-boxes[1].height)).toBeLessThan(2);
-  if(width===1440)expect(Math.abs(boxes[0].y-boxes[1].y)).toBeLessThan(2);
-  else expect(boxes[1].y).toBeGreaterThan(boxes[0].y+boxes[0].height-1);
- }
-});
-
-test('Editor avoids duplicate mode names and uses correct singular score label',async({page})=>{
- await page.evaluate(()=>{
-  window.QwizBonusRulesApi={
-   list:async()=>({cards:[{id:'card-captain',title:'Мэмори капитанов',mode:'captain',position:3,
-    bonus_min_points:1,bonus_percent:70,bonus_lead:15,bonus_vote_seconds:null}]}),
-   save:async()=>{throw Error('Should not call a write for a display test')}
-  };
-  window.QwizBonusSettings.refreshBuilds([{id:'build-test',title:'Проверочная сборка'}]);
- });
- await page.locator('#bonusRulesBuild').selectOption('build-test');
- await expect(page.locator('#bonusRulesCard option').nth(1)).toHaveText('4. Мэмори капитанов');
- await expect(page.locator('#bonusRulesPreview')).toContainText('не менее 1 очка');
- await expect(page.locator('#bonusRulesPreview')).not.toContainText('1 очков');
-});
-
-test('Teacher edits ranking points separately for tap victory and blitz correct answer',async({page})=>{
- const writes=[];
- await page.evaluate(()=>{
-  window.__bonusWrites=[];
-  window.QwizBonusRulesApi={
-   list:async()=>({cards:[
-    {id:'tap',title:'Тап-баттл',mode:'tug',position:1,arcade_score_points:15,
-      bonus_min_points:1,bonus_percent:70,bonus_lead:15,bonus_vote_seconds:null},
-    {id:'blitz',title:'Блиц-консенсус',mode:'blitz',position:2,arcade_score_points:10,
-      bonus_min_points:1,bonus_percent:70,bonus_lead:15,bonus_vote_seconds:null}
-   ]}),
-   save:async(id,card,settings)=>{
-    window.__bonusWrites.push({id,card,settings});
-    return {cards:[
-     {id:'tap',title:'Тап-баттл',mode:'tug',position:1,arcade_score_points:15,
-      bonus_min_points:1,bonus_percent:70,bonus_lead:15,bonus_vote_seconds:null},
-     {id:'blitz',title:'Блиц-консенсус',mode:'blitz',position:2,arcade_score_points:10,
-      bonus_min_points:1,bonus_percent:70,bonus_lead:15,bonus_vote_seconds:null}
-    ].map(x=>x.id===card?{...x,...settings}:x)};
-   }
-  };
-  window.QwizBonusSettings.refreshBuilds([{id:'fixture-build',title:'Тестовая сборка'}]);
- });
- await page.locator('#bonusRulesBuild').selectOption('fixture-build');
- await expect(page.locator('#bonusRulesReward')).toHaveValue('15');
- await expect(page.locator('#bonusRulesRewardHelp')).toContainText('команде-победителю');
- await page.locator('#bonusRulesReward').fill('25');
- await expect(page.locator('#bonusRulesPreview')).toContainText('+25 баллов');
- await page.locator('#bonusRulesSave').click();
- await expect.poll(async()=>page.evaluate(()=>window.__bonusWrites.length)).toBe(1);
- const first=await page.evaluate(()=>window.__bonusWrites[0]);
- expect(first.settings.arcade_score_points).toBe(25);
- expect(first.settings.bonus_min_points).toBe(1);
- await page.locator('#bonusRulesCard').selectOption('blitz');
- await expect(page.locator('#bonusRulesReward')).toHaveValue('10');
- await expect(page.locator('#bonusRulesRewardHelp')).toContainText('каждой команде');
- await expect(page.locator('#bonusRulesMin')).toHaveValue('10');
- await expect(page.locator('#bonusRulesMin')).toHaveAttribute('readonly','');
- await expect(page.locator('#bonusRulesMinHelp')).toContainText('15 и выше невозможен');
- await expect(page.locator('#bonusRulesPreview')).toContainText('правильный ответ (10 игровых очков)');
-  await expect(page.locator('#bonusRulesReward')).toHaveAttribute('max','10');
- await page.locator('#bonusRulesReward').fill('11');
- await expect(page.locator('#bonusRulesSave')).toBeDisabled();
- await expect(page.locator('#bonusRulesValidation')).toContainText('от 0 до 10 баллов рейтинга');
- await page.locator('#bonusRulesReward').fill('7');
- await expect(page.locator('#bonusRulesPreview')).toContainText('+7 баллов');
- await page.locator('#bonusRulesSave').click();
- await expect.poll(async()=>page.evaluate(()=>window.__bonusWrites.length)).toBe(2);
- const second=await page.evaluate(()=>window.__bonusWrites[1]);
- expect(second.card).toBe('blitz');
- expect(second.settings.arcade_score_points).toBe(7);
- await page.locator('#bonusRulesReset').click();
- await expect(page.locator('#bonusRulesReward')).toHaveValue('10');
-});
-
-test('General settings delegate bonus thresholds to one editor and select the current saved build',async({page})=>{
- await page.evaluate(()=>{
-  state.builds=[{id:'fixture-build',title:'Сборка с мини-игрой'}];
-  state.buildId='fixture-build';
-  state.cards=[{id:'round',type:'round',title:'Вопросы',settings:{count:5,seconds:30,answer_seconds:10,lead_seconds:5,stats_seconds:7}}];
-  window.QwizBonusRulesApi={
-   list:async()=>({cards:[{id:'tug-card',title:'Тап-баттл',mode:'tug',position:1,
-    bonus_percent:83,bonus_lead:29,bonus_min_points:3,arcade_score_points:17,bonus_vote_seconds:null}]})
-  };
-  window.QwizBonusSettings.refreshBuilds(state.builds);
-  generalSettings();
- });
- await expect(page.locator('#generalDialog')).toBeVisible();
- await expect(page.locator('#generalBonusPercent')).toHaveCount(0);
- await expect(page.locator('#generalBonusLead')).toHaveCount(0);
- await expect(page.locator('#generalOpenBonusRules')).toBeVisible();
- await page.locator('#generalOpenBonusRules').click();
- await expect(page.locator('#generalDialog')).not.toBeVisible();
- await expect(page.locator('#bonusesPage')).toBeVisible();
- await expect(page.locator('#bonusRulesBuild')).toHaveValue('fixture-build');
- await expect(page.locator('#bonusRulesActivity')).toHaveValue('83');
- await expect(page.locator('#bonusRulesGap')).toHaveValue('29');
-});
-
-test('General timing apply keeps individual bonus eligibility and reward settings unchanged',async({page})=>{
- const actual=await page.evaluate(()=>{
-  state.cards=[
-   {id:'round-1',type:'round',title:'Раунд',settings:{count:5,seconds:30,answer_seconds:10,
-     lead_seconds:5,stats_seconds:7,bonus_percent:81,bonus_lead:46}},
-   {id:'game-1',type:'bonus',title:'Тап-баттл',settings:{arcade_mode:'tug',
-     bonus_percent:93,bonus_lead:24,bonus_min_points:4,arcade_score_points:32,
-     lead_seconds:5,stats_seconds:7}},
-   {id:'game-2',type:'bonus',title:'Мэмори',settings:{arcade_mode:'captain',
-     bonus_percent:66,bonus_lead:38,bonus_min_points:2,arcade_score_points:21,
-     lead_seconds:5,stats_seconds:7}}
-  ];
-  generalSettings();
-  document.querySelector('#generalStatsSeconds').value='9';
-  saveGeneralSettings({preventDefault(){}});
-  return state.cards.filter(c=>c.settings?.bonus_percent!==undefined)
-   .map(c=>({id:c.id,percent:c.settings.bonus_percent,lead:c.settings.bonus_lead,
-     min:c.settings.bonus_min_points,points:c.settings.arcade_score_points,
-     stats:c.settings.stats_seconds}));
- });
- expect(actual).toEqual([
-  {id:'round-1',percent:81,lead:46,stats:9},
-  {id:'game-1',percent:93,lead:24,min:4,points:32,stats:9},
-  {id:'game-2',percent:66,lead:38,min:2,points:21,stats:9}
- ]);
+test('Student walkthrough changes cards and never creates a room',async({page})=>{
+ const network=await boot(page);
+ await checkTab(page).click();
+ await page.locator('#buildTry').click();
+ await expect(page.locator('#cardPlaySequenceCount')).toHaveText('Карточка 1 / 4');
+ await expect(page.locator('#cardPlayPreviousCard')).toBeDisabled();
+ await expect(page.locator('#cardStudentFrame')).toBeVisible();
+ await page.locator('#cardPlayNextCard').click();
+ await expect(page.locator('#cardPlayTitle')).toHaveText('Блиц-консенсус');
+ await page.locator('#cardPlayNextCard').click();
+ await expect(page.locator('#cardPlayTitle')).toHaveText('Секретный код');
+ await page.locator('#cardPlayNextCard').click();
+ await expect(page.locator('#cardPlayTitle')).toHaveText('Финал игры');
+ await expect(page.locator('#cardPlayNextCard')).toBeDisabled();
+ await expect(page.locator('#cardStudentFrame')).toBeVisible();
+ await page.locator('[data-card-close]').click();
+ await expect(page.locator('#buildCheck')).toBeVisible();
+ expect(await page.evaluate(()=>window.calls)).toEqual([]);
+ expect(network).toEqual([]);
 });
