@@ -45,15 +45,16 @@ test('A cinema question plays a short clip in bank preview and saves in its own 
  expect(sent.options[3]).toBe('Зимний праздник');
 });
 
-test('A new archive frame loads on demand in the student device preview',async({page})=>{
+for(const imageFile of ['frame-13.jpg','altai-shukshin-house.jpg','altai-food-illustration.jpg','orda.jpg'])
+test('Image  '+imageFile+' loads on demand in the student device preview',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await page.context().route('https://cdn.jsdelivr.net/**',route=>route.fulfill({
   contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'
  }));
  const mediaBase='https://dimkazantsev.github.io/ORG/next/media/cinema/';
  const frames=[];
- await page.context().route(mediaBase+'frame-13.jpg',route=>route.fulfill({
-  contentType:'image/jpeg',body:readFileSync(new URL('./media/cinema/frame-13.jpg',import.meta.url))
+ await page.context().route(mediaBase+imageFile,route=>route.fulfill({
+  contentType:'image/jpeg',body:readFileSync(new URL('./media/cinema/'+imageFile,import.meta.url))
  }));
  page.on('request',r=>{if(r.url().startsWith(mediaBase))frames.push(r.url())});
  await page.goto(base+'workspace.html');
@@ -65,14 +66,14 @@ test('A new archive frame loads on demand in the student device preview',async({
    solution:{correct:0,cinema:true,illustration_url:url}
   }];
   void QwizCardSandbox.open({card,loadQuestions});
- },mediaBase+'frame-13.jpg');
+ },mediaBase+imageFile);
  await expect(page.locator('#cardPlaySteps option')).toHaveCount(4);
  expect(frames).toEqual([]);
  await page.locator('#cardPlaySteps').selectOption('1');
  const student=page.frameLocator('#cardStudentFrame');
  await expect(student.locator('.player-prompt h1')).toHaveText('Узнаёте кадр?');
- const still=student.locator('img[src$="/frame-13.jpg"]');
+ const still=student.locator('img[src$="/'+imageFile+'"]');
  await expect(still).toBeVisible();
  await expect.poll(()=>still.evaluate(img=>img.complete&&img.naturalWidth)).toBeGreaterThan(160);
- expect(frames).toEqual([mediaBase+'frame-13.jpg']);
+ expect(frames).toEqual([mediaBase+imageFile]);
 });
