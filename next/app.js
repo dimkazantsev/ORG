@@ -610,8 +610,9 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  if(richKind==='hotspot'&&s.phase==='question'){interactive=optsMarkup.match(/<button type="button" id="richSpot"[\s\S]*?<\/button>/)?.[0]||'';optsMarkup=optsMarkup.replace(interactive,'').replace(/<p class="muted-small">[\s\S]*?<\/p>/,'')}
  const hint=s.phase==='question'?(optsMarkup.match(/^<p class="muted-small">[\s\S]*?<\/p>/)?.[0]||''):'';
  if(hint)optsMarkup=optsMarkup.slice(hint.length);
- const media=QwizStage.illustration(question,s.answer,interactive);
- const clip=typeof question.media_url==='string'&&/^https:\/\//i.test(question.media_url)&&['audio','video'].includes(richKind)?'<'+richKind+' class="rich-media" controls preload="metadata" src="'+esc(question.media_url)+'"></'+richKind+'>':'';
+ const clip=richKind==='video'?QwizStage.videoMarkup(question.media_url,'rich-media'):
+  richKind==='audio'&&/^https:\/\//i.test(question.media_url||'')?'<audio class="rich-media" controls preload="metadata" src="'+esc(question.media_url)+'"></audio>':'';
+ const media=clip?'':QwizStage.illustration(question,s.answer,interactive);
  el.innerHTML='<div class="player-question-top"><span class="eyebrow">Вопрос '+(s.index+1)+' / '+s.total+'</span>'+QwizStage.clockMarkup(s,'playerTimer')+'</div><div class="player-question-layout"><div class="player-prompt">'+media+'<h1>'+esc(question.prompt)+'</h1>'+clip+hint+'</div><div class="player-responses">'+
  (s.paused&&s.phase==='question'?'<p class="notice" role="status">Игра на паузе. Отправка ответов временно недоступна.</p>':'')+
  (s.phase==='result'?'<section class="player-answer answer-reveal" role="status"><span>'+(richKind==='poll'?'ИТОГ ГОЛОСОВАНИЯ':'ПРАВИЛЬНЫЙ ОТВЕТ')+'</span>'+

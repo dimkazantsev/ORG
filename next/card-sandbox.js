@@ -364,14 +364,17 @@ window.QwizCardSandbox=(()=>{
   const current=steps[s.step];
   const visibleStep=s.step+':'+s.view;
   const changed=s.visibleStep!==visibleStep;s.visibleStep=visibleStep;
-  el('cardPlaySequence').hidden=!s.sequence;
-  if(s.sequence){
+  const hasCards=(s.sequence?.length||0)>1,hasStages=steps.length>1;
+  el('cardPlayNavigation').hidden=!hasCards&&!hasStages;
+  el('cardPlaySequence').hidden=!hasCards;
+  el('cardPlayStageNavigation').hidden=!hasStages;
+  if(hasCards){
    el('cardPlaySequenceCount').textContent='Карточка '+(s.sequenceIndex+1)+' / '+s.sequence.length;
    el('cardPlayPreviousCard').disabled=s.sequenceIndex===0;
    el('cardPlayNextCard').disabled=s.sequenceIndex===s.sequence.length-1;
   }
   el('cardPlayTitle').textContent=s.card.title||'Проверка карточки';
-  el('cardPlayMeta').textContent='Этап '+(s.step+1)+' из '+steps.length+' · '+(s.topic||'Конструктор');
+  el('cardPlayMeta').textContent=s.topic||'Конструктор';
   el('cardPlaySafety').textContent=s.loading?'Загружаем данные для локальной проверки…':s.error?
    'Данные частично недоступны: '+s.error:s.card.settings?.arcade_mode==='sequence_memory'?
    'Локальная демонстрация · код создаётся только для теста · без комнаты, сервера и начисления баллов':
@@ -381,16 +384,16 @@ window.QwizCardSandbox=(()=>{
   const options=steps.map((step,i)=>'<option value="'+i+'">'+esc(step.label)+'</option>').join('');
   if(picker.previewOptions!==options){picker.innerHTML=options;picker.previewOptions=options;}
   picker.value=String(s.step);
-  picker.parentElement.hidden=steps.length===1;
-  const previousCard=!!s.sequence?.[s.sequenceIndex-1],nextCard=!!s.sequence?.[s.sequenceIndex+1];
+  el('cardPlayStageCount').textContent='Этап '+(s.step+1)+' / '+steps.length;
   const first=s.step===0,last=s.step===steps.length-1;
-  for(const [id,enabled,label] of [
-   ['cardPlayPrev',!first||previousCard,first&&previousCard?'Предыдущая карточка':'Назад'],
-   ['cardPlayNext',!last||nextCard,last?(nextCard?'Следующая карточка':'Последний этап'):'Далее']
+  for(const [id,enabled,cross,label] of [
+   ['cardPlayPrev',!first||!!s.sequence?.[s.sequenceIndex-1],first&&!!s.sequence?.[s.sequenceIndex-1],'Предыдущий этап'],
+   ['cardPlayNext',!last||!!s.sequence?.[s.sequenceIndex+1],last&&!!s.sequence?.[s.sequenceIndex+1],'Следующий этап']
   ]){
-   const button=el(id);
-   button.hidden=steps.length===1&&!previousCard&&!nextCard;button.disabled=!enabled;
-   button.setAttribute('aria-label',label);button.title=label;
+   const button=el(id),hint=cross?(id==='cardPlayPrev'?'К предыдущей карточке · последний этап':'К следующей карточке · первый этап'):label;
+   button.disabled=!enabled;
+   if(cross)button.dataset.cardBoundary='';else delete button.dataset.cardBoundary;
+   button.setAttribute('aria-label',hint);button.title=hint;
   }
   for(const b of dialog.querySelectorAll('[data-card-view]'))b.setAttribute('aria-pressed',String(b.dataset.cardView===s.view));
   el('cardPlayScreen').classList.toggle('is-audience',s.view==='audience');

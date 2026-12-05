@@ -63,6 +63,15 @@ window.QwizStage=(()=>{
    if(image.complete)draw();else image.addEventListener('load',draw,{once:true});
   }
  }
+ function videoMarkup(url,cls){
+  if(typeof url!=='string'||!/^https:\/\//i.test(url))return '';
+  // The curated same-origin copies include a fallback for players without WebM.
+  if(/^https:\/\/dimkazantsev\.github\.io\/ORG\/next\/media\/cinema\/clip-[0-9]{2}\.webm$/.test(url)){
+   return '<video class="'+esc(cls)+'" controls playsinline preload="metadata" aria-label="Кинофрагмент">'+
+    '<source src="'+esc(url)+'" type="video/webm"><source src="'+esc(url.replace(/\.webm$/,'.mp4'))+'" type="video/mp4"></video>';
+  }
+  return '<video class="'+esc(cls)+'" controls playsinline preload="metadata" src="'+esc(url)+'" aria-label="Фрагмент к вопросу"></video>';
+ }
  function illustration(q,answer,content=''){
   // Memory mechanic: show the source flag first, then hide it at the shared
   // absolute deadline. Never generate a new deadline during a re-render.
@@ -531,5 +540,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{esc,fmt,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{esc,fmt,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,videoMarkup,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();
