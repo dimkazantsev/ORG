@@ -1195,7 +1195,9 @@ test('October 27: Dino is unavailable and geography timer is per question',()=>{
  assert.match(sql,/qwiz_geo_question_seconds/);
  assert.match(sql,/v_per_question/);
  assert.match(sql,/p_answer:=NULL/);
- assert.match(geo,/document\.elementFromPoint\(e\.clientX,e\.clientY\)/);
+ assert.match(geo,/region:e\.target\.closest\?\.\('\[data-region\]'\)/);
+ assert.match(geo,/traveled>tapSlop\(e\)/);
+ assert.match(geo,/t\.root\.contains\(pointer\.region\)\)selectRegion\(t,pointer\.region\)/);
  assert.match(scoring,/activity_vote\.room_id=v\.room_id/);
  assert.doesNotMatch(scoring,/100000::numeric/);
 });
