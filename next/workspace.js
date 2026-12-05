@@ -799,8 +799,52 @@ function openGeneralBonusRules(){
  section('bonuses');
  window.QwizBonusSettings?.focusBuild?.(state.buildId);
 }
+let copyingSavedBuild=null;
 function renderBuilds(){$('savedBuilds').innerHTML=state.builds.length?state.builds.map(b=>
- '<div class="saved-build-wrap"><button type="button" class="saved-build" data-load-build="'+esc(b.id)+'"><span>Сохранённая сборка</span><strong>'+esc(QwizStage.capitalize(b.title))+'</strong><span>Редактировать →</span></button><button type="button" class="card-trash" data-delete-build="'+esc(b.id)+'" title="Удалить сборку" aria-label="Удалить сборку '+esc(b.title)+'">'+trashSvg+'</button></div>').join(''):'<div class="empty">Сборок пока нет. Создайте первую.</div>'}
+ '<div class="saved-build-wrap"><button type="button" class="saved-build" data-load-build="'+esc(b.id)+'" title="'+esc(b.title)+'"><strong>'+esc(QwizStage.capitalize(b.title))+'</strong><span>Редактировать →</span></button>'+
+ '<div class="saved-build-actions"><button type="button" class="card-copy" data-copy-build="'+esc(b.id)+'" '+(copyingSavedBuild?'disabled':'')+' title="Дублировать сборку" aria-label="Дублировать сборку '+esc(b.title)+'">'+copySvg+'</button>'+
+ '<button type="button" class="card-trash" data-delete-build="'+esc(b.id)+'" title="Удалить сборку" aria-label="Удалить сборку '+esc(b.title)+'">'+trashSvg+'</button></div></div>').join(''):'<div class="empty">Сборок пока нет. Создайте первую.</div>'}
+function copiedBuildTitle(base){
+ const used=new Set(state.builds.map(b=>b.title.toLocaleLowerCase('ru')));
+ for(let n=1;;n++){
+  const suffix=n===1?' (копия)':' (копия '+n+')';
+  const title=[...base.trim()].slice(0,140-suffix.length).join('').trimEnd()+suffix;
+  if(!used.has(title.toLocaleLowerCase('ru')))return title;
+ }
+}
+async function copySavedBuild(button){
+ const id=button.dataset.copyBuild;
+ if(copyingSavedBuild||!state.builds.some(b=>b.id===id))return;
+ const account=state.accountId;
+ copyingSavedBuild=id;
+ $('savedBuilds').querySelectorAll('[data-copy-build]').forEach(b=>{b.disabled=true;});
+ button.setAttribute('aria-busy','true');
+ msg('savedBuildNotice','');
+ let copiedId=null;
+ try{
+  const {build,cards}=await (state.buildRequests?.get(id)||studio('build_get',{id}));
+  if(state.accountId!==account)return;
+  if(build?.id!==id||!Array.isArray(cards)||!cards.length)throw Error('Не удалось прочитать сохранённую сборку.');
+  const title=copiedBuildTitle(build.title);
+  // No original build or card ID is sent to the create branch of build_save.
+  const result=await studio('build_save',{title,description:build.description||'',cards:cards.map(({type,title,icon,topic_id,settings})=>({type,title,icon,topic_id,settings}))});
+  if(state.accountId!==account)return;
+  if(!result?.id||result.id===id)throw Error('Сервер не подтвердил создание копии.');
+  copiedId=result.id;
+  state.builds=[{id:copiedId,title,description:build.description||'',updated_at:new Date().toISOString()},...state.builds.filter(b=>b.id!==copiedId)];
+  updateSelectors();
+  window.QwizTeamLab?.refreshBuilds();window.QwizBonusSettings?.refreshBuilds(state.builds);
+  msg('savedBuildNotice','Копия сохранена: «'+title+'».');
+ }catch(e){msg('savedBuildNotice',e?.message||'Не удалось создать копию сборки.',true)}
+ finally{
+  copyingSavedBuild=null;
+  if(copiedId)renderBuilds();
+  else{
+   $('savedBuilds').querySelectorAll('[data-copy-build]').forEach(b=>{b.disabled=false;});
+   button.removeAttribute('aria-busy');
+  }
+ }
+}
 async function deleteBuild(id){
  const build=state.builds.find(b=>b.id===id);if(!build)return;
  if(!confirm('Удалить сборку «'+build.title+'»? Сыгранные комнаты и результаты сохранятся.'))return;
@@ -1483,7 +1527,8 @@ function wire(){
  if(state.dragFrom!==null)moveCard(state.dragFrom,Number(x.dataset.index));state.dragFrom=null});
  $('roundCards').addEventListener('dragend',()=>{state.dragFrom=null;all('.round-card').forEach(x=>x.classList.remove('dragging','drop-here'))});
  $('cardForm').onsubmit=saveCard;$('saveBuild').onclick=saveBuild;
- $('savedBuilds').onclick=e=>{const d=e.target.closest('[data-delete-build]');if(d){deleteBuild(d.dataset.deleteBuild);return}
+ $('savedBuilds').onclick=e=>{const copy=e.target.closest('[data-copy-build]');if(copy){void copySavedBuild(copy);return}
+  const d=e.target.closest('[data-delete-build]');if(d){deleteBuild(d.dataset.deleteBuild);return}
   const b=e.target.closest('[data-load-build]');if(b)loadBuild(b.dataset.loadBuild)};
  $('launchButton').onclick=launch;$('reloadRooms').onclick=loadRooms;
  $('launchBuild').addEventListener('change',()=>void previewLaunchBuild());
