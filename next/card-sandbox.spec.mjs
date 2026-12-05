@@ -318,7 +318,8 @@ test('Device lab preserves a real device viewport and previews a real read-only 
  await page.screenshot({path:'/tmp/qwiz-device-tv.png'});
  await page.setViewportSize({width:390,height:740});
  const [mobileStage,mobileControls]=await Promise.all([stage.boundingBox(),controls.boundingBox()]);
- expect(mobileStage.y+mobileStage.height).toBeLessThanOrEqual(mobileControls.y+1);
+ expect(mobileControls.x+mobileControls.width).toBeLessThanOrEqual(mobileStage.x+1);
+ expect(Math.abs(mobileStage.y-mobileControls.y)).toBeLessThan(1);
  await page.getByRole('button',{name:'iPhone',exact:true}).click();
  await expect(intro.locator('h1')).toHaveText('Начало игры');
  expect(live).toEqual([]);
@@ -451,7 +452,7 @@ test('Geography editor lists eight usable map modes without coat-of-arms or lice
 });
 
 
-test('The preview navigation strip keeps arrows, labels and target sizes in view',async({page})=>{
+test('The preview sidebar keeps card and stage controls on the left at all sizes',async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'});
  await page.evaluate(()=>{
   state.cards[1].title='Политический анализ · раунд 1';
@@ -474,11 +475,49 @@ test('The preview navigation strip keeps arrows, labels and target sizes in view
     })};
   }));
   expect(groups.every(g=>g.fits&&g.x>=0&&g.r<=width)).toBe(true);
-  if(width<=540)expect(groups[0].b).toBeLessThan(groups[1].y);
-  else expect(groups[0].r).toBeLessThan(groups[1].x);
+  expect(groups[0].b).toBeLessThan(groups[1].y);
+  const stage=await page.locator('.card-preview-stage').boundingBox();
+  expect(groups[0].r).toBeLessThan(stage.x);
+  expect(groups[0].y).toBeGreaterThanOrEqual(stage.y);
+  expect(await page.locator('#cardPreviewDevice').evaluate(n=>n.clientHeight)).toBeGreaterThan(300);
   if(width===390||width===1440)await page.locator('#cardPlayDialog').screenshot({
    path:'/tmp/qwiz-preview-nav-'+width+'.png',animations:'disabled'
   });
   await page.locator('[data-card-close]').click();
  }
+});
+
+
+test('Wheel in the left sidebar steps through stages and opens adjacent cards at first or last question',async({page})=>{
+ await page.evaluate(()=>{
+  const round=(title)=>({type:'round',title,settings:{}});
+  window.wheelReads=0;
+  const loadQuestions=async()=>{window.wheelReads++;return [0,1].map(i=>({
+   id:'wheel-'+i,prompt:'Вопрос '+(i+1),options:['Да','Нет'],solution:{correct:0}
+  }))};
+  const sequence=['Первый раунд','Второй раунд'].map(title=>({card:round(title),loadQuestions}));
+  void QwizCardSandbox.open({...sequence[0],sequence});
+ });
+ const card=page.locator('#cardPlaySequence'),stage=page.locator('#cardPlayStageNavigation');
+ const picker=page.locator('#cardPlaySteps'),title=page.locator('#cardPlayTitle');
+ await expect(picker.locator('option')).toHaveCount(6);
+ await card.hover();
+ await page.mouse.wheel(0,120);
+ await expect(title).toHaveText('Второй раунд');
+ await expect(picker).toHaveValue('1');
+ await stage.hover();
+ await page.mouse.wheel(0,120);
+ await expect(picker).toHaveValue('2');
+ await card.hover();
+ await page.mouse.wheel(0,-120);
+ await expect(title).toHaveText('Первый раунд');
+ await expect(picker).toHaveValue('3');
+ await stage.hover();
+ await page.mouse.wheel(0,-120);
+ await expect(picker).toHaveValue('2');
+ const caption=page.locator('#cardPreviewCaption');
+ await caption.hover();
+ await page.mouse.wheel(0,120);
+ await expect(picker).toHaveValue('2');
+ expect(await page.evaluate(()=>window.wheelReads)).toBe(2);
 });

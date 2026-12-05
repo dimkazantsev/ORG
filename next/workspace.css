@@ -1894,8 +1894,8 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
 .card-play-header-actions{display:flex;align-items:center;gap:5px;flex:none}
 .card-play-header-actions button{display:grid;place-items:center;min-width:42px;width:42px;height:42px;min-height:42px;flex:none;padding:0;font-size:18px;border-radius:12px}
 .card-play-header-actions button svg{display:block;width:20px;height:20px;margin:0;pointer-events:none}
-.card-preview-layout{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:205px minmax(0,1fr)}
-.card-preview-controls{min-height:0;display:flex;flex-direction:column;gap:8px;padding:15px 12px;border-right:1px solid #e8dff5;background:#fcfbff}
+.card-preview-layout{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:176px minmax(0,1fr)}
+.card-preview-controls{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:8px;padding:15px 12px;border-right:1px solid #e8dff5;background:#fcfbff}
 .card-preview-heading{padding:0 6px;font-size:11px;font-weight:850;letter-spacing:.06em;color:#6b5a82;text-transform:uppercase}
 .card-preview-controls .card-play-steps{flex:0 1 auto;min-height:0;display:grid;align-content:start;overflow:auto;overscroll-behavior:contain;gap:5px;padding:4px;border:0}
 .card-preview-controls .card-play-steps button{padding:7px;text-align:left;white-space:normal;overflow-wrap:anywhere;min-height:36px}
@@ -1941,15 +1941,16 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
  .card-play-header-actions button{min-width:38px;width:38px;height:38px;min-height:38px}
  .card-play-label{font-size:8px;letter-spacing:.05em}
  .card-play-safety{padding:4px 8px}
- .card-preview-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
- .card-preview-controls{grid-row:2;border-right:0;border-top:1px solid #e8dff5;gap:3px;padding:5px 8px}
+ .card-preview-layout{grid-template-columns:110px minmax(0,1fr)}
+ .card-preview-controls{gap:5px;padding:6px 4px}
  .card-preview-controls > .card-preview-heading,.card-preview-device-picker .card-preview-heading{display:none}
  .card-preview-controls .card-play-steps{display:flex;overflow-x:auto;max-height:42px;padding:2px}
  .card-preview-controls .card-play-steps button{white-space:nowrap;min-height:32px}
  .card-preview-device-picker{padding-top:3px}
- .card-preview-device-picker .card-play-views{grid-template-columns:repeat(4,minmax(0,1fr));padding:0}
- .card-preview-device-picker button{display:grid;justify-items:center;gap:2px;min-height:44px;padding:4px 1px;text-align:center;font-size:10px}
+ .card-preview-device-picker .card-play-views{grid-template-columns:minmax(0,1fr);padding:0}
+ .card-preview-device-picker button{gap:6px;min-height:44px;padding:4px 5px;text-align:left;font-size:11px}
  .card-preview-device-picker svg{width:16px;height:16px}
+ .card-preview-device-picker button span{line-height:1.15;white-space:normal}
  .card-play-screen-frame{padding:8px}
 }
 @media(max-height:480px) and (min-width:651px){
@@ -1994,20 +1995,19 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
  .build-settings-card{grid-template-columns:minmax(0,1fr)}
  .build-check-settings>button,.build-check-actions button{min-height:44px}
 }
-.card-preview-navigation{
- display:flex;align-items:center;gap:10px;padding:6px 20px 8px;
- background:#fff;border-bottom:1px solid #e8dff5;flex:0 0 auto;
-}
+/* Keep navigation in the same sidebar at every width, leaving the full stage height. */
+.card-preview-navigation{display:grid;gap:6px;flex:none}
 .card-preview-nav-group{
- display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;
- gap:4px;min-width:0;padding:2px;border:1px solid #e7def2;border-radius:12px;background:#f8f5fc;
+ display:grid;grid-template-columns:repeat(2,minmax(44px,1fr));align-items:center;
+ min-width:0;padding:2px;border:1px solid #e7def2;border-radius:12px;background:#f8f5fc;
 }
-.card-preview-nav-cards{width:214px;flex:none;max-width:100%}
-.card-preview-nav-stages{width:min(390px,100%);flex:0 1 auto;background:#fbfaff}
+.card-preview-nav-stages{background:#fbfaff}
 .card-preview-nav-button{
- display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:9px;
+ display:grid;place-items:center;min-width:44px;width:100%;height:44px;padding:0;border:0;border-radius:9px;
  color:#623e90;background:transparent;cursor:pointer;
 }
+#cardPlayPreviousCard,#cardPlayPrev{grid-row:2;grid-column:1}
+#cardPlayNextCard,#cardPlayNext{grid-row:2;grid-column:2}
 .card-preview-nav-button svg{
  display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;
  stroke-linecap:round;stroke-linejoin:round;pointer-events:none;
@@ -2017,21 +2017,19 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
 .card-preview-nav-button:hover:not(:disabled){background:#efe5fb}
 .card-preview-nav-button:focus-visible{outline:2px solid #8850c6;outline-offset:-2px}
 .card-preview-nav-button:disabled{opacity:.37;cursor:default}
-.card-preview-card-count{
- text-align:center;color:#433359;font-size:12px;font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums;
+ .card-preview-card-count,.card-preview-nav-group .card-preview-step-picker{
+ grid-column:1/-1;grid-row:1;text-align:center;color:#433359;
+ font-size:12px;font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums;
 }
+.card-preview-card-count{padding:6px 0}
 .card-preview-nav-group .card-preview-step-picker{
- display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:7px;
- min-width:0;color:#59456f;font-size:11px;font-weight:750;white-space:nowrap;
+ display:grid;grid-template-columns:minmax(0,1fr);gap:3px;min-width:0;padding:5px 1px 0;
 }
 .card-preview-nav-group .card-preview-step-picker select{
- width:100%;min-width:0;height:44px;padding:0 24px 0 7px;font-size:13px;line-height:normal;
+ width:100%;min-width:0;height:44px;padding:0 16px 0 4px;font-size:12px;line-height:normal;
 }
 #buildBonusTime[hidden],.card-preview-navigation[hidden],.card-preview-nav-group[hidden]{display:none}
-@media(max-width:540px){
- .card-preview-navigation{flex-direction:column;align-items:stretch;gap:4px;padding:4px 8px 6px}
- .card-preview-nav-cards,.card-preview-nav-stages{width:100%}
-}
+
 
 
 
