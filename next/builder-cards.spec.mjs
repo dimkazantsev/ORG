@@ -593,8 +593,8 @@ test('Saving an arcade-only build with Memory and Blitz Consensus does not requi
  expect(actual.title).toBe('ОРГ');
  expect(actual.cards.map(c=>c.type)).toEqual(['intro','bonus','bonus','finale']);
  expect(actual.cards.map(c=>c.settings.arcade_mode).filter(Boolean)).toEqual(['captain','blitz']);
- await expect(page.locator('#buildSaveNotice')).toBeVisible();
- await expect(page.locator('#buildSaveNotice')).toContainText('Сборка сохранена');
+ await expect(page.locator('#buildSaveNotice')).toBeHidden();
+ await expect(page.locator('#buildSaveToast')).toHaveText('Сборка сохранена');
  await expect(page.locator('#saveBuild')).toBeEnabled();
  expect(await page.evaluate(()=>state.buildId)).toBe('12345678-1234-4123-8123-123456789abc');
 });

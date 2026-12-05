@@ -1446,7 +1446,20 @@ body.studio-polish .page>.page-head{position:relative;isolation:isolate;overflow
  #hostRoomList .clear-archive-button{transition:none}
 }
 
-/* Build save status belongs to the visible editor header, not below every card. */
+/* Keep errors near the save action. Successful saves use a short, noninteractive toast. */
+#buildSaveToast{
+ position:fixed;z-index:2998;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);
+ transform:translateX(-50%);box-sizing:border-box;max-width:calc(100vw - 24px);
+ pointer-events:none;text-align:center;
+}
+#buildSaveToast:not(:empty){
+ padding:10px 16px;border:1px solid #cfe5d7;border-radius:16px;
+ background:#f5fff8;color:#256744;font-size:14px;line-height:20px;font-weight:750;
+ box-shadow:0 8px 30px #3f2b5d25;
+}
+body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSaveToast{
+ bottom:calc(env(safe-area-inset-bottom,0px) + 82px);
+}
 .build-save-notice{
  margin:8px 0 16px;padding:12px 16px;border:1px solid #cfe5d7;
  background:linear-gradient(135deg,#f2fff6,#ffffff);
