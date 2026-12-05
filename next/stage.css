@@ -159,3 +159,13 @@ html:fullscreen{overflow-y:auto}
 .player-final-metrics{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
 .player-final-metrics>span{white-space:normal;overflow-wrap:anywhere}
 @media(max-width:520px){.round-score-list li{grid-template-columns:25px minmax(0,1fr) minmax(48px,auto)}.round-score-list li>b{font-size:clamp(15px,4vw,23px)}}
+
+/* The drag chip is scoped to the active flag, including standalone previews. */
+.assembly-color,.assembly-slot{-webkit-touch-callout:none}
+.assembly-builder{position:relative}
+.assembly-drag-ghost{
+ position:absolute;pointer-events:none;left:0;top:0;z-index:99999;display:flex;align-items:center;gap:9px;
+ min-width:124px;min-height:46px;padding:6px 12px;border:1px solid #aa8af0;border-radius:14px;
+ background:#fff;box-shadow:0 13px 26px #6f45aa44;font-size:15px;font-weight:800;color:#31254f;
+}
+.assembly-drag-ghost .assembly-swatch{width:28px;height:28px;border-radius:50%;border:1px solid #aaa}

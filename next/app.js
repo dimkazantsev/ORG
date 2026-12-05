@@ -28,7 +28,7 @@ function notice(id,value,type=''){
   noticeTimers.set(id,setTimeout(()=>{if(el.textContent===displayed){el.textContent='';el.classList.remove('error','success');}noticeTimers.delete(id);},3800));
  }
 }
-function showScreen(name){ctx.mode=name;for(const id of ['home','studio','game'])$(id+'View').hidden=id!==name;window.scrollTo({top:0,behavior:'auto'})}
+function showScreen(name){if(name!=='game')QwizStage.cancelAssemblyDrag?.($('gameContent'));ctx.mode=name;for(const id of ['home','studio','game'])$(id+'View').hidden=id!==name;window.scrollTo({top:0,behavior:'auto'})}
 function setRole(role){ctx.role=role;storage.set('entry-role',role);for(const [name,id] of [['player','rolePlayer'],['host','roleHost']]){$(id).setAttribute('aria-selected',String(role===name));$(id).tabIndex=role===name?0:-1}$('playerEntry').hidden=role!=='player';$('hostEntry').hidden=role!=='host'}
 function teacherSession(session){
  ctx.teacherSession=session||null;
@@ -439,6 +439,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  const renderKey=[s.code,s.index,s.phase,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain].join(':');
  if(ctx.gameRenderKey===renderKey)return;
  ctx.gameRenderKey=renderKey;
+ QwizStage.cancelAssemblyDrag?.(el);
  if((!s.has_answer||s.phase!=='question')&&$('gameNotice').classList.contains('success'))notice('gameNotice','');
  if(s.phase!=='intermission')window.QwizArcade?.stop('player');
   if(s.phase!=='intermission'||s.activity?.settings?.arcade_mode!=='russia_map')window.QwizGeo?.stop('player');
@@ -602,6 +603,7 @@ async function submitRichAnswer(){
  const s=ctx.room,q=s?.question;if(!s||!q||s.phase!=='question'||s.paused||s.has_answer||s.eligible===false||ctx.answerPending)return;if(!navigator.onLine){updateConnectionHealth(false);return}if(ctx.connectionStale)updateConnectionHealth(false);
  const kind=q.kind||'single';let payload={};
  if(q.flag_assembly){
+  QwizStage.cancelAssemblyDrag?.($('gameContent'));
   const items=QwizStage.assemblyItems($('gameContent'),q);
   if(!items){notice('gameNotice','Сначала соберите весь флаг.','error');return}
   payload={items};
@@ -687,6 +689,7 @@ function updateClocks(){
  const seconds=QwizStage.updateClock(ctx.room,ctx.clockOffset,document,'playerTimer');text('hostTimer',seconds);
  lockDisconnectedAnswers();
  if(seconds===0){
+  QwizStage.cancelAssemblyDrag?.($('gameContent'));
   for(const button of qa('#gameContent [data-answer],#gameContent [data-submit-rich],#gameContent #richSpot'))button.disabled=true;
   scheduleDeadlineRefresh(700);
  }
