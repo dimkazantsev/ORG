@@ -433,7 +433,7 @@ function roundScorePanel(view,title,final=false,endsAt=null){
   '<p>Команда: '+esc(reward.target)+'. Эффект действует в следующем раунде.</p></div>':'';
  return '<section class="round-results-page'+(arcade?' is-arcade':'')+(final?' is-final':'')+'">'+
   '<div class="round-results-orbit" aria-hidden="true">✦</div>'+
-  '<span class="eyebrow">'+(final?'ИГРА ЗАВЕРШЕНА':'РАУНД ЗАВЕРШЁН')+'</span>'+
+  (final||arcade?'<span class="eyebrow">'+(final?'ИГРА ЗАВЕРШЕНА':'РАУНД ЗАВЕРШЁН')+'</span>':'')+
   '<h1>'+esc(title||'Результаты')+'</h1>'+highlight+
   (view?.mode==='blitz'?'<p class="round-results-note">Блиц · правильный ответ: 10 баллов</p>':view?.mode==='captain'?'<p class="round-results-note">Мэмори · найденные пары</p>':view?.mode==='tug'?'<p class="round-results-note">Тап-баттл · нажатия команды</p>':'')+
   rewardBanner+'<div class="round-results-grid"><section><h2>Команды</h2>'+rowset(rows,true)+'</section>'+
@@ -498,7 +498,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  const cue=s.phase+':'+s.index;if(cue!==ctx.gameCue){ctx.gameCue=cue;if(s.phase==='result')QwizStage.audio.play('reveal');else if(s.phase==='finished')QwizStage.audio.play(s.activity?.sound||'fanfare');else if(s.phase==='question')QwizStage.audio.play('pop')}
  $('playerTeamProgress').hidden=s.phase!=='question';if(s.phase==='question')QwizStage.progress($('playerTeamProgress'),s.public_stats?.teams||[]);
  window.QwizArcade?.syncWallet(s,ctx);
- const renderKey=[s.code,s.index,s.phase,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,
+ const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,
   s.phase==='lobby'&&s.team_lobby?.mode==='election'?JSON.stringify(s.team_lobby?.candidates||[]):''].join(':');
  if(ctx.gameRenderKey===renderKey)return;
  ctx.gameRenderKey=renderKey;
@@ -580,7 +580,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
     text('playerStatus','Командное испытание. Зарабатывайте бонусы для следующего раунда.');return;
   }
    if(s.activity?.type==='round_stats'){
-    el.innerHTML=roundScorePanel(s.round_results,'Итоги раунда',false,s.ends_at);text('playerStatus','Итоги раунда · следующий этап автоматически.');return;
+    el.innerHTML=roundScorePanel(s.round_results,'Итоги раунда',false,s.ends_at);text('playerStatus','Следующий этап начнётся автоматически.');return;
   }
   const type=s.activity?.type||'break';
    const hasStandings=['team_stats','player_stats'].includes(type);

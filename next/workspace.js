@@ -665,7 +665,8 @@ function previewEntry(c){
   loadMap:()=>window.QwizGeo.loadMap(),loadCatalog:()=>rpc('qwiz_geo_catalog')};
 }
 function playCardPreview(index){
- const c=state.cards[index];if(c)void window.QwizCardSandbox?.open(previewEntry(c));
+ const sequence=state.cards.map(previewEntry);
+ if(sequence[index])void window.QwizCardSandbox?.open({...sequence[index],sequence,sequenceIndex:index});
 }
 function duplicateCard(index){
  const original=state.cards[index];
