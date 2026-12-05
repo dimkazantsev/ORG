@@ -151,3 +151,25 @@ test('One round is edited on its card and shared timing lives in the launch tab'
  expect(await page.evaluate(()=>state.cards.find(c=>c.type==='round').settings.seconds)).toBe(45);
  expect(await page.evaluate(()=>window.calls)).toEqual([]);
 });
+
+test('One roster setting applies to all four mini-games without changing other cards or sending extra requests',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>{
+  for(const [title,arcade_mode] of [['Тап-баттл','tug'],['Мэмори капитанов','captain']]){
+   state.cards.splice(-1,0,{type:'bonus',title,settings:{arcade_mode,arcade_score_points:15}});
+  }
+ });
+ await bonusTab(page).click();
+ const control=page.getByRole('checkbox',{name:/Подстраивать под размер команд/});
+ await expect(control).not.toBeChecked();
+ await control.check();
+ await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(4);
+ expect(await page.evaluate(()=>window.calls)).toEqual([]);
+ await page.locator('#saveBuild').click();
+ await expect(page.locator('#buildSaveNotice')).toContainText('Сборка сохранена');
+ const cards=await page.evaluate(()=>window.calls.find(([,args])=>args.p_action==='build_save')[1].p_input.cards);
+ expect(cards.filter(c=>c.settings.adaptive_team_size).map(c=>c.settings.arcade_mode)).toEqual(['blitz','sequence_memory','tug','captain']);
+ expect(cards[0].settings.adaptive_team_size).toBeUndefined();
+ await control.uncheck();
+ await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(0);
+});

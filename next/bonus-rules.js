@@ -32,7 +32,7 @@ window.QwizBonusSettings=(()=>{
  const summary=c=>fields(c).map((f,i)=>{
   const v=value(c,f);
   return i===0?'В рейтинг: +'+v:f[0]==='bonus_min_points'?'От '+v+' игровых очков':f[0]==='bonus_percent'?'Участие от '+v+'%':'Отрыв от '+v;
- }).concat(mode(c)==='blitz'?['Правильный ответ']:[]).join(' · ');
+ }).concat((mode(c)==='blitz'?['Правильный ответ']:[]).concat(c.settings.adaptive_team_size===true?['Учёт размера команд']:[])).join(' · ');
  function applyTime(cards,value){
   if(!allowed(value))return false;
   for(const c of cards.filter(active)){
@@ -69,10 +69,27 @@ window.QwizBonusSettings=(()=>{
     fields(c).map(f=>fieldMarkup(f,value(c,f),i,esc)).join('')+
     fieldMarkup(['bonus_vote_seconds','Время для этой игры, сек.',voteMin,voteMax],timing(c)==='auto'?'':timing(c),i,esc)+'</div></details>';
   }).join(''):'<p class="empty">В этой сборке нет мини-игр с бонусным голосованием. Их можно добавить во вкладке «Раунды».</p>';
+  const toggle=document.getElementById('buildAdaptiveTeamSize');
+  toggle.disabled=!list.length;
+  const selected=list.filter(c=>c.settings.adaptive_team_size===true).length;
+  toggle.checked=selected>0&&selected===list.length;
+  toggle.indeterminate=selected>0&&selected<list.length;
+  document.getElementById('buildAdaptiveSettings').hidden=!list.length;
   syncTime(true);
  }
  function bind(cards,changed){
   getCards=cards;onChange=changed;
+  document.getElementById('buildAdaptiveTeamSize').addEventListener('change',e=>{
+   const enabled=e.target.checked, list=getCards();
+   list.forEach((c,i)=>{
+    if(!active(c))return;
+    if(enabled)c.settings.adaptive_team_size=true;
+    else delete c.settings.adaptive_team_size;
+    const row=document.querySelector('[data-bonus-card="'+i+'"] [data-bonus-summary]');
+    if(row)row.textContent=summary(c);
+   });
+   onChange();
+  });
   document.getElementById('buildVoteTime').addEventListener('input',()=>syncTime());
   document.getElementById('buildApplyVote').addEventListener('click',()=>{
    const input=document.getElementById('buildVoteTime');

@@ -1917,3 +1917,22 @@ body.studio-polish .page>.page-head{position:relative;isolation:isolate;overflow
 .build-preview-nav{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:0 10px}
 .build-preview-nav .small-button{min-height:44px}
 #buildBonusTime[hidden],#cardPlaySequence[hidden]{display:none}
+
+
+.build-adaptive-toggle{display:flex;align-items:center;gap:9px;min-height:44px;color:var(--accent-hover);font-weight:750}
+.build-adaptive-toggle input{margin:0;width:18px;height:18px;flex:0 0 18px}
+#roundCards.round-grid{align-items:stretch;gap:9px}
+#roundCards .round-card,#roundCards .round-card:has(.round-card-tools){
+ display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto 1fr auto;
+ align-items:center;aspect-ratio:auto;min-height:0;padding:8px 11px 10px;gap:3px 8px;
+}
+#roundCards .round-card-heading{grid-row:1;grid-column:1;min-height:40px;justify-content:flex-start;gap:5px}
+#roundCards .round-card-heading .small-help{text-align:left}
+#roundCards .round-card .round-icon{width:34px;height:34px;flex:0 0 34px;border-radius:9px}
+#roundCards .round-card-tools,#roundCards .round-card[data-type=finale] .round-card-tools{
+ grid-row:1;grid-column:2;position:static;justify-self:end;margin:0;
+}
+#roundCards .round-card h3,#roundCards .round-card .round-sub,#roundCards .round-actions{grid-column:1/-1;margin:0}
+#roundCards .round-card h3{grid-row:2}
+#roundCards .round-card .round-sub{grid-row:3;align-self:start}
+#roundCards .round-actions{grid-row:4;align-self:end;padding-top:4px}
