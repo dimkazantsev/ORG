@@ -5,14 +5,15 @@ window.QwizBonusSettings=(()=>{
  const low=c=>['blitz','sequence_memory'].includes(mode(c));
  const active=c=>['tug','blitz','captain','sequence_memory'].includes(mode(c))&&['round','bonus','duel'].includes(c.type);
  const timing=c=>c.settings.bonus_vote_seconds==null?'auto':String(c.settings.bonus_vote_seconds);
- const fixedTime=value=>/^(18|19|2[0-4])$/.test(String(value));
+ const voteMin=2,voteMax=2147480000; // Two voting stages; headroom for the SQL integer deadline arithmetic.
+ const fixedTime=value=>/^[0-9]+$/.test(String(value))&&Number(value)>=voteMin&&Number(value)<=voteMax;
  const allowed=value=>value==='auto'||fixedTime(value);
  const help={
   arcade_score_points:'Столько баллов добавится к общему счёту квиза '+ 'за победу или правильный ответ в этой мини-игре.',
   bonus_min_points:'Сколько очков нужно набрать в самой мини-игре, чтобы получить право голосовать за эффект. Это не общий счёт квиза.',
   bonus_percent:'Какая доля команды должна сыграть. Например, при 70% в команде из 10 человек должны сыграть минимум 7.',
   bonus_lead:'На сколько очков нужно опередить ближайшего соперника в этой игре. Например, при счёте 42:35 отрыв равен 7. Ноль снимает требование к отрыву.',
-  bonus_vote_seconds:'Общий лимит на оба голосования. Введите целое число от 18 до 24. Если оставить поле пустым, действует правило игры.'
+  bonus_vote_seconds:'Общий лимит на оба голосования. Введите целое число секунд, не меньше двух. Если оставить поле пустым, действует правило игры.'
  };
  const fields=c=>[
   ['arcade_score_points','Баллы в рейтинг',0,low(c)?10:200,low(c)?10:15],
@@ -25,7 +26,7 @@ window.QwizBonusSettings=(()=>{
  function issues(c){
   if(!active(c))return [];
   const invalid=fields(c).filter(f=>!valid(value(c,f),f[2],f[3])).map(([,label,min,max])=>label+': от '+min+' до '+max);
-  if(!allowed(timing(c)))invalid.push('Время голосования: введите целое число от 18 до 24 сек.');
+  if(!allowed(timing(c)))invalid.push('Время голосования: введите целое число секунд, не меньше двух.');
   return invalid;
  }
  const summary=c=>fields(c).map((f,i)=>{
@@ -66,7 +67,7 @@ window.QwizBonusSettings=(()=>{
    const i=cards.indexOf(c);
    return '<details class="build-bonus-row" data-bonus-card="'+i+'"><summary><strong>'+esc((i+1)+'. '+title(c))+'</strong><span data-bonus-summary>'+esc(summary(c))+'</span></summary><div class="build-bonus-fields">'+
     fields(c).map(f=>fieldMarkup(f,value(c,f),i,esc)).join('')+
-    fieldMarkup(['bonus_vote_seconds','Время для этой игры, сек.',18,24],timing(c)==='auto'?'':timing(c),i,esc)+'</div></details>';
+    fieldMarkup(['bonus_vote_seconds','Время для этой игры, сек.',voteMin,voteMax],timing(c)==='auto'?'':timing(c),i,esc)+'</div></details>';
   }).join(''):'<p class="empty">В этой сборке нет мини-игр с бонусным голосованием. Их можно добавить во вкладке «Раунды».</p>';
   syncTime(true);
  }
