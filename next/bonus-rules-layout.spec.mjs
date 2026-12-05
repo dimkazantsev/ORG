@@ -132,7 +132,7 @@ test('Student walkthrough changes cards and never creates a room',async({page})=
 test('One round is edited on its card and shared timing lives in the launch tab',async({page})=>{
  await boot(page,390);
  await expect(page.locator('#generalSettings')).toBeHidden();
- await page.locator('#toggleCardPalette').click();await page.locator('#appendRound').click();
+ await page.locator('#appendRound').click();
  const round=page.locator('#roundCards [data-type=round]').first();
  await round.getByRole('button',{name:'Настроить раунд',exact:true}).click();
  await expect(page.locator('#cardDialog')).toBeVisible();

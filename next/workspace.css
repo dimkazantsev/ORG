@@ -2004,14 +2004,6 @@ body.studio-polish .page>.page-head{position:relative;isolation:isolate;overflow
 .build-rounds-head h2{display:flex;align-items:center;gap:6px;margin:0;font-size:18px;line-height:1.3}
 #buildRoundCount{font-size:12px;line-height:1.5;color:var(--accent-hover);background:var(--accent-soft);padding:0 7px;border-radius:12px}
 #insertAfterHint{margin:2px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#toggleCardPalette{min-height:44px;white-space:nowrap;color:var(--accent-hover)}
-#toggleCardPalette[aria-expanded=true]{background:var(--accent-soft)}
-.build-add-panel{padding:8px;margin:0 0 9px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
-#addCardPanel .card-library{margin:0}
-#addCardPanel #cardPalette{display:flex;flex-wrap:wrap;gap:6px}
-#addCardPanel #cardPalette button{min-height:44px;flex:1 1 112px}
-#addCardPanel #gamesPalette{margin:8px 0 0}
-#addCardPanel #cardPalette [hidden]{display:none}
 #roundCards.round-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
 #roundCards .round-card{scroll-margin-top:92px}
 @media(max-width:600px){
@@ -2027,5 +2019,106 @@ body.studio-polish .page>.page-head{position:relative;isolation:isolate;overflow
 @supports(field-sizing:content){
  .build-toolbar .build-name input{field-sizing:content;width:auto;min-width:3ch;max-width:calc(100% - 44px)}
 }
-#addCardPanel #arcadePalette button{min-height:50px;padding:6px 9px;gap:8px}
-#addCardPanel #arcadePalette .arcade-palette-icon{width:30px;height:30px;flex-basis:30px}
+
+/* Studio revision: one focus cue, immediate round actions, proportional cards. */
+.build-toolbar .build-name:focus-within{border-color:transparent}
+.build-toolbar .build-name input:focus{
+ outline:none;box-shadow:inset 0 -2px 0 var(--accent);border-radius:0;
+}
+.build-round-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.build-round-actions button{
+ display:inline-flex;align-items:center;justify-content:center;gap:5px;
+ min-height:44px;padding:5px 10px;border:1px solid var(--line);border-radius:9px;
+ color:var(--accent-hover);background:var(--surface);font:inherit;font-weight:750;
+}
+.build-round-actions button[aria-expanded=true]{background:var(--accent-soft)}
+.build-round-actions button[hidden]{display:none}
+.build-round-actions button svg{width:16px;height:16px;flex:none}
+#openGamesPalette .games-chevron-box{width:21px;height:21px;flex-basis:21px;border-radius:6px}
+#openGamesPalette .games-chevron-box .games-chevron{width:13px;height:13px;flex-basis:13px}
+#buildRounds #gamesPalette{margin:0 0 9px;padding:8px}
+#buildRounds #arcadePalette{margin:0;gap:7px}
+#buildRounds #arcadePalette button{min-height:48px;padding:6px 9px;gap:8px}
+#buildRounds #arcadePalette .arcade-palette-icon{width:30px;height:30px;flex-basis:30px}
+#roundCards.round-grid{align-items:stretch}
+#roundCards .round-card{grid-template-rows:auto 1fr auto}
+@media(min-width:601px){#roundCards.round-grid{grid-auto-rows:1fr}}
+@media(max-width:600px){
+ .build-rounds-head{grid-template-columns:minmax(0,1fr) auto}
+ #insertAfterHint{white-space:normal;overflow-wrap:anywhere}
+ .build-round-actions button{padding-inline:6px;font-size:12px}
+ .build-round-actions button>svg{display:none}
+ .build-round-actions:has(button[data-card=intro]:not([hidden])){grid-column:1/-1}
+}
+
+/* Bonuses: shared defaults first, then explicit groups inside each game. */
+#bonusRulesEditor h2{font-size:17px;line-height:1.25;margin:0 0 7px}
+.bonus-shared-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,292px),1fr));gap:10px}
+#bonusRulesEditor .build-settings-card{display:grid;align-content:start;grid-template-columns:minmax(0,1fr);gap:8px;padding:13px;margin:0;box-shadow:none}
+#bonusRulesEditor .build-settings-card[hidden]{display:none}
+#bonusRulesEditor .build-settings-card h3{margin:0;font-size:15px}
+#bonusRulesEditor #buildVoteCurrent{margin-top:5px}
+#bonusRulesEditor .build-bonus-time{display:grid;grid-template-columns:minmax(58px,90px) minmax(0,1fr);gap:8px}
+#bonusRulesEditor .build-bonus-time label{width:auto;min-width:0}
+#bonusRulesEditor .build-bonus-time button{min-height:44px;justify-self:start;white-space:normal}
+.bonus-method{border-top:1px solid var(--line)}
+.bonus-method summary{color:var(--accent-hover);cursor:pointer;padding:10px 0;min-height:44px}
+.bonus-method p{margin:0 0 6px}
+.bonus-games-head{margin:15px 0 8px}
+.bonus-games-head p{margin:0}
+#bonusRulesEditor .build-bonus-row{margin-block:6px}
+#bonusRulesEditor .build-bonus-row>summary{padding:9px 12px}
+#bonusRulesEditor .build-bonus-row summary span{margin-top:2px}
+#bonusRulesEditor .build-bonus-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:10px 12px}
+.build-bonus-fields fieldset{min-width:0;border:1px solid var(--line);border-radius:9px;padding:8px 9px 9px;margin:0}
+.build-bonus-fields legend{padding:0 5px;color:var(--accent-hover);font-weight:800}
+.bonus-field-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,188px),1fr));gap:10px}
+#bonusRulesEditor .bonus-field-grid label{grid-template-rows:none;grid-row:auto;align-content:start;gap:4px;min-width:0}
+#bonusRulesEditor .bonus-field-grid input{max-width:132px}
+#bonusRulesEditor .bonus-field-grid small{overflow-wrap:anywhere}
+
+/* Analytics: one view at a time. Labels and values remain readable without the bars. */
+.insight-head,.insight-panel-head{display:flex;align-items:start;justify-content:space-between;gap:9px 16px;flex-wrap:wrap}
+.insight-head{padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--accent-soft)}
+.insight-head h1{font-size:clamp(22px,3vw,32px);line-height:1.2;margin:2px 0 5px}
+.insight-head p{color:var(--muted);margin:0;max-width:55ch}
+.insight-head button{min-height:44px}
+#insightMetrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}
+#insightMetrics>div{display:grid;min-width:0;gap:0;padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+#insightMetrics strong{font-size:clamp(18px,2.6vw,26px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.insight-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;margin:10px 0;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.insight-nav button{min-height:44px;padding:4px 5px;border:0;border-radius:7px;background:transparent;color:var(--ink);font:inherit;font-weight:750}
+.insight-nav button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-hover)}
+.insight-nav button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.insight-panel{min-width:0;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.insight-panel h2{font-size:18px;margin:0 0 3px}
+.insight-panel .sort-label{width:auto;max-width:100%;min-width:min(100%,158px)}
+.insight-panel .sort-label select{min-height:44px;max-width:100%}
+.insight-panel .student-table{white-space:normal;table-layout:fixed;margin-top:8px}
+.insight-panel .student-table td,.insight-panel .student-table th{padding:8px 5px;overflow-wrap:anywhere}
+.insight-panel thead th:first-child{width:6%}
+.insight-panel thead th:nth-child(2){width:23%}
+.insight-panel thead th:nth-child(3){width:16%}
+.insight-panel .student-table tbody th{color:var(--ink);background:none;letter-spacing:normal;text-transform:none;font-size:inherit}
+.insight-cell-label{display:none}
+.insight-student-chart{margin-top:10px;border-top:1px solid var(--line)}
+.insight-student-chart summary{min-height:44px;padding:11px 0;cursor:pointer;color:var(--accent-hover);font-weight:750}
+.insight-panel .chart{gap:7px;margin:8px 0 0}
+.insight-bar{display:grid;min-width:0;gap:4px;padding:8px 9px;border:1px solid var(--line);border-radius:8px}
+.insight-bar-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;font-size:13px}
+.insight-bar-head span{overflow-wrap:anywhere}
+.insight-bar-head strong{font-variant-numeric:tabular-nums;color:var(--accent-hover)}
+.insight-bar .bar-track{height:6px}
+.insight-count{color:var(--muted);font-size:12px}
+@media(max-width:700px){
+ #insightMetrics,.insight-nav{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .insight-panel .student-table,.insight-panel tbody{display:block}
+ .insight-panel .student-table thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .insight-panel .student-table tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;padding:8px;border:1px solid var(--line);border-radius:9px;margin:7px 0}
+ .insight-panel .student-table tbody :is(td,th){border:0;padding:0;min-width:0}
+ .insight-panel .insight-rank{grid-column:1;align-self:center;color:var(--muted)}
+ .insight-panel .insight-person{grid-column:2/-1;font-size:14px}
+ .insight-panel .insight-group,.insight-panel .insight-empty td{grid-column:1/-1}
+ .insight-panel .student-table td:has(.insight-cell-label){grid-column:span 2;background:var(--bg);padding:4px 5px;border-radius:5px}
+ .insight-cell-label{display:block;color:var(--muted);font-size:11px}
+}

@@ -1,0 +1,62 @@
+import {test,expect} from '@playwright/test';
+
+const long='Длинное название '+('квиз'.repeat(36))+' с пояснением';
+const fixture={
+ overview:{rooms:14,completed:12},
+ students:[
+  {name:long,group:long,games:12,answers:26,correct:21,accuracy:81,score:204},
+  {name:'Михаил',group:'Группа Б',games:2,answers:10,correct:10,accuracy:100,score:300},
+  {name:'Вера',group:'Группа Б',games:1,answers:0,correct:0,accuracy:0,score:0}
+ ],
+ groups:[{name:long,answers:26,correct:21}],
+ by_topic:[{topic:long,answers:36,correct:31}],
+ by_question:[{prompt:long,answers:10,correct:10}]
+};
+async function boot(page,width){
+ await page.setViewportSize({width,height:900});
+ await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})}'}));
+ await page.route('**/*.supabase.co/**',r=>r.abort());
+ await page.goto('http://127.0.0.1:8080/next/workspace.html');
+ await expect(page.locator('#workspaceLoading')).toBeHidden();
+ await page.evaluate(data=>{
+  window.analyticsCalls=0;window.analyticsFixture=data;
+  rpc=async method=>{
+   if(method!=='qwiz_teacher_stats')throw Error('Unexpected method '+method);
+   window.analyticsCalls++;
+   await new Promise(r=>setTimeout(r,80));
+   return window.analyticsFixture;
+  };
+  section('insights');
+ },fixture);
+ await expect(page.locator('#insightMetrics')).toContainText('36');
+}
+for(const width of [320,390,768,1440]){
+ test('Analytics fits and tabs reuse a single read at '+width,async({page})=>{
+  await boot(page,width);
+  await expect(page.locator('#studentRows tr').first()).toContainText('Михаил');
+  await page.locator('#studentSort').selectOption('correct');
+  await expect(page.locator('#studentRows tr').first()).toContainText(long);
+  await expect(page.locator('#studentRows tr').last()).toContainText('—');
+  for(const id of ['insightGroups','insightTopics','insightQuestions']){
+   await page.locator('[data-insight-tab='+id+']').click();
+   await expect(page.locator('#'+id)).toBeVisible();
+   await expect(page.locator('#'+id+' .insight-bar-head span')).toHaveText(long);
+   await expect(page.locator('#'+id+' .insight-count')).toContainText('из');
+   expect(await page.locator('#'+id).evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
+  }
+  await page.locator('[data-insight-tab=insightStudents]').click();
+  expect(await page.locator('#insightStudents').evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(2);
+  expect(await page.evaluate(()=>window.analyticsCalls)).toBe(1);
+ });
+}
+test('Analytics coalesces requests and distinguishes registration from results',async({page})=>{
+ await boot(page,390);
+ await page.evaluate(()=>{
+  window.analyticsFixture={students:[{name:'Анна',games:1,answers:0}]};
+  return Promise.all([loadInsights(),loadInsights(),loadInsights()]);
+ });
+ expect(await page.evaluate(()=>window.analyticsCalls)).toBe(2);
+ await expect(page.locator('#insightDataNotice')).toContainText('ни одного ответа');
+ await expect(page.locator('#studentRows')).toContainText('рейтинг не сформирован');
+});

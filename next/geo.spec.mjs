@@ -73,7 +73,6 @@ test('Geography Russia question round has eight mechanics and teacher-owned topi
  await page.locator('[data-section="builder"]').click();
  await page.evaluate(()=>{state.topics.push({id:'00000000-0000-4000-8000-000000001234',name:'География России',category:'География'});updateSelectors()});
  await page.locator('#newBuild').click();
- await page.locator('#toggleCardPalette').click();
  await page.locator('#openGamesPalette').click();
  await expect(page.locator('#gamesPalette')).toBeVisible();
  await page.locator('#arcadePalette [data-geo="russia_map"]').click();

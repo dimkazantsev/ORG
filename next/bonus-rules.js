@@ -62,12 +62,15 @@ window.QwizBonusSettings=(()=>{
  }
  function render(cards,esc,title){
   const el=document.getElementById('buildBonusRows'),list=cards.filter(active);
-  document.getElementById('buildBonusTime').hidden=list.length===0;
+  for(const id of ['bonusShared','bonusGamesHead','buildBonusTime'])document.getElementById(id).hidden=list.length===0;
   el.innerHTML=list.length?list.map(c=>{
    const i=cards.indexOf(c);
+   const [score,...limits]=fields(c);
+   const group=(label,controls)=>'<fieldset><legend>'+label+'</legend><div class="bonus-field-grid">'+controls+'</div></fieldset>';
    return '<details class="build-bonus-row" data-bonus-card="'+i+'"><summary><strong>'+esc((i+1)+'. '+title(c))+'</strong><span data-bonus-summary>'+esc(summary(c))+'</span></summary><div class="build-bonus-fields">'+
-    fields(c).map(f=>fieldMarkup(f,value(c,f),i,esc)).join('')+
-    fieldMarkup(['bonus_vote_seconds','Время для этой игры, сек.',voteMin,voteMax],timing(c)==='auto'?'':timing(c),i,esc)+'</div></details>';
+    group('Начисление баллов',fieldMarkup(score,value(c,score),i,esc))+
+    (limits.length?group('Допуск к голосованию',limits.map(f=>fieldMarkup(f,value(c,f),i,esc)).join('')):'')+
+    group('Таймер',fieldMarkup(['bonus_vote_seconds','Время для этой игры, сек.',voteMin,voteMax],timing(c)==='auto'?'':timing(c),i,esc))+'</div></details>';
   }).join(''):'<p class="empty">В этой сборке нет мини-игр с бонусным голосованием. Их можно добавить во вкладке «Раунды».</p>';
   const toggle=document.getElementById('buildAdaptiveTeamSize');
   toggle.disabled=!list.length;

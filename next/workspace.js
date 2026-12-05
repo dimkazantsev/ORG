@@ -514,9 +514,8 @@ function updateBuildToolbar(){
  $('saveBuild').dataset.dirty=String(dirty);
 }
 function setCardPaletteOpen(open){
- $('addCardPanel').hidden=!open;
- $('toggleCardPalette').setAttribute('aria-expanded',String(open));
- if(!open){$('gamesPalette').hidden=true;$('openGamesPalette').setAttribute('aria-expanded','false')}
+ $('gamesPalette').hidden=!open;
+ $('openGamesPalette').setAttribute('aria-expanded',String(open));
 }
 function setBuilderView(editing){
  state.browsingBuilds=!editing;
@@ -1503,29 +1502,61 @@ function projection(){const u=new URL('./presenter.html',location.href);if(state
  async function copyRoom(){const u=new URL('./',location.href);u.searchParams.set('room',state.roomCode);
  try{await navigator.clipboard.writeText(u.toString());msg('liveMessage','Ссылка на вход скопирована.')}
  catch{prompt('Ссылка:',u.toString())}}
-async function loadInsights(){try{state.insights=await rpc('qwiz_teacher_stats');renderInsights()}
- catch(e){$('insightMetrics').innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
-function renderInsights(){const d=state.insights||{},overview=d.overview||{},students=d.students||[];
+let insightRequest=null;
+function setInsightTab(id){
+ for(const button of all('[data-insight-tab]')){
+  const active=button.dataset.insightTab===id;
+  button.setAttribute('aria-pressed',String(active));
+  $(button.dataset.insightTab).hidden=!active;
+ }
+}
+function loadInsights(){
+ if(insightRequest)return insightRequest;
+ const reload=$('reloadInsights'),notice=$('insightDataNotice');
+ reload.disabled=true;
+ notice.hidden=false;notice.textContent='Загружаются результаты…';notice.classList.remove('error');
+ insightRequest=(async()=>{
+  try{state.insights=await rpc('qwiz_teacher_stats');renderInsights()}
+  catch(e){notice.hidden=false;notice.textContent='Не удалось обновить результаты: '+(e?.message||'попробуйте ещё раз');notice.classList.add('error')}
+  finally{reload.disabled=false;insightRequest=null}
+ })();
+ return insightRequest;
+}
+function renderStudentRanking(){
+ const students=state.insights?.students||[], key=$('studentSort').value;
+ const rows=students.slice().sort((a,b)=>Number(b[key]||0)-Number(a[key]||0));
+ const cell=(label,value)=>'<td role="cell"><span class="insight-cell-label" aria-hidden="true">'+label+'</span><strong>'+value+'</strong></td>';
+ const hasAnswers=students.some(x=>Number(x.answers||0)>0);
+ $('studentRows').innerHTML=hasAnswers?rows.map((s,i)=>'<tr role="row"><td role="cell" class="insight-rank">'+(i+1)+'</td><th scope="row" role="rowheader" class="insight-person">'+esc(s.name||'Без имени')+'</th><td role="cell" class="insight-group">'+esc(s.group||'Без группы')+'</td>'+
+  cell('Комнат',fmt(s.games))+cell('Ответов',fmt(s.answers))+cell('Верных',fmt(s.correct))+cell('Точность',Number(s.answers)>0?fmt(s.accuracy)+'%':'—')+cell('Баллы',fmt(s.score))+'</tr>').join(''):
+  '<tr role="row" class="insight-empty"><td role="cell" colspan="8">'+(students.length?'Нет сохранённых ответов — рейтинг не сформирован.':'Пока нет участников и ответов.')+'</td></tr>';
+}
+function insightBar(label,value,percent,caption=''){
+ const width=Math.max(0,Math.min(100,Number(percent)||0));
+ return '<div class="insight-bar"><div class="insight-bar-head"><span>'+esc(label)+'</span><strong>'+esc(value)+'</strong></div>'+
+  '<div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:'+width+'%"></div></div>'+
+  (caption?'<span class="insight-count">'+esc(caption)+'</span>':'')+'</div>';
+}
+function renderInsights(){
+ const d=state.insights||{},overview=d.overview||{},students=d.students||[];
  const savedAnswers=students.reduce((n,x)=>n+Number(x.answers||0),0);
- const missingResults=students.length>0&&savedAnswers===0;
- const notice=$('insightDataNotice');
- if(notice){notice.hidden=!missingResults;notice.textContent=missingResults?'Участники зарегистрированы, но нет ни одного сохранённого ответа. Рейтинг не сформирован. Локальные тесты не записываются в статистику.':'';}
- $('insightMetrics').innerHTML=[['Комнат',overview.rooms||0],['Завершено',overview.completed||0],['Студентов',students.length],['Ответов',students.reduce((s,x)=>s+Number(x.answers||0),0)]]
+ const missingResults=students.length>0&&savedAnswers===0, notice=$('insightDataNotice');
+ notice.hidden=!missingResults;notice.classList.remove('error');
+ notice.textContent=missingResults?'Участники зарегистрированы, но ни одного ответа не сохранено. Локальные тесты не записываются в статистику.':'';
+ $('insightMetrics').innerHTML=[['Комнат',overview.rooms||0],['Завершено',overview.completed||0],['Студентов',students.length],['Ответов',savedAnswers]]
   .map(([label,value])=>'<div><span>'+label+'</span><strong>'+fmt(value)+'</strong></div>').join('');
- const key=$('studentSort').value;const rows=students.slice().sort((a,b)=>Number(b[key]||0)-Number(a[key]||0));
- $('studentRows').innerHTML=missingResults?'<tr><td colspan="8">Нет сохранённых ответов — рейтинг не сформирован.</td></tr>':rows.map((s,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(s.name)+'</td><td>'+esc(s.group)+'</td><td>'+fmt(s.games)+'</td><td>'+fmt(s.answers)+'</td><td>'+fmt(s.correct)+'</td><td>'+fmt(s.accuracy)+'%</td><td>'+fmt(s.score)+'</td></tr>').join('')||'<tr><td colspan="8">Пока нет ответов.</td></tr>';
- const best=Math.max(1,...rows.slice(0,10).map(x=>Number(x.correct||0)));
- $('studentChart').innerHTML=missingResults?'<p class="small-help">Нет сохранённых результатов для диаграммы.</p>':rows.slice(0,10).map(s=>'<div class="bar-row"><span>'+esc(s.name)+'</span><div class="bar-track"><div class="bar-fill" style="width:'+(100*Number(s.correct||0)/best).toFixed(2)+'%"></div></div><strong>'+fmt(s.correct)+'</strong></div>').join('')||'<p class="small-help">Нет данных для диаграммы.</p>';
- const bar=(arr,label)=>arr.length?arr.map(x=>{
-  const total=Math.max(1,Number(x.answers||0));const good=Number(x.correct||0);
-  const pct=Math.max(0,Math.min(100,Math.round(100*good/total)));
-  return '<div class="bar-row"><span title="'+esc(x[label])+'">'+esc(String(x[label]||'Без темы').slice(0,25))+'</span>'+
-   '<div class="bar-track" title="'+pct+'% правильных"><div class="bar-fill" style="width:'+pct+'%"></div></div>'+
-   '<strong>'+pct+'%</strong></div>';
- }).join(''):'<p class="small-help">Пока нет результатов для расчёта.</p>';
- $('groupChart').innerHTML=bar(d.groups||[],'name');
- $('topicChart').innerHTML=bar(d.by_topic||[],'topic');
- $('questionChart').innerHTML=bar(d.by_question||[],'prompt');
+ renderStudentRanking();
+ const best=students.filter(s=>Number(s.answers)>0).sort((a,b)=>Number(b.correct||0)-Number(a.correct||0)).slice(0,10);
+ const max=Math.max(1,...best.map(s=>Number(s.correct||0)));
+ const empty='<p class="small-help">Пока нет сохранённых ответов для сравнения.</p>';
+ $('studentChart').innerHTML=best.map(s=>insightBar(s.name||'Без имени',fmt(s.correct),100*Number(s.correct||0)/max,'Верных из '+fmt(s.answers))).join('')||empty;
+ const bar=(rows,label,fallback)=>rows.filter(x=>Number(x.answers)>0).map(x=>{
+  const pct=Math.max(0,Math.min(100,Math.round(100*Number(x.correct||0)/Number(x.answers))));
+  return insightBar(String(x[label]||fallback),pct+'%',pct,fmt(x.correct)+' из '+fmt(x.answers)+' ответов');
+ }).join('')||empty;
+ $('groupChart').innerHTML=bar(d.groups||[],'name','Без группы');
+ $('topicChart').innerHTML=bar(d.by_topic||[],'topic','Без темы');
+ $('questionChart').innerHTML=bar(d.by_question||[],'prompt','Без названия');
 }
 async function signOut(){await state.db.auth.signOut();location.replace('./')}
 function wire(){
@@ -1577,10 +1608,9 @@ function wire(){
   ($('resumeBuildDraft').hidden?$('newBuild'):$('resumeBuildDraft')).focus();
  };
  $('resumeBuildDraft').onclick=()=>{requestedBuildSerial++;setBuilderView(true);$('showBuildLibrary').focus()};
- $('renameBuild').onclick=()=>{$('buildTitle').focus();$('buildTitle').select()};
- $('toggleCardPalette').onclick=()=>setCardPaletteOpen($('addCardPanel').hidden);
+ $('renameBuild').onclick=()=>{const input=$('buildTitle');input.focus();input.setSelectionRange(input.value.length,input.value.length)};
  $('buildRounds').addEventListener('keydown',e=>{
-  if(e.key==='Escape'&&!$('addCardPanel').hidden&&(e.target===$('toggleCardPalette')||$('addCardPanel').contains(e.target))){setCardPaletteOpen(false);$('toggleCardPalette').focus()}
+  if(e.key==='Escape'&&!$('gamesPalette').hidden&&(e.target===$('openGamesPalette')||$('gamesPalette').contains(e.target))){setCardPaletteOpen(false);$('openGamesPalette').focus()}
  });
  const addAndFocus=(type,mode)=>{
   const added=appendCard(type,mode);
@@ -1596,7 +1626,7 @@ function wire(){
   focused?.focus({preventScroll:true});focused?.scrollIntoView({block:'nearest'});
  };
  $('cardPalette').onclick=e=>{const b=e.target.closest('[data-card]');if(b)addAndFocus(b.dataset.card)};
- $('openGamesPalette').onclick=()=>{const panel=$('gamesPalette'),show=panel.hidden;panel.hidden=!show;$('openGamesPalette').setAttribute('aria-expanded',String(show));};
+ $('openGamesPalette').onclick=()=>setCardPaletteOpen($('gamesPalette').hidden);
  $('arcadePalette').onclick=e=>{const b=e.target.closest('[data-arcade],[data-geo]');if(b)addAndFocus(b.dataset.card,b.dataset.geo||b.dataset.arcade)};
  let lastCardTap=null;
  $('roundCards').onclick=e=>{
@@ -1663,7 +1693,8 @@ function wire(){
  $('hostProjectorVolume').oninput=e=>{$('hostProjectorVolumeLabel').textContent=Number(e.target.value)+'%'};
  $('hostProjectorVolume').onchange=e=>updateProjectorPreferences({volume:Number(e.target.value)});
  $('copyRoomUrl').onclick=copyRoom;$('openScreen').onclick=projection;$('showPublicScreen').onclick=projection;$('showRoomProjection').onclick=projection;
- $('reloadInsights').onclick=loadInsights;$('studentSort').onchange=renderInsights;
+ $('reloadInsights').onclick=loadInsights;$('studentSort').onchange=renderStudentRanking;
+ for(const b of all('[data-insight-tab]'))b.onclick=()=>setInsightTab(b.dataset.insightTab);
  for(const b of all('[data-close]'))b.onclick=()=>$(b.dataset.close).close();
  for(const dialog of all('dialog'))dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()});
 }
