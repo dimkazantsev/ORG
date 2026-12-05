@@ -43,8 +43,8 @@ test('Sequence and answer are held on server; no full solution is sent while pla
 });
 test('All three screens load the same Secret Code UI, with existing design tokens',()=>{
  for(const f of ['index.html','presenter.html','workspace.html']){
-  assert.match(read('./'+f),/secret-code\.js\?v=secret-code-live-20261028-1/);
-  assert.match(read('./'+f),/arcade\.css\?v=secret-code-live-20261028-1/);
+  assert.match(read('./'+f),/secret-code\.js\?v=secret-instructions-20261205-v1/);
+  assert.match(read('./'+f),/arcade\.css\?v=secret-instructions-20261205-v1/);
  }
  assert.match(arcade,/sequence_memory:\{title:'Секретный код'/);
  assert.match(read('./arcade.css'),/arcade-secret-scene/);
@@ -53,7 +53,7 @@ test('All three screens load the same Secret Code UI, with existing design token
 
 test('Fast geography advances server index without delaying the following question',()=>{
  const geo=read('./russia-geo.js'),sql=read('./migrations/20261028_geo_immediate_answer.sql');
- assert.match(geo,/t\.feedbackUntil=Date\.now\(\)\+480/);
+ assert.match(geo,/t\.feedbackUntil=Date\.now\(\)\+1750/);
  assert.match(geo,/t\.feedbackTimer=setTimeout/);
  assert.match(sql,/updated_at=clock_timestamp\(\)/);
  assert.doesNotMatch(sql,/updated_at=clock_timestamp\(\)\+make_interval/);

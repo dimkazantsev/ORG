@@ -491,7 +491,7 @@ window.QwizArcade=(()=>{
   const status=v.awarded_at?'Результат зафиксирован. Награды зачислены.':
    !v.running?'Соревнование завершено.':
    v.mode==='blitz'?'':
-   v.mode==='captain'?'':
+   v.mode==='captain'||v.mode==='sequence_memory'&&valid?'':
    !valid?'Время вышло. Ведущий продолжит игру.':'Идёт командная битва! Показатели обновляются автоматически.';
   if(!tr.alertOverride||Date.now()>tr.alertOverride)showMessage(tr,status);
   tick(tr);
@@ -504,6 +504,7 @@ window.QwizArcade=(()=>{
    if(projectionSeconds)projectionSeconds.textContent=String(left(v.vote.vote_ends_at,tr));
   }
   const consentClock=tr.root.querySelector('[data-consensus-clock]');if(consentClock){const at=tr.view?.consensus?.stage==='voting'?tr.view?.consensus?.vote_ends_at:tr.view?.consensus?.ends_at;consentClock.textContent=left(at,tr)+' сек.';}
+  if(v.mode==='sequence_memory')window.QwizSecretCode?.tick(tr);
   if(v.mode==='rocket'){const obstacle=tr.root.querySelector('[data-runner-obstacle]');if(obstacle&&!obstacle.hidden){const dt=(Date.parse(v.extra?.next_at)-currentTime(tr))/1000;obstacle.style.left=(20+78*Math.max(0,Math.min(1,dt/2.25)))+'%';}}
   const button=tr.root.querySelector('[data-arcade-tap]');
   if(v.mode==='tug'&&v.running){

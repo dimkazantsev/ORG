@@ -10,7 +10,7 @@ test.beforeEach(async({page})=>{
   status:200,contentType:'application/javascript',
   body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'
  }));
- await page.goto('http://127.0.0.1:8080/next/workspace.html',{waitUntil:'load'});
+ await page.goto((process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8080')+'/next/workspace.html',{waitUntil:'load'});
  await expect(page.locator('#workspaceLoading')).toBeHidden();
  await page.evaluate(()=>{document.querySelector('#builderPage').hidden=false;newBuild()});
 });
@@ -46,7 +46,7 @@ test('Intro and final show the exact participant renderer without Supabase or ro
  await expect(student.locator('#gameContent .shared-game-start h1')).toHaveText('Начало игры');
  await expect(page.locator('#cardPlaySteps option')).toHaveCount(1);
  await expect(page.locator('#cardPlayPrev')).toBeDisabled();
- await expect(page.locator('#cardPlayNext')).toBeDisabled();
+ await expect(page.locator('#cardPlayNext')).toBeEnabled();
  const child=await page.locator('#cardStudentFrame').evaluate(n=>({width:n.contentWindow.innerWidth,member:n.contentWindow.ctx?.roomCode??null}));
  expect(child.member).toBeNull();
  await page.locator('[data-card-close]').click();
@@ -99,10 +99,35 @@ test('Student test opens real question controls and reveals the correct answer l
  await expect(student.locator('[data-multi]')).toHaveCount(4);
  await page.locator('#cardPlayNext').click();
  await expect(student.locator('.player-answer')).toBeVisible();
+ await expect(student.locator('.round-results-page')).toHaveCount(0);
  await page.locator('#cardPlayNext').click();
- await expect(student.locator('.round-results-page')).toBeVisible();
+ await expect(student.locator('.round-results-page h1')).toHaveText('Итоги раунда');
+ await expect(student.locator('.round-results-page')).not.toContainText('РАУНД ЗАВЕРШЁН');
+ await expect(page.locator('#cardPlaySteps option').filter({hasText:'Итоги'})).toHaveCount(1);
+ await page.getByRole('button',{name:'ТВ в аудитории',exact:true}).click();
+ await expect(tv.locator('.projection-round-results h1')).toHaveText('Итоги раунда');
+ await expect(tv.locator('.projection-round-results')).not.toContainText('РАУНД ЗАВЕРШЁН');
+ await page.locator('#cardPlayPrev').click();
+ await expect(tv.locator('.projection-round-results')).toHaveCount(0);
  expect(await page.evaluate(()=>window.bankReads)).toBe(1);
  expect(liveRequests).toEqual([]);
+});
+
+test('Question loading and music breaks cannot show phantom completed rounds',async({page})=>{
+ await page.evaluate(()=>{
+  void QwizCardSandbox.open({card:{type:'round',title:'Пустая подборка'},loadQuestions:()=>new Promise(resolve=>window.doneLoading=resolve)});
+ });
+ await expect(page.locator('#cardPlaySteps option')).toHaveCount(1);
+ const student=page.frameLocator('#cardStudentFrame');
+ await expect(student.locator('.round-intro')).toBeVisible();
+ await expect(student.locator('.round-results-page')).toHaveCount(0);
+ await page.evaluate(()=>window.doneLoading([]));
+ await expect(page.locator('#cardPlaySafety')).toContainText('вопросы не найдены');
+ await expect(page.locator('#cardPlaySteps option')).toHaveCount(1);
+ await page.evaluate(()=>QwizCardSandbox.open({card:{type:'break',title:'Музыкальная пауза'}}));
+ await expect(page.locator('#cardPlaySteps option')).toHaveCount(1);
+ await expect(student.getByRole('heading',{name:'Музыкальная пауза'})).toBeVisible();
+ await expect(student.locator('.round-results-page')).toHaveCount(0);
 });
 
 test('Tug game is tappable offline and results are shown on the next manual phase',async({page})=>{
@@ -209,7 +234,7 @@ test('Geography preview does not fabricate a question when catalog is inaccessib
   loadQuestions:async()=>[]
  }));
  await expect(page.locator('#cardPlaySafety')).toContainText('Справочник недоступен');
- await expect(page.locator('#cardPlaySteps option')).toHaveCount(2);
+ await expect(page.locator('#cardPlaySteps option')).toHaveCount(1);
  await expect(page.locator('[data-card-geo-choice]')).toHaveCount(0);
 });
 
@@ -300,6 +325,11 @@ test('Device lab preserves a real device viewport and previews a real read-only 
 
 
 test('Preview controls have centered SVGs in equally sized buttons at phone and desktop widths',async({page})=>{
+ await page.evaluate(()=>{
+  state.topics=[{id:'test-topic',name:'Тема для проверки навигации'}];
+  state.cards[1].topic_id='test-topic';
+  loadSandboxQuestions=async()=>[{kind:'single',prompt:'Тестовый вопрос',options:['А','Б'],solution:{correct:0}}];
+ });
  for(const width of [320,768,1440]){
   await page.setViewportSize({width,height:800});
   await page.locator('[data-play-card="1"]').click();
@@ -364,4 +394,51 @@ test('Secret Code remains interactive in iPad and computer preview',async({page}
  await expect(page.locator('.arcade-secret-slot.filled')).toHaveCount(2);
  await page.getByRole('button',{name:'ТВ в аудитории',exact:true}).click();
  await expect(choices).toHaveCount(0);
+});
+
+
+test('Back moves within a round, crosses the card boundary, and reuses question reads',async({page})=>{
+ await page.evaluate(()=>{
+  state.topics=[{id:'flags',name:'Флаги мира'}];state.cards[1].topic_id='flags';
+  window.backTestReads=0;
+  loadSandboxQuestions=async()=>{window.backTestReads++;return [{
+   id:'question',kind:'single',prompt:'Локальный вопрос',options:['Да','Нет'],solution:{correct:0}
+  }]};
+ });
+ await page.locator('[data-play-card="1"]').click();
+ const prev=page.locator('#cardPlayPrev'),next=page.locator('#cardPlayNext');
+ await expect(page.locator('#cardPlaySteps option')).toHaveCount(4);
+ await next.click();
+ await expect(page.locator('#cardPlayMeta')).toContainText('Этап 2 из 4');
+ await prev.click();
+ await expect(page.locator('#cardPlayMeta')).toContainText('Этап 1 из 4');
+ await prev.click();
+ await expect(page.locator('#cardPlayTitle')).toHaveText('Начало игры');
+ await expect(prev).toBeDisabled();
+ await next.click();
+ await expect(page.locator('#cardPlaySteps option')).toHaveCount(4);
+ await expect(page.locator('#cardPlayMeta')).toContainText('Этап 1 из 4');
+ expect(await page.evaluate(()=>window.backTestReads)).toBe(1);
+});
+
+test('Back replays the Secret Code reveal, even after the old reveal timed out',async({page})=>{
+ await page.clock.install();
+ await page.evaluate(async()=>{
+  await QwizCardSandbox.open({card:{title:'Секретный код',type:'round',settings:{
+   arcade_mode:'sequence_memory',secret_challenge:1
+  }}});
+ });
+ await page.locator('#cardPlayNext').click();
+ await expect(page.locator('#cardPlaySteps')).toHaveValue('1');
+ await page.clock.fastForward(30000);
+ await expect(page.locator('#cardPlaySteps')).toHaveValue('2');
+ await page.locator('#cardPlayPrev').click();
+ await expect(page.locator('#cardPlaySteps')).toHaveValue('1');
+});
+
+test('Geography editor lists eight usable map modes without coat-of-arms or license placeholder',async({page})=>{
+ const panel=page.locator('#cardGeoSettings');
+ expect(await panel.locator('#cardGeoModes input:not(:disabled)').count()).toBe(8);
+ expect(await panel.locator('#cardGeoModes input[value=coat]').count()).toBe(0);
+ expect(await panel.textContent()).not.toMatch(/герб|лицензи/i);
 });

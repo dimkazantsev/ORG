@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 const URL='http://127.0.0.1:8080/next/arcade-qa-fixture.html';
-for(const [width,height] of [[320,480],[390,844],[568,320]]){
- test('Secret Code preserves symbols and reachable answer controls at '+width+'×'+height,async({page})=>{
+for(const [width,height] of [[320,480],[390,844],[568,320],[768,1024],[1440,850]]){
+ test('Secret Code keeps compact and reachable answer controls at '+width+'×'+height,async({page})=>{
   await page.setViewportSize({width,height});
   await page.goto(URL);
   await page.evaluate(()=>{window.setFixturePlayer();window.mountExample('sequence_memory',false,true);});
@@ -10,12 +10,17 @@ for(const [width,height] of [[320,480],[390,844],[568,320]]){
   const dimensions=await page.evaluate(()=>{
    const panel=document.querySelector('#gameContent'),scene=document.querySelector('.arcade-scene'),
     symbol=document.querySelector('[data-secret-symbol]'),r=scene.getBoundingClientRect();
+   const grid=document.querySelector('.arcade-secret-choices'),g=grid.getBoundingClientRect();
+   const buttons=[...grid.querySelectorAll('button')].map(node=>node.getBoundingClientRect());
    return {overflow:getComputedStyle(panel).overflowY,scene:r.height,symbol:symbol.getBoundingClientRect().height,
+    fit:buttons.every(b=>b.left>=g.left&&b.right<=g.right+1&&b.height>=44),grid:g.width,
     scrollWidth:document.documentElement.scrollWidth,windowWidth:innerWidth};
   });
   expect(dimensions.overflow).toBe('auto');
-  expect(dimensions.scene).toBeGreaterThanOrEqual(70);
-  expect(dimensions.symbol).toBeGreaterThan(25);
+  expect(dimensions.scene).toBeLessThanOrEqual(84);
+  expect(dimensions.symbol).toBe(0);
+  expect(dimensions.fit).toBe(true);
+  expect(dimensions.grid).toBeLessThanOrEqual(410);
   expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.windowWidth+2);
   const submit=page.locator('[data-secret-submit]');
   await submit.evaluate(el=>el.scrollIntoView({block:'end'}));
@@ -28,6 +33,7 @@ for(const [width,height] of [[320,480],[390,844],[568,320]]){
   await page.locator('[data-secret-choice="red"]').click();
   await page.locator('[data-secret-choice="blue"]').click();
   await expect(page.locator('.arcade-secret-slot.filled')).toHaveCount(2);
+  if(width===390){await page.locator('#gameContent').evaluate(el=>{el.scrollTop=0});await page.screenshot({path:'/tmp/qwiz-secret-answer.png',animations:'disabled'});}
  });
 }
 test('Bonus modal closes upon a confirmed choice and stays closed after refresh',async({page})=>{
@@ -56,4 +62,23 @@ test('Bonus modal remains visible through ten seconds and closes only at server 
  await expect(page.locator('#test-root .arcade-player.is-vote-transition')).toBeVisible();
  await expect(page.locator('#test-root .arcade-ranks')).toBeVisible();
  await expect.poll(()=>page.evaluate(()=>window.accepted.filter(x=>x.action==='boost-vote').length)).toBe(0);
+});
+
+test('Secret Code displays rules for ten seconds without early symbol requests',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(URL);
+ await page.clock.install();
+ await page.evaluate(()=>{window.setFixturePlayer();window.mountExample('sequence_memory',false,true,true)});
+ const stage=page.locator('[data-secret-stage]');
+ await expect(stage).toHaveAttribute('data-secret-state','ready');
+ await expect(stage).toContainText('Запомните порядок');
+ await expect(stage.locator('[data-secret-symbol]')).toHaveText('10 с');
+ await page.screenshot({path:'/tmp/qwiz-secret-rules.png',animations:'disabled'});
+ await page.clock.runFor(9400);
+ await expect(stage).toHaveAttribute('data-secret-state','ready');
+ expect(await page.evaluate(()=>window.accepted.filter(x=>x.action==='secret-read').length)).toBe(0);
+ await page.clock.runFor(1700);
+ await expect(stage).toHaveAttribute('data-secret-state','show');
+ await expect(stage.locator('[data-secret-symbol]')).toHaveText('👑');
+ expect(await stage.locator('[data-secret-symbol]').evaluate(n=>n.getBoundingClientRect().height)).toBeGreaterThan(36);
 });

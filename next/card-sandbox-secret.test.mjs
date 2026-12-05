@@ -89,8 +89,10 @@ test('Secret Code sandbox shows symbols, accepts once, reveals only local points
  const sandbox=makeSandbox(30);
  await sandbox.open();
  sandbox.select('1');
- assert.match(sandbox.html(),/ПРИГОТОВЬТЕСЬ/);
- sandbox.advance(1700);
+ assert.match(sandbox.html(),/ПРОЧИТАЙТЕ ПРАВИЛА/);
+ sandbox.advance(9500);
+ assert.doesNotMatch(sandbox.html(),/ЗАПОМНИТЕ СИМВОЛ/);
+ sandbox.advance(600);
  assert.match(sandbox.html(),/ЗАПОМНИТЕ СИМВОЛ/);
  sandbox.advance(9000);
  assert.match(sandbox.html(),/data-card-secret-choice=/);

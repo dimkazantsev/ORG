@@ -9,6 +9,7 @@ window.QwizCardSandbox=(()=>{
  const names={locate:'Найти субъект',identify:'Угадать название',capital:'Административный центр',flag:'Флаг субъекта',silhouette:'Угадать по контуру',neighbour:'Соседи',detective:'Географический детектив',district:'Федеральный округ'};
  const secretGlyphs={red:'🔴',blue:'🔵',yellow:'🟡',green:'🟢',ru:'🇷🇺',cn:'🇨🇳',br:'🇧🇷',jp:'🇯🇵',fr:'🇫🇷',de:'🇩🇪',it:'🇮🇹',star:'⭐',shield:'🛡️',crown:'👑',eagle:'🦅',globe:'🌐',torch:'🔥',letter:'📜',dove:'🕊️',key:'🔑',seal:'📩'};
  const secretGlyph=value=>secretGlyphs[value]||'◆';
+ const SECRET_READY_MS=10000,SECRET_SHOW_MS=1100;
  let session=null,seq=0,dataQueue=Promise.resolve();
  const devices={player:[390,844,'iPhone'],tablet:[820,1180,'iPad'],desktop:[1280,800,'Компьютер'],audience:[1280,720,'ТВ в аудитории']};
  function fitDevice(){
@@ -45,7 +46,8 @@ window.QwizCardSandbox=(()=>{
   if(mode==='russia_map'){
    const steps=[{kind:'intro',label:'Заставка'}];
    s.geoQuestions.forEach((q,i)=>{steps.push({kind:'geo-question',i,label:'Вопрос '+(i+1)});steps.push({kind:'geo-answer',i,label:'Ответ '+(i+1)})});
-   steps.push({kind:'summary',label:'Итоги'});return steps;
+   if(s.geoQuestions.length)steps.push({kind:'summary',i:s.geoQuestions.length-1,label:'Итоги'});
+   return steps;
   }
   if(mode==='sequence_memory')return [
    {kind:'intro',label:'Заставка'},
@@ -60,11 +62,12 @@ window.QwizCardSandbox=(()=>{
   if(c.type==='round'){
    const steps=[{kind:'intro',label:'Заставка'}];
    s.questions.forEach((q,i)=>{steps.push({kind:'question',i,label:'Вопрос '+(i+1)});steps.push({kind:'answer',i,label:'Ответ '+(i+1)})});
-   steps.push({kind:'summary',label:'Итоги'});return steps;
+   if(s.questions.length)steps.push({kind:'summary',i:s.questions.length-1,label:'Итоги'});
+   return steps;
   }
   if(c.type==='intro')return[{kind:'intro',label:'Начало игры'}];
   if(c.type==='finale')return[{kind:'summary',label:'Общий зачёт'}];
-  return [{kind:'intro',label:'Заставка'},{kind:'generic',label:'Показ карточки'},{kind:'summary',label:'Далее'}];
+  return [{kind:'generic',label:'Показ карточки'}];
  }
  function answerKeys(q){
   const solution=q.solution||{};
@@ -186,25 +189,26 @@ window.QwizCardSandbox=(()=>{
   const template=s.secretTemplate,code=s.secretCode||[];
   if(!template||!code.length)return '<div class="card-play-intro"><h3>'+(s.error?'Испытание недоступно':'Загружаем испытание…')+'</h3><p>'+esc(s.error||'Получаем выбранный шаблон из каталога 30 испытаний.')+'</p></div>';
   const showing=kind==='secret-show',answering=kind==='secret-answer',result=kind==='secret-result';
-  let index=-1;
+  let index=-1,readySeconds=10;
   if(showing){
    if(!s.secretShowStart)s.secretShowStart=Date.now();
    const elapsed=Date.now()-s.secretShowStart;
-   if(elapsed>=1500)index=Math.floor((elapsed-1500)/1100);
-   const remaining=elapsed<1500?1500-elapsed:1100-((elapsed-1500)%1100);
+   if(elapsed>=SECRET_READY_MS)index=Math.floor((elapsed-SECRET_READY_MS)/SECRET_SHOW_MS);
+   readySeconds=Math.max(1,Math.ceil((SECRET_READY_MS-elapsed)/1000));
+   const remaining=index<0?Math.min(1000,SECRET_READY_MS-elapsed):SECRET_SHOW_MS-((elapsed-SECRET_READY_MS)%SECRET_SHOW_MS);
    clearTimeout(s.secretTimer);
    s.secretTimer=setTimeout(()=>{if(session===s&&s.step===1)paint()},Math.max(20,remaining+12));
   }
-  const glyph=showing&&index>=0&&index<code.length?secretGlyph(code[index]):answering?'🔒':result?'✓':'✦';
-  const label=showing?(index<0?'ПРИГОТОВЬТЕСЬ':'ЗАПОМНИТЕ СИМВОЛ'):answering?'ВОССТАНОВИТЕ КОД':'РЕЗУЛЬТАТ';
-  const progress=showing?(index<0?'Символы появятся по одному':(Math.min(code.length,index+1)+' / '+code.length)):
+  const glyph=showing&&index>=0&&index<code.length?secretGlyph(code[index]):answering?'🔒':result?'✓':readySeconds+' с';
+  const label=showing?(index<0?'ПРОЧИТАЙТЕ ПРАВИЛА':'ЗАПОМНИТЕ СИМВОЛ'):answering?'ВОССТАНОВИТЕ КОД':'РЕЗУЛЬТАТ';
+  const progress=showing?(index<0?'Запомните порядок символов. После показа повторите его и нажмите «Подтвердить».':(Math.min(code.length,index+1)+' / '+code.length)):
    answering?'Введите символы в показанном порядке':'Локальный результат испытания';
   let panel='';
   if(answering){
    const chosen=s.secretAnswer||[];
    panel='<p class="arcade-secret-hint">'+(s.view==='audience'?'Участники восстанавливают последовательность на телефонах.':
     'Вспомните порядок символов. Нажимайте кнопки ниже; повторы допускаются.')+'</p>'+
-    '<div class="arcade-secret-slots" aria-label="Ваш код">'+Array.from({length:code.length},(_,i)=>
+    '<div class="arcade-secret-slots" style="--secret-cols:'+Math.min(5,code.length)+'" aria-label="Ваш код">'+Array.from({length:code.length},(_,i)=>
      '<span class="arcade-secret-slot'+(chosen[i]?' filled':'')+'">'+(chosen[i]&&s.view!=='audience'?secretGlyph(chosen[i]):i+1)+'</span>').join('')+'</div>';
    if(s.view!=='audience'&&!s.secretSubmitted)panel+='<div class="arcade-secret-choices" role="group" aria-label="Кнопки кода">'+
     template.palette.map(id=>'<button type="button" data-card-secret-choice="'+esc(id)+'" aria-label="Добавить символ '+esc(id)+'" '+(chosen.length>=code.length?'disabled':'')+'>'+secretGlyph(id)+'</button>').join('')+'</div>'+
@@ -215,10 +219,10 @@ window.QwizCardSandbox=(()=>{
    panel=s.secretSubmitted?'<p class="arcade-secret-done">В тесте: '+s.secretPoints+' / 10 · совпало '+s.secretExact+' из '+code.length+'</p>'+
     '<p class="arcade-secret-hint">Правильный код: '+code.map(secretGlyph).join(' ')+'</p>':
     '<p class="arcade-secret-hint">Ответ ещё не подтверждён. Вернитесь к этапу «Ввод кода», затем нажмите «Подтвердить».</p>';
-  }else panel='<p class="arcade-secret-hint">Следите за сменой символов. Это локальная демонстрация, без связи с комнатой.</p>';
+  }
   return '<section class="card-play-arcade card-play-secret"><div class="arcade-shell arcade-player" data-arcade-root="sequence_memory">'+
    '<p class="card-play-overline">'+esc(template.name)+' · уровень '+Number(template.level||1)+' · '+code.length+' символов</p>'+
-   '<div class="arcade-scene"><div class="arcade-secret-scene" role="status" aria-live="off">'+
+   '<div class="arcade-scene"><div class="arcade-secret-scene" data-secret-state="'+(showing?(index<0?'ready':'show'):answering?'answer':'result')+'" role="status" aria-live="off">'+
    '<span class="arcade-secret-eyebrow">'+label+'</span><span class="arcade-secret-symbol">'+glyph+'</span>'+
    '<span class="arcade-secret-progress">'+progress+'</span></div></div>'+
    '<div class="arcade-secret-panel">'+panel+'</div></div></section>';
@@ -309,7 +313,7 @@ window.QwizCardSandbox=(()=>{
   const state={room_id:s.previewId,code:'DEADC0DE',title:s.topic||'Тестовая игра',phase,index:i,
    total:Math.max(1,s.questions.length,s.geoQuestions.length),activity,question:q,
    eligible:true,has_answer:false,me:{id:players[0].id,team_id:teams[0].id},teams,
-   public_stats:{teams,players},round_results:{teams,players},
+   public_stats:{teams,players},round_results:!final&&step.kind==='summary'?{teams,players}:null,
    ends_at:new Date(Date.now()+1000*(step.kind==='intro'?Math.max(4,Number(c.seconds)||8):Math.max(10,Number(c.settings?.question_seconds)||30))).toISOString()};
   if(phase==='result'&&q){
    const first=q.options[q.correct];
@@ -332,7 +336,7 @@ window.QwizCardSandbox=(()=>{
   student.hidden=audience||!data;projector.hidden=!audience||!data;screen.hidden=!!data;
   if(!data)return false;
   const method=audience?'QwizAudiencePreview':'QwizStudentPreview';
-  const key=[s.previewId,s.draw,s.step].join('/');
+  const key=[s.previewId,s.draw,current.kind,current.i??''].join('/');
   function show(){
    if(session!==s||frame.hidden||frame.dataset.scene===key)return;
    const api=frame.contentWindow?.[method];if(!api)return;
@@ -355,7 +359,7 @@ window.QwizCardSandbox=(()=>{
   const dialog=el('cardPlayDialog');if(!dialog?.open)return;
   const steps=stages(s);s.step=cap(s.step,0,steps.length-1);
   if(s.step===1&&steps[1]?.kind==='secret-show'&&s.secretShowStart&&s.secretCode?.length&&
-     Date.now()-s.secretShowStart>=1500+s.secretCode.length*1100){s.step=2;}
+     Date.now()-s.secretShowStart>=SECRET_READY_MS+s.secretCode.length*SECRET_SHOW_MS){s.step=2;}
   clearTimeout(s.secretTimer);s.secretTimer=null;
   const current=steps[s.step];
   const visibleStep=s.step+':'+s.view;
@@ -378,12 +382,16 @@ window.QwizCardSandbox=(()=>{
   if(picker.previewOptions!==options){picker.innerHTML=options;picker.previewOptions=options;}
   picker.value=String(s.step);
   picker.parentElement.hidden=steps.length===1;
-  el('cardPlayPrev').hidden=steps.length===1;
-  el('cardPlayNext').hidden=steps.length===1;
-  el('cardPlayPrev').disabled=s.step<=0;
-  el('cardPlayNext').disabled=s.step>=steps.length-1;
-  el('cardPlayNext').setAttribute('aria-label',s.step>=steps.length-1?'Последний этап':'Далее');
-  el('cardPlayNext').title=s.step>=steps.length-1?'Последний этап':'Далее';
+  const previousCard=!!s.sequence?.[s.sequenceIndex-1],nextCard=!!s.sequence?.[s.sequenceIndex+1];
+  const first=s.step===0,last=s.step===steps.length-1;
+  for(const [id,enabled,label] of [
+   ['cardPlayPrev',!first||previousCard,first&&previousCard?'Предыдущая карточка':'Назад'],
+   ['cardPlayNext',!last||nextCard,last?(nextCard?'Следующая карточка':'Последний этап'):'Далее']
+  ]){
+   const button=el(id);
+   button.hidden=steps.length===1&&!previousCard&&!nextCard;button.disabled=!enabled;
+   button.setAttribute('aria-label',label);button.title=label;
+  }
   for(const b of dialog.querySelectorAll('[data-card-view]'))b.setAttribute('aria-pressed',String(b.dataset.cardView===s.view));
   el('cardPlayScreen').classList.toggle('is-audience',s.view==='audience');
   el('cardPlayScreen').classList.toggle('is-player',s.view!=='audience');
@@ -408,19 +416,22 @@ window.QwizCardSandbox=(()=>{
   const dialog=el('cardPlayDialog');if(dialog?.open)dialog.close();
   if(el('cardPlayScreen'))el('cardPlayScreen').replaceChildren();
  }
- async function open({card,topic,loadQuestions,loadMap,loadCatalog,sequence,sequenceIndex=0,view="player"}){
+ async function open({card,topic,loadQuestions,loadMap,loadCatalog,sequence,sequenceIndex=0,view="player",previewCache=new Map(),lastStage=false}){
   const dialog=el('cardPlayDialog');if(!dialog)return;
   if(session)clearTimeout(session.secretTimer);
   const token=++seq;
-  session={previewId:'card-preview-'+token,card:JSON.parse(JSON.stringify(card)),topic:String(topic||''),view,sequence,sequenceIndex,step:0,questions:[],geoQuestions:[],mapRegions:[],optionOrder:new WeakMap(),loading:false,error:''};
+  session={previewId:'card-preview-'+token,card:JSON.parse(JSON.stringify(card)),topic:String(topic||''),view,sequence,sequenceIndex,previewCache,step:0,questions:[],geoQuestions:[],mapRegions:[],optionOrder:new WeakMap(),loading:false,error:''};
   resetRound();
   const s=session;
   const mode=s.card.settings?.arcade_mode;
   const needsData=mode==='sequence_memory'||(s.card.type==='round'&&(!mode||mode==='russia_map'));
-  s.loading=needsData;
+  const cached=previewCache.get(sequenceIndex);
+  if(cached)Object.assign(s,cached);
+  s.loading=needsData&&!cached;
   if(!dialog.open)dialog.showModal();
+  if(lastStage&&!s.loading)s.step=stages(s).length-1;
   paint();
-  if(!needsData)return;
+  if(!s.loading)return;
   const queued=dataQueue.then(async()=>{
   if(token!==seq||session!==s)return;
   try{
@@ -451,31 +462,50 @@ window.QwizCardSandbox=(()=>{
     s.questions=(Array.isArray(questions)?questions:[]).map(q=>({...q,options:Array.isArray(q.options)?q.options:[]}));
     if(!s.questions.length)s.error='Для выбранной темы и механик вопросы не найдены. Сначала добавьте или опубликуйте вопросы.';
    }
+   if(!s.error)previewCache.set(sequenceIndex,{questions:s.questions,geoQuestions:s.geoQuestions,
+    mapRegions:s.mapRegions,optionOrder:s.optionOrder,secretTemplate:s.secretTemplate,secretCode:s.secretCode});
   }catch(e){s.error=e?.message||'Не удалось получить вопросы'}
-  finally{if(token===seq&&session===s){s.loading=false;paint()}}
+  finally{if(token===seq&&session===s){
+   s.loading=false;
+   if(lastStage&&s.step===0)s.step=stages(s).length-1;
+   paint();
+  }}
   });
   dataQueue=queued.catch(()=>{});
   return queued;
+ }
+ function goToStep(s,step){
+  if(step!==s.step&&stages(s)[step]?.kind==='secret-show')s.secretShowStart=0;
+  s.step=step;paint();
+ }
+ function changeCard(s,direction,lastStage=false){
+  const sequenceIndex=s.sequenceIndex+direction,entry=s.sequence?.[sequenceIndex];
+  if(entry)void open({...entry,sequence:s.sequence,sequenceIndex,view:s.view,previewCache:s.previewCache,lastStage});
  }
  function init(){
   const dialog=el('cardPlayDialog');if(!dialog)return;
   if(typeof ResizeObserver==='function')new ResizeObserver(fitDevice).observe(el('cardPreviewFit'));
   else window.addEventListener('resize',fitDevice);
   dialog.addEventListener('close',()=>{if(!dialog.open)close()});
-  el('cardPlaySteps').onchange=e=>{if(session){session.step=Number(e.target.value);paint()}};
+  el('cardPlaySteps').onchange=e=>{if(session)goToStep(session,Number(e.target.value))};
   dialog.addEventListener('click',e=>{
    if(e.target===dialog){close();return}
    const button=e.target.closest('button');
    if(!button||!session)return;
    const s=session;
    if(s.sequence&&['cardPlayPreviousCard','cardPlayNextCard'].includes(button.id)){
-    const sequenceIndex=s.sequenceIndex+(button.id==='cardPlayNextCard'?1:-1);
-    if(s.sequence[sequenceIndex])void open({...s.sequence[sequenceIndex],sequence:s.sequence,sequenceIndex,view:s.view});
+    changeCard(s,button.id==='cardPlayNextCard'?1:-1);
     return;
    }
    if(button.matches('[data-card-close]')){close();return}
-   if(button.id==='cardPlayPrev'){s.step-=1;paint();return}
-   if(button.id==='cardPlayNext'){s.step+=1;paint();return}
+   if(button.id==='cardPlayPrev'){
+    if(s.step>0)goToStep(s,s.step-1);else changeCard(s,-1,true);
+    return;
+   }
+   if(button.id==='cardPlayNext'){
+    if(s.step<stages(s).length-1)goToStep(s,s.step+1);else changeCard(s,1);
+    return;
+   }
    if(button.hasAttribute('data-card-view')){s.view=button.dataset.cardView;paint();return}
    if(button.hasAttribute('data-card-restart')){s.step=0;resetRound();paint();return}
    if(button.hasAttribute('data-card-pick')){
