@@ -457,6 +457,7 @@ test('Projector, sound and music buttons retain crisp SVG icons through toggles'
   },error:null})};
   renderProjectorPreferences();
  });
+ await page.locator('#hostOpenSettings').click();
  const buttons=page.locator('#showRoomProjection,#hostProjectorSound,#hostProjectorMusic,#openScreen');
  await expect(buttons).toHaveCount(4);
  for(const id of ['showRoomProjection','hostProjectorSound','hostProjectorMusic','openScreen']){

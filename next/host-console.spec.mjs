@@ -1,0 +1,141 @@
+import {test,expect} from '@playwright/test';
+const base='http://127.0.0.1:8080/next/';
+const teams=['Космос','Север','Горизонт','Полюс'].map((name,i)=>({id:'team'+i,name,score:240-i*25}));
+const people=['Анна Михайлова','Иван Соколов','Лев Ёлкин','Виктория Васильева'].map((nickname,i)=>({nickname,score:80-i*10,position:i+1,answers:6,correct:5-i}));
+const room={
+ room_id:'sample-room',code:'AABBCCDD',title:'Семинар · ОРГ',phase:'result',index:5,total:12,teams,
+ players:people.map((p,i)=>({id:'p'+i,name:p.nickname,team_id:teams[i].id})),
+ question:{prompt:'Какой принцип лежит в основе командного решения?'},answers_count:4,
+ public_stats:{teams,players:people},ends_at:'2099-01-01T00:00:00Z',control_revision:'fixture'
+};
+async function boot(page,width=1440){
+ const errors=[],liveRequests=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('request',r=>{if(r.url().includes('.supabase.co/'))liveRequests.push(r.url())});
+ await page.route('https://*.supabase.co/**',r=>r.abort());
+ await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',
+  body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'}));
+ await page.setViewportSize({width,height:840});
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await page.goto(base+'workspace.html',{waitUntil:'load'});
+ await expect(page.locator('#workspaceLoading')).toBeHidden();
+ await page.evaluate(s=>{
+  window.roomFixture=s;window.hostCalls=[];
+  const mockState=()=>{
+   window.hostCalls.push('state');return {data:window.roomFixture};
+  };
+  state.db={rpc:async(name)=>{
+   if(name==='qwiz_party_state')return mockState();
+   window.hostCalls.push(name);
+   if(name==='qwiz_host_slide_deck')return {data:{total:s.total,slides:[
+    {kind:'question',index:4,prompt:'Предыдущий не должен мешать'},
+    {kind:'question',index:5,prompt:s.question.prompt,options:['Консенсус','Жребий','Чередование','Вето'],correct:0},
+    {kind:'question',index:6,prompt:'Следующий не раскрывается целиком'}
+   ]}};
+   if(name==='qwiz_party_control_checked')return {data:{phase:'result'}};
+   return {data:[]};
+  },channel:()=>({on(){return this},subscribe(){return this},send:async()=>{}}),removeChannel(){}};
+  state.roomCode=s.code;state.room=s;
+  section('rooms');$('liveConsole').hidden=false;connection('ready','Тестовые данные');
+  let now=Date.now();
+  s.ends_at=new Date(now+26000).toISOString();renderLive(s);
+  $('liveConsole').scrollIntoView({block:'start',behavior:'instant'});
+ },room);
+ await expect(page.locator('#moderatorSlides .is-current')).toContainText('командного решения');
+ await page.locator('#liveConsole').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+ return {errors,liveRequests};
+}
+test('Current slide and next summary sit alongside both rankings; full display and search need no RPC',async({page})=>{
+ const {liveRequests,errors}=await boot(page);
+ await expect(page.locator('#moderatorSlides .moderator-slide')).toHaveCount(1);
+ await expect(page.locator('#hostNextStage')).toHaveText('Далее: Вопрос №7');
+ await expect(page.locator('#hostTeamTop li')).toHaveCount(3);
+ await expect(page.locator('#hostPlayerTop li')).toHaveCount(3);
+ await expect(page.locator('#liveRoundStats')).toHaveText('Личный рейтинг после вопроса №6');
+ const [scene,ranks]=await Promise.all([page.locator('.host-stage').boundingBox(),page.locator('.host-rank').boundingBox()]);
+ expect(scene.x+scene.width).toBeLessThan(ranks.x);expect(Math.abs(scene.y-ranks.y)).toBeLessThan(1);
+ await page.screenshot({path:'/tmp/qwiz-host-desktop.png',animations:'disabled'});
+ const before=await page.evaluate(()=>window.hostCalls.slice());
+ await page.locator('#hostShowRanks').click();
+ const dialog=page.locator('#hostRanksDialog');
+ await expect(dialog).toBeVisible();
+ await expect(dialog.locator('#liveRanking li')).toHaveCount(4);
+ await expect(dialog.locator('#liveRoster li')).toHaveCount(4);
+ await dialog.locator('#hostRankSearch').fill('ёлкин');
+ await expect(dialog.locator('#liveRoster li')).toHaveCount(1);
+ await expect(dialog.locator('#liveRoster')).toContainText('Лев Ёлкин');
+ await dialog.locator('#hostRankSearch').fill('горизонт');
+ await expect(dialog.locator('#liveRanking li')).toHaveCount(1);
+ await expect(dialog.locator('#liveRoster')).toContainText('Ничего не найдено.');
+ await dialog.getByRole('button',{name:'Закрыть'}).click();
+ await expect(dialog).toBeHidden();
+ expect(await page.evaluate(()=>window.hostCalls)).toEqual(before);
+ await page.locator('#hostOpenSettings').click();
+ await expect(page.locator('#hostRoomSettings')).toHaveJSProperty('open',true);
+ await expect(page.locator('#teamManager')).toBeVisible();
+ expect(liveRequests).toEqual([]);expect(errors).toEqual([]);
+});
+test('Personal scores hold the last revealed question and are not carried to another room',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>{
+  const s={...window.roomFixture,phase:'question',index:6,public_stats:{teams:window.roomFixture.teams,players:[]}};
+  renderLive(s);
+ });
+ await expect(page.locator('#hostPlayerTop')).toContainText('Анна Михайлова');
+ await expect(page.locator('#liveRoundStats')).toContainText('вопроса №6');
+ await page.evaluate(()=>{
+  const s={...window.roomFixture,room_id:'new-sample',code:'11223344',phase:'question',index:0,public_stats:{teams:[],players:[]}};
+  state.roomCode=s.code;state.room=s;renderLive(s);
+ });
+ await expect(page.locator('#hostPlayerTop')).not.toContainText('Анна Михайлова');
+ await expect(page.locator('#hostPlayerTop')).toContainText('после показа результатов');
+});
+for(const width of [320,390,768]){
+ test('Controls and both ranking cards are usable at '+width+'px',async({page})=>{
+  await boot(page,width);
+  const actions=page.locator('.host-command .live-actions');
+  await expect(page.locator('#liveNext')).toBeEnabled();
+  await expect(page.locator('#livePause')).toBeEnabled();
+  await expect(page.locator('#liveStart')).toBeHidden();
+  await expect(page.locator('#hostRankHeading')).toBeVisible();
+  await expect(page.locator('#hostRoomSettings')).toHaveJSProperty('open',false);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  const y=(await actions.boundingBox()).y;
+  if(width<650){
+   await page.evaluate(()=>window.scrollBy(0,240));
+   expect(Math.abs((await actions.boundingBox()).y-y)).toBeLessThan(1);
+   expect((await page.locator('#liveNext').boundingBox()).height).toBeGreaterThanOrEqual(44);
+  }
+  if(width===390){await page.evaluate(()=>$('liveConsole').scrollIntoView({block:'start',behavior:'instant'}));expect((await page.locator('#liveConsole').boundingBox()).y).toBeLessThanOrEqual(18);await page.screenshot({path:'/tmp/qwiz-host-phone.png',animations:'disabled'});}
+  await page.locator('#hostShowRanks').click();
+  await expect(page.locator('#hostRanksDialog')).toBeVisible();
+  await page.locator('#hostRanksDialog [data-close]').click();
+  await expect(page.locator('#hostRanksDialog')).toBeHidden();
+  await page.locator('#hostOpenSettings').click();
+  await expect(page.locator('#teamManager')).toBeVisible();
+  const outside=await page.evaluate(()=>Array.from(document.querySelectorAll('main *')).filter(n=>{
+   const r=n.getBoundingClientRect();
+   return r.width>0&&r.right>innerWidth+1&&getComputedStyle(n).position!=='fixed';
+  }).slice(0,15).map(n=>[n.id,n.className,n.getBoundingClientRect().right]));
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),JSON.stringify(outside)).toBeLessThanOrEqual(1);
+ });
+}
+
+
+test('Opening a different room hides the previous ranking and controls until a fresh snapshot arrives',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>{
+  const old=state.db.rpc;
+  state.db.rpc=(name,args)=>name==='qwiz_party_state'&&args.p_code==='1234ABCD'?
+   new Promise(resolve=>{window.resolveRoom=()=>resolve({data:{
+    ...window.roomFixture,code:'1234ABCD',room_id:'new-room',phase:'lobby',title:'Другая игра',public_stats:{},players:[]
+   }})}):old(name,args);
+  void selectRoom('1234ABCD');
+ });
+ await expect(page.locator('.host-live-grid')).toBeHidden();
+ await expect(page.locator('#liveNext')).toBeHidden();
+ await page.evaluate(()=>window.resolveRoom());
+ await expect(page.locator('#activeRoomName')).toHaveText('Другая игра');
+ await expect(page.locator('#hostPlayerTop')).not.toContainText('Анна Михайлова');
+ await expect(page.locator('#liveStart')).toBeDisabled();
+});

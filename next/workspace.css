@@ -332,7 +332,7 @@ label{font-weight:650;font-size:12px;display:grid;gap:7px;min-width:0}
 .studio-polish .nav-link.selected .nav-count{background:#ffffff24;color:#fff}
 .studio-polish .nav-link.selected .nav-symbol{animation:qwiz-nav-in .4s var(--ease-out)}
 .studio-polish .nav-link:not(.selected):hover{border-color:#e0d2f5;background:#f4efff;transform:translateX(3px)}
-body.studio-polish .page>.page-head{position:relative;isolation:isolate;overflow:hidden;animation:none;margin-top:0;padding:26px 28px;border:1px solid #e3d7f6;border-radius:24px;background:linear-gradient(115deg,#f0e8ff 0%,#f8f5ff 46%,#fff 100%);box-shadow:0 8px 32px -26px #7040db55}
+body.studio-polish :is(.page,#hostRoomDirectory)>.page-head{position:relative;isolation:isolate;overflow:hidden;animation:none;margin-top:0;padding:26px 28px;border:1px solid #e3d7f6;border-radius:24px;background:linear-gradient(115deg,#f0e8ff 0%,#f8f5ff 46%,#fff 100%);box-shadow:0 8px 32px -26px #7040db55}
 .studio-polish .page-head::before{content:"";position:absolute;z-index:-1;right:90px;top:-150px;width:250px;height:250px;border-radius:50%;border:1px solid #d8c9f2;box-shadow:0 0 0 22px #e4d8f433,0 0 0 45px #eee5fa50;pointer-events:none}
 .studio-polish .page-head .eyebrow{display:inline-flex;gap:8px;align-items:center;color:var(--accent);font-size:9px;letter-spacing:.13em}
 .studio-polish .page-head .eyebrow::before{content:"";width:6px;height:6px;background:var(--accent);border-radius:2px;transform:rotate(-12deg)}
@@ -359,13 +359,13 @@ body.studio-polish .page>.page-head{position:relative;isolation:isolate;overflow
  .studio-polish .topic-chip:hover:not(.current){background:#f2ebff;border-color:#cdb8ed}
  .studio-polish .refresh-button:hover:not([aria-busy="true"]) .refresh-icon{transform:rotate(35deg)}
 }
-@media(max-width:1100px){body.studio-polish .page>.page-head{padding:23px}}
+@media(max-width:1100px){body.studio-polish :is(.page,#hostRoomDirectory)>.page-head{padding:23px}}
 @media(max-width:800px){
  .studio-polish .top-tools .connection{display:inline-flex;max-width:8px;font-size:0;gap:0;margin-right:4px}
  .studio-polish .top-tools .connection::before{width:6px;height:6px}
  .studio-polish .nav-link:not(.selected):hover{transform:none}
  .studio-polish .nav-link.selected{background:var(--accent);color:#fff}
- body.studio-polish .page>.page-head{padding:22px;border-radius:21px}
+ body.studio-polish :is(.page,#hostRoomDirectory)>.page-head{padding:22px;border-radius:21px}
 }
 @media(max-width:560px){
  .studio-polish .top-tools{gap:5px}
@@ -2201,4 +2201,112 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
  .insight-panel .insight-group,.insight-panel .insight-empty td{grid-column:1/-1}
  .insight-panel .student-table td:has(.insight-cell-label){grid-column:span 2;background:var(--bg);padding:4px 5px;border-radius:5px}
  .insight-cell-label{display:block;color:var(--muted);font-size:11px}
+}
+
+/* Live teacher console: one working screen, with detail on demand. */
+#roomsPage #liveConsole{padding:clamp(12px,2vw,23px);margin:0 0 24px;scroll-margin-top:8px}
+#roomsPage #liveConsole [hidden]{display:none!important}
+#hostRoomDirectory{scroll-margin-top:12px}
+#hostRoomDirectory:focus{outline:0}
+#hostRoomDirectory>.page-head{margin-bottom:14px}
+#liveConsole .live-console-head{flex-direction:row;align-items:center;flex-wrap:wrap;margin-bottom:11px}
+#liveConsole .live-console-head h2{font-size:clamp(20px,2.5vw,30px);line-height:1.16;overflow-wrap:anywhere;margin:4px 0}
+#liveConsole .live-console-head .live-code{font-size:13px;letter-spacing:.09em}
+#liveConsole .host-command{
+ position:sticky;top:8px;z-index:33;display:grid;grid-template-columns:minmax(0,1fr) auto;
+ gap:8px 12px;align-items:center;padding:8px 10px;margin:0 0 12px;
+ border:1px solid var(--line);border-radius:16px;background:#fff;box-shadow:0 7px 22px #442b7015;
+}
+#liveConsole .live-metrics{
+ display:grid;grid-template-columns:repeat(4,minmax(0,1fr));min-width:0;margin:0;gap:4px;
+}
+#liveConsole .live-metrics>div{padding:5px 6px;border:0;border-radius:8px;background:var(--accent-soft);min-width:0}
+#liveConsole .live-metrics strong{margin-top:1px;font-size:14px;line-height:1.3;overflow-wrap:anywhere}
+#liveConsole .live-metrics span{font-size:10px;line-height:1.2;overflow-wrap:anywhere}
+#liveConsole #liveClock{float:none;margin:0;min-width:78px}
+#liveConsole #liveClock .clock-value strong{font-size:25px}
+#liveConsole .live-actions{position:static;grid-column:1/-1;display:flex;align-items:center;gap:6px;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;backdrop-filter:none}
+#liveConsole .live-actions button{flex:1 1 0;width:auto;min-width:0;min-height:43px;padding:7px 9px;font-size:13px}
+#liveConsole .live-actions .ui-icon{width:16px;height:16px}
+#liveConsole[data-host-phase="lobby"] :is(#livePause,#liveNext,#liveFinish),
+#liveConsole[data-host-phase]:not([data-host-phase="lobby"]):not([data-host-phase="finished"]) #liveStart{display:none!important}
+#liveConsole .live-actions #liveFinish{background:#fff;color:#94334b;border:1px solid #eac8d1}
+#liveConsole .live-controls-hint{display:none}
+#liveConsole .room-readiness{margin:0 0 10px}
+#liveConsole #liveMessage:empty{display:none}
+#liveConsole .host-live-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#liveConsole .host-stage,#liveConsole .host-rank{
+ min-width:0;border:1px solid var(--line);border-radius:16px;padding:clamp(11px,1.6vw,17px);background:#faf8ff;
+}
+#liveConsole .host-card-heading{display:flex;justify-content:space-between;align-items:center;gap:7px;margin-bottom:7px}
+#liveConsole .host-card-heading h3{font-size:16px;margin:0}
+#liveConsole .host-card-heading>span{font-size:11px;color:var(--subtle);text-align:right}
+#liveConsole .host-card-heading button{min-height:36px}
+#liveConsole .host-stage .moderator-slides{display:block;min-width:0}
+#liveConsole .host-stage .moderator-slide.is-current{box-shadow:none;border:1px solid #e3d6f7;border-radius:12px}
+#liveConsole .host-stage .moderator-slide.is-current p{
+ display:block;overflow:visible;-webkit-line-clamp:unset;line-clamp:unset;
+ font-size:clamp(13px,1.45vw,17px);line-height:1.45;white-space:normal;overflow-wrap:anywhere;
+}
+#liveConsole .host-stage:has(.moderator-slide.is-current) .live-question{display:none}
+#liveConsole .host-stage .live-question{padding:10px 0;margin:0;background:none;border:0;font-size:14px;overflow-wrap:anywhere}
+#hostNextStage{padding:8px 0 0;margin:0;overflow-wrap:anywhere}
+#liveConsole .host-rank{background:#fff}
+#liveRoundStats{font-size:11px;color:#6d5c81;min-height:17px;margin-bottom:7px}
+.host-rank-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px}
+.host-rank-pair>section{min-width:0;border:1px solid var(--line);border-radius:11px;background:#faf8ff;padding:7px}
+.host-rank-pair h4,.host-ranks-dialog .host-rank-pair h3{font-size:12px;margin:0 0 5px}
+.host-rank-list{list-style:none;padding:0;margin:0}
+.host-rank-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px;align-items:baseline;min-width:0;border-top:1px solid var(--line);padding:7px 0;font-size:12px;line-height:1.32}
+.host-rank-row strong,.host-rank-pos{font-variant-numeric:tabular-nums}
+.host-rank-pos{display:inline-grid;place-items:center;min-width:15px;height:17px;padding:0 2px;border-radius:5px;background:#eee5fa;color:#603e8d;font-size:10px}
+.host-rank-name{min-width:0;overflow-wrap:anywhere}
+.host-rank-name small{display:block;margin-top:3px;color:var(--subtle);font-size:11px}
+.host-rank-empty{margin:5px 0;color:var(--subtle);font-size:11px;line-height:1.4}
+.host-settings{margin:12px 0 0;border:1px solid var(--line);border-radius:13px;background:#fff}
+.host-settings>summary{padding:11px 13px;min-height:44px;cursor:pointer;font-weight:780}
+.host-settings>summary span{margin-left:5px;color:var(--subtle);font-size:11px;font-weight:550}
+.host-settings-body{padding:6px 12px 12px}
+.host-settings .projector-prefs{justify-content:flex-start;margin:8px 0}
+#liveConsole[data-host-loading] :is(.host-command,.host-live-grid,.host-settings,.room-readiness,#hostOpenSettings){display:none!important}
+.host-ranks-dialog{width:min(740px,calc(100vw - 20px));max-height:calc(100dvh - 24px);border-radius:18px}
+.host-ranks-content{display:grid;gap:13px;padding:clamp(12px,3vw,23px)}
+.host-ranks-content>header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.host-ranks-content>header h2{margin:0;font-size:21px}
+.host-ranks-content>header p{margin:4px 0 0}
+.host-ranks-content>label{display:grid;gap:4px;font-size:13px;font-weight:700}
+.host-ranks-content>label input{min-height:44px}
+.host-ranks-dialog .host-rank-pair>section{padding:10px}
+.host-ranks-dialog .host-rank-row{font-size:13px}
+@media(min-width:1060px){
+ #liveConsole .host-live-grid{grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);align-items:start}
+ #liveConsole .host-command{grid-template-columns:minmax(0,1fr) auto minmax(295px,1.15fr)}
+ #liveConsole #liveClock:empty+.live-actions{grid-column:3}
+ #liveConsole .live-actions{grid-column:auto}
+}
+@media(max-width:650px){
+ html:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])){scroll-padding-top:8px}
+ #roomsPage:has(#liveConsole:not([hidden]):not([data-host-loading])){padding-bottom:calc(70px + env(safe-area-inset-bottom,0px))}
+ #liveConsole .host-command{position:static;grid-template-columns:minmax(0,1fr);padding:6px;gap:5px}
+ #liveConsole .live-metrics>div{padding:4px}
+ #liveConsole #liveClock{min-width:0}
+ #liveConsole #liveClock .stage-clock{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:1px 10px}
+ #liveConsole #liveClock .clock-label{text-align:left}
+ #liveConsole #liveClock .clock-value{justify-content:flex-end}
+ #liveConsole #liveClock .clock-track{grid-column:1/-1;margin:0}
+ #liveConsole #liveClock .clock-warning{grid-column:1/-1}
+ #liveConsole #liveClock .clock-warning:empty{display:none}
+ #liveConsole .live-actions{
+  position:fixed;inset:auto 8px calc(env(safe-area-inset-bottom,0px) + 8px);z-index:34;
+  padding:5px;background:#fff;border:1px solid var(--line);border-radius:13px;box-shadow:0 6px 27px #38245230;
+ }
+ #liveConsole .live-actions button{min-height:44px;font-size:11px;padding:5px;gap:4px}
+ #liveConsole .live-actions .ui-icon{width:14px;height:14px}
+ #liveConsole.is-finished .live-actions #liveStart{min-height:44px}
+ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden]):not([data-host-loading])) :is(#qwizUpdateBanner,#qwizPwaStatus){bottom:calc(70px + env(safe-area-inset-bottom,0px))!important}
+ .host-ranks-dialog .host-rank-pair{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:350px){
+ .host-rank-row{font-size:11px;gap:3px}
+ .host-rank-pair>section{padding:5px}
 }
