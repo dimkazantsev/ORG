@@ -57,6 +57,12 @@ jobs:
           test ! -e _site/legacy
           test ! -e _site/app.js
           test ! -e _site/styles.css
+          release="$(find _site -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f1)"
+          for page in index workspace presenter profile; do
+            sed -i "s|<!-- qwiz-release -->|<meta name=\"qwiz-release\" content=\"$release\">|" "_site/next/$page.html"
+            grep -Fq "$release" "_site/next/$page.html"
+          done
+          printf '{"version":"%s"}\n' "$release" > _site/next/release.json
           test -s _site/next/app.js
           test -s _site/next/index.html
           ! grep -Fq 'bderfrcfuhnutuoyudje.supabase.co' _site/next/app.js
