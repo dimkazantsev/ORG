@@ -9,7 +9,8 @@ const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt
 // Canonical names for legacy saved arcade cards and all player intro screens.
 const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Блиц-консенсус',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
 const playerArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_consensus':a.icon}:a};
-const storage={get(k){try{return sessionStorage.getItem('org2:'+k)}catch{return null}},set(k,v){try{sessionStorage.setItem('org2:'+k,v)}catch{}},del(k){try{sessionStorage.removeItem('org2:'+k)}catch{}}};
+const cardPreview=window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1';
+const storage={get(k){if(cardPreview)return null;try{return sessionStorage.getItem('org2:'+k)}catch{return null}},set(k,v){if(cardPreview)return;try{sessionStorage.setItem('org2:'+k,v)}catch{}},del(k){if(cardPreview)return;try{sessionStorage.removeItem('org2:'+k)}catch{}}};
 const ctx={client:null,role:'player',roomCode:null,room:null,quizzes:[],channel:null,refreshing:false,lastRefresh:0,releaseAttemptAt:0,refreshTimer:null,clock:null,mode:'home',visibleTab:'library',clockOffset:0,gameCue:''};
 function text(id,value){if($(id))$(id).textContent=value==null?'':String(value)}
 const noticeTimers=new Map();
@@ -798,7 +799,7 @@ function attach(){q('#logoHome').addEventListener('click',home);
    periodicPoll();
   },delay);
  };
- setTimeout(()=>{if(ctx.roomCode&&!document.hidden&&navigator.onLine)refreshRoom(false,{queueIfChecking:false});periodicPoll()},Math.floor(roomPollOffset()/4));
+ if(!cardPreview)setTimeout(()=>{if(ctx.roomCode&&!document.hidden&&navigator.onLine)refreshRoom(false,{queueIfChecking:false});periodicPoll()},Math.floor(roomPollOffset()/4));
  ctx.clock=setInterval(updateClocks,500);
  renderQrPanels();
  const incoming=new URLSearchParams(location.search).get('room');
@@ -898,5 +899,47 @@ async function init(){attach();QwizStage.decorateControls();if(!window.supabase?
  ctx.client=window.supabase.createClient(URL_SUPABASE,KEY_SUPABASE);
  await restore();
 }
-window.addEventListener('DOMContentLoaded',init);
-window.addEventListener('pageshow',event=>{if(event.persisted)restore()});
+function initStudentPreview(){
+ attach();
+ QwizStage.decorateControls();
+ const answers=new Map();
+ let room=null;
+ const stop=()=>{window.QwizGeo?.stop('player');window.QwizArcade?.stop('player');QwizStage.cancelAssemblyDrag?.($('gameContent'));};
+ window.QwizStudentPreview=Object.freeze({
+  show(state,geo=null,geometry=null,expected=null){
+   stop();
+   if(room!==state.room_id){room=state.room_id;answers.clear();}
+   if(geometry)window.QwizGeo?.usePreviewGeometry(geometry);
+   const index=state.index;
+   let geoState=geo;
+   ctx.client={rpc:async(name,args={})=>{
+    if(name==='org_next_answer'||name==='qwiz_submit_answer'){
+     answers.set(index,args.p_payload??{index:args.p_choice});
+     return {data:{accepted:true},error:null};
+    }
+    if(name==='qwiz_my_question_result'){
+     const answer=answers.get(index);
+     return {data:{answered:!!answer,correct:!!answer&&Array.isArray(expected)&&JSON.stringify(answer.items)===JSON.stringify(expected)},error:null};
+    }
+    if(name==='qwiz_geo_play'&&geoState){
+     if(args.p_answer!=null&&geoState.open){
+      const verdict=geoState.correct;
+      geoState={...geoState,open:false,active:false,finished:true,index:index+1,
+       last_answer:{correct:String(args.p_answer)===String(verdict.id),selected_region_id:args.p_answer,correct_region_id:verdict.id,correct_text:verdict.text}};
+     }
+     const data=geoState;
+     if(data.timed_out)geoState={...data,timed_out:false};
+     return {data,error:null};
+    }
+    return {data:null,error:{message:'Действие недоступно в тестовом экране'}};
+   }};
+   ctx.roomCode=null;ctx.room={...state,activity:playerArcadeActivity(state.activity)};
+   ctx.gameRenderKey='';ctx.pickedAnswer=null;ctx.answerAck=null;ctx.gameCue=state.phase+':'+state.index;
+   showScreen('game');renderGame();
+  },
+  clear(){stop();ctx.room=null;ctx.client=null;$('gameContent').replaceChildren();}
+ });
+ $('leaveGame').onclick=()=>window.QwizStudentPreview.clear();
+}
+window.addEventListener('DOMContentLoaded',cardPreview?initStudentPreview:init);
+window.addEventListener('pageshow',event=>{if(event.persisted&&!cardPreview)restore()});

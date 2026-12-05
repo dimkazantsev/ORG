@@ -16,19 +16,24 @@ function setup(){
 const card=(topic_id,settings={})=>({topic_id,settings:{count:1,...settings}});
 const item=id=>({items:[{id,tags:['fw:published']}]});
 
-test('overlapping previews reuse only pending identical question reads',async()=>{
+test('previews read mechanics sequentially and share only pending identical reads',async()=>{
  const {load,calls}=setup();
- const a=load(card('flags',{flag_modes:['country','picker']}));
- const b=load(card('flags',{flag_modes:['country','picker']}));
- const other=load(card('geo',{geo_modes:['country']}));
+ const advance=()=>new Promise(resolve=>setImmediate(resolve));
+ const input=card('flags',{flag_modes:['country','picker']});
+ const a=load(input),b=load(input);
+ assert.deepEqual(calls.map(c=>c.args.mode),['country']);
+ calls[0].resolve(item('q1'));
+ await advance();
+ assert.deepEqual(calls.map(c=>c.args.mode),['country','picker']);
+ calls[1].resolve(item('q2'));
+ assert.equal((await a)[0].id,'q1');
+ assert.equal((await b)[0].id,'q1');
+ const reopen=load(input);
  assert.equal(calls.length,3);
- assert.deepEqual(calls.map(c=>c.args.mode??c.args.p_mode),['country','picker','country']);
- calls.forEach((c,i)=>c.resolve(item('q'+i)));
- assert.equal((await a)[0].id,(await b)[0].id);
- assert.equal((await other)[0].id,'q2');
- const reopen=load(card('flags',{flag_modes:['country','picker']}));
- assert.equal(calls.length,5);
- calls.slice(3).forEach(c=>c.resolve(item('fresh')));
+ calls[2].resolve(item('fresh'));
+ await advance();
+ assert.equal(calls.length,4);
+ calls[3].resolve(item('fresh-2'));
  assert.equal((await reopen)[0].id,'fresh');
 });
 

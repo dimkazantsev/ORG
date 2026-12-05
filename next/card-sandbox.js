@@ -9,7 +9,7 @@ window.QwizCardSandbox=(()=>{
  const names={locate:'Найти субъект',identify:'Угадать название',capital:'Административный центр',flag:'Флаг субъекта',silhouette:'Угадать по контуру',neighbour:'Соседи',detective:'Географический детектив',district:'Федеральный округ'};
  const secretGlyphs={red:'🔴',blue:'🔵',yellow:'🟡',green:'🟢',ru:'🇷🇺',cn:'🇨🇳',br:'🇧🇷',jp:'🇯🇵',fr:'🇫🇷',de:'🇩🇪',it:'🇮🇹',star:'⭐',shield:'🛡️',crown:'👑',eagle:'🦅',globe:'🌐',torch:'🔥',letter:'📜',dove:'🕊️',key:'🔑',seal:'📩'};
  const secretGlyph=value=>secretGlyphs[value]||'◆';
- let session=null,seq=0;
+ let session=null,seq=0,dataQueue=Promise.resolve();
  const safeImage=url=>typeof url==='string'&&(/^https:\/\//i.test(url)||/^\.\/assets\//.test(url))?url:'';
  const cap=(x,min,max)=>Math.min(max,Math.max(min,Number(x)||min));
  const unique=items=>items.filter((x,i)=>items.indexOf(x)===i);
@@ -46,7 +46,8 @@ window.QwizCardSandbox=(()=>{
    s.questions.forEach((q,i)=>{steps.push({kind:'question',i,label:'Вопрос '+(i+1)});steps.push({kind:'answer',i,label:'Ответ '+(i+1)})});
    steps.push({kind:'summary',label:'Итоги'});return steps;
   }
-  if(c.type==='finale')return[{kind:'intro',label:'Финал'},{kind:'summary',label:'Общий зачёт'}];
+  if(c.type==='intro')return[{kind:'intro',label:'Начало игры'}];
+  if(c.type==='finale')return[{kind:'summary',label:'Общий зачёт'}];
   return [{kind:'intro',label:'Заставка'},{kind:'generic',label:'Показ карточки'},{kind:'summary',label:'Далее'}];
  }
  function answerKeys(q){
@@ -266,6 +267,61 @@ window.QwizCardSandbox=(()=>{
    default:return introHtml(s);
   }
  }
+// Use the real student page with a local room snapshot, not another template.
+ function studentScene(s,step){
+  const c=s.card;
+  const isGeo=step.kind==='geo-question'||step.kind==='geo-answer';
+  const isQuestion=step.kind==='question'||step.kind==='answer';
+  if(!isGeo&&!isQuestion&&!['intro','summary','generic'].includes(step.kind))return null;
+  const i=step.i??0,raw=isQuestion?s.questions[i]:null,g=isGeo?s.geoQuestions[i]:null;
+  if(isQuestion&&!raw||isGeo&&!g)return null;
+  const teams=[{id:'preview-a',name:'Тестовая команда А',score:120,players:2,members:2},{id:'preview-b',name:'Тестовая команда Б',score:80,players:2,members:2}];
+  const players=[{id:'preview-player',nickname:'Тестовый участник',score:30,correct:3,position:1},{id:'preview-peer',nickname:'Второй участник',score:20,correct:2,position:2}];
+  const final=c.type==='finale';
+  const phase=final?'finished':step.kind==='question'?'question':step.kind==='answer'?'result':'intermission';
+  const activity={...c,type:isGeo?'round':step.kind==='summary'?'round_stats':step.kind==='intro'&&c.type!=='intro'?'card_intro':c.type};
+  if(step.kind==='summary'&&!final)activity.settings={}; // The live renderer checks active mini-games first.
+  const solution=raw?.solution||{};
+  const order=raw?displayed(raw,s):[];
+  const indices=raw?answerKeys(raw).map(index=>order.indexOf(index)).filter(index=>index>=0):[];
+  const q=raw?{...raw,kind:raw.kind||'single',options:order.map(index=>raw.options[index]),
+   flag_assembly:raw.flag_assembly||solution.flag_assembly,flag_memory:raw.flag_memory||solution.flag_memory,
+   flag_visual:raw.flag_visual||solution.flag_visual,match_choices:raw.match_choices||solution.match_choices,
+   illustration_url:raw.illustration_url||solution.illustration_url,media_url:raw.media_url||solution.media_url,
+   memory_until:raw.flag_memory||solution.flag_memory?new Date(Date.now()+5000).toISOString():undefined,
+   solution:phase==='result'?{...solution,correct_indices:indices}:undefined,correct:phase==='result'?(indices[0]??null):null}:null;
+  const state={room_id:s.previewId,code:'DEADC0DE',title:s.topic||'Тестовая игра',phase,index:i,
+   total:Math.max(1,s.questions.length,s.geoQuestions.length),activity,question:q,
+   eligible:true,has_answer:false,me:{id:players[0].id,team_id:teams[0].id},teams,
+   public_stats:{teams,players},round_results:{teams,players},
+   ends_at:new Date(Date.now()+1000*(step.kind==='intro'?Math.max(4,Number(c.seconds)||8):Math.max(10,Number(c.settings?.question_seconds)||30))).toISOString()};
+  if(phase==='result'&&q){
+   const first=q.options[q.correct];
+   const answerText=typeof first==='string'?first:first?.label||first?.text;
+   state.answer={text:typeof solution.answer==='string'?solution.answer:!['multi','match','order','sequence','poll','hotspot'].includes(q.kind)?answerText:undefined,correct_indices:indices,
+    image_url:solution.image_url||first?.image_url,hotspot:solution.hotspot};
+  }
+  const revealing=step.kind==='geo-answer';
+  const geo=g?{active:!revealing,open:!revealing,finished:revealing,index:i,total:s.geoQuestions.length,
+   remaining:30,score:0,correct:{id:g.correctId,text:g.correctText},question:g.playerQuestion,
+   timed_out:revealing,last_answer:revealing?{correct:false,correct_region_id:g.correctId,correct_text:g.correctText}:null}:null;
+  return {state,geo,geometry:isGeo?s.mapRegions:null,expected:Array.isArray(solution.order)?solution.order:solution.flag_assembly?raw.options:null};
+ }
+ function paintStudent(s,current){
+  const frame=el('cardStudentFrame');
+  const screen=el('cardPlayScreen');
+  const data=s.view==='audience'?null:studentScene(s,current);
+  frame.classList.toggle('is-desktop',s.view==='desktop');
+  frame.hidden=!data;screen.hidden=!!data;
+  if(!data){frame.contentWindow?.QwizStudentPreview?.clear();return false;}
+  function show(){
+   if(session===s&&!frame.hidden)frame.contentWindow?.QwizStudentPreview?.show(data.state,data.geo,data.geometry,data.expected);
+  }
+  frame.onload=show;
+  if(!frame.getAttribute('src'))frame.src='./index.html?card-preview=1';
+  else show();
+  return true;
+ }
  function paint(){
   const s=session;if(!s)return;
   const dialog=el('cardPlayDialog');if(!dialog?.open)return;
@@ -290,13 +346,17 @@ window.QwizCardSandbox=(()=>{
   for(const b of dialog.querySelectorAll('[data-card-view]'))b.setAttribute('aria-pressed',String(b.dataset.cardView===s.view));
   el('cardPlayScreen').classList.toggle('is-audience',s.view==='audience');
   el('cardPlayScreen').classList.toggle('is-player',s.view==='player');
-  el('cardPlayScreen').innerHTML=scene(s,current);
+  if(!paintStudent(s,current)){
+   el('cardPlayScreen').innerHTML=scene(s,current);
+   if(s.view!=='audience'&&!s.loading&&!s.error)el('cardPlaySafety').textContent='Локальная демонстрация действий · этот экран пока не повторяет экран участника';
+  }
   if(changed){const scroll=el('cardPlayScreen')?.parentElement;if(scroll)scroll.scrollTop=0}
   el('cardPlaySteps').querySelector('.is-current')?.scrollIntoView({block:'nearest',inline:'nearest'});
  }
  function close(){
   if(session)clearTimeout(session.secretTimer);
   ++seq;session=null;
+  const frame=el('cardStudentFrame');frame.hidden=true;frame.contentWindow?.QwizStudentPreview?.clear();
   const dialog=el('cardPlayDialog');if(dialog?.open)dialog.close();
   if(el('cardPlayScreen'))el('cardPlayScreen').replaceChildren();
  }
@@ -304,7 +364,7 @@ window.QwizCardSandbox=(()=>{
   const dialog=el('cardPlayDialog');if(!dialog)return;
   if(dialog.open)dialog.close();
   const token=++seq;
-  session={card:JSON.parse(JSON.stringify(card)),topic:String(topic||''),view:'player',step:0,questions:[],geoQuestions:[],mapRegions:[],optionOrder:new WeakMap(),loading:false,error:''};
+  session={previewId:'card-preview-'+token,card:JSON.parse(JSON.stringify(card)),topic:String(topic||''),view:'player',step:0,questions:[],geoQuestions:[],mapRegions:[],optionOrder:new WeakMap(),loading:false,error:''};
   resetRound();
   const s=session;
   const mode=s.card.settings?.arcade_mode;
@@ -313,6 +373,8 @@ window.QwizCardSandbox=(()=>{
   dialog.showModal();
   paint();
   if(!needsData)return;
+  const queued=dataQueue.then(async()=>{
+  if(token!==seq||session!==s)return;
   try{
    if(mode==='sequence_memory'){
     // Only the public 30-template catalogue is read; never a real game session.
@@ -327,24 +389,29 @@ window.QwizCardSandbox=(()=>{
     if(token!==seq||session!==s)return;
     s.secretTemplate=chosen;s.secretCode=buildSecretCode(chosen);
    }else if(mode==='russia_map'){
-    // Two independent read-only sources are fetched once when the preview opens.
+    // Read the catalogue and geometry in order, only when this card needs them.
     // All eight question modes are generated from the verified catalog and real SVG paths.
-    const [mapRegions,catalog]=await Promise.all([loadMap(),loadCatalog()]);
+    const catalog=await loadCatalog();
+    if(token!==seq||session!==s)return;
+    const mapRegions=await loadMap();
     if(token!==seq||session!==s)return;
     s.mapRegions=mapRegions;
     s.geoQuestions=window.QwizCardGeoPreview.build({card:s.card,catalog,geometry:mapRegions});
    }else{
-    const questions=await loadQuestions(s.card);
+    const questions=await loadQuestions(s.card,()=>token===seq&&session===s);
     if(token!==seq||session!==s)return;
     s.questions=(Array.isArray(questions)?questions:[]).map(q=>({...q,options:Array.isArray(q.options)?q.options:[]}));
     if(!s.questions.length)s.error='Для выбранной темы и механик вопросы не найдены. Сначала добавьте или опубликуйте вопросы.';
    }
   }catch(e){s.error=e?.message||'Не удалось получить вопросы'}
   finally{if(token===seq&&session===s){s.loading=false;paint()}}
+  });
+  dataQueue=queued.catch(()=>{});
+  return queued;
  }
  function init(){
   const dialog=el('cardPlayDialog');if(!dialog)return;
-  dialog.addEventListener('close',()=>{if(session)clearTimeout(session.secretTimer);++seq;session=null;el('cardPlayScreen').replaceChildren()});
+  dialog.addEventListener('close',()=>{if(!dialog.open)close()});
   dialog.addEventListener('click',e=>{
    if(e.target===dialog){close();return}
    const button=e.target.closest('button');

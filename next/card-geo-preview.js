@@ -79,6 +79,7 @@ window.QwizCardGeoPreview=(()=>{
     choices=shuffle([correct,...wrong].map(r=>({id:r.id,text:optionValue(r)})));
    }
    result.push({
+    playerQuestion:{...region,mode:desired,region:region.id,options:choices},
     mode:desired,region:region.id,regionName:region.name,regionBox:geoById.get(region.id).box,
     prompt,options:choices,correctId:correct.id,correctText:desired==='locate'?region.name:
       choices.find(o=>o.id===correct.id)?.text||correct.name,

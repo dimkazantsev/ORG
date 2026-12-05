@@ -576,7 +576,7 @@ function renderCards(){state.cards=state.cards.filter(c=>c.settings?.arcade_mode
 
 // This preview never creates a room or modifies a score. Question reads happen once per open.
 const sandboxQuestionReads=new Map();
-async function loadSandboxQuestions(card){
+async function loadSandboxQuestions(card,active=()=>true){
  const settings=card.settings||{},topic=state.topics.find(t=>t.id===card.topic_id)?.name||'';
  if(!card.topic_id)throw Error('Сначала выберите тему в настройках карточки.');
  const requested=Math.min(100,Math.max(1,Number(settings.count)||5));
@@ -598,12 +598,8 @@ async function loadSandboxQuestions(card){
   const response=await pending;
   return (response?.items||[]).filter(q=>topic!=='Флаги мира'||q.tags?.includes('fw:published'));
  };
- // Read at most three selected mechanics concurrently; never poll as the host navigates.
- const chunks=selected.length?[]:[await load('')];
- if(selected.length)for(let i=0;i<selected.length;i+=3){
-  const batch=await Promise.all(selected.slice(i,i+3).map(mode=>load(mode)));
-  chunks.push(...batch);
- }
+ const chunks=[];
+ for(const mode of selected.length?selected:['']){if(!active())break;chunks.push(await load(mode));}
  const seen=new Set(),mixed=[],length=Math.max(0,...chunks.map(c=>c.length));
  for(let i=0;i<length;i++)for(const group of chunks){
   const q=group[i];if(q&&q.id&&!seen.has(q.id)){seen.add(q.id);mixed.push(q)}
