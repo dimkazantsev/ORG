@@ -37,48 +37,63 @@ test('Each builder card, including finale, has its own beautiful accessible Play
  expect(previous).toBe(null);
 });
 
-test('Teacher manually skips and goes back through every introductory phase',async({page})=>{
+
+test('Intro and final show the exact participant renderer without Supabase or room sessions',async({page})=>{
+ const liveRequests=[];
+ page.on('request',r=>{if(r.url().includes('.supabase.co/'))liveRequests.push(r.url())});
+ const student=page.frameLocator('#cardStudentFrame');
  await page.locator('[data-play-card="0"]').click();
- await expect(page.locator('#cardPlaySteps button')).toHaveCount(3);
+ await expect(student.locator('#gameContent .shared-game-start h1')).toHaveText('Начало игры');
+ await expect(page.locator('#cardPlaySteps button')).toHaveCount(1);
  await expect(page.locator('#cardPlayPrev')).toBeDisabled();
- await page.locator('#cardPlayNext').click();
- await expect(page.locator('#cardPlayMeta')).toContainText('Этап 2 из 3');
- await page.locator('[data-card-step="2"]').click();
  await expect(page.locator('#cardPlayNext')).toBeDisabled();
- await page.locator('[data-card-view="audience"]').click();
- await expect(page.locator('#cardPlayScreen')).toHaveClass(/is-audience/);
- await page.locator('[data-card-restart]').click();
- await expect(page.locator('#cardPlayMeta')).toContainText('Этап 1 из 3');
- await expect(page.locator('[data-card-view="audience"]')).toHaveAttribute('aria-pressed','true');
+ const child=await page.locator('#cardStudentFrame').evaluate(n=>({width:n.contentWindow.innerWidth,member:n.contentWindow.ctx?.roomCode??null}));
+ expect(child.member).toBeNull();
+ await page.locator('[data-card-close]').click();
+ await page.locator('[data-play-card="2"]').click();
+ await expect(student.locator('#gameContent .player-finale-screen h1')).toHaveText('Итоги всей игры');
+ await expect(student.locator('#gameContent .player-final-results .player-leaderboard li')).toHaveCount(2);
+ await expect(page.locator('#cardPlaySteps button')).toHaveCount(1);
+ expect(liveRequests).toEqual([]);
 });
 
-test('Real question test never submits answers; answers keep original identity after shuffle',async({page})=>{
+
+test('Student test opens real question controls and reveals the correct answer locally after shuffle',async({page})=>{
+ const liveRequests=[];
+ page.on('request',r=>{if(r.url().includes('.supabase.co/'))liveRequests.push(r.url())});
  await page.evaluate(()=>{
   state.topics=[{id:'flags',name:'Флаги мира'}];
   state.cards[1].topic_id='flags';state.cards[1].settings.count=2;state.cards[1].settings.flag_modes=['country'];
-  window.rpcCalls=0;
-  state.db={rpc(){window.rpcCalls++;throw new Error('Unsafe write or read')}};
-  loadSandboxQuestions=async()=>[{
-   id:'q1',prompt:'Какой вариант правильный?',options:['Неверно 0','Неверно 1','Верно 2','Неверно 3'],
+  window.bankReads=0;
+  state.db={rpc(){throw new Error('Unexpected production request')}};
+  loadSandboxQuestions=async()=>{window.bankReads++;return [{
+   id:'q1',kind:'single',prompt:'Какой вариант правильный?',options:['Неверно 0','Неверно 1','Верно 2','Неверно 3'],
    solution:{correct:2,flag_mode:'country'},tags:['fw:published'],explanation:'Проверенный ответ'
   },{
-   id:'q2',prompt:'Второй вопрос',options:['А','Б','В','Г'],solution:{correct:0,flag_mode:'country'},tags:['fw:published']
-  }];
+   id:'q2',kind:'multi',prompt:'Второй вопрос',options:['А','Б','В','Г'],solution:{correct_indices:[0,2]},tags:['fw:published']
+  }]};
   renderCards();
  });
+ const student=page.frameLocator('#cardStudentFrame');
  await page.locator('[data-play-card="1"]').click();
  await expect(page.locator('#cardPlaySteps button')).toHaveCount(6);
  await page.locator('[data-card-step="1"]').click();
- const options=page.locator('.card-play-answer');
+ const options=student.locator('#gameContent .option');
  await expect(options).toHaveCount(4);
  await options.filter({hasText:'Неверно 1'}).click();
- await expect(options.filter({hasText:'Неверно 1'})).toHaveClass(/is-picked/);
+ await expect(student.locator('.player-answer-confirmation')).toContainText('Ответ принят');
  await page.locator('#cardPlayNext').click();
- await expect(options.filter({hasText:'Верно 2'})).toHaveClass(/is-correct/);
- await expect(options.filter({hasText:'Неверно 1'})).toHaveClass(/is-wrong/);
+ await expect(student.locator('.player-answer')).toContainText('Верно 2');
+ await expect(student.locator('.player-answer')).toContainText('Проверенный ответ');
  await page.locator('[data-card-step="3"]').click();
- await expect(page.locator('.card-play-question h3')).toHaveText('Второй вопрос');
- await expect.poll(()=>page.evaluate(()=>window.rpcCalls)).toBe(0);
+ await expect(student.locator('.player-prompt h1')).toHaveText('Второй вопрос');
+ await expect(student.locator('[data-multi]')).toHaveCount(4);
+ await page.locator('#cardPlayNext').click();
+ await expect(student.locator('.player-answer')).toBeVisible();
+ await page.locator('#cardPlayNext').click();
+ await expect(student.locator('.round-results-page')).toBeVisible();
+ expect(await page.evaluate(()=>window.bankReads)).toBe(1);
+ expect(liveRequests).toEqual([]);
 });
 
 test('Tug game is tappable offline and results are shown on the next manual phase',async({page})=>{
@@ -153,32 +168,25 @@ test('All eight geography mechanics display actual catalog-sourced interactive q
    loadCatalog:async()=>{window.geoPreviewReadCount++;return window.geoCatalogFixture}
   });
  });
+
+ const student=page.frameLocator('#cardStudentFrame');
  await expect(page.locator('#cardPlaySteps button')).toHaveCount(18);
- await expect.poll(()=>page.evaluate(()=>window.geoPreviewReadCount)).toBe(2);
  for(let idx=0;idx<8;idx++){
   const step=1+idx*2;
   await page.locator('[data-card-step="'+step+'"]').click();
-  await expect(page.locator('.card-play-geography h3')).not.toBeEmpty();
+  await expect(student.locator('.geo-game h2')).not.toBeEmpty();
   if(idx===0){
-   await expect(page.locator('.card-play-map path[data-card-region]')).toHaveCount(89);
-   const first=page.locator('.card-play-map path[data-card-region]').first();
-   await first.focus();
-   const outline=await first.evaluate(e=>getComputedStyle(e).outlineStyle);
-   expect(outline).toBe('none');
-   await first.click({force:true});
-   await expect(page.locator('[data-card-confirm]')).toBeEnabled();
-   await page.locator('[data-card-confirm]').click();
+   await expect(student.locator('.geo-map-svg path[data-region]')).toHaveCount(89);
+   const first=student.locator('.geo-map-svg path[data-region]').first();
+   await first.dispatchEvent('keydown',{key:'Enter'});
+   await expect(student.locator('[data-geo-confirm]')).toBeEnabled();
+   await student.locator('[data-geo-confirm]').click();
+   await expect(student.locator('.geo-confirm-result')).toContainText('Правильный ответ');
   }else{
-   await expect(page.locator('.card-play-answer')).toHaveCount(4);
-   await page.locator('.card-play-answer').first().click();
+   await expect(student.locator('[data-geo-answer]')).toHaveCount(4);
    await page.locator('#cardPlayNext').click();
+   await expect(student.locator('.geo-option-correct')).toHaveCount(1);
   }
-  await expect(page.locator('.card-play-reveal')).toBeVisible();
-  if(idx>0){
-   await expect(page.locator('.card-play-answer.is-correct')).toHaveCount(1);
-   const options=await page.locator('.card-play-answer .card-play-choice').allTextContents();
-   expect(new Set(options).size).toBe(4);
-  }else await expect(page.locator('.card-play-map path.is-right')).toHaveCount(1);
  }
  await expect.poll(()=>page.evaluate(()=>window.geoPreviewReadCount)).toBe(2);
  await expect(page.locator('#cardPlaySafety')).toContainText('без комнаты');

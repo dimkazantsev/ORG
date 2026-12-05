@@ -1,6 +1,7 @@
 /* PWA install/status. Gameplay and Supabase RPCs remain authoritative online. */
 'use strict';
 (()=>{
+ if(window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1')return;
  if(!('serviceWorker' in navigator)||!window.isSecureContext)return;
 
  // The build stamps the same release into every page and the public manifest.

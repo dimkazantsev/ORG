@@ -380,5 +380,8 @@
   update();t.interval=setInterval(update,3500);return true;
  }
  function stop(kind){for(const [key,t] of sessions){if(t.kind!==kind)continue;t.closed=true;clearInterval(t.interval);if(t.feedbackTimer)clearTimeout(t.feedbackTimer);if(t.onClick)t.root?.removeEventListener('click',t.onClick);for(const [event,handler] of [['pointerdown',t.onPointerDown],['pointermove',t.onPointerMove],['pointerup',t.onPointerUp],['pointercancel',t.onPointerUp],['wheel',t.onWheel],['keydown',t.onKeyDown]])if(handler)t.root?.removeEventListener(event,handler);sessions.delete(key)}}
- window.QwizGeo=Object.freeze({mountPlayer,mountProjector,stop,loadMap,labels,MAP_URL});
+ function usePreviewGeometry(regions){
+  if(window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1')geometry=regions;
+ }
+ window.QwizGeo=Object.freeze({mountPlayer,mountProjector,stop,loadMap,usePreviewGeometry,labels,MAP_URL});
 })();
