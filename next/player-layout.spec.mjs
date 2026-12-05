@@ -586,3 +586,63 @@ test('Captain name input matches the full save button width on phone',async({pag
  expect(Math.abs(a.width-b.width)).toBeLessThanOrEqual(2);
  expect(a.width).toBeGreaterThan(280);
 });
+
+test('Question and game results stay separated across phone, tablet and desktop',async({page})=>{
+ test.setTimeout(90000);
+ await page.emulateMedia({reducedMotion:'reduce'});
+ const image='https://dimkazantsev.github.io/ORG/next/assets/flags-world/az.svg';
+ const flag={kind:'flag',prompt:'Какой стране принадлежит изображённый флаг?',media_url:image,options:['Азербайджан','Турция','Казахстан','Узбекистан']};
+ for(const [width,height] of [[372,660],[320,480],[667,375],[768,1024],[1440,900]]){
+  await page.setViewportSize({width,height});
+  await setup(page);
+  const card=page.locator('#gameContent');
+  const compact=width<=800;
+  for(const q of [flag,...['single','multi','match','order','poll','text','hotspot'].map(kind=>({...flag,kind,media_url:kind==='hotspot'?image:undefined}))]){
+   await question(page,q);
+   await page.evaluate(()=>{
+    const teams=Array.from({length:5},(_,i)=>({id:'team-'+i,name:'Команда '+(i+1),score:100-i*10,members:4,avg_seconds:4+i}));
+    const players=Array.from({length:10},(_,i)=>({id:'player-'+i,nickname:'Участник '+(i+1),score:20-i,correct:2}));
+    ctx.room.phase='result';ctx.room.answer={text:'Азербайджан'};
+    ctx.room.public_stats={teams,players};
+    renderGame();
+   });
+   await expect(card.locator('.personal-results .player-leaderboard li')).toHaveCount(10);
+   const pos=await card.evaluate(el=>{
+    const r=s=>el.querySelector(s).getBoundingClientRect();
+    const [prompt,answer,stats,timer]=['.player-prompt>h1','.player-answer','.personal-results','.player-question-top'].map(r);
+    const image=r('.player-prompt .question-frame');
+    const overlaps=(a,b)=>a.width>0&&a.height>0&&a.left<b.right-1&&a.right>b.left+1&&a.top<b.bottom-1&&a.bottom>b.top+1;
+    return {overlap:overlaps(prompt,answer)||overlaps(prompt,stats)||overlaps(image,answer)||overlaps(image,stats),answerBeforeStats:answer.bottom<=stats.top+1,belowTimer:answer.top>=timer.bottom-1,overflow:getComputedStyle(el).overflowY,horizontalOverflow:el.scrollWidth-el.clientWidth};
+   });
+   expect(pos.overlap,JSON.stringify({width,height,kind:q.kind,pos})).toBe(false);
+   expect(pos.answerBeforeStats).toBe(true);
+   expect(pos.belowTimer).toBe(true);
+   if(compact)expect(pos.overflow).toBe('auto');
+   expect(pos.horizontalOverflow).toBeLessThanOrEqual(1);
+   const last=card.locator('.personal-results .player-leaderboard li').last();
+   await last.scrollIntoViewIfNeeded();
+   await expect(last).toBeInViewport();
+   if(compact)expect(await card.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+   await question(page,flag);
+   await expect(card.locator('.option').first()).toBeInViewport();
+   expect(await card.evaluate(el=>el.scrollTop)).toBe(0);
+  }
+  await page.evaluate(()=>{
+   const teams=Array.from({length:5},(_,i)=>({id:'team-'+i,name:'Команда '+(i+1),score:100-i*10,members:4}));
+   const players=Array.from({length:10},(_,i)=>({id:'player-'+i,nickname:'Участник '+(i+1),score:20-i,correct:2}));
+   ctx.room.phase='intermission';ctx.room.public_stats={teams,players};ctx.room.activity={type:'round_stats',title:'Итоги раунда'};
+   ctx.room.round_results={mode:'tug',teams,players};
+   renderGame();
+  });
+  await expect(card.locator('.round-results-grid .round-score-list')).toHaveCount(2);
+  const noRoundOverlap=await card.locator('.round-results-grid .round-score-list').evaluateAll(els=>{
+   const [a,b]=els.map(x=>x.getBoundingClientRect());return a.bottom<=b.top+1||a.right<=b.left+1;
+  });
+  expect(noRoundOverlap,JSON.stringify({width,height})).toBe(true);
+  await page.evaluate(()=>{ctx.room.phase='finished';renderGame()});
+  await expect(card.locator('.player-final-results .player-leaderboard li')).toHaveCount(10);
+  const last=card.locator('.player-final-results .player-leaderboard li').last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+ }
+});
