@@ -88,3 +88,34 @@ test('Lost answer acknowledgment is reconciled without a duplicate submission',a
   await expect(page.locator('#gameNotice')).toBeHidden();
  }finally{await context.close()}
 });
+
+test('Player scoreboard keeps its rows across unchanged snapshots',async({page})=>{
+ await page.route('https://vwsoergltegncrretxnz.supabase.co/**',route=>route.abort());
+ await open(page);
+ const bar=page.locator('#playerScoreboard');
+ const updates=await page.evaluate(async()=>{
+  const bar=document.querySelector('#playerScoreboard');
+  let writes=0;
+  const initial=bar.firstElementChild;
+  for(let i=0;i<40;i++){
+   await refreshRoom(false);
+   if(bar.firstElementChild!==initial)writes++;
+  }
+  window.__fixture.teams=[{...window.__fixture.teams[0],score:12,players:3}];
+  await refreshRoom(false);
+  return writes;
+ });
+ console.log('Scoreboard rewrites after 40 identical snapshots:',updates);
+ expect(updates).toBe(0);
+ await expect(bar.locator('b')).toHaveText('12');
+ await page.evaluate(async()=>{
+  window.__fixture.team_lobby={mode:'random',confirmed:false};
+  await refreshRoom(false);
+ });
+ await expect(bar).toBeEmpty();
+ await page.evaluate(async()=>{
+  window.__fixture.team_lobby.confirmed=true;
+  await refreshRoom(false);
+ });
+ await expect(bar.locator('b')).toHaveText('12');
+});
