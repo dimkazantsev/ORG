@@ -741,9 +741,9 @@ test('Color-strip answers are touch-ready on the student screen',async({page})=>
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(2);
 });
 
-test('Saved build cards keep identical width and height for short and long names',async({page})=>{
+test('Saved build cards keep identical width and height in compact rows',async({page})=>{
  const base='http://127.0.0.1:8080/next/workspace.html';
- for(const [width,height] of [[1440,900],[768,900],[390,844]]){
+ for(const [width,height] of [[1440,900],[768,900],[390,844],[320,740]]){
   await page.setViewportSize({width,height});
   await page.goto(base);
   await page.locator('[data-section="builder"]').click();
@@ -755,29 +755,23 @@ test('Saved build cards keep identical width and height for short and long names
    ];
    renderBuilds();
   });
-  await expect(page.locator('#savedBuilds .saved-build-wrap')).toHaveCount(3);
-  const cardRects=await page.locator('#savedBuilds .saved-build-wrap').evaluateAll(cards=>cards.map(card=>{
-   const rect=card.getBoundingClientRect(),button=card.querySelector('.saved-build').getBoundingClientRect();
-   const edit=card.querySelector('.saved-build>span:last-child').getBoundingClientRect();
-   const trash=card.querySelector('.card-trash').getBoundingClientRect();
-   return {x:rect.x,y:rect.y,width:rect.width,height:rect.height,
-    buttonWidth:button.width,buttonHeight:button.height,editBottom:edit.bottom,trashRight:trash.right};
+  const cards=page.locator('#savedBuilds .saved-build-wrap');
+  await expect(cards).toHaveCount(3);
+  const positions=await cards.evaluateAll(list=>list.map(card=>{
+   const r=card.getBoundingClientRect(),[edit,copy,trash]=Array.from(card.querySelectorAll('button'),n=>n.getBoundingClientRect());
+   return {width:r.width,height:r.height,editRight:edit.right,copyLeft:copy.left,copyRight:copy.right,trashLeft:trash.left,trashRight:trash.right,end:r.right,
+    target:Math.min(copy.width,copy.height,trash.width,trash.height)};
   }));
-  const expectedWidth=cardRects[0].width,expectedHeight=cardRects[0].height;
-  for(const rect of cardRects){
-   expect(Math.abs(rect.width-expectedWidth),'uniform card widths at '+width).toBeLessThan(1);
-   expect(Math.abs(rect.height-expectedHeight),'uniform card heights at '+width).toBeLessThan(1);
-   expect(rect.buttonWidth).toBeCloseTo(rect.width,0);
-   expect(rect.buttonHeight).toBeCloseTo(rect.height,0);
-   expect(rect.trashRight,'delete inside card at '+width).toBeLessThanOrEqual(rect.x+rect.width);
+  for(const x of positions){
+   expect(x.height).toBeCloseTo(80,0);
+   expect(x.width).toBeCloseTo(positions[0].width,0);
+   expect(x.editRight).toBeLessThanOrEqual(x.copyLeft+1);
+   expect(x.copyRight).toBeLessThanOrEqual(x.trashLeft+1);
+   expect(x.trashRight).toBeLessThanOrEqual(x.end);
+   expect(x.target).toBeGreaterThanOrEqual(44);
   }
-  expect(Math.abs(expectedHeight-208),'near-208 CSS pixel height').toBeLessThan(0.1);
-  if(width>540)expect(Math.abs(expectedWidth-226),'near-226 CSS pixel width').toBeLessThan(0.1);
-  // Action position is identical within each tile regardless of how much the title wraps.
-  for(const rect of cardRects)expect(Math.abs(rect.editBottom-rect.y-expectedHeight)).toBeGreaterThan(5);
-  await expect(page.locator('#savedBuilds .saved-build-wrap .card-trash')).toHaveCount(3);
-  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
-  expect(overflow,'no horizontal scroll at '+width).toBeLessThanOrEqual(2);
+  await expect(cards.last().locator('.saved-build')).toHaveAttribute('title',/Очень длинное название/);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(2);
   if(width===1440||width===390)await page.screenshot({path:'visual-artifacts/saved-builds-uniform-'+width+'.png',fullPage:true,animations:'disabled'});
  }
 });

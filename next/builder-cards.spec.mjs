@@ -659,3 +659,49 @@ test('Arcade-only host Start explains when teams or participants are not ready',
  await expect(page.locator('#liveStart')).toBeDisabled();
  await expect(page.locator('#roomReadinessText')).toContainText('Добавьте настроенную мини-игру');
 });
+
+test('Duplicating a saved build preserves its settings and leaves the open draft untouched',async({page})=>{
+ await page.evaluate(()=>{
+  const source='00000000-0000-4000-8000-000000000201',oldCopy='00000000-0000-4000-8000-000000000202';
+  window.copyFixture={source,newId:'00000000-0000-4000-8000-000000000203',calls:[]};
+  state.builds=[{id:source,title:'ОРГ'},{id:oldCopy,title:'ОРГ (копия)'}];
+  state.buildId=source;
+  $('buildTitle').value='Несохранённые изменения';
+  const cards=[
+   {id:'original-intro',type:'intro',title:'Старт',icon:'play',topic_id:null,settings:{intro_seconds:9}},
+   {id:'original-round',type:'round',title:'Карта',icon:'map',topic_id:'topic-1',settings:{arcade_mode:'russia_map',geo_modes:['locate'],geo_count:8}},
+   {id:'original-finale',type:'finale',title:'Итоги',icon:'chart',topic_id:null,settings:{score_seconds:25}}
+  ];
+  window.copyFixture.cards=cards;
+  window.copyFixture.before=JSON.stringify(state.cards);
+  state.db={rpc:async(_,args)=>{
+   const action=args.p_action,input=args.p_input;
+   window.copyFixture.calls.push({action,input});
+   if(action==='build_get'){
+    await new Promise(resolve=>window.copyFixture.release=resolve);
+    return {error:null,data:{build:{id:source,title:'ОРГ',description:'Описание игры'},cards}};
+   }
+   if(action==='build_save')return {error:null,data:{id:window.copyFixture.newId,cards:cards.length}};
+   throw Error('Unexpected request '+action);
+  }};
+  renderBuilds();
+ });
+ const copy=page.getByRole('button',{name:'Дублировать сборку ОРГ',exact:true});
+ await copy.click();
+ await expect(copy).toBeDisabled();
+ await copy.dispatchEvent('click');
+ await expect.poll(()=>page.evaluate(()=>typeof window.copyFixture.release)).toBe('function');
+ await page.evaluate(()=>window.copyFixture.release());
+ await expect(page.locator('#savedBuildNotice')).toContainText('ОРГ (копия 2)');
+ await expect(page.locator('#savedBuilds .saved-build')).toHaveCount(3);
+ await expect(page.locator('#buildTitle')).toHaveValue('Несохранённые изменения');
+ const result=await page.evaluate(()=>{
+  const f=window.copyFixture;
+  return {calls:f.calls,originalCards:f.cards,unchanged:state.buildId===f.source&&JSON.stringify(state.cards)===f.before,launchId:$('launchBuild').querySelector('option[value="'+f.newId+'"]')?.value};
+ });
+ expect(result.calls.map(c=>c.action)).toEqual(['build_get','build_save']);
+ expect(result.calls[0].input.id).toBe('00000000-0000-4000-8000-000000000201');
+ expect(result.calls[1].input).toEqual({title:'ОРГ (копия 2)',description:'Описание игры',cards:result.originalCards.map(({id,...card})=>card)});
+ expect(result.unchanged).toBe(true);
+ expect(result.launchId).toBe('00000000-0000-4000-8000-000000000203');
+});
