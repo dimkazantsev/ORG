@@ -5,12 +5,12 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=manrope-woff2-20261204-v1">
-<link rel="stylesheet" href="./workspace.css?v=welcome-stars-20261205-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
+<link rel="stylesheet" href="./workspace.css?v=host-console-20261205-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="./stage.css?v=flag-drag-lifecycle-20261205-v1"><script defer src="./stage.js?v=flag-drag-lifecycle-20261205-v1"></script>
-<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=device-preview-20261205-v1"></script>
+<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=host-console-20261205-v1"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
-<link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=team-lab-recovery-20261028-3"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=studio-polish-20261205-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
+<link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=host-console-20261205-v1"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=studio-polish-20261205-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
 <link rel="stylesheet" href="./arcade.css?v=audience-ballot-20261030"><script defer src="./arcade.js?v=adaptive-teams-20261205-v2"></script><script defer src="./secret-code.js?v=secret-code-live-20261028-1"></script>
 <link rel="stylesheet" href="./russia-geo.css?v=geo-tap-20261205-v1"><script defer src="./russia-geo.js?v=student-preview-20261205-v1"></script>
 <script defer src="./card-geo-preview.js?v=student-preview-20261205-v1"></script><script defer src="./card-sandbox.js?v=device-preview-20261205-v1"></script><!-- qwiz-release --><script defer src="./pwa.js?v=student-preview-20261205-v1"></script><link rel="stylesheet" href="./qa-polish.css?v=welcome-stars-20261205-v1">
@@ -155,6 +155,46 @@
  <span id="buildMessage" role="status" class="message"></span></div>
 </section>
 <section class="page" id="roomsPage" hidden>
+ <section id="liveConsole" class="live-console" hidden>
+  <div class="live-console-head">
+   <div><div class="eyebrow">ПУЛЬТ ПРЕПОДАВАТЕЛЯ</div><h2 id="activeRoomName"></h2><strong class="live-code" id="activeRoomCode"></strong></div>
+   <div class="console-actions"><button type="button" class="secondary-button" id="hostOpenSettings" aria-controls="hostRoomSettings">Настройки комнаты</button><button type="button" class="secondary-button" id="hostBackRooms">К списку комнат</button></div>
+  </div>
+  <div class="host-command">
+ <div class="live-metrics"><div><span>Участников</span><strong id="livePlayers">0</strong></div><div><span>Команд</span><strong id="liveTeams">0</strong></div><div><span>Этап</span><strong id="livePhase">—</strong></div><div><span>Ответов</span><strong id="liveAnswers">0</strong></div></div>
+ <div id="liveClock" class="moderator-clock"></div><div class="live-actions" role="group" aria-label="Постоянный пульт ведущего"><button id="liveStart" class="primary-button" type="button">▶ Начать</button><button id="livePause" class="secondary-button" type="button">⏸ Пауза</button><button id="liveNext" class="primary-button" type="button">Далее →</button><button id="liveFinish" class="danger-button" type="button">Завершить</button><button id="liveReveal" type="button" hidden aria-hidden="true" tabindex="-1">Показать ответ</button></div>
+  </div>
+  <p class="live-controls-hint" id="liveControlsHint" hidden></p>
+  <div class="room-readiness" id="roomReadiness"><div><strong id="roomReadinessTitle"></strong><p id="roomReadinessText"></p></div><div class="room-readiness-actions"><button type="button" class="primary-button" id="addRoomQuestions">Добавить вопросы</button><button type="button" class="secondary-button" id="refreshRoomContent">Обновить вопросы</button></div></div>
+
+  <p class="message" id="liveMessage" role="status"></p>
+  <div class="host-live-grid">
+   <div class="host-stage">
+    <div class="host-card-heading"><h3>Текущий экран</h3><span>Видит только преподаватель</span></div>
+    <div class="live-question" id="liveQuestion">Ожидание начала игры.</div>
+    <div class="moderator-slides" id="moderatorSlides"><div class="moderator-slide">Ожидание данных слайда…</div></div>
+    <p id="hostNextStage" class="small-help" hidden></p>
+    <section id="arcadeHostPanel" class="arcade-host-panel" hidden></section>
+   </div>
+   <aside class="host-rank" aria-labelledby="hostRankHeading">
+    <div class="host-card-heading"><h3 id="hostRankHeading">Рейтинг</h3><button type="button" class="small-button" id="hostShowRanks">Все</button></div>
+    <div id="liveRoundStats" class="small-help"></div>
+    <div class="host-rank-pair">
+     <section aria-labelledby="hostTeamRankLabel"><h4 id="hostTeamRankLabel">Команды</h4><div id="hostTeamTop"></div></section>
+     <section aria-labelledby="hostPlayerRankLabel"><h4 id="hostPlayerRankLabel">Участники</h4><div id="hostPlayerTop"></div></section>
+    </div>
+   </aside>
+  </div>
+  <details class="host-settings" id="hostRoomSettings">
+   <summary>Настройки комнаты <span>Составы, ссылка и проектор</span></summary>
+   <div class="host-settings-body">
+    <div class="console-actions"><button type="button" class="secondary-button" id="manageTeams">Управление командами</button><button type="button" class="secondary-button" id="copyRoomUrl">Скопировать вход</button><button type="button" class="secondary-button projector-shortcut" id="openScreen"><span class="projector-pref-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="14" rx="2"></rect><path d="m10 8 5 3-5 3zM8 21h8M12 17v4"></path></svg></span><span>Экран аудитории</span></button></div>
+    <div class="projector-prefs"><button type="button" class="secondary-button" id="showRoomProjection"><span class="projector-pref-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="14" rx="2"></rect><path d="m10 8 5 3-5 3zM8 21h8M12 17v4"></path></svg></span><span class="projector-pref-label">Открыть проектор</span></button><button type="button" class="secondary-button" id="hostProjectorSound" aria-pressed="true"><span class="projector-pref-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"></path><g class="pref-sound-waves"><path d="M15 9a4 4 0 0 1 0 6M17.8 6a8 8 0 0 1 0 12"></path></g><path class="pref-sound-slash" d="M4 4 20 20"></path></svg></span><span class="projector-pref-label">Звук проектора: вкл.</span></button><button type="button" class="secondary-button projector-music-control" id="hostProjectorMusic" aria-pressed="false" title="Фоновая музыка будет звучать непрерывно, пока вы её не выключите"><span class="projector-pref-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"></path><ellipse cx="6" cy="18" rx="3" ry="2.2"></ellipse><ellipse cx="18" cy="16" rx="3" ry="2.2"></ellipse><path class="pref-music-slash" d="M4 4 21 21"></path></svg></span><span class="projector-pref-label">Музыка на всю игру: выкл.</span></button><label for="hostProjectorVolume">Громкость <output id="hostProjectorVolumeLabel">45%</output><input id="hostProjectorVolume" type="range" min="0" max="100" value="45"></label></div>
+    <section class="team-manager" id="teamManager" aria-labelledby="teamManagerHeading"><div class="team-manager-head"><div><span class="eyebrow">СОСТАВЫ И ПРИГЛАШЕНИЯ</span><h3 id="teamManagerHeading" tabindex="-1">Команды</h3><p>Один QR-код комнаты показывает экран аудитории. Здесь настраивается способ формирования команд и подтверждается распределение.</p></div></div><form id="teamSettings" class="team-controls"><label>Число команд<input id="teamCount" type="number" min="1" max="15" required value="5"></label><label>Распределение<select id="teamMode"><option value="random">Случайное · равные команды</option><option value="captain">Капитанский набор</option><option value="manual">Ручное · для старых комнат</option></select></label><button type="submit" class="secondary-button" id="applyTeamSettings">Применить</button><button type="button" class="secondary-button" id="shuffleTeams">Перемешать</button><button type="button" class="primary-button" id="confirmTeams">Подтвердить команды</button></form><p class="small-help" id="teamEditHint"></p><p class="message" id="teamMessage" role="status"></p><div class="team-pool" id="teamPool" data-drop-team="" hidden></div><div class="team-grid" id="teamGrid"></div></section>
+   </div>
+  </details>
+ </section>
+ <div id="hostRoomDirectory" tabindex="-1">
  <div class="page-head"><div><span class="eyebrow">ПРОВЕДЕНИЕ / 03</span><h1>Мои игры</h1><p>Выберите текущую игру на любом устройстве. Компьютер аудитории может показывать только вопросы.</p></div><button class="small-button" id="reloadRooms">Обновить комнаты</button></div>
  <div class="launch-panel"><h2>Запустить сохранённую сборку</h2><div class="launch-fields">
  <label>Сборка<select id="launchBuild"><option value="">Выберите игру</option></select></label>
@@ -171,18 +211,8 @@
  </section>
  <p class="message" id="launchMessage" role="status"></p></div>
  <div class="section-head"><h2>Последние комнаты</h2></div><div id="hostRoomList" class="rooms-list"><div class="empty">Загрузка комнат…</div></div>
- <section id="liveConsole" class="live-console" hidden>
- <div class="live-console-head"><div><div class="eyebrow">ПОДКЛЮЧЕННАЯ КОМНАТА</div><h2 id="activeRoomName"></h2><strong class="live-code" id="activeRoomCode"></strong></div>
- <div class="console-actions"><button type="button" class="secondary-button" id="manageTeams">Управление командами</button><button type="button" class="secondary-button" id="copyRoomUrl">Скопировать вход</button><button type="button" class="secondary-button projector-shortcut" id="openScreen"><span class="projector-pref-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="14" rx="2"></rect><path d="m10 8 5 3-5 3zM8 21h8M12 17v4"></path></svg></span><span>Экран аудитории</span></button></div></div>
- <div class="live-metrics"><div><span>Участников</span><strong id="livePlayers">0</strong></div><div><span>Команд</span><strong id="liveTeams">0</strong></div><div><span>Этап</span><strong id="livePhase">—</strong></div><div><span>Ответов</span><strong id="liveAnswers">0</strong></div></div>
- <div class="room-readiness" id="roomReadiness"><div><strong id="roomReadinessTitle"></strong><p id="roomReadinessText"></p></div><div class="room-readiness-actions"><button type="button" class="primary-button" id="addRoomQuestions">Добавить вопросы</button><button type="button" class="secondary-button" id="refreshRoomContent">Обновить вопросы</button></div></div>
- <div id="liveClock" class="moderator-clock"></div><div class="live-actions" role="group" aria-label="Постоянный пульт ведущего"><button id="liveStart" class="primary-button" type="button">▶ Начать</button><button id="livePause" class="secondary-button" type="button">⏸ Пауза</button><button id="liveNext" class="primary-button" type="button">Далее →</button><button id="liveFinish" class="danger-button" type="button">Завершить</button><button id="liveReveal" type="button" hidden aria-hidden="true" tabindex="-1">Показать ответ</button></div><p class="live-controls-hint" id="liveControlsHint" hidden></p><div class="live-question" id="liveQuestion">Ожидание начала игры.</div>
-  <section class="moderator-storyboard" aria-labelledby="storyboardHeading"><div class="moderator-storyboard-head"><div><h3 id="storyboardHeading">Экран игры · предпросмотр</h3><p class="small-help">Предыдущий слайд слева, текущий по центру, следующий справа. Здесь доступно управление, проектор показывает только вопрос.</p></div><div class="projector-prefs"><button type="button" class="secondary-button" id="showRoomProjection"><span class="projector-pref-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="14" rx="2"></rect><path d="m10 8 5 3-5 3zM8 21h8M12 17v4"></path></svg></span><span class="projector-pref-label">Открыть проектор</span></button><button type="button" class="secondary-button" id="hostProjectorSound" aria-pressed="true"><span class="projector-pref-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"></path><g class="pref-sound-waves"><path d="M15 9a4 4 0 0 1 0 6M17.8 6a8 8 0 0 1 0 12"></path></g><path class="pref-sound-slash" d="M4 4 20 20"></path></svg></span><span class="projector-pref-label">Звук проектора: вкл.</span></button><button type="button" class="secondary-button projector-music-control" id="hostProjectorMusic" aria-pressed="false" title="Фоновая музыка будет звучать непрерывно, пока вы её не выключите"><span class="projector-pref-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"></path><ellipse cx="6" cy="18" rx="3" ry="2.2"></ellipse><ellipse cx="18" cy="16" rx="3" ry="2.2"></ellipse><path class="pref-music-slash" d="M4 4 21 21"></path></svg></span><span class="projector-pref-label">Музыка на всю игру: выкл.</span></button><label for="hostProjectorVolume">Громкость <output id="hostProjectorVolumeLabel">45%</output><input id="hostProjectorVolume" type="range" min="0" max="100" value="45"></label></div></div><div class="moderator-slides" id="moderatorSlides" aria-live="polite"><div class="moderator-slide">Ожидание данных слайдов…</div></div></section>
- <section id="arcadeHostPanel" class="arcade-host-panel" hidden></section>
- 
- <p class="message" id="liveMessage" role="status"></p>
- <div class="live-columns"><div class="panel"><h3>Статистика игры и рейтинг команд</h3><div id="liveRoundStats" class="small-help" role="status"></div><div id="liveRanking"></div></div><div class="panel"><h3>Участники</h3><div id="liveRoster"></div></div></div>
-  <section class="team-manager" id="teamManager" aria-labelledby="teamManagerHeading"><div class="team-manager-head"><div><span class="eyebrow">СОСТАВЫ И ПРИГЛАШЕНИЯ</span><h3 id="teamManagerHeading" tabindex="-1">Команды</h3><p>Один QR-код комнаты показывает экран аудитории. Здесь настраивается способ формирования команд и подтверждается распределение.</p></div></div><form id="teamSettings" class="team-controls"><label>Число команд<input id="teamCount" type="number" min="1" max="15" required value="5"></label><label>Распределение<select id="teamMode"><option value="random">Случайное · равные команды</option><option value="captain">Капитанский набор</option><option value="manual">Ручное · для старых комнат</option></select></label><button type="submit" class="secondary-button" id="applyTeamSettings">Применить</button><button type="button" class="secondary-button" id="shuffleTeams">Перемешать</button><button type="button" class="primary-button" id="confirmTeams">Подтвердить команды</button></form><p class="small-help" id="teamEditHint"></p><p class="message" id="teamMessage" role="status"></p><div class="team-pool" id="teamPool" data-drop-team="" hidden></div><div class="team-grid" id="teamGrid"></div></section><section class="team-lab" id="teamLab" aria-labelledby="teamLabHeading">
+ </div>
+ <section class="team-lab" id="teamLab" aria-labelledby="teamLabHeading">
  <div class="team-lab-head">
   <div><span class="eyebrow">ПЕСОЧНИЦА · БЕЗ ПОДКЛЮЧЕНИЯ СТУДЕНТОВ</span>
    <h3 id="teamLabHeading">Тест команд · преподаватель против системы</h3>
@@ -223,8 +253,6 @@
   <details class="team-lab-history-panel"><summary>История раундов, бонусов и штрафов</summary><ol id="teamLabHistory"></ol></details>
  </div>
 </section>
-
-  </section>
  </section>
  <section class="page" id="insightsPage" hidden>
   <header class="insight-head"><div><span class="eyebrow">АНАЛИТИКА</span><h1>Результаты студентов</h1><p>По ответам, сохранённым на сервере. Вход в комнату не означает, что студент прошёл игру.</p></div>
@@ -329,5 +357,16 @@
  </div>
 </dialog>
 <footer class="footer">QWIZ-PARTY · Студия · Библиотека · Проведение · Аналитика</footer>
+<dialog id="hostRanksDialog" class="edit-dialog host-ranks-dialog" aria-labelledby="hostRanksTitle">
+ <div class="host-ranks-content">
+  <header><div><h2 id="hostRanksTitle">Рейтинг комнаты</h2><p class="small-help" id="hostRanksCaption"></p></div>
+   <button class="small-button" type="button" data-close="hostRanksDialog">Закрыть</button></header>
+  <label>Поиск по имени или команде<input id="hostRankSearch" type="search" placeholder="Начните вводить…" autocomplete="off" maxlength="120"></label>
+  <div class="host-rank-pair">
+   <section aria-label="Команды"><h3>Команды</h3><div id="liveRanking"></div></section>
+   <section aria-label="Личный рейтинг"><h3>Личный рейтинг</h3><div id="liveRoster"></div></section>
+  </div>
+ </div>
+</dialog>
 <div id="buildSaveToast" role="status" aria-live="polite" aria-atomic="true"></div>
 </body></html>

@@ -1232,8 +1232,21 @@ function subscribeRoom(code){if(state.channel){state.db.removeChannel(state.chan
   else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status))scheduleRoomRefresh();
  });
 }
-async function selectRoom(code){state.roomCode=code;sessionStorage.setItem('qwiz-host-room',code);
- $('liveConsole').hidden=false;subscribeRoom(code);await refreshLive();if(state.roomCode!==code)return;void loadProjectorPreferences();
+async function selectRoom(code){
+ if(state.roomCode!==code){
+  if($('hostRanksDialog').open)$('hostRanksDialog').close();
+  $('hostRankSearch').value='';$('hostRoomSettings').open=false;
+  $('liveConsole').dataset.hostLoading='true';
+  $('activeRoomName').textContent='Открываем комнату…';$('activeRoomCode').textContent=code;
+  msg('liveMessage','');state.room=null;
+  $('hostNextStage').hidden=true;
+  $('moderatorSlides').replaceChildren();moderatorDeckKey='';
+ }
+ state.roomCode=code;sessionStorage.setItem('qwiz-host-room',code);
+ $('liveConsole').hidden=false;subscribeRoom(code);
+ const snapshot=await refreshLive();if(state.roomCode!==code)return;
+ if(snapshot)void loadProjectorPreferences();
+ else if(!state.room&&!$('liveMessage').textContent)msg('liveMessage','Данные комнаты пока недоступны. Выберите её снова или обновите кабинет.',true);
  $('liveConsole').scrollIntoView({behavior:'instant',block:'start'});savePosition()}
 async function refreshLive(afterChange=false){
  const code=state.roomCode;
@@ -1280,7 +1293,52 @@ async function readLiveRoom(code){
  }
 }
 function updateLiveMarkup(id,html){const node=$(id);if(node.__qwizMarkup===html)return;node.innerHTML=html;node.__qwizMarkup=html;}
+let hostRanks={room:'',teams:[],players:[],stamp:''};
+function hostRankRows(rows,kind,search='',summary=false){
+ const match=search.trim().toLocaleLowerCase('ru').replace(/ё/g,'е');
+ const empty=kind==='teams'?'Команды ещё не созданы.':'Личный рейтинг появится после показа результатов.';
+ if(!rows.length)return '<p class="host-rank-empty">'+empty+'</p>';
+ const selected=summary?rows.slice(0,3):rows.filter(row=>row.label.toLocaleLowerCase('ru').replace(/ё/g,'е').includes(match));
+ if(!selected.length)return '<p class="host-rank-empty">Ничего не найдено.</p>';
+ return '<ol class="host-rank-list">'+selected.map(row=>'<li class="host-rank-row">'+
+  '<span class="host-rank-pos">'+esc(row.rank)+'</span><span class="host-rank-name">'+esc(row.label)+
+  (!summary&&kind==='teams'&&row.details?'<small>'+esc(row.details)+'</small>':'')+
+  (!summary&&kind==='players'&&row.correct!=null&&row.answers!=null?'<small>Верных: '+esc(row.correct)+' из '+esc(row.answers)+'</small>':'')+
+  '</span><strong aria-label="'+esc(row.score!=null?row.score+' баллов':'Баллы не раскрыты')+'">'+esc(row.score??'—')+'</strong></li>').join('')+'</ol>';
+}
+function renderFullHostRanks(){
+ const query=$('hostRankSearch').value;
+ if($('hostRanksCaption').textContent!==hostRanks.stamp)$('hostRanksCaption').textContent=hostRanks.stamp;
+ updateLiveMarkup('liveRanking',hostRankRows(hostRanks.teams,'teams',query));
+ updateLiveMarkup('liveRoster',hostRankRows(hostRanks.players,'players',query));
+}
+function renderHostRanks(s){
+ const room=s.room_id||s.code;
+ if(hostRanks.room!==room||s.phase==='lobby')hostRanks={room,teams:[],players:[],stamp:''};
+ const stats=s.public_stats||{},latest=(stats.question_stats||[]).at(-1);
+ const completed=Math.max(0,Number(s.index)+1)||0;
+ if(Array.isArray(stats.players)&&stats.players.length){
+  hostRanks.players=stats.players.map((p,i)=>({label:String(p.nickname||p.name||'Участник'),rank:p.position||i+1,score:p.score,answers:p.answers,correct:p.correct}));
+  hostRanks.stamp=s.phase==='finished'?'Итоговый личный рейтинг':s.activity?.type==='round_stats'?'Личный рейтинг после раунда':completed?'Личный рейтинг после вопроса №'+completed:'Последние раскрытые результаты';
+ }
+ const scores=(s.teams||[]).slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
+ const effects=new Map();
+ for(const effect of s.team_effects||s.team_lobby?.effects_history||[]){
+  const list=effects.get(effect.team_id)||[];
+  const points=Number(effect.points_awarded);
+  list.push(String(effect.choice||'Эффект')+(Number.isFinite(points)?' ('+(points>=0?'+':'')+points+')':''));
+  effects.set(effect.team_id,list);
+ }
+ const boosts=new Map((stats.teams||[]).map(t=>[t.id,t.boost?.title]));
+ hostRanks.teams=scores.map((t,i)=>({label:String(t.name||'Команда'),rank:i+1,score:t.score,details:[boosts.get(t.id),...(effects.get(t.id)||[])].filter(Boolean).join(' · ')}));
+ const info=hostRanks.stamp||(latest?'Верных ответов: '+latest.correct+' из '+latest.answered:'Личный счёт появится после показа результатов');
+ if($('liveRoundStats').textContent!==info)$('liveRoundStats').textContent=info;
+ updateLiveMarkup('hostTeamTop',hostRankRows(hostRanks.teams,'teams','',true));
+ updateLiveMarkup('hostPlayerTop',hostRankRows(hostRanks.players,'players','',true));
+ if($('hostRanksDialog').open)renderFullHostRanks();
+}
 function renderLive(s){
+ delete $('liveConsole').dataset.hostLoading;
  if(s?.activity)s={...s,activity:hostArcadeActivity(s.activity)};
  const key=s.phase+':'+s.index;if(key!==state.liveKey){state.liveKey=key;if(s.phase==='result')QwizStage.audio.play('reveal');else if(s.phase==='finished')QwizStage.audio.play(s.activity?.sound||'fanfare')}
  const liveClockOn=['question','result'].includes(s.phase),clockKey=liveClockOn?[s.code,s.phase,s.index,s.ends_at,s.paused].join(':'):'';
@@ -1298,6 +1356,7 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
  const introPlaying=s.phase==='intermission'&&s.activity?.type==='card_intro';
  QwizStage.iconLabel($('liveNext'),geoPlaying?'Следующий вопрос':introPlaying?'Запустить испытание':'Далее','forward');$('liveReveal').hidden=true;$('liveFinish').hidden=false;$('liveFinish').disabled=['lobby','finished'].includes(s.phase);
  $('liveConsole').classList.toggle('is-finished',s.phase==='finished');
+ $('liveConsole').dataset.hostPhase=s.phase;
  $('liveControlsHint').textContent=s.phase==='finished'?
    'Начните новую сессию той же сборки. Предыдущая игра и результаты сохранятся.':
    s.phase==='lobby'?'Начните игру, когда команды подключатся.':'';
@@ -1307,18 +1366,8 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
   s.phase==='countdown'?'Серверный обратный отсчёт: 5 секунд':
   s.question?s.question.prompt+' · '+(s.index+1)+' / '+s.total:
   s.phase==='finished'?'Игра завершена. Итоги на экране аудитории.':'Ожидание начала игры.';
- const boosts=new Map((s.public_stats?.teams||[]).map(t=>[t.id,t.boost]));
- updateLiveMarkup('liveRanking',(s.teams||[]).slice().sort((a,b)=>b.score-a.score).map((t,i)=>{
-  const effects=(s.team_effects||s.team_lobby?.effects_history||[]).filter(x=>x.team_id===t.id);
-  return '<div class="live-line"><span>'+(i+1)+'. '+esc(t.name)+
-   (boosts.get(t.id)?'<b class="team-boost-chip" title="Активный бонус текущего раунда">✦ '+esc(boosts.get(t.id).title)+'</b>':'')+
-   (effects.length?'<small class="team-effects-history">'+effects.map(x=>esc(x.choice)+' ('+(Number(x.points_awarded)>=0?'+':'')+Number(x.points_awarded)+')').join(' · ')+'</small>':'')+
-   '</span><strong>'+esc(t.score)+'</strong></div>';
- }).join(''));
- const stats=s.public_stats||{};const latest=(stats.question_stats||[]).at(-1);const completed=Math.max(0,s.index+1);
- $('liveRoundStats').textContent='Вопрос '+completed+' / '+s.total+' · Ответов '+(s.answers_count||0)+(latest?' · Верных '+latest.correct+'/'+latest.answered:'')+(s.paused?' · Игра на паузе':'');
- updateLiveMarkup('liveRoster',(s.players||[]).map(p=>'<div class="live-line"><span>'+esc(p.name)+'</span><small>'+
- esc(s.teams.find(t=>t.id===p.team_id)?.name||'Ожидает распределения')+'</small></div>').join(''));renderTeamManager(s);window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db);
+ renderHostRanks(s);
+ renderTeamManager(s);window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db);
  if(controlRequestBusy)for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish'])disable(id,true);
  void updateModeratorSlides(s);
 }
@@ -1390,13 +1439,18 @@ async function updateModeratorSlides(s){
  try{
   const deck=await rpc('qwiz_host_slide_deck',{p_code:s.code});
   if(state.roomCode!==s.code)return;
-  root.innerHTML=(deck.slides||[]).map((slide,i)=>{
-   const position=i===0?'Предыдущий':i===1?'Текущий':'Следующий';
+  const slides=deck.slides||[],next=slides[2];
+  const nextName=s.phase==='finished'?'':next?.kind==='question'&&Number.isInteger(next.index)?'Вопрос №'+(next.index+1):next?.title||next?.prompt;
+  $('hostNextStage').textContent=nextName?'Далее: '+nextName:'';
+  $('hostNextStage').hidden=!nextName;
+  root.innerHTML=slides.map((slide,i)=>{
+   if(i!==1||!slide||slide.kind==='empty')return '';
+   const position='Текущий этап';
    const title=slide.kind==='question'?'Вопрос '+(slide.index+1)+' / '+deck.total:slide.title;
    const image=typeof slide.media_url==='string'&&/^https:\/\//i.test(slide.media_url)
     ?'<div class="moderator-slide-image"><img loading="lazy" decoding="async" src="'+esc(slide.media_url)+'" alt="Иллюстрация вопроса"></div>':'';
    const choices=Array.isArray(slide.options)&&slide.kind==='question'?slide.options.slice(0,4).map((choice,index)=>{
-     const done=i===0||s.phase==='result'||s.phase==='finished';
+     const done=s.phase==='result'||s.phase==='finished';
      const letter=String.fromCharCode(65+index);
      const imageUrl=choice&&typeof choice==='object'&&typeof choice.image_url==='string'&&/^https:\/\//i.test(choice.image_url)?choice.image_url:'';
      const stripes=QwizStage.stripeOption(choice);
@@ -1431,7 +1485,7 @@ async function updateModeratorSlides(s){
     }).catch(()=>{}); // Current activity and live counters remain usable offline.
   }
   void updateModeratorLiveStats(s);
- }catch(err){root.innerHTML='<p class="small-help">Не удалось загрузить предпросмотр: '+esc(err.message)+'</p>'}
+ }catch(err){if(state.roomCode===s.code){$('hostNextStage').hidden=true;root.innerHTML='<p class="small-help">Не удалось загрузить предпросмотр: '+esc(err.message)+'</p>'}}
  finally{moderatorDeckBusy=false}
 }
 // Repeat is a fresh session: never reset the completed game's answer archive.
@@ -1703,6 +1757,17 @@ function wire(){
  $('hostProjectorVolume').oninput=e=>{$('hostProjectorVolumeLabel').textContent=Number(e.target.value)+'%'};
  $('hostProjectorVolume').onchange=e=>updateProjectorPreferences({volume:Number(e.target.value)});
  $('copyRoomUrl').onclick=copyRoom;$('openScreen').onclick=projection;$('showPublicScreen').onclick=projection;$('showRoomProjection').onclick=projection;
+ $('hostOpenSettings').onclick=()=>{
+  const settings=$('hostRoomSettings');settings.open=true;
+  settings.querySelector('summary').focus({preventScroll:true});settings.scrollIntoView({block:'start',behavior:'instant'});
+ };
+ $('hostBackRooms').onclick=()=>{$('hostRoomDirectory').focus({preventScroll:true});$('hostRoomDirectory').scrollIntoView({block:'start',behavior:'instant'});};
+ $('hostShowRanks').onclick=()=>{
+  $('hostRankSearch').value='';
+  renderFullHostRanks();
+  $('hostRanksDialog').showModal();
+ };
+ $('hostRankSearch').oninput=renderFullHostRanks;
  $('reloadInsights').onclick=loadInsights;$('studentSort').onchange=renderStudentRanking;
  for(const b of all('[data-insight-tab]'))b.onclick=()=>setInsightTab(b.dataset.insightTab);
  for(const b of all('[data-close]'))b.onclick=()=>$(b.dataset.close).close();
