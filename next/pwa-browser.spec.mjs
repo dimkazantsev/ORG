@@ -28,3 +28,37 @@ test('PWA installs static shell and opens after internet is disabled',async({bro
  expect(cacheHasApi).toBe(false);
  await context.close();
 });
+test('A deployed release offers a manual refresh without interrupting the current page',async({browser})=>{
+ const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
+ try{
+  const page=await context.newPage();
+  let version='a'.repeat(64);
+  await context.route('**/*',async route=>{
+   const url=new URL(route.request().url());
+   if(url.hostname==='cdn.jsdelivr.net')return route.fulfill({contentType:'application/javascript',body:sdkStub});
+   if(url.hostname!=='127.0.0.1')return route.abort();
+   if(url.pathname==='/next/release.json')return route.fulfill({json:{version}});
+   if(route.request().isNavigationRequest()&&url.pathname==='/next/'){
+    const res=await route.fetch();
+    const body=(await res.text()).replace('<!-- qwiz-release -->','<meta name="qwiz-release" content="'+version+'">');
+    return route.fulfill({response:res,body});
+   }
+   return route.continue();
+  });
+  const initial=page.waitForResponse(r=>r.url().includes('/next/release.json'));
+  await page.goto(base,{waitUntil:'load'});
+  await initial;
+  const banner=page.locator('#qwizUpdateBanner');
+  await expect(banner).toHaveCount(1);
+  await expect(banner).toBeHidden();
+  await page.locator('#joinCode').fill('ABCDEF12');
+  version='b'.repeat(64);
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await expect(banner).toBeVisible();
+  await expect(page.locator('#joinCode')).toHaveValue('ABCDEF12');
+  await expect(page.locator('meta[name="qwiz-release"]')).toHaveAttribute('content','a'.repeat(64));
+  await Promise.all([page.waitForNavigation({waitUntil:'load'}),banner.getByRole('button').click()]);
+  await expect(page.locator('meta[name="qwiz-release"]')).toHaveAttribute('content','b'.repeat(64));
+  await expect(banner).toBeHidden();
+ }finally{await context.close()}
+});

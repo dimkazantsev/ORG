@@ -2,6 +2,42 @@
 'use strict';
 (()=>{
  if(!('serviceWorker' in navigator)||!window.isSecureContext)return;
+
+ // The build stamps the same release into every page and the public manifest.
+ const release=document.querySelector('meta[name="qwiz-release"]')?.content;
+ if(release){
+  const banner=document.createElement('aside');
+  banner.id='qwizUpdateBanner';banner.hidden=true;
+  banner.style.cssText='position:fixed;z-index:2999;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);transform:translateX(-50%);box-sizing:border-box;width:max-content;max-width:calc(100vw - 24px);padding:10px 12px;background:#fff;color:#4a3568;border:1px solid #dfd2f2;border-radius:16px;box-shadow:0 8px 30px #3f2b5d25;font:600 14px system-ui,sans-serif';
+  const label=document.createElement('span');
+  label.setAttribute('role','status');label.textContent='Доступно обновление QWIZ';
+  const reload=document.createElement('button');
+  reload.type='button';reload.textContent='Обновить';
+  reload.style.cssText='margin-left:10px;padding:8px 12px;border:0;border-radius:10px;background:#663bb1;color:#fff;font:inherit;cursor:pointer';
+  reload.addEventListener('click',()=>window.location.reload());
+  banner.append(label,reload);
+  let available=false,checking=false;
+  function display(){banner.hidden=!available||!navigator.onLine;}
+  async function checkRelease(){
+   if(document.hidden||!navigator.onLine||checking)return;
+   checking=true;
+   try{
+    const url=new URL('./release.json',location.href);
+    url.searchParams.set('check',String(Date.now()));
+    const res=await fetch(url,{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(6000)});
+    if(res.ok){
+     const {version}=await res.json();
+     if(typeof version==='string'&&/^[a-f0-9]{64}$/.test(version)){available=version!==release;display();}
+    }
+   }catch{/* A failed check must not interrupt the game. */}
+   finally{checking=false;}
+  }
+  window.addEventListener('load',()=>{document.body.append(banner);checkRelease();setInterval(checkRelease,120000);},{once:true});
+  window.addEventListener('online',()=>{display();checkRelease();});
+  window.addEventListener('offline',display);
+  document.addEventListener('visibilitychange',checkRelease);
+ }
+
  let deferred=null;
  const status=document.createElement('div');
  status.id='qwizPwaStatus';
