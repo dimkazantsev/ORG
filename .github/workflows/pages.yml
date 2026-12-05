@@ -54,6 +54,12 @@ jobs:
           cp index.html favicon.svg _site/
           find next -maxdepth 1 -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' -o -name '*.json' -o -name '*.webmanifest' \) -exec cp -t _site/next/ {} +
           cp -a next/assets next/vendor _site/next/
+          mkdir -p _site/next/media/cinema
+          for asset in frame-01.jpg frame-02.jpg clip-03.webm clip-04.webm clip-03.mp4 clip-04.mp4; do
+            test -s "next/media/cinema/$asset"
+            cp "next/media/cinema/$asset" "_site/next/media/cinema/$asset"
+            cmp "next/media/cinema/$asset" "_site/next/media/cinema/$asset"
+          done
           test ! -e _site/legacy
           test ! -e _site/app.js
           test ! -e _site/styles.css
@@ -110,7 +116,10 @@ jobs:
                curl -fsSL --connect-timeout 10 --max-time 20 -H 'Cache-Control: no-cache' "$site/next/app.js?release=$GITHUB_SHA-$attempt" -o /tmp/qwiz-new-app.js &&
                grep -Fq "new URL('./next/', url)" /tmp/qwiz-root.html &&
                grep -Fq 'https://vwsoergltegncrretxnz.supabase.co' /tmp/qwiz-new-app.js &&
-               ! grep -Fq './legacy/' /tmp/qwiz-root.html; then
+               ! grep -Fq './legacy/' /tmp/qwiz-root.html &&
+               curl -fsSL --connect-timeout 10 --max-time 20 "$site/next/media/cinema/frame-01.jpg?release=$GITHUB_SHA-$attempt" -o /tmp/qwiz-cinema-still.jpg &&
+               curl -fsSL --connect-timeout 10 --max-time 20 "$site/next/media/cinema/clip-03.webm?release=$GITHUB_SHA-$attempt" -o /tmp/qwiz-cinema-clip.webm &&
+               test -s /tmp/qwiz-cinema-still.jpg && test -s /tmp/qwiz-cinema-clip.webm; then
               legacy_status="$(curl -sSL -o /dev/null -w '%{http_code}' "$site/legacy/" || true)"
               legacy_js_status="$(curl -sSL -o /dev/null -w '%{http_code}' "$site/app.js" || true)"
               if [[ "$legacy_status" == 404 && "$legacy_js_status" == 404 ]]; then
