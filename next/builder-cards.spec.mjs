@@ -220,7 +220,7 @@ for(const width of [320,390,768,1440]){
     kind==='geography'?'#cardGeoQuestionModes>label.check-row':'#cardGeoModes>label';
    const tiles=page.locator(selector);
    await expect(tiles.first()).toBeVisible();
-   await expect(tiles).toHaveCount(kind==='flags'?11:kind==='geography'?2:9);
+   await expect(tiles).toHaveCount(kind==='flags'?11:kind==='geography'?2:8);
    const metrics=await tiles.evaluateAll(elements=>elements.map(element=>{
     const label=element.getBoundingClientRect(),input=element.querySelector('input');
     const mark=input.getBoundingClientRect();
