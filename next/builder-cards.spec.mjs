@@ -50,21 +50,21 @@ test('New geography and arcade cards insert after current card, retaining their 
  await expect(cards.last().locator('h3')).toHaveText('Финал игры');
 });
 
-for(const width of [390,768,1440]){
+for(const width of [320,390,768,1440]){
  test('Compact cards contain all controls at width '+width,async({page})=>{
   await page.setViewportSize({width,height:940});
   const cards=page.locator('#roundCards .round-card');
   await expect(cards).toHaveCount(3);
   const measurements=await cards.evaluateAll(nodes=>nodes.map(n=>{
    const r=n.getBoundingClientRect();
-   const controls=[...n.querySelectorAll('.round-actions button,.round-card-tools button')];
+   const controls=[...n.querySelectorAll('.round-actions > button,.round-card-tools > button,.round-card-tools summary')];
    return {width:r.width,height:r.height,controls:controls.map(b=>{
     const q=b.getBoundingClientRect();
     return {inside:q.left>=r.left-1&&q.right<=r.right+1&&q.top>=r.top-1&&q.bottom<=r.bottom+1,width:q.width,height:q.height};
    })};
   }));
   for(const c of measurements){
-   expect(c.height).toBeLessThan(Math.min(c.width,210));
+   expect(c.height).toBeLessThan(Math.min(c.width,160));
    expect(c.controls.every(b=>b.inside)).toBe(true);
    expect(c.controls.every(b=>b.width>=28&&b.height>=28)).toBe(true);
   }
@@ -393,6 +393,7 @@ test('Duplicated cards keep the original title without copy or repeated-copy suf
   renderCards();
  });
  await expect(cards.nth(1).locator('h3')).toHaveText('Раунд вопросов');
+ await cards.nth(1).locator('.round-more summary').click();
  await cards.nth(1).locator('[data-duplicate-card]').click();
  await expect(cards).toHaveCount(4);
  await expect(cards.nth(1).locator('h3')).toHaveText('Раунд вопросов');

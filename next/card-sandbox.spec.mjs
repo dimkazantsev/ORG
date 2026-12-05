@@ -228,7 +228,7 @@ for(const width of [320,390,768,1440]){
   const cards=page.locator('#roundCards .round-card');
   const bounds=await cards.evaluateAll(nodes=>nodes.map(n=>{
    const r=n.getBoundingClientRect();
-   return [...n.querySelectorAll('.round-card-tools button')].map(b=>{
+   return [...n.querySelectorAll('.round-card-tools > button, .round-card-tools summary')].map(b=>{
     const q=b.getBoundingClientRect();
     return {fits:q.left>=r.left-2&&q.right<=r.right+2&&q.top>=r.top-2&&q.bottom<=r.bottom+2,size:q.width};
    });
