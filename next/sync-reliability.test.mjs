@@ -22,7 +22,7 @@ test('teacher card sandbox uses read-only question retrieval without writing gam
  const sandbox=read('card-sandbox.js');
  assert.doesNotMatch(sandbox,/\.rpc\s*\(/);
  assert.doesNotMatch(sandbox,/qwiz_party_control|qwiz_prepare_room|qwiz_arcade_action|qwiz_vote_boost/);
- assert.match(sandbox,/data-card-step/);
+ assert.match(sandbox,/cardPlaySteps/);
 });
 test('geography test mode never reads player state or writes server-side answers',()=>{
  const js=read('card-geo-preview.js');

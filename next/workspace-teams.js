@@ -103,8 +103,6 @@ async function teamAction(action,input={}){
 function teamDropClear(){teamUI.dragged=null;all('.is-drop-target,.is-dragging').forEach(el=>el.classList.remove('is-drop-target','is-dragging'));}
 window.addEventListener('DOMContentLoaded',()=>{
  // Simulator is initialised independently by workspace.js with explicit loading/error states.
- $('manageTeams').onclick=()=>{$('hostRoomSettings').open=true;$('teamManager').scrollIntoView({behavior:motionPreference.matches?'instant':'smooth',block:'start'});$('teamManagerHeading').focus({preventScroll:true});};
-
  $('teamSettings').onsubmit=e=>{e.preventDefault();if(e.target.reportValidity())teamAction('settings',{count:Number($('teamCount').value),mode:$('teamMode').value});};
  $('shuffleTeams').onclick=()=>teamAction('shuffle');$('confirmTeams').onclick=()=>teamAction('confirm');$('refreshRoomContent').onclick=()=>teamAction('refresh_content');
  $('addRoomQuestions').onclick=()=>{section('bank');const topic=state.room?.setup_issues?.find(x=>x.topic_id)?.topic_id;if(topic){$('bankTopic').value=topic;loadQuestions();}};

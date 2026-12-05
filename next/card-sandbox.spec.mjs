@@ -44,7 +44,7 @@ test('Intro and final show the exact participant renderer without Supabase or ro
  const student=page.frameLocator('#cardStudentFrame');
  await page.locator('[data-play-card="0"]').click();
  await expect(student.locator('#gameContent .shared-game-start h1')).toHaveText('Начало игры');
- await expect(page.locator('#cardPlaySteps button')).toHaveCount(1);
+ await expect(page.locator('#cardPlaySteps option')).toHaveCount(1);
  await expect(page.locator('#cardPlayPrev')).toBeDisabled();
  await expect(page.locator('#cardPlayNext')).toBeDisabled();
  const child=await page.locator('#cardStudentFrame').evaluate(n=>({width:n.contentWindow.innerWidth,member:n.contentWindow.ctx?.roomCode??null}));
@@ -53,7 +53,7 @@ test('Intro and final show the exact participant renderer without Supabase or ro
  await page.locator('[data-play-card="2"]').click();
  await expect(student.locator('#gameContent .player-finale-screen h1')).toHaveText('Итоги всей игры');
  await expect(student.locator('#gameContent .player-final-results .player-leaderboard li')).toHaveCount(2);
- await expect(page.locator('#cardPlaySteps button')).toHaveCount(1);
+ await expect(page.locator('#cardPlaySteps option')).toHaveCount(1);
  expect(liveRequests).toEqual([]);
 });
 
@@ -76,8 +76,8 @@ test('Student test opens real question controls and reveals the correct answer l
  });
  const student=page.frameLocator('#cardStudentFrame');
  await page.locator('[data-play-card="1"]').click();
- await expect(page.locator('#cardPlaySteps button')).toHaveCount(6);
- await page.locator('[data-card-step="1"]').click();
+ await expect(page.locator('#cardPlaySteps option')).toHaveCount(6);
+ await page.locator('#cardPlaySteps').selectOption('1');
  const options=student.locator('#gameContent .option');
  await expect(options).toHaveCount(4);
  await options.filter({hasText:'Неверно 1'}).click();
@@ -94,7 +94,7 @@ test('Student test opens real question controls and reveals the correct answer l
  await page.getByRole('button',{name:'iPhone',exact:true}).click();
  await expect(student.locator('.player-answer')).toContainText('Верно 2');
  await expect(student.locator('.player-answer')).toContainText('Проверенный ответ');
- await page.locator('[data-card-step="3"]').click();
+ await page.locator('#cardPlaySteps').selectOption('3');
  await expect(student.locator('.player-prompt h1')).toHaveText('Второй вопрос');
  await expect(student.locator('[data-multi]')).toHaveCount(4);
  await page.locator('#cardPlayNext').click();
@@ -109,7 +109,7 @@ test('Tug game is tappable offline and results are shown on the next manual phas
  await page.evaluate(()=>{const c=appendCard('bonus','tug');state.selectedCard=c});
  const i=await page.evaluate(()=>state.cards.findIndex(x=>x.settings?.arcade_mode==='tug'));
  await page.locator('[data-play-card="'+i+'"]').click();
- await page.locator('[data-card-step="1"]').click();
+ await page.locator('#cardPlaySteps').selectOption('1');
  const button=page.locator('[data-card-tap]');
  await expect(button).toBeEnabled();
  await expect(page.locator('#cardPlayScreen .arcade-tap-stage')).toHaveCount(1);
@@ -120,7 +120,7 @@ test('Tug game is tappable offline and results are shown on the next manual phas
  await page.locator('#cardPlayNext').click();
  await expect(page.locator('#cardPlayScreen')).toContainText('7');
  await page.locator('[data-card-restart]').click();
- await page.locator('[data-card-step="1"]').click();
+ await page.locator('#cardPlaySteps').selectOption('1');
  await expect(page.locator('.card-play-tap-art strong')).toHaveText('0');
 });
 
@@ -179,10 +179,10 @@ test('All eight geography mechanics display actual catalog-sourced interactive q
  });
 
  const student=page.frameLocator('#cardStudentFrame');
- await expect(page.locator('#cardPlaySteps button')).toHaveCount(18);
+ await expect(page.locator('#cardPlaySteps option')).toHaveCount(18);
  for(let idx=0;idx<8;idx++){
   const step=1+idx*2;
-  await page.locator('[data-card-step="'+step+'"]').click();
+  await page.locator('#cardPlaySteps').selectOption(String(step));
   await expect(student.locator('.geo-game h2')).not.toBeEmpty();
   if(idx===0){
    await expect(student.locator('.geo-map-svg path[data-region]')).toHaveCount(89);
@@ -209,7 +209,7 @@ test('Geography preview does not fabricate a question when catalog is inaccessib
   loadQuestions:async()=>[]
  }));
  await expect(page.locator('#cardPlaySafety')).toContainText('Справочник недоступен');
- await expect(page.locator('#cardPlaySteps button')).toHaveCount(2);
+ await expect(page.locator('#cardPlaySteps option')).toHaveCount(2);
  await expect(page.locator('[data-card-geo-choice]')).toHaveCount(0);
 });
 
@@ -302,8 +302,8 @@ test('Device lab preserves a real device viewport and previews a real read-only 
 test('Preview controls have centered SVGs in equally sized buttons at phone and desktop widths',async({page})=>{
  for(const width of [320,768,1440]){
   await page.setViewportSize({width,height:800});
-  await page.locator('[data-play-card="0"]').click();
-  const buttons=page.locator('.card-play-header-actions button');
+  await page.locator('[data-play-card="1"]').click();
+  const buttons=page.locator('.card-play-header-actions button:visible');
   await expect(buttons).toHaveCount(4);
   const positions=await buttons.evaluateAll(nodes=>nodes.map(b=>{
    const r=b.getBoundingClientRect(),g=b.querySelector('svg').getBoundingClientRect();
@@ -319,4 +319,49 @@ test('Preview controls have centered SVGs in equally sized buttons at phone and 
   }
   await page.locator('[data-card-close]').click();
  }
+});
+
+for(const width of [390,768,1440]){
+ test('Compact demo stages scale to each device from '+width+'px',async({page})=>{
+  await page.setViewportSize({width,height:820});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const i=await page.evaluate(()=>{appendCard('bonus','blitz');return state.cards.findIndex(c=>c.settings?.arcade_mode==='blitz')});
+  await page.locator('[data-play-card="'+i+'"]').click();
+  const picker=page.locator('#cardPlaySteps'),screen=page.locator('#cardPlayScreen');
+  await expect(picker.locator('option')).toHaveCount(5);
+  for(const device of ['iPhone','iPad','Компьютер','ТВ в аудитории']){
+   await page.getByRole('button',{name:device,exact:true}).click();
+   for(const step of ['1','2','3','4']){
+    await picker.selectOption(step);
+    await expect(screen).toBeVisible();
+    const fit=await screen.evaluate(n=>{
+     const title=n.querySelector('h3'),btn=n.querySelector('.card-play-answer');
+     return {inner:n.clientWidth,scroll:n.scrollWidth,title:parseFloat(getComputedStyle(title).fontSize),
+      tap:btn?.getBoundingClientRect().height??44};
+    });
+    expect(fit.scroll).toBeLessThanOrEqual(fit.inner+1);
+    expect(fit.title).toBeLessThanOrEqual(25);
+    expect(fit.title).toBeGreaterThanOrEqual(16);
+    expect(fit.tap).toBeGreaterThanOrEqual(44);
+    if(step==='1'&&device==='iPhone'&&width===1440)
+     await page.screenshot({path:'/tmp/qwiz-min-blitz-phone.png',animations:'disabled'});
+   }
+  }
+ });
+}
+test('Secret Code remains interactive in iPad and computer preview',async({page})=>{
+ await page.evaluate(()=>appendCard('bonus','sequence_memory'));
+ const i=await page.evaluate(()=>state.cards.findIndex(c=>c.settings?.arcade_mode==='sequence_memory'));
+ await page.locator('[data-play-card="'+i+'"]').click();
+ const picker=page.locator('#cardPlaySteps'),choices=page.locator('[data-card-secret-choice]');
+ await picker.selectOption('2');
+ await page.getByRole('button',{name:'iPad',exact:true}).click();
+ await expect(choices.first()).toBeEnabled();
+ await choices.first().click();
+ await expect(page.locator('.arcade-secret-slot.filled')).toHaveCount(1);
+ await page.getByRole('button',{name:'Компьютер',exact:true}).click();
+ await choices.first().click();
+ await expect(page.locator('.arcade-secret-slot.filled')).toHaveCount(2);
+ await page.getByRole('button',{name:'ТВ в аудитории',exact:true}).click();
+ await expect(choices).toHaveCount(0);
 });

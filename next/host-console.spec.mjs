@@ -139,3 +139,33 @@ test('Opening a different room hides the previous ranking and controls until a f
  await expect(page.locator('#hostPlayerTop')).not.toContainText('Анна Михайлова');
  await expect(page.locator('#liveStart')).toBeDisabled();
 });
+
+test('Lobby, directory and tools do not stack or repeat',async({page})=>{
+ const {liveRequests}=await boot(page,390);
+ await page.evaluate(()=>{
+  setHostRoomView(true);
+  const lobby={...window.roomFixture,phase:'lobby',index:-1,players:[],public_stats:{}};
+  state.room=lobby;renderLive(lobby);
+ });
+ await expect(page.locator('#liveConsole')).toBeVisible();
+ await expect(page.locator('#hostRoomDirectory')).toBeHidden();
+ await expect(page.locator('.host-live-grid')).toBeHidden();
+ await expect(page.locator('#roomReadinessText')).toContainText('хотя бы один');
+ await expect(page.locator('#liveStart')).toBeDisabled();
+ await expect(page.locator('#liveConsole #showRoomProjection')).toHaveCount(1);
+ await expect(page.locator('#roomsPage #teamLab')).toHaveCount(0);
+ await page.locator('#hostOpenSettings').click();
+ await expect(page.locator('#hostRoomSettings')).toBeVisible();
+ await expect(page.locator('#teamManager')).toBeVisible();
+ await expect(page.locator('#hostRoomSettings #showRoomProjection')).toHaveCount(0);
+ await expect(page.locator('#hostRoomSettings #hostProjectorSound')).toBeHidden();
+ await page.locator('#hostRoomSettings summary').click();
+ await expect(page.locator('#hostProjectorSound')).toBeVisible();
+ await page.locator('#hostRoomSettings [data-close]').click();
+ await page.screenshot({path:'/tmp/qwiz-min-lobby-phone.png',animations:'disabled'});
+ await page.locator('#hostBackRooms').click();
+ await expect(page.locator('#liveConsole')).toBeHidden();
+ await expect(page.locator('#hostRoomDirectory')).toBeVisible();
+ expect(await page.evaluate(()=>sessionStorage.getItem('qwiz-host-room'))).toBeNull();
+ expect(liveRequests).toEqual([]);
+});

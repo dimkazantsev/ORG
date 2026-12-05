@@ -13,7 +13,8 @@ function makeSandbox(challenge=1){
  const node=id=>{
   if(!nodes.has(id))nodes.set(id,{
    id,open:false,innerHTML:'',textContent:'',disabled:false,
-   parentElement:{scrollTop:0},classList:{toggle(){}},
+   parentElement:{scrollTop:0,dataset:{}},dataset:{},style:{setProperty(){}},clientWidth:500,clientHeight:700,
+   getAttribute(){return null},classList:{toggle(){}},
    setAttribute(){},replaceChildren(){this.innerHTML=''},querySelector(){return {scrollIntoView(){}}},
    querySelectorAll(){return []},
    addEventListener(name,handler){const all=handlers.get(name)||[];all.push(handler);handlers.set(name,all)},
@@ -25,15 +26,15 @@ function makeSandbox(challenge=1){
   getElementById:node,
   addEventListener(name,handler){if(name==='DOMContentLoaded')handler()}
  };
- const window={QwizStage:{uiIcon:()=>''}};
+ const window={QwizStage:{uiIcon:()=>''},addEventListener(){}};
  const fakeFetch=async()=>{
   fetches++;
   return {ok:true,json:async()=>plan};
  };
  runInNewContext(source,{
   window,document,location:{href:'https://example.test/next/workspace.html'},
-  URL,fetch:fakeFetch,
-  Date:{now:()=>clock},
+  URL,fetch:fakeFetch,getComputedStyle:()=>({paddingTop:'0',paddingBottom:'0',paddingLeft:'0',paddingRight:'0'}),
+  Date:class extends Date{static now(){return clock}},
   setTimeout(fn,delay){const id=++timerId;timers.set(id,{fn,delay});return id},
   clearTimeout(id){timers.delete(id)}
  });
@@ -54,6 +55,7 @@ function makeSandbox(challenge=1){
    loadMap(){throw Error('Must not read map')},
    loadCatalog(){throw Error('Must not read server catalogue')}
   }),
+  select(value){node('cardPlaySteps').onchange({target:{value}})},
   click,html:()=>node('cardPlayScreen').innerHTML,
   steps:()=>node('cardPlaySteps').innerHTML,
   advance(ms){
@@ -73,7 +75,7 @@ test('All 30 Secret Code templates render as real sandbox challenges, not generi
   await sandbox.open();
   assert.match(sandbox.steps(),/Показ кода/);
   assert.match(sandbox.steps(),/Ввод кода/);
-  sandbox.click('data-card-step',{cardStep:'2'});
+  sandbox.select('2');
   assert.match(sandbox.html(),new RegExp(challenges[i-1].name));
   assert.equal((sandbox.html().match(/class="arcade-secret-slot(?: filled)?"/g)||[]).length,challenges[i-1].symbols);
   assert.match(sandbox.html(),/data-card-secret-choice=/);
@@ -86,7 +88,7 @@ test('All 30 Secret Code templates render as real sandbox challenges, not generi
 test('Secret Code sandbox shows symbols, accepts once, reveals only local points, and cleans timers',async()=>{
  const sandbox=makeSandbox(30);
  await sandbox.open();
- sandbox.click('data-card-step',{cardStep:'1'});
+ sandbox.select('1');
  assert.match(sandbox.html(),/ПРИГОТОВЬТЕСЬ/);
  sandbox.advance(1700);
  assert.match(sandbox.html(),/ЗАПОМНИТЕ СИМВОЛ/);
