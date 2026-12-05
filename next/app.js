@@ -424,7 +424,10 @@ function paintCaptainTimers(){
 }
 setInterval(paintCaptainTimers,1000);
 function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;const me=s.me;const myTeam=(s.teams||[]).find(t=>t.id===me?.team_id);
- text('playerGameTitle',s.title);text('playerTeamName',s.team_lobby?.mode==='random'&&!s.team_lobby.confirmed?'Команда появится после подтверждения':myTeam?.name||'Команда пока не назначена');$('playerScoreboard').innerHTML=(s.team_lobby?.mode==='random'&&!s.team_lobby.confirmed)?'':teamMarkup(s.teams);
+ text('playerGameTitle',s.title);const hideScoreboard=s.team_lobby?.mode==='random'&&!s.team_lobby.confirmed;
+ text('playerTeamName',hideScoreboard?'Команда появится после подтверждения':myTeam?.name||'Команда пока не назначена');
+ const scoreboard=hideScoreboard?'':teamMarkup(s.teams);
+ if(ctx.playerScoreboardMarkup!==scoreboard){$('playerScoreboard').innerHTML=scoreboard;ctx.playerScoreboardMarkup=scoreboard;}
  QwizTeams.playerPanel($('playerTeamPanel'),s);
  // Random team creation uses one single full-height scene; the legacy header
  // previously repeated the infinity icon or team-confirmation panel above it.
