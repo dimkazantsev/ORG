@@ -266,7 +266,7 @@ for(const width of [320,390,768,1440]){
     expect(info.top).toBeGreaterThanOrEqual(info.lastTileBottom+3);
    }
    if(kind==='russia-map'){
-    await expect(page.locator('#cardGeoModes>label.disabled input')).toBeDisabled();
+    await expect(page.locator('#cardGeoModes>label.disabled input')).toHaveCount(0);
     const choice=page.locator('#cardGeoModes>label').first().locator('input');
     await choice.uncheck();await expect(choice).not.toBeChecked();
     await choice.check();await expect(choice).toBeChecked();
