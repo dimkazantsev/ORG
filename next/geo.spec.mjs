@@ -147,7 +147,7 @@ test('One region touch exposes confirm; server correct region appears highlighte
  await expect(button).toBeEnabled();
  await expect(button).toHaveText('Подтвердить выбор');
  await button.click();
- await expect(page.locator('#geoTapConfirm [data-geo-confirm]')).toHaveCount(0);
+ await expect(page.locator('#geoTapConfirm [data-geo-confirm]')).toBeDisabled();
  await expect(page.locator('#geoTapConfirm .geo-confirm-result.is-wrong')).toContainText('Правильный ответ: Субъект 1');
  await expect(page.locator('#geoTapConfirm [data-region="region-1"]')).toHaveClass(/geo-correct-answer/);
  await expect(page.locator('#geoTapConfirm [data-region="region-3"]')).toHaveClass(/geo-wrong-answer/);
@@ -194,7 +194,7 @@ test('Four Russia geography choices are compact neutral tiles, not huge empty pa
  await page.screenshot({path:'visual-artifacts/geography-indie-choices-390.png',fullPage:true});
 });
 
-test('Correct map choice replaces Confirm with green server-approved region name',async({page})=>{
+test('Correct map choice keeps Confirm visible with green server-approved feedback',async({page})=>{
  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({status:200,contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'}));
  await page.route('**/data/regions.topojson',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(topology())}));
  await page.setViewportSize({width:390,height:760});
@@ -213,10 +213,10 @@ test('Correct map choice replaces Confirm with green server-approved region name
  await page.locator('#geoCorrectTest [data-region="region-1"]').click();
  await page.locator('#geoCorrectTest [data-geo-confirm]').click();
  await expect(page.locator('#geoCorrectTest .geo-confirm-result.is-correct')).toContainText('Субъект 1');
- await expect(page.locator('#geoCorrectTest [data-geo-confirm]')).toHaveCount(0);
+ await expect(page.locator('#geoCorrectTest [data-geo-confirm]')).toBeDisabled();
  await expect(page.locator('#geoCorrectTest [data-region="region-1"]')).toHaveClass(/geo-correct-answer/);
- const background=await page.locator('#geoCorrectTest .geo-confirm-result').evaluate(el=>getComputedStyle(el).backgroundColor);
- expect(background).toBe('rgb(226, 247, 233)');
+ const background=await page.locator('#geoCorrectTest .geo-confirm-result').evaluate(el=>getComputedStyle(el).color);
+ expect(background).toBe('rgb(22, 120, 73)');
 });
 
 test('Final map answer remains visible even when geography game finishes on the server',async({page})=>{
@@ -244,6 +244,97 @@ test('Final map answer remains visible even when geography game finishes on the 
  await expect(page.locator('#geoLastReveal [data-geo-confirm]')).toBeEnabled();
  await page.locator('#geoLastReveal [data-geo-confirm]').click();
  await expect(page.locator('#geoLastReveal .geo-confirm-result.is-wrong')).toContainText('Правильный ответ: Субъект 1');
- await expect(page.locator('#geoLastReveal [data-geo-confirm]')).toHaveCount(0);
+ await expect(page.locator('#geoLastReveal [data-geo-confirm]')).toBeDisabled();
  await expect(page.locator('#geoLastReveal .geo-region.geo-correct-answer')).toHaveCount(1);
+});
+
+test('Map tap stays responsive during a slow status read and only Confirm sends an answer',async({page})=>{
+ await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'}));
+ await page.route('**/data/regions.topojson',route=>route.fulfill({json:topology()}));
+ await page.setViewportSize({width:390,height:760});
+ await page.clock.install();
+ await page.goto(HOME);
+ await page.evaluate(()=>{
+  const host=document.createElement('div');host.id='geoSlowRead';document.body.append(host);
+  window.geoTest={reads:0,writes:[]};
+  const data={active:true,open:true,remaining:100,index:0,total:3,score:0,correct:0,
+   question:{mode:'locate',name:'Субъект 1',region:'region-1',options:[]}};
+  const client={rpc:async(_,args)=>{
+   if(args.p_answer===null){
+    if(++window.geoTest.reads===2)await new Promise(resolve=>{window.geoTest.release=resolve});
+    return {data,error:null};
+   }
+   window.geoTest.writes.push(args.p_answer);
+   return {data:{...data,index:1,last_answer:{correct:true,correct_text:'Субъект 1',
+    correct_region_id:'region-1',selected_region_id:args.p_answer}},error:null};
+  }};
+  QwizGeo.mountPlayer(host,{code:'SLOWREAD',room_id:'room',phase:'intermission',activity:{settings:{arcade_mode:'russia_map'}}},{client});
+ });
+ const host=page.locator('#geoSlowRead');
+ const map=host.locator('.geo-map-svg');
+ const confirm=host.getByRole('button',{name:'Подтвердить выбранный регион'});
+ await expect(map.locator('.geo-region')).toHaveCount(89);
+ await page.clock.runFor(2400);
+ await expect.poll(()=>page.evaluate(()=>Boolean(window.geoTest.release))).toBe(true);
+ const point=await map.locator('[data-region="region-1"]').boundingBox();
+ if(!point)throw Error('Test map region is missing');
+ await map.locator('[data-region="region-1"]').dispatchEvent('pointerdown',{pointerId:7,pointerType:'touch',clientX:point.x+point.width/2,clientY:point.y+point.height/2,button:0});
+ await map.dispatchEvent('pointermove',{pointerId:7,pointerType:'touch',clientX:point.x+point.width/2+9,clientY:point.y+point.height/2});
+ await map.dispatchEvent('pointerup',{pointerId:7,pointerType:'touch',clientX:point.x+point.width/2+9,clientY:point.y+point.height/2});
+ await expect(map.locator('[data-region="region-1"]')).toHaveClass(/geo-selected/);
+ expect(await page.evaluate(()=>window.geoTest.writes)).toEqual([]);
+ await expect(confirm).toBeEnabled();
+ await confirm.click();
+ await expect(confirm).toBeDisabled();
+ await confirm.dispatchEvent('click');
+ // An old view cannot overwrite the result or make another question receive this answer.
+ await page.evaluate(()=>window.geoTest.release());
+ await expect(host.locator('.geo-confirm-result.is-correct')).toContainText('Верно');
+ expect(await page.evaluate(()=>window.geoTest.writes)).toEqual(['region-1']);
+ await expect(confirm).toBeVisible();
+ await expect(confirm).toBeDisabled();
+});
+
+test('Map controls and Confirm remain in place across compact screens',async({page})=>{
+ test.setTimeout(90000);
+ await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'}));
+ await page.route('**/data/regions.topojson',route=>route.fulfill({json:topology()}));
+ for(const [width,height] of [[320,480],[360,640],[390,844],[667,375],[768,1024],[1440,900]]){
+  await page.setViewportSize({width,height});await page.goto(HOME);
+  await page.evaluate(()=>{
+   showScreen('game');
+   const q={mode:'locate',name:'Условный субъект 1',region:'region-1',options:[]};
+   const client={rpc:async(_,args)=>({error:null,data:{active:true,open:true,remaining:100,index:args.p_answer===null?0:1,total:3,score:0,correct:0,question:q,
+    last_answer:args.p_answer===null?null:{correct:false,correct_region_id:'region-1',selected_region_id:args.p_answer,correct_text:q.name}}})};
+   QwizGeo.mountPlayer(document.querySelector('#gameContent'),{code:'MAPVIEWS',room_id:'room',
+    phase:'intermission',activity:{settings:{arcade_mode:'russia_map'}}},{client});
+  });
+  const card=page.locator('#gameContent'),map=card.locator('.geo-map-svg');
+  const confirm=card.locator('[data-geo-confirm]');
+  await expect(map.locator('.geo-region')).toHaveCount(89);
+  await expect(map).toHaveAttribute('viewBox','0 0 1120 480');
+  await expect(confirm,JSON.stringify({width,height})).toBeInViewport({ratio:0.98});
+  await expect(card.getByRole('button',{name:'Вся карта'})).toBeInViewport({ratio:0.98});
+  const buttonY=()=>confirm.evaluate(el=>el.getBoundingClientRect().top-el.closest('.geo-game').getBoundingClientRect().top);
+  await card.getByRole('button',{name:'Увеличить',exact:true}).click();
+  await expect(map).not.toHaveAttribute('viewBox','0 0 1120 480');
+  const zoom=await map.getAttribute('viewBox');
+  await card.getByRole('button',{name:'Уменьшить',exact:true}).click();
+  expect(await map.getAttribute('viewBox')).not.toBe(zoom);
+  await card.getByRole('button',{name:'Вся карта'}).click();
+  await expect(map).toHaveAttribute('viewBox','0 0 1120 480');
+  await expect(confirm).toBeDisabled();
+  await expect(map.locator('.geo-selected')).toHaveCount(0);
+  await confirm.scrollIntoViewIfNeeded();
+  const start=await buttonY();
+  await map.locator('[data-region="region-3"]').evaluate(el=>el.focus({preventScroll:true}));
+  await page.keyboard.press('Enter');
+  await expect(confirm).toBeEnabled();
+  expect(Math.abs((await buttonY())-start),JSON.stringify({width,height})).toBeLessThanOrEqual(1);
+  await confirm.click();
+  await expect(card.locator('.geo-confirm-result.is-wrong')).toContainText('Правильный ответ');
+  await expect(confirm).toBeDisabled();
+  await expect(confirm,JSON.stringify({width,height})).toBeInViewport({ratio:0.98});
+  expect(Math.abs((await buttonY())-start),JSON.stringify({width,height})).toBeLessThanOrEqual(1);
+ }
 });
