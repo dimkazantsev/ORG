@@ -458,9 +458,10 @@ test('Projector, sound and music buttons retain crisp SVG icons through toggles'
   renderProjectorPreferences();
  });
  await page.locator('#hostOpenSettings').click();
- const buttons=page.locator('#showRoomProjection,#hostProjectorSound,#hostProjectorMusic,#openScreen');
- await expect(buttons).toHaveCount(4);
- for(const id of ['showRoomProjection','hostProjectorSound','hostProjectorMusic','openScreen']){
+ await page.locator('#hostRoomSettings .host-audio-options summary').click();
+ const buttons=page.locator('#showRoomProjection,#hostProjectorSound,#hostProjectorMusic');
+ await expect(buttons).toHaveCount(3);
+ for(const id of ['showRoomProjection','hostProjectorSound','hostProjectorMusic']){
   const button=page.locator('#'+id);
   await expect(button.locator('.projector-pref-icon svg.ui-icon')).toHaveCount(1);
   const size=await button.locator('.projector-pref-icon svg').evaluate(node=>({

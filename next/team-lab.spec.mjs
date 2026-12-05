@@ -5,8 +5,7 @@ test.beforeEach(async({page})=>{
  await page.goto('http://127.0.0.1:8080/next/workspace.html',{waitUntil:'load'});
  await expect(page.locator('#workspaceLoading')).toBeHidden();
  await page.evaluate(()=>{
-  document.querySelector('#roomsPage').hidden=false;
-  document.querySelector('#liveConsole').hidden=false;
+  section('builder');newBuild();setBuildEditorTab('check');$('buildTeamSimulation').open=true;
   state.topics=[{id:'topic-a',name:'Тестовая тема'}];
   state.builds=[{id:'build-1',title:'Проверочная сборка'}];
   state.buildsReady=true;
@@ -60,11 +59,9 @@ test('Missing sandbox JS shows a recoverable error, never an endless loading opt
  await page.route('**/team-lab.js*',route=>route.abort('failed'));
  await page.goto('http://127.0.0.1:8080/next/workspace.html',{waitUntil:'load'});
  await expect(page.locator('#workspaceLoading')).toBeHidden();
- // The test has no selected room; reveal the containing room console without
- // invoking room discovery, which would correctly hide the console again.
+ // Simulator is available from the builder without a room.
  await page.evaluate(()=>{
-  document.querySelector('#roomsPage').hidden=false;
-  document.querySelector('#liveConsole').hidden=false;
+  section('builder');newBuild();setBuildEditorTab('check');$('buildTeamSimulation').open=true;
  });
  await expect(page.locator('#teamLabBuild option')).toHaveText('Модуль теста недоступен');
  await expect(page.locator('#teamLabStart')).toBeDisabled();
@@ -191,10 +188,10 @@ test('Actual simulator shows three ballots after a bot win instead of silently b
  await expect(page.locator('.team-lab-strategy-summary')).toContainText(/[23]\/3/);
 });
 
-test('Simulator appears below team cards and loads chosen saved build without a room join',async({page})=>{
+test('Simulator lives under builder check and loads its saved build without a room join',async({page})=>{
  await expect(page.locator('#teamLab')).toBeVisible();
- const below=await page.evaluate(()=>document.querySelector('#teamLab').compareDocumentPosition(document.querySelector('#teamManager'))&Node.DOCUMENT_POSITION_PRECEDING);
- expect(below).toBeTruthy();
+ await expect(page.locator('#buildCheck #teamLab')).toHaveCount(1);
+ await expect(page.locator('#roomsPage #teamLab')).toHaveCount(0);
  await expect(page.locator('#teamLabBuild option')).toHaveCount(2);
  await start(page);
  await expect(page.locator('#teamLabTeacherMembers')).toContainText('3 игрока');

@@ -863,6 +863,7 @@ function renderBuildCheck(){
 }
 function goFromBuildToLaunch(){
  if($('buildGoLaunch').disabled)return;
+ if(!$('liveConsole').hidden)showRoomDirectory();
  const select=$('launchBuild');
  if(!Array.from(select.options).some(item=>item.value===String(state.buildId))){
   select.add(createOption(String(state.buildId),$('buildTitle').value.trim()));
@@ -950,7 +951,7 @@ async function deleteRoom(id){
  if(!confirm('Убрать комнату «'+room.title+'»? Если в ней уже участвовали студенты, результаты сохранятся в архиве.'))return;
  try{
   const result=await rpc('qwiz_remove_room',{p_room:id});
-  if(state.roomCode===room.code){state.roomCode=null;sessionStorage.removeItem('qwiz-host-room');$('liveConsole').hidden=true;if(state.channel)state.db.removeChannel(state.channel);state.channel=null;savePosition()}
+  if(state.roomCode===room.code){showRoomDirectory()}
   await loadRooms();
   msg('launchMessage',result.archived?'Комната убрана из списка. История ответов сохранена.':'Пустая комната удалена.');
  }catch(error){msg('launchMessage',error.message,true)}
@@ -979,12 +980,7 @@ async function clearFinishedArchive(){
   const result=await rpc('qwiz_clear_finished_rooms',{p_confirm:true});
   const deleted=Number(result?.count)||0;
   if(state.room?.phase==='finished'){
-   state.room=null;state.roomCode=null;
-   sessionStorage.removeItem('qwiz-host-room');
-   $('liveConsole').hidden=true;
-   if(state.channel)state.db.removeChannel(state.channel);
-   state.channel=null;
-   savePosition();
+   showRoomDirectory();
   }
   await loadRooms();
   msg('launchMessage','Архив очищен: '+QwizStage.countLabel(deleted,{one:'игра удалена',few:'игры удалены',many:'игр удалено',other:'игр удалено'})+'.');
@@ -1118,7 +1114,7 @@ function roomsListMarkup(rooms,archiveCount=null){
   '</div><div class="rooms-history-group"><details class="rooms-history"><summary>История завершённых игр <span class="rooms-history-count">'+
   total+'</span></summary><div class="rooms-history-list">'+summary+remainder+
   '</div></details><button type="button" class="clear-archive-button" id="clearFinishedArchive" title="Безвозвратно удалить все завершённые игры" aria-label="Очистить архив завершённых игр" data-archive-empty="'+archiveEmpty+'" '+
-  (archiveEmpty||archiveBusy?'disabled ':'')+(archiveBusy?'aria-busy="true" ':'')+'>'+
+  (archiveEmpty?'hidden disabled ':archiveBusy?'disabled ':'')+(archiveBusy?'aria-busy="true" ':'')+'>'+
   trashSvg+'<span>Очистить архив</span></button></div>';
 }
 let roomsLoadRevision=0;
@@ -1232,18 +1228,35 @@ function subscribeRoom(code){if(state.channel){state.db.removeChannel(state.chan
   else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status))scheduleRoomRefresh();
  });
 }
+function setHostRoomView(open){
+ $('liveConsole').hidden=!open;
+ $('hostRoomDirectory').hidden=open;
+}
+function showRoomDirectory(){
+ for(const id of ['hostRoomSettings','hostRanksDialog'])if($(id).open)$(id).close();
+ setHostRoomView(false);
+ state.roomCode=null;state.room=null;
+ if(state.channel)state.db?.removeChannel?.(state.channel);
+ state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
+ window.QwizArcade?.stop('host');
+ sessionStorage.removeItem('qwiz-host-room');
+ savePosition();
+}
 async function selectRoom(code){
  if(state.roomCode!==code){
   if($('hostRanksDialog').open)$('hostRanksDialog').close();
-  $('hostRankSearch').value='';$('hostRoomSettings').open=false;
+  $('hostRankSearch').value='';
+  if($('hostRoomSettings').open)$('hostRoomSettings').close();
   $('liveConsole').dataset.hostLoading='true';
   $('activeRoomName').textContent='Открываем комнату…';$('activeRoomCode').textContent=code;
   msg('liveMessage','');state.room=null;
   $('hostNextStage').hidden=true;
+  for(const id of ['hostTeamTop','hostPlayerTop','liveRanking','liveRoster'])updateLiveMarkup(id,'');
+  $('liveRoundStats').textContent='';
   $('moderatorSlides').replaceChildren();moderatorDeckKey='';
  }
  state.roomCode=code;sessionStorage.setItem('qwiz-host-room',code);
- $('liveConsole').hidden=false;subscribeRoom(code);
+ setHostRoomView(true);subscribeRoom(code);
  const snapshot=await refreshLive();if(state.roomCode!==code)return;
  if(snapshot)void loadProjectorPreferences();
  else if(!state.room&&!$('liveMessage').textContent)msg('liveMessage','Данные комнаты пока недоступны. Выберите её снова или обновите кабинет.',true);
@@ -1331,7 +1344,7 @@ function renderHostRanks(s){
  }
  const boosts=new Map((stats.teams||[]).map(t=>[t.id,t.boost?.title]));
  hostRanks.teams=scores.map((t,i)=>({label:String(t.name||'Команда'),rank:i+1,score:t.score,details:[boosts.get(t.id),...(effects.get(t.id)||[])].filter(Boolean).join(' · ')}));
- const info=hostRanks.stamp||(latest?'Верных ответов: '+latest.correct+' из '+latest.answered:'Личный счёт появится после показа результатов');
+ const info=hostRanks.stamp||(latest?'Верных ответов: '+latest.correct+' из '+latest.answered:'');
  if($('liveRoundStats').textContent!==info)$('liveRoundStats').textContent=info;
  updateLiveMarkup('hostTeamTop',hostRankRows(hostRanks.teams,'teams','',true));
  updateLiveMarkup('hostPlayerTop',hostRankRows(hostRanks.players,'players','',true));
@@ -1366,10 +1379,11 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
   s.phase==='countdown'?'Серверный обратный отсчёт: 5 секунд':
   s.question?s.question.prompt+' · '+(s.index+1)+' / '+s.total:
   s.phase==='finished'?'Игра завершена. Итоги на экране аудитории.':'Ожидание начала игры.';
- renderHostRanks(s);
+ if(s.phase!=='lobby')renderHostRanks(s);
+ else{hostRanks={room:s.room_id||s.code,teams:[],players:[],stamp:''};moderatorDeckKey='';}
  renderTeamManager(s);window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db);
  if(controlRequestBusy)for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish'])disable(id,true);
- void updateModeratorSlides(s);
+ if(s.phase!=='lobby')void updateModeratorSlides(s);
 }
 let moderatorDeckKey='',moderatorDeckBusy=false;
 let projectorPrefsCode='',projectorPrefs={sound_enabled:true,volume:45,music_enabled:false};
@@ -1406,7 +1420,7 @@ async function updateProjectorPreferences(update){
   if('volume' in update)params.p_volume=update.volume;
   projectorPrefs=('music_enabled' in update)?{...projectorPrefs,...await rpc('qwiz_projector_music',{p_room:room.room_id,p_enable:update.music_enabled})}:await rpc('qwiz_projector_settings',params);
   renderProjectorPreferences();
- }catch(err){projectorPrefs=previous;renderProjectorPreferences();msg('liveMessage','Звук проектора: '+err.message,true)}
+ }catch(err){projectorPrefs=previous;renderProjectorPreferences();msg($('hostRoomSettings').open?'hostSettingsNotice':'liveMessage','Звук проектора: '+err.message,true)}
 }
 let moderatorDeckRefreshAt=0;
 async function updateModeratorLiveStats(s){
@@ -1445,7 +1459,6 @@ async function updateModeratorSlides(s){
   $('hostNextStage').hidden=!nextName;
   root.innerHTML=slides.map((slide,i)=>{
    if(i!==1||!slide||slide.kind==='empty')return '';
-   const position='Текущий этап';
    const title=slide.kind==='question'?'Вопрос '+(slide.index+1)+' / '+deck.total:slide.title;
    const image=typeof slide.media_url==='string'&&/^https:\/\//i.test(slide.media_url)
     ?'<div class="moderator-slide-image"><img loading="lazy" decoding="async" src="'+esc(slide.media_url)+'" alt="Иллюстрация вопроса"></div>':'';
@@ -1467,9 +1480,9 @@ async function updateModeratorSlides(s){
      ?'<div class="moderator-slide-metrics">'+
       (slide.type==='player_stats'?(s.public_stats?.players||[]).slice(0,5).map(x=>'<div><span>'+esc(x.nickname||x.name||'Игрок')+'</span><b>'+Number(x.score||0)+'</b></div>').join(''):
       (s.teams||[]).slice().sort((a,b)=>Number(b.score)-Number(a.score)).slice(0,5).map(x=>'<div><span>'+esc(x.name)+'</span><b>'+Number(x.score||0)+'</b></div>').join(''))+'</div>':'';
-   return '<article class="moderator-slide '+(i===1?'is-current':'')+' '+(map?'has-map':'')+'" data-kind="'+esc(slide.kind)+'">'+
-     '<span class="moderator-slide-overline">'+position+(map?' · КАРТА РФ':mode?' · МИНИ-ИГРА':'')+'</span>'+
-     '<h4>'+esc(title)+'</h4><p>'+esc(slide.prompt||slide.title||'Нет слайда')+'</p>'+
+   const prompt=slide.prompt||'';
+   return '<article class="moderator-slide is-current'+(map?' has-map':'')+'" data-kind="'+esc(slide.kind)+'">'+
+     '<h4>'+esc(title||prompt||'Текущий этап')+'</h4>'+(prompt&&prompt!==title?'<p>'+esc(prompt)+'</p>':'')+
      (map?'<div class="moderator-map-symbol" aria-label="Карта России">⌖ <span>89 регионов</span></div>':'')+
      image+metrics+status+(choices?'<div class="moderator-slide-choices">'+choices+'</div>':'')+
      '</article>';
@@ -1564,7 +1577,7 @@ function projection(){const u=new URL('./presenter.html',location.href);if(state
    audienceWindow.opener=null;return true
   }catch(e){msg('liveMessage','Не удалось открыть экран аудитории: '+e.message,true);return false}}
  async function copyRoom(){const u=new URL('./',location.href);u.searchParams.set('room',state.roomCode);
- try{await navigator.clipboard.writeText(u.toString());msg('liveMessage','Ссылка на вход скопирована.')}
+ try{await navigator.clipboard.writeText(u.toString());msg($('hostRoomSettings').open?'hostSettingsNotice':'liveMessage','Ссылка на вход скопирована.')}
  catch{prompt('Ссылка:',u.toString())}}
 let insightRequest=null;
 function setInsightTab(id){
@@ -1756,12 +1769,14 @@ function wire(){
  $('hostProjectorMusic').onclick=()=>updateProjectorPreferences({music_enabled:!projectorPrefs.music_enabled});
  $('hostProjectorVolume').oninput=e=>{$('hostProjectorVolumeLabel').textContent=Number(e.target.value)+'%'};
  $('hostProjectorVolume').onchange=e=>updateProjectorPreferences({volume:Number(e.target.value)});
- $('copyRoomUrl').onclick=copyRoom;$('openScreen').onclick=projection;$('showPublicScreen').onclick=projection;$('showRoomProjection').onclick=projection;
- $('hostOpenSettings').onclick=()=>{
-  const settings=$('hostRoomSettings');settings.open=true;
-  settings.querySelector('summary').focus({preventScroll:true});settings.scrollIntoView({block:'start',behavior:'instant'});
- };
- $('hostBackRooms').onclick=()=>{$('hostRoomDirectory').focus({preventScroll:true});$('hostRoomDirectory').scrollIntoView({block:'start',behavior:'instant'});};
+ $('copyRoomUrl').onclick=copyRoom;$('showPublicScreen').onclick=projection;$('showRoomProjection').onclick=projection;
+ $('hostOpenSettings').onclick=()=>{msg('hostSettingsNotice','');$('hostRoomSettings').showModal();};
+ $('hostBackRooms').onclick=()=>{showRoomDirectory();$('hostRoomDirectory').focus({preventScroll:true});window.scrollTo({top:0,behavior:'instant'});};
+ $('buildTeamSimulation').addEventListener('toggle',()=>{
+  if(!$('buildTeamSimulation').open||$('teamLabStage').hidden===false||!state.buildId)return;
+  const pick=$('teamLabBuild');
+  if(!pick.disabled&&Array.from(pick.options).some(o=>o.value===String(state.buildId)))pick.value=String(state.buildId);
+ });
  $('hostShowRanks').onclick=()=>{
   $('hostRankSearch').value='';
   renderFullHostRanks();
