@@ -1917,3 +1917,7 @@ body.studio-polish .page>.page-head{position:relative;isolation:isolate;overflow
 .build-preview-nav{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:0 10px}
 .build-preview-nav .small-button{min-height:44px}
 #buildBonusTime[hidden],#cardPlaySequence[hidden]{display:none}
+
+.build-bonus-fields .build-adapt-row{grid-column:1/-1;grid-row:auto;grid-template: auto / 20px minmax(0,1fr);gap:9px;align-items:start;padding:10px 12px;border-radius:var(--radius-sm);background:var(--accent-soft)}
+.build-bonus-fields .build-adapt-row input{width:18px;height:18px;margin:0}
+.build-adapt-row small{display:block;margin-top:4px}

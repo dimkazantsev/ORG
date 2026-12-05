@@ -32,7 +32,7 @@ window.QwizBonusSettings=(()=>{
  const summary=c=>fields(c).map((f,i)=>{
   const v=value(c,f);
   return i===0?'В рейтинг: +'+v:f[0]==='bonus_min_points'?'От '+v+' игровых очков':f[0]==='bonus_percent'?'Участие от '+v+'%':'Отрыв от '+v;
- }).concat(mode(c)==='blitz'?['Правильный ответ']:[]).join(' · ');
+ }).concat(mode(c)==='blitz'?['Правильный ответ']:mode(c)==='tug'&&c.settings.adaptive_team_size===true?['Учёт размера команд']:[]).join(' · ');
  function applyTime(cards,value){
   if(!allowed(value))return false;
   for(const c of cards.filter(active)){
@@ -67,7 +67,7 @@ window.QwizBonusSettings=(()=>{
    const i=cards.indexOf(c);
    return '<details class="build-bonus-row" data-bonus-card="'+i+'"><summary><strong>'+esc((i+1)+'. '+title(c))+'</strong><span data-bonus-summary>'+esc(summary(c))+'</span></summary><div class="build-bonus-fields">'+
     fields(c).map(f=>fieldMarkup(f,value(c,f),i,esc)).join('')+
-    fieldMarkup(['bonus_vote_seconds','Время для этой игры, сек.',voteMin,voteMax],timing(c)==='auto'?'':timing(c),i,esc)+'</div></details>';
+    fieldMarkup(['bonus_vote_seconds','Время для этой игры, сек.',voteMin,voteMax],timing(c)==='auto'?'':timing(c),i,esc)+(mode(c)==='tug'?'<label class="build-adapt-row"><input type="checkbox" data-bonus-key="adaptive_team_size" '+(c.settings.adaptive_team_size===true?'checked':'')+'><span>Учитывать размер команд<small>При равном составе результат не меняется. Для команд разного размера очки приводятся к размеру самой маленькой команды. Порог и отрыв считаются по этим очкам.</small></span></label>':'')+'</div></details>';
   }).join(''):'<p class="empty">В этой сборке нет мини-игр с бонусным голосованием. Их можно добавить во вкладке «Раунды».</p>';
   syncTime(true);
  }
@@ -85,7 +85,10 @@ window.QwizBonusSettings=(()=>{
    if(!key||!row)return;
    const c=getCards()[Number(row.dataset.bonusCard)];
    if(!active(c))return;
-   if(key==='bonus_vote_seconds'){
+   if(key==='adaptive_team_size'&&mode(c)==='tug'){
+    if(field.checked)c.settings.adaptive_team_size=true;else delete c.settings.adaptive_team_size;
+    row.querySelector('[data-bonus-summary]').textContent=summary(c);
+   }else if(key==='bonus_vote_seconds'){
     if(field.value===''&&!field.validity.badInput)delete c.settings.bonus_vote_seconds;
     else c.settings.bonus_vote_seconds=field.value===''?'':Number(field.value);
     syncTime();

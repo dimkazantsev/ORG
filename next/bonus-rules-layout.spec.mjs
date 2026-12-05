@@ -151,3 +151,24 @@ test('One round is edited on its card and shared timing lives in the launch tab'
  expect(await page.evaluate(()=>state.cards.find(c=>c.type==='round').settings.seconds)).toBe(45);
  expect(await page.evaluate(()=>window.calls)).toEqual([]);
 });
+
+test('Tap Battle adaptation is optional per saved round and only saves on the normal build action',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>{
+  state.cards.splice(2,0,{type:'bonus',title:'Тап-баттл',settings:{arcade_mode:'tug',arcade_score_points:15}});
+ });
+ await bonusTab(page).click();
+ const tap=page.locator('.build-bonus-row', {hasText:'Тап-баттл'});
+ await tap.locator('summary').click();
+ await expect(page.locator('#buildBonusRows input[type=checkbox]')).toHaveCount(1);
+ const control=tap.getByRole('checkbox',{name:/Учитывать размер команд/});
+ await expect(control).not.toBeChecked();
+ await control.check();
+ await expect(tap.locator('summary')).toContainText('Учёт размера команд');
+ expect(await page.evaluate(()=>window.calls)).toEqual([]);
+ await page.locator('#saveBuild').click();
+ await expect(page.locator('#buildSaveNotice')).toContainText('Сборка сохранена');
+ const cards=await page.evaluate(()=>window.calls.find(([,args])=>args.p_action==='build_save')[1].p_input.cards);
+ expect(cards.find(c=>c.settings.arcade_mode==='tug').settings.adaptive_team_size).toBe(true);
+ expect(cards.find(c=>c.settings.arcade_mode==='blitz').settings.adaptive_team_size).toBeUndefined();
+});
