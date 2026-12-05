@@ -162,13 +162,13 @@ test('Penalty preview never goes below zero and actual score changes only after 
 
 test('Bonus laboratory remains available after every game step is completed',async({page})=>{
  await start(page);
- // The reference and demo now live under a disclosure in the builder.
- await page.evaluate(()=>{section('builder');newBuild();setBuildEditorTab('bonuses');});
- await page.locator('.build-bonus-guide > summary').click();
  await page.locator('#teamLabNext').click();
  await page.locator('#teamLabNext').click();
  await page.locator('#teamLabNext').click();
  await expect(page.locator('#teamLabStatus')).toHaveText('Финиш');
+ // The reference and demo now live under a disclosure in the builder.
+ await page.evaluate(()=>{section('builder');newBuild();setBuildEditorTab('bonuses');});
+ await page.locator('.build-bonus-guide > summary').click();
  await page.locator('#teamLabBonusExplorer [data-bonus-start]').first().click();
  await page.locator('[data-demo-strategy="support"]').click();
  await page.locator('[data-demo-option="teamwork"]').click();
