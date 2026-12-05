@@ -899,7 +899,6 @@ test('Game buttons fit their full labels and the Games chevron stays inside its 
    document.getElementById('builderPage').hidden=false;
    document.getElementById('composer').hidden=false;
    document.getElementById('builderLibrary').hidden=true;
-   document.getElementById('addCardPanel').hidden=false;
    document.getElementById('gamesPalette').hidden=false;
    document.getElementById('openGamesPalette').setAttribute('aria-expanded','true');
   });

@@ -5,12 +5,12 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=manrope-woff2-20261204-v1">
-<link rel="stylesheet" href="./workspace.css?v=compact-builder-20261205-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
+<link rel="stylesheet" href="./workspace.css?v=studio-polish-20261205-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="./stage.css?v=flag-drag-lifecycle-20261205-v1"><script defer src="./stage.js?v=flag-drag-lifecycle-20261205-v1"></script>
-<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=compact-builder-20261205-v1"></script>
+<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=studio-polish-20261205-v1"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
-<link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=team-lab-recovery-20261028-3"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=adaptive-teams-20261205-v2"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
+<link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=team-lab-recovery-20261028-3"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=studio-polish-20261205-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
 <link rel="stylesheet" href="./arcade.css?v=audience-ballot-20261030"><script defer src="./arcade.js?v=adaptive-teams-20261205-v2"></script><script defer src="./secret-code.js?v=secret-code-live-20261028-1"></script>
 <link rel="stylesheet" href="./russia-geo.css?v=geo-tap-20261205-v1"><script defer src="./russia-geo.js?v=student-preview-20261205-v1"></script>
 <script defer src="./card-geo-preview.js?v=student-preview-20261205-v1"></script><script defer src="./card-sandbox.js?v=unified-builder-20261205-v1"></script><!-- qwiz-release --><script defer src="./pwa.js?v=student-preview-20261205-v1"></script><link rel="stylesheet" href="./qa-polish.css?v=shared-intro-bonus-20261031-v1">
@@ -76,14 +76,12 @@
   <section id="buildRounds" aria-label="Раунды">
    <div class="build-rounds-head"><div><h2>Раунды <span id="buildRoundCount"></span></h2>
     <p id="insertAfterHint" class="small-help" role="status">Добавление перед финалом</p></div>
-    <button type="button" class="small-button" id="toggleCardPalette" aria-expanded="false" aria-controls="addCardPanel">+ Добавить</button>
-   </div>
-   <div class="build-add-panel" id="addCardPanel" hidden>
-    <div class="card-library card-main-palette" id="cardPalette">
+    <div class="build-round-actions" id="cardPalette">
      <button type="button" data-card="intro"><span class="palette-name">Вступление</span></button>
      <button type="button" data-card="round" id="appendRound"><span class="palette-name">Вопросы</span></button>
      <button type="button" id="openGamesPalette" aria-expanded="false" aria-controls="gamesPalette"><span class="palette-name">Игры</span><span class="games-chevron-box" aria-hidden="true"><svg class="games-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></button>
     </div>
+   </div>
     <div class="game-palette" id="gamesPalette" hidden><div class="card-library arcade-palette" id="arcadePalette">
      <button type="button" data-card="round" data-geo="russia_map">Карта регионов России</button>
      <button type="button" data-card="bonus" data-arcade="blitz">Блиц-консенсус</button>
@@ -91,14 +89,16 @@
      <button type="button" data-card="duel" data-arcade="captain">Дуэль капитанов</button>
      <button type="button" data-card="bonus" data-arcade="sequence_memory">Секретный код</button>
     </div></div>
-   </div>
    <div id="roundCards" class="round-grid"></div>
   </section>
  <section id="buildBonuses" hidden aria-label="Бонусы и штрафы">
   <div id="bonusRulesEditor">
+   <div id="bonusShared" class="bonus-shared" hidden>
+    <h2>Общие настройки</h2>
+    <div class="bonus-shared-grid">
    <div class="build-settings-card" id="buildBonusTime" hidden>
-    <div><span class="eyebrow">ВСЯ СБОРКА</span><h3>Время голосования</h3>
-    <p class="small-help">Общий лимит на выбор стратегии и эффекта. Впиши нужное время в секундах (от двух, чтобы хватило на два этапа).</p>
+    <div><h3>Время голосования</h3>
+    <p class="small-help">Одно время на выбор стратегии и эффекта, от 2 секунд.</p>
     <p class="small-help" id="buildVoteCurrent"></p></div>
     <div class="build-bonus-time">
      <label for="buildVoteTime">Секунды<input id="buildVoteTime" type="number" inputmode="numeric" min="2" max="2147480000" step="1" aria-describedby="buildVoteCurrent buildVoteError"></label>
@@ -107,14 +107,17 @@
     <p id="buildVoteError" class="message error" role="status" hidden>Введите целое число секунд, не меньше двух.</p>
    </div>
    <div class="build-settings-card build-adaptive-card" id="buildAdaptiveSettings" hidden>
-    <div><span class="eyebrow">ВСЕ МИНИ-ИГРЫ</span><h3>Размер команд</h3><p class="small-help" id="buildAdaptiveHelp">Тап-баттл и Секретный код: средний результат на игрока. Для Тап-баттла порог и отрыв тоже считаются на игрока. Блиц: доля поддержки ответа. Мэмори: результат капитана, без штрафа за размер команды. Состав учитывается на старте.</p></div>
+    <div><h3>Размер команд</h3><p class="small-help" id="buildAdaptiveHelp">Сравнивает результаты с учётом состава на старте мини-игры.</p></div>
     <label class="build-adaptive-toggle"><input type="checkbox" id="buildAdaptiveTeamSize" aria-describedby="buildAdaptiveHelp"> Подстраивать под размер команд</label>
+    <details class="bonus-method"><summary>Как считается результат</summary><p class="small-help">Тап-баттл и Секретный код: средний результат на игрока. В Тап-баттле порог и отрыв тоже считаются на игрока. Блиц: доля поддержки ответа. Мэмори: результат капитана.</p></details>
    </div>
-   <p class="build-settings-note small-help">Можно задать другое время у отдельной игры. Изменения действуют в новых комнатах после сохранения сборки.</p>
+   </div></div>
+   <div class="bonus-games-head" id="bonusGamesHead" hidden><h2>По мини-играм</h2>
+   <p class="small-help">Баллы, условия допуска и отдельный таймер. Изменения действуют в новых комнатах после сохранения.</p></div>
    <div id="buildBonusRows"></div>
   </div>
   <details class="build-bonus-guide">
-   <summary>Правила и проверка</summary>
+   <summary>Справочник эффектов и пробное голосование</summary>
    <section id="teamLabBonusExplorer" class="team-lab-bonuses" aria-label="Эффекты и пробное голосование">
     <p>Команда-победитель сначала выбирает усиление или штраф, затем голосует за конкретный эффект.</p>
  <div class="team-lab-catalog-groups">
@@ -223,17 +226,27 @@
 
   </section>
  </section>
- <section class="page" id="insightsPage" hidden><div class="page-head"><div><span class="eyebrow">АНАЛИТИКА / 04</span><h1>Результаты студентов</h1><p>Зарегистрированные участники и подтверждённые сервером ответы. Регистрация в комнате не означает прохождения игры.</p></div><button class="small-button" id="reloadInsights">↻ Обновить</button></div>
- <div class="metric-grid" id="insightMetrics"></div><p id="insightDataNotice" class="message" role="status" hidden></p>
- <div class="panel"><div class="section-head"><h2>Рейтинг участников</h2><label class="sort-label">Сортировка<select id="studentSort"><option value="score">По очкам</option><option value="correct">По правильным</option><option value="games">По играм</option><option value="answers">По ответам</option><option value="accuracy">По точности</option></select></label></div>
- <div class="student-table-scroll"><table class="student-table"><thead><tr><th>№</th><th>Участник</th><th>Группа</th><th title="Число комнат, в которых зарегистрирован участник. Не подтверждает прохождение игры.">Комнат</th><th>Ответов</th><th>Верных</th><th>Точность</th><th>Баллы</th></tr></thead><tbody id="studentRows"></tbody></table></div></div>
- <div class="panel"><h2>Достижения по ответам</h2><p class="small-help">Сравните достижения участников во всех ваших играх.</p><div id="studentChart" class="chart"></div></div>
- <div class="panel" style="margin-top:14px"><h2>Учебные группы</h2>
- <p class="small-help">Доля верных ответов по каждой группе, с учётом всех её игр.</p>
- <div id="groupChart" class="chart"></div></div>
- <div class="panel" style="margin-top:14px"><h2>Темы: доля правильных ответов</h2><p class="small-help">Из проведённых игр; чем длиннее полоса, тем выше точность.</p><div id="topicChart" class="chart"></div></div>
- <div class="panel" style="margin-top:14px"><h2>Вопросы: самые популярные</h2><p class="small-help">Показаны вопросы с наибольшим количеством ответов и процентом правильных.</p><div id="questionChart" class="chart"></div></div>
-</section>
+ <section class="page" id="insightsPage" hidden>
+  <header class="insight-head"><div><span class="eyebrow">АНАЛИТИКА</span><h1>Результаты студентов</h1><p>По ответам, сохранённым на сервере. Вход в комнату не означает, что студент прошёл игру.</p></div>
+   <button type="button" class="small-button" id="reloadInsights">↻ Обновить</button>
+  </header>
+  <div class="metric-grid" id="insightMetrics" aria-label="Итоги"></div>
+  <p id="insightDataNotice" class="message" role="status" hidden></p>
+  <nav class="insight-nav" aria-label="Разделы аналитики">
+   <button type="button" data-insight-tab="insightStudents" aria-controls="insightStudents" aria-pressed="true">Участники</button>
+   <button type="button" data-insight-tab="insightGroups" aria-controls="insightGroups" aria-pressed="false">Группы</button>
+   <button type="button" data-insight-tab="insightTopics" aria-controls="insightTopics" aria-pressed="false">Темы</button>
+   <button type="button" data-insight-tab="insightQuestions" aria-controls="insightQuestions" aria-pressed="false">Вопросы</button>
+  </nav>
+  <section class="insight-panel" id="insightStudents" aria-labelledby="studentHeading">
+   <div class="insight-panel-head"><h2 id="studentHeading">Рейтинг участников</h2><label class="sort-label">Сортировка<select id="studentSort"><option value="score">По баллам</option><option value="correct">По верным ответам</option><option value="games">По комнатам</option><option value="answers">По ответам</option><option value="accuracy">По точности</option></select></label></div>
+   <table class="student-table" role="table" aria-labelledby="studentHeading"><thead role="rowgroup"><tr role="row"><th scope="col">№</th><th scope="col">Участник</th><th scope="col">Группа</th><th scope="col">Комнат</th><th scope="col">Ответов</th><th scope="col">Верных</th><th scope="col">Точность</th><th scope="col">Баллы</th></tr></thead><tbody id="studentRows" role="rowgroup"></tbody></table>
+   <details class="insight-student-chart"><summary>10 лучших по верным ответам</summary><div id="studentChart" class="chart"></div></details>
+  </section>
+  <section class="insight-panel" id="insightGroups" hidden><h2>Учебные группы</h2><p class="small-help">Доля верных ответов по каждой группе.</p><div id="groupChart" class="chart"></div></section>
+  <section class="insight-panel" id="insightTopics" hidden><h2>Результаты по темам</h2><p class="small-help">Доля верных ответов в каждой теме.</p><div id="topicChart" class="chart"></div></section>
+  <section class="insight-panel" id="insightQuestions" hidden><h2>Популярные вопросы</h2><p class="small-help">Вопросы с наибольшим числом ответов. Полоса показывает долю верных.</p><div id="questionChart" class="chart"></div></section>
+ </section>
 </main>
 
 </div>

@@ -15,7 +15,6 @@ test('Selecting a card controls insertion order; controls do not accidentally se
  await expect(cards).toHaveCount(3);
  await cards.nth(0).click();
  await expect(cards.nth(0)).toHaveAttribute('aria-current','true');
- await page.locator('#toggleCardPalette').click();
  await page.locator('#cardPalette [data-card="round"]').click();
  await expect(cards).toHaveCount(4);
  await expect(cards.nth(1).locator('h3')).toHaveText('Раунд вопросов');
@@ -41,12 +40,10 @@ test('Two separate taps on a card open its settings',async({page})=>{
 test('New geography and arcade cards insert after current card, retaining their settings',async({page})=>{
  const cards=page.locator('#roundCards .round-card');
  await cards.first().click();
- await page.locator('#toggleCardPalette').click();
  await page.locator('#openGamesPalette').click();
  await page.locator('#arcadePalette [data-geo="russia_map"]').click();
  await expect(cards.nth(1).locator('h3')).toContainText('География России');
  await expect(cards.nth(1)).toHaveAttribute('aria-current','true');
- await page.locator('#toggleCardPalette').click();
  await page.locator('#openGamesPalette').click();
  await page.locator('#arcadePalette [data-arcade="captain"]').click();
  await expect(cards.nth(2).locator('h3')).toHaveText('Мэмори капитанов');
@@ -401,7 +398,6 @@ test('New Russia map mechanic never silently selects all eight geography modes',
   state.topics=[{id:'geography',name:'География России'},{id:'flags',name:'Флаги мира'}];
   fillSelect($('cardTopic'),[['geography','География России'],['flags','Флаги мира']],'Без темы','geography');
  });
- await page.locator('#toggleCardPalette').click();
  await page.locator('#openGamesPalette').click();
  await page.locator('#arcadePalette [data-geo="russia_map"]').click();
  const mode=await page.evaluate(()=>state.selectedCard?.settings?.geo_modes);
@@ -739,7 +735,7 @@ test('Duplicating a saved build preserves its settings and leaves the open draft
  expect(result.launchId).toBe('00000000-0000-4000-8000-000000000203');
 });
 
-test('Compact builder keeps a single add flow and preserves the draft when browsing builds',async({page})=>{
+test('Compact builder lets you add a question directly and preserves the draft when browsing builds',async({page})=>{
  const calls=[];
  page.on('request',r=>{if(r.url().includes('/rest/v1/'))calls.push(r.url())});
  await page.evaluate(()=>{
@@ -751,19 +747,19 @@ test('Compact builder keeps a single add flow and preserves the draft when brows
  });
  await expect(page.locator('#saveBuild')).toHaveAttribute('data-dirty','false');
  await expect(page.locator('#builderLibrary')).toBeHidden();
- await expect(page.locator('#addCardPanel')).toBeHidden();
+ await expect(page.locator('#gamesPalette')).toBeHidden();
  await page.locator('#renameBuild').click();
  await expect(page.locator('#buildTitle')).toBeFocused();
  await page.locator('#buildTitle').fill('Черновик ОРГ');
  await expect(page.locator('#saveBuild')).toHaveAttribute('data-dirty','true');
- await page.locator('#toggleCardPalette').click();
  await expect(page.locator('#cardPalette [data-card=intro]')).toBeHidden();
  await expect(page.locator('#cardPalette [data-card=finale]')).toHaveCount(0);
+ await page.locator('#openGamesPalette').click();
+ await expect(page.locator('#gamesPalette')).toBeVisible();
  await page.keyboard.press('Escape');
- await expect(page.locator('#toggleCardPalette')).toBeFocused();
- await page.locator('#toggleCardPalette').click();
+ await expect(page.locator('#openGamesPalette')).toBeFocused();
  await page.locator('#appendRound').click();
- await expect(page.locator('#addCardPanel')).toBeHidden();
+ await expect(page.locator('#gamesPalette')).toBeHidden();
  await expect(page.locator('#buildRoundCount')).toHaveText('4');
  await page.locator('#showBuildLibrary').click();
  await expect(page.locator('#composer')).toBeHidden();
@@ -806,3 +802,21 @@ for(const [width,columns] of [[320,1],[390,1],[768,2],[1024,2],[1280,3],[1440,4]
   expect(data.overflow).toBeLessThanOrEqual(2);
  });
 }
+
+test('Rename uses one focus cue and desktop cards match the tallest',async({page})=>{
+ await page.setViewportSize({width:1440,height:840});
+ await page.evaluate(()=>{
+  section('builder');$('buildTitle').value='ОРГ';state.cards.splice(-1,0,card('round'));
+  state.cards[1].title='Очень длинное название задания. '.repeat(4);
+  renderCards();
+ });
+ await page.locator('#renameBuild').click();
+ const focus=await page.locator('#buildTitle').evaluate(el=>({
+  outline:getComputedStyle(el).outlineStyle,
+  underline:getComputedStyle(el).boxShadow!=='none',
+  selected:el.selectionEnd-el.selectionStart
+ }));
+ expect(focus).toEqual({outline:'none',underline:true,selected:0});
+ const positions=await page.locator('#roundCards .round-card').evaluateAll(nodes=>nodes.map(n=>[n.offsetTop,n.offsetHeight]));
+ expect(new Set(positions.map(x=>x[1])).size).toBe(1);
+});
