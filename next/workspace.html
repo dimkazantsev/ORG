@@ -5,7 +5,7 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=manrope-woff2-20261204-v1">
-<link rel="stylesheet" href="./workspace.css?v=cinema-preview-20261205-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
+<link rel="stylesheet" href="./workspace.css?v=side-preview-20261205-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="./stage.css?v=flag-drag-lifecycle-20261205-v1"><script defer src="./stage.js?v=cinema-preview-20261205-v1"></script>
 <script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=cinema-preview-20261205-v1"></script>
@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=room-compact-20261205-v1"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=studio-polish-20261205-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
 <link rel="stylesheet" href="./arcade.css?v=secret-instructions-20261205-v1"><script defer src="./arcade.js?v=secret-instructions-20261205-v1"></script><script defer src="./secret-code.js?v=secret-instructions-20261205-v1"></script>
 <link rel="stylesheet" href="./russia-geo.css?v=geo-tap-20261205-v1"><script defer src="./russia-geo.js?v=student-preview-20261205-v1"></script>
-<script defer src="./card-geo-preview.js?v=student-preview-20261205-v1"></script><script defer src="./card-sandbox.js?v=cinema-preview-20261205-v1"></script><!-- qwiz-release --><script defer src="./pwa.js?v=student-preview-20261205-v1"></script><link rel="stylesheet" href="./qa-polish.css?v=welcome-stars-20261205-v1">
+<script defer src="./card-geo-preview.js?v=student-preview-20261205-v1"></script><script defer src="./card-sandbox.js?v=side-preview-20261205-v1"></script><!-- qwiz-release --><script defer src="./pwa.js?v=student-preview-20261205-v1"></script><link rel="stylesheet" href="./qa-polish.css?v=welcome-stars-20261205-v1">
 </head><body class="studio-polish" data-design="lavender-20261022"><a class="skip-link" href="#mainContent">К содержимому</a>
 <header class="top"><div class="top-wrap"><a class="brand" href="./"><span class="brand-mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M24 15.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0Z" stroke="currentColor" stroke-width="3.5"/><path d="m19.5 20 5 5" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg></span><span>QWIZ<span class="brand-mid">-</span>PARTY<small>СТУДИЯ ПРЕПОДАВАТЕЛЯ</small></span></a>
 <div class="top-tools">
@@ -333,13 +333,15 @@
    </div>
   </header>
   <div id="cardPlaySafety" class="card-play-safety" role="status">Тест без комнаты и баллов</div>
+  <div class="card-preview-layout">
+   <aside class="card-preview-controls" aria-label="Настройки предпросмотра">
   <nav id="cardPlayNavigation" class="card-preview-navigation" aria-label="Навигация предпросмотра" hidden>
-   <div id="cardPlaySequence" class="card-preview-nav-group card-preview-nav-cards" role="group" aria-label="Карточки сборки" hidden>
+   <div id="cardPlaySequence" class="card-preview-nav-group card-preview-nav-cards" role="group" aria-label="Карточки сборки" title="Колесо вниз: первая задача следующей карточки. Вверх: последняя задача предыдущей." hidden>
     <button type="button" id="cardPlayPreviousCard" class="card-preview-nav-button" aria-label="Предыдущая карточка" title="Предыдущая карточка"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
     <span id="cardPlaySequenceCount" class="card-preview-card-count" aria-live="polite"></span>
     <button type="button" id="cardPlayNextCard" class="card-preview-nav-button" aria-label="Следующая карточка" title="Следующая карточка"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button>
    </div>
-   <div id="cardPlayStageNavigation" class="card-preview-nav-group card-preview-nav-stages" role="group" aria-label="Этапы карточки" hidden>
+   <div id="cardPlayStageNavigation" class="card-preview-nav-group card-preview-nav-stages" role="group" aria-label="Этапы карточки" title="Прокрутите колесо для смены этапа" hidden>
     <button type="button" id="cardPlayPrev" class="card-preview-nav-button" aria-label="Предыдущий этап" title="Предыдущий этап"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/><path class="card-preview-boundary-icon" d="m20 6-6 6 6 6m-7-12-6 6 6 6"/></svg></button>
     <label class="card-preview-step-picker">
      <span id="cardPlayStageCount"></span>
@@ -348,8 +350,6 @@
     <button type="button" id="cardPlayNext" class="card-preview-nav-button" aria-label="Следующий этап" title="Следующий этап"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/><path class="card-preview-boundary-icon" d="m4 6 6 6-6 6m7-12 6 6-6 6"/></svg></button>
    </div>
   </nav>
-  <div class="card-preview-layout">
-   <aside class="card-preview-controls" aria-label="Настройки предпросмотра">
     <div class="card-preview-device-picker">
      <div class="card-preview-heading">Устройство</div>
      <div class="card-play-views" role="group" aria-label="Устройство предпросмотра">

@@ -419,7 +419,7 @@ window.QwizCardSandbox=(()=>{
   const dialog=el('cardPlayDialog');if(dialog?.open)dialog.close();
   if(el('cardPlayScreen'))el('cardPlayScreen').replaceChildren();
  }
- async function open({card,topic,loadQuestions,loadMap,loadCatalog,sequence,sequenceIndex=0,view="player",previewCache=new Map(),lastStage=false}){
+ async function open({card,topic,loadQuestions,loadMap,loadCatalog,sequence,sequenceIndex=0,view="player",previewCache=new Map(),edge=0}){
   const dialog=el('cardPlayDialog');if(!dialog)return;
   if(session)clearTimeout(session.secretTimer);
   const token=++seq;
@@ -432,7 +432,7 @@ window.QwizCardSandbox=(()=>{
   if(cached)Object.assign(s,cached);
   s.loading=needsData&&!cached;
   if(!dialog.open)dialog.showModal();
-  if(lastStage&&!s.loading)s.step=stages(s).length-1;
+  if(edge&&!s.loading)s.step=edgeStep(s,edge);
   paint();
   if(!s.loading)return;
   const queued=dataQueue.then(async()=>{
@@ -470,7 +470,7 @@ window.QwizCardSandbox=(()=>{
   }catch(e){s.error=e?.message||'Не удалось получить вопросы'}
   finally{if(token===seq&&session===s){
    s.loading=false;
-   if(lastStage&&s.step===0)s.step=stages(s).length-1;
+   if(edge&&s.step===0)s.step=edgeStep(s,edge);
    paint();
   }}
   });
@@ -481,15 +481,45 @@ window.QwizCardSandbox=(()=>{
   if(step!==s.step&&stages(s)[step]?.kind==='secret-show')s.secretShowStart=0;
   s.step=step;paint();
  }
- function changeCard(s,direction,lastStage=false){
+ function edgeStep(s,edge){
+  const steps=stages(s);
+  if(Math.abs(edge)===2){
+   const questions=steps.map((step,i)=>['question','geo-question'].includes(step.kind)?i:-1).filter(i=>i>=0);
+   if(questions.length)return questions[edge<0?questions.length-1:0];
+  }
+  return edge<0?steps.length-1:0;
+ }
+ function changeCard(s,direction,edge=0){
   const sequenceIndex=s.sequenceIndex+direction,entry=s.sequence?.[sequenceIndex];
-  if(entry)void open({...entry,sequence:s.sequence,sequenceIndex,view:s.view,previewCache:s.previewCache,lastStage});
+  if(entry)void open({...entry,sequence:s.sequence,sequenceIndex,view:s.view,previewCache:s.previewCache,edge});
+ }
+ function changeStage(s,direction,wheel=false){
+  if(s.loading)return;
+  const next=s.step+direction;
+  if(next>=0&&next<stages(s).length)goToStep(s,next);
+  else changeCard(s,direction,wheel?2*direction:direction);
  }
  function init(){
   const dialog=el('cardPlayDialog');if(!dialog)return;
   if(typeof ResizeObserver==='function')new ResizeObserver(fitDevice).observe(el('cardPreviewFit'));
   else window.addEventListener('resize',fitDevice);
   dialog.addEventListener('close',()=>{if(!dialog.open)close()});
+  for(const [id,advance] of [
+   ['cardPlaySequence',(s,d)=>changeCard(s,d,2*d)],
+   ['cardPlayStageNavigation',(s,d)=>changeStage(s,d,true)]
+  ]){
+   let last=-Infinity,delta=0;
+   el(id).addEventListener('wheel',e=>{
+    if(!session||e.ctrlKey||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;
+    e.preventDefault();
+    if(Math.sign(delta)!==Math.sign(e.deltaY))delta=0;
+    delta+=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?100:1);
+    if(Math.abs(delta)<24||e.timeStamp-last<170)return;
+    const direction=Math.sign(delta);
+    delta=0;last=e.timeStamp;advance(session,direction);
+   },{passive:false});
+   el(id).addEventListener('pointerleave',()=>{delta=0});
+  }
   el('cardPlaySteps').onchange=e=>{if(session)goToStep(session,Number(e.target.value))};
   dialog.addEventListener('click',e=>{
    if(e.target===dialog){close();return}
@@ -502,11 +532,11 @@ window.QwizCardSandbox=(()=>{
    }
    if(button.matches('[data-card-close]')){close();return}
    if(button.id==='cardPlayPrev'){
-    if(s.step>0)goToStep(s,s.step-1);else changeCard(s,-1,true);
+    changeStage(s,-1);
     return;
    }
    if(button.id==='cardPlayNext'){
-    if(s.step<stages(s).length-1)goToStep(s,s.step+1);else changeCard(s,1);
+    changeStage(s,1);
     return;
    }
    if(button.hasAttribute('data-card-view')){s.view=button.dataset.cardView;paint();return}
