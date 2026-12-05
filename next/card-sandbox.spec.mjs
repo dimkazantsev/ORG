@@ -82,7 +82,16 @@ test('Student test opens real question controls and reveals the correct answer l
  await expect(options).toHaveCount(4);
  await options.filter({hasText:'Неверно 1'}).click();
  await expect(student.locator('.player-answer-confirmation')).toContainText('Ответ принят');
+ await page.getByRole('button',{name:'ТВ в аудитории',exact:true}).click();
+ const tv=page.frameLocator('#cardAudienceFrame');
+ await expect(tv.locator('#projectionMain')).toContainText('Какой вариант правильный?');
+ await expect(tv.locator('#projectionMain')).not.toContainText('Проверенный ответ');
+ await page.getByRole('button',{name:'iPad',exact:true}).click();
+ await expect(student.locator('.player-answer-confirmation')).toContainText('Ответ принят');
  await page.locator('#cardPlayNext').click();
+ await page.getByRole('button',{name:'ТВ в аудитории',exact:true}).click();
+ await expect(tv.locator('#projectionMain')).toContainText('Проверенный ответ');
+ await page.getByRole('button',{name:'iPhone',exact:true}).click();
  await expect(student.locator('.player-answer')).toContainText('Верно 2');
  await expect(student.locator('.player-answer')).toContainText('Проверенный ответ');
  await page.locator('[data-card-step="3"]').click();
@@ -246,3 +255,38 @@ for(const width of [320,390,768,1440]){
   await page.screenshot({path:'visual-artifacts/card-play-'+width+'.png',fullPage:true});
  });
 }
+
+test('Device lab preserves a real device viewport and previews a real read-only projector',async({page})=>{
+ await page.setViewportSize({width:1440,height:900});
+ const live=[];
+ page.on('request',r=>{if(r.url().includes('.supabase.co/')||r.url().includes('/release.json'))live.push(r.url())});
+ await page.locator('[data-play-card="0"]').click();
+ const student=page.frameLocator('#cardStudentFrame'),tv=page.frameLocator('#cardAudienceFrame');
+ const stage=page.locator('.card-preview-stage'),controls=page.locator('.card-preview-controls');
+ const [a,b]=await Promise.all([stage.boundingBox(),controls.boundingBox()]);
+ expect(a.x).toBeGreaterThanOrEqual(b.x+b.width);
+ const intro=student.locator('#gameContent .shared-game-start');
+ await expect(intro.locator('h1')).toHaveText('Начало игры');
+ const viewport=frame=>frame.evaluate(e=>[e.contentWindow.innerWidth,e.contentWindow.innerHeight]);
+ expect(await viewport(page.locator('#cardStudentFrame'))).toEqual([390,844]);
+ const roster=await intro.evaluate(n=>({visible:n.querySelector('.start-team-list').getBoundingClientRect().bottom<=n.getBoundingClientRect().bottom+1}));
+ expect(roster.visible).toBe(true);
+ await page.screenshot({path:'/tmp/qwiz-device-iphone.png'});
+ await page.getByRole('button',{name:'iPad',exact:true}).click();
+ expect(await viewport(page.locator('#cardStudentFrame'))).toEqual([820,1180]);
+ await expect(intro.locator('h1')).toHaveText('Начало игры');
+ await page.screenshot({path:'/tmp/qwiz-device-ipad.png'});
+ await page.getByRole('button',{name:'Компьютер',exact:true}).click();
+ expect(await viewport(page.locator('#cardStudentFrame'))).toEqual([1280,800]);
+ await page.getByRole('button',{name:'ТВ в аудитории',exact:true}).click();
+ await expect(tv.locator('#projectionMain .shared-game-start h1')).toHaveText('Начало игры');
+ await expect(tv.locator('#projectionPlay')).toBeHidden();
+ expect(await viewport(page.locator('#cardAudienceFrame'))).toEqual([1280,720]);
+ await page.screenshot({path:'/tmp/qwiz-device-tv.png'});
+ await page.setViewportSize({width:390,height:740});
+ const [mobileStage,mobileControls]=await Promise.all([stage.boundingBox(),controls.boundingBox()]);
+ expect(mobileStage.y+mobileStage.height).toBeLessThanOrEqual(mobileControls.y+1);
+ await page.getByRole('button',{name:'iPhone',exact:true}).click();
+ await expect(intro.locator('h1')).toHaveText('Начало игры');
+ expect(live).toEqual([]);
+});

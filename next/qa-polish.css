@@ -333,12 +333,15 @@
 /* Same responsive, server-timed introduction on phones and audience projector. */
 #gameContent>.shared-game-start,#projectionMain>.shared-game-start{
  box-sizing:border-box!important;display:flex!important;
- flex:1 1 auto;flex-direction:column;justify-content:center;align-items:center;
+ flex:1 1 auto;flex-direction:column;justify-content:safe center;align-items:center;
  width:100%;min-width:0;height:100%;min-height:0;max-height:100%;
  padding:clamp(15px,2.5dvh,42px)!important;margin:0!important;
  gap:clamp(7px,1.45dvh,20px)!important;overflow-y:auto;overflow-x:hidden;
  text-align:center;isolation:isolate;
- background:radial-gradient(circle at 50% 30%,#f5ebff 0%,#fbf9ff 42%,#fff 86%)!important;
+ background:
+  radial-gradient(ellipse at 50% 28%,#fff 0%,#f0e6ffb0 30%,transparent 64%),
+  radial-gradient(ellipse at 0 100%,#eee6fa,transparent 50%),
+  radial-gradient(ellipse at 100% 0,#dfd4f7,transparent 54%),#fcfaff!important;
 }
 .shared-game-start .start-kicker{
  color:#68439d;letter-spacing:.12em;font-size:clamp(10px,1.5dvh,17px);
@@ -347,9 +350,9 @@
 .shared-game-start .start-orbit{
  position:relative;display:grid;place-items:center;flex:none;isolation:isolate;
  width:clamp(88px,19dvh,200px);height:clamp(88px,19dvh,200px);
- border-radius:50%;border:2px solid #d6bdf5;
+ border-radius:50%;border:2px solid #cdb1ed;
  background:radial-gradient(circle at 44% 35%,#fff 5%,#dfccff 58%,#b28ae8 100%);
- box-shadow:0 15px 34px #7c49bf25,inset 0 5px 18px #ffffffbd;
+ box-shadow:0 0 0 8px #e9dcfa80,0 15px 34px #7c49bf30,inset 0 5px 18px #ffffffbd;
  animation:start-orbit-float 4s ease-in-out infinite;
 }
 .shared-game-start .start-orbit::before{
@@ -367,11 +370,11 @@
 .shared-game-start h1{
  font-size:clamp(28px,5.8dvh,72px)!important;line-height:1.12!important;
  letter-spacing:-.04em;margin:0!important;color:#2e263a;
- max-width:95%;overflow-wrap:anywhere;
+ max-width:95%;overflow-wrap:anywhere;text-wrap:balance;
 }
 .shared-game-start .start-subtitle{
  color:#62576f;font-size:clamp(12px,2.1dvh,23px)!important;
- line-height:1.4!important;max-width:700px;margin:0!important;
+ line-height:1.4!important;max-width:42ch;margin:0!important;text-wrap:balance;
 }
 .shared-game-start .start-countdown-label{
  font-size:clamp(10px,1.6dvh,17px);font-weight:850;letter-spacing:.12em;color:#7b57ad;
@@ -402,3 +405,8 @@
  #gameContent>.shared-game-start,#projectionMain>.shared-game-start{gap:6px!important}
 }
 @media(prefers-reduced-motion:reduce){.shared-game-start .start-orbit{animation:none}}
+@media(min-width:900px) and (min-height:580px){
+ #projectionMain>.shared-game-start h1{font-size:clamp(48px,8.1dvh,106px)!important}
+ #projectionMain>.shared-game-start .start-subtitle{font-size:clamp(17px,2.6dvh,28px)!important}
+ #projectionMain>.shared-game-start .start-orbit{width:clamp(125px,20dvh,225px);height:clamp(125px,20dvh,225px)}
+}

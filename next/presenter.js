@@ -3,7 +3,9 @@
 // The shared room code grants READ-ONLY projection, not administrative control.
 const SUPABASE_URL='https://vwsoergltegncrretxnz.supabase.co';
 const KEY='sb_publishable_7R9F_vBvgg2AsfgRJyRIsQ_j2nljGKI';
-let room=new URLSearchParams(location.search).get('room')?.trim().toUpperCase()||'';
+const query=new URLSearchParams(location.search);
+const cardPreview=window.parent!==window&&query.get('card-preview')==='1';
+let room=cardPreview?'':query.get('room')?.trim().toUpperCase()||'';
 const $=id=>document.getElementById(id);
 const escapeText=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Saved-room labels can be legacy; projector must display the same name as phones.
@@ -456,12 +458,12 @@ function render(state){
  applyProjectionSettings(state.screen_settings);
  document.body.classList.toggle('projection-screen-ready',Boolean(state.code));
  clearError();$('projectionRoom').textContent=state.code||'';$('projectionPaused').hidden=!state.paused;
- if(state.code&&/^[A-F0-9]{8}$/.test(state.code)){
+ if(!cardPreview&&state.code&&/^[A-F0-9]{8}$/.test(state.code)){
   rememberRoom(state.code);
   const joinQr=$('projectionJoinQr');if(joinQr.dataset.room!==state.code){joinQr.dataset.room=state.code;qr($('projectionJoinQrImage'),link(state.code))}
   joinQr.hidden=true; // The lobby has one large QR; live questions stay QR-free.
  }
- $('projectionPlay').hidden=!state.code;$('projectionPlay').href=link(state.code);
+ $('projectionPlay').hidden=cardPreview||!state.code;$('projectionPlay').href=link(state.code);
  // Public display always has a single QR during lobby, including existing rooms.
  if(state.phase==='lobby'&&!state.team_lobby)state={...state,team_lobby:{mode:'legacy',confirmed:false,team_count:(state.lobby_teams||[]).length,captain_count:0,captains_ready:false}};
  const key=[state.code,state.phase,state.index,state.activity?.title,state.activity?.type,state.activity?.settings?.arcade_mode,state.team_lobby?.mode,state.team_lobby?.team_count,state.team_lobby?.confirmed,state.team_lobby?.captains_ready,state.team_lobby?.captain_count,state.question?.prompt,state.question?.kind, ...(state.phase==='lobby'?(state.lobby_teams||[]).map(t=>[t.id,t.name,t.members??t.players].join('/')):[])].join(':');
@@ -537,7 +539,7 @@ function render(state){
      '<strong class="start-countdown" data-round-intro-count><span id="countdownNumber">'+seconds(state.ends_at)+'</span><small>сек.</small></strong>'+
      (roster?'<div class="start-team-list" aria-label="Команды игры">'+roster+'</div>':'')+
      '</section>';
-    return;
+    scheduleFitProjection();return;
    }
   const extras=type==='team_stats'?QwizStage.teams(state.teams,{full:true,ranked:true}):type==='player_stats'?QwizStage.leaderboard(state.players,20):'';
   $('projectionMain').innerHTML='<section class="projection-activity" data-type="'+escapeText(type)+'"><span class="projection-eyebrow">QWIZ-PARTY · ПРОДОЛЖАЕМ ИГРУ</span><div class="activity-emblem" aria-hidden="true">✦</div><h1>'+escapeText(activity.title||'Дополнительная активность')+'</h1><p>Следующий этап начнётся автоматически.</p>'+extras+'</section>';return;
@@ -632,4 +634,19 @@ async function init(){
 }
 window.addEventListener('resize',scheduleFitProjection,{passive:true});
  document.addEventListener('load',e=>{if(e.target?.closest?.('#projectionMain'))scheduleFitProjection()},true);
- window.addEventListener('DOMContentLoaded',init);
+ function initAudiencePreview(){
+  document.body.classList.add('projection-embedded');
+  QwizStage.audio.enabled=false;QwizStage.audio.stop();
+  window.QwizAudiencePreview=Object.freeze({
+   show(snapshot){
+    ctx.renderKey='';
+    render({...snapshot,code:'Предпросмотр',screen_settings:null});
+   },
+   clear(){
+    ctx.renderKey='';clearTimeout(ctx.finalTimer);
+    window.QwizArcade?.stop('screen');window.QwizGeo?.stop('screen');
+    $('projectionMain').replaceChildren();
+   }
+  });
+ }
+ window.addEventListener('DOMContentLoaded',cardPreview?initAudiencePreview:init);

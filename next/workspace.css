@@ -1885,11 +1885,80 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
  #generalDialog .general-bonus-link > button{width:100%}
 }
 
-#cardStudentFrame{display:block;width:min(100%,420px);height:100%;max-height:740px;margin:0 auto;border:0;border-radius:14px;background:#faf9fd}
-#cardStudentFrame.is-desktop{width:min(100%,1000px)}
-#cardStudentFrame[hidden],#cardPlayScreen[hidden]{display:none}
-.card-play-shell:has(#cardStudentFrame:not([hidden])){height:calc(100dvh - 28px)}
-.card-play-screen-frame:has(#cardStudentFrame:not([hidden])){overflow:hidden}
+/* The outer bezel scales; the iframe keeps the selected device viewport. */
+.card-play-dialog{width:min(1120px,calc(100vw - 24px));max-width:1120px}
+.card-play-shell{height:min(920px,calc(100dvh - 26px))}
+.card-play-header{align-items:center;padding:11px 20px;gap:12px;flex:0 0 auto}
+.card-play-headline h2{margin:2px 0;font-size:clamp(16px,2.5vw,25px);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.card-play-headline p{margin:2px 0}
+.card-play-header-actions{display:flex;align-items:center;gap:5px;flex:none}
+.card-play-header-actions button{display:grid;place-items:center;min-width:42px;width:42px;height:42px;min-height:42px;flex:none;padding:0;font-size:18px;border-radius:12px}
+.card-play-header-actions .card-play-next svg{display:none}
+.card-play-header-actions .card-play-next span{font-size:0}
+.card-play-header-actions .card-play-next::after{content:"→";grid-area:1/1}
+.card-preview-layout{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:205px minmax(0,1fr)}
+.card-preview-controls{min-height:0;display:flex;flex-direction:column;gap:8px;padding:15px 12px;border-right:1px solid #e8dff5;background:#fcfbff}
+.card-preview-heading{padding:0 6px;font-size:11px;font-weight:850;letter-spacing:.06em;color:#6b5a82;text-transform:uppercase}
+.card-preview-controls .card-play-steps{flex:0 1 auto;min-height:0;display:grid;align-content:start;overflow:auto;overscroll-behavior:contain;gap:5px;padding:4px;border:0}
+.card-preview-controls .card-play-steps button{padding:7px;text-align:left;white-space:normal;overflow-wrap:anywhere;min-height:36px}
+.card-preview-device-picker{margin-top:auto;padding-top:10px;border-top:1px solid #e8dff5}
+.card-preview-device-picker .card-play-views{display:grid;gap:4px;background:transparent;padding:5px 0 0}
+.card-preview-device-picker button{display:flex;align-items:center;gap:9px;min-height:42px;text-align:left;padding:6px 9px;font-size:12px}
+.card-preview-device-picker button[aria-pressed="true"]{background:#f0e8fc;box-shadow:inset 0 0 0 1px #dccbf7}
+.card-preview-device-picker svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.card-preview-stage{margin:0;min-height:0;min-width:0;display:flex;flex-direction:column;
+ background:radial-gradient(ellipse at 65% 28%,#fdfbff 0%,transparent 64%),linear-gradient(142deg,#ebe4f5,#f6f2fc)}
+.card-preview-stage[data-device="audience"]{background:radial-gradient(ellipse at 50% 26%,#51456a,#242035 76%)}
+.card-preview-stage figcaption{padding:5px 10px 10px;color:#6b5a82;text-align:center;font-size:11px;font-weight:750;flex:none}
+.card-preview-stage[data-device="audience"] figcaption{color:#e4d9f5}
+.card-play-screen-frame{flex:1 1 0;min-height:0;display:grid;place-items:center;overflow:hidden;padding:12px}
+.card-preview-device{
+ box-sizing:content-box;width:var(--preview-w,0px);height:var(--preview-h,0px);position:relative;
+ border:var(--bezel,7px) solid #252133;border-radius:var(--case-radius,25px);background:#252133;
+ box-shadow:0 0 0 1px #7b698d,0 12px 30px #2f22403d;min-width:0;min-height:0
+}
+.card-preview-stage[data-device="tablet"] .card-preview-device{--case-radius:17px;--bezel:8px}
+.card-preview-stage[data-device="desktop"] .card-preview-device,
+.card-preview-stage[data-device="audience"] .card-preview-device{--case-radius:9px;--bezel:7px}
+.card-preview-stage[data-device="desktop"] .card-preview-device::after,
+.card-preview-stage[data-device="audience"] .card-preview-device::after{
+ content:"";position:absolute;width:25%;height:10px;top:calc(100% + 7px);left:37.5%;
+ background:#272332;border-radius:0 0 12px 12px;box-shadow:0 4px 9px #19162466
+}
+.card-preview-device::before{pointer-events:none}
+.card-preview-stage[data-device="player"] .card-preview-device::before,
+.card-preview-stage[data-device="tablet"] .card-preview-device::before{
+ content:"";position:absolute;top:-5px;left:calc(50% - 2px);width:4px;height:4px;border-radius:50%;background:#858098
+}
+.card-preview-glass{width:100%;height:100%;overflow:hidden;border-radius:calc(var(--case-radius,25px) - var(--bezel,7px));background:#faf9fd;position:relative}
+#cardStudentFrame,#cardAudienceFrame{display:block;position:absolute;inset:0 auto auto 0;border:0;background:#faf9fd;transform-origin:top left}
+#cardStudentFrame[hidden],#cardAudienceFrame[hidden],#cardPlayScreen[hidden]{display:none}
+.card-preview-glass .card-play-screen{width:100%;height:100%;min-height:0;overflow:auto;border:0;border-radius:0;padding:clamp(8px,1.8vw,18px)}
+.card-preview-glass .card-play-intro{min-height:100%}
+@media(max-width:650px){
+ .card-play-dialog{width:calc(100vw - 8px);max-height:calc(100dvh - 8px);border-radius:14px}
+ .card-play-shell{height:calc(100dvh - 10px);max-height:none}
+ .card-play-header{padding:7px 8px;gap:5px}
+ .card-play-header-actions{gap:3px}
+ .card-play-header-actions button{min-width:36px;width:36px;height:39px;min-height:39px}
+ .card-play-label{font-size:8px;letter-spacing:.05em}
+ .card-play-safety{padding:4px 8px}
+ .card-preview-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+ .card-preview-controls{grid-row:2;border-right:0;border-top:1px solid #e8dff5;gap:3px;padding:5px 8px}
+ .card-preview-controls > .card-preview-heading,.card-preview-device-picker .card-preview-heading{display:none}
+ .card-preview-controls .card-play-steps{display:flex;overflow-x:auto;max-height:42px;padding:2px}
+ .card-preview-controls .card-play-steps button{white-space:nowrap;min-height:32px}
+ .card-preview-device-picker{padding-top:3px}
+ .card-preview-device-picker .card-play-views{grid-template-columns:repeat(4,minmax(0,1fr));padding:0}
+ .card-preview-device-picker button{display:grid;justify-items:center;gap:2px;min-height:44px;padding:4px 1px;text-align:center;font-size:10px}
+ .card-preview-device-picker svg{width:16px;height:16px}
+ .card-play-screen-frame{padding:8px}
+}
+@media(max-height:480px) and (min-width:651px){
+ .card-preview-controls{padding-top:7px}
+ .card-preview-device-picker .card-play-views{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .card-preview-device-picker button{font-size:10px;padding:3px}
+}
 
 /* Saved-build editor uses the same Lavender surfaces and controls as Studio. */
 .build-editor-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:4px;border:1px solid var(--line);background:var(--surface);border-radius:var(--radius-sm);margin:14px 0}
