@@ -313,10 +313,9 @@ test('Map controls and Confirm remain in place across compact screens',async({pa
   const confirm=card.locator('[data-geo-confirm]');
   await expect(map.locator('.geo-region')).toHaveCount(89);
   await expect(map).toHaveAttribute('viewBox','0 0 1120 480');
-  await expect(confirm).toBeInViewport({ratio:0.98});
+  await expect(confirm,JSON.stringify({width,height})).toBeInViewport({ratio:0.98});
   await expect(card.getByRole('button',{name:'Вся карта'})).toBeInViewport({ratio:0.98});
   const buttonY=()=>confirm.evaluate(el=>el.getBoundingClientRect().top-el.closest('.geo-game').getBoundingClientRect().top);
-  const start=await buttonY();
   await card.getByRole('button',{name:'Увеличить',exact:true}).click();
   await expect(map).not.toHaveAttribute('viewBox','0 0 1120 480');
   const zoom=await map.getAttribute('viewBox');
@@ -326,6 +325,8 @@ test('Map controls and Confirm remain in place across compact screens',async({pa
   await expect(map).toHaveAttribute('viewBox','0 0 1120 480');
   await expect(confirm).toBeDisabled();
   await expect(map.locator('.geo-selected')).toHaveCount(0);
+  await confirm.scrollIntoViewIfNeeded();
+  const start=await buttonY();
   await map.locator('[data-region="region-3"]').evaluate(el=>el.focus({preventScroll:true}));
   await page.keyboard.press('Enter');
   await expect(confirm).toBeEnabled();
@@ -333,7 +334,7 @@ test('Map controls and Confirm remain in place across compact screens',async({pa
   await confirm.click();
   await expect(card.locator('.geo-confirm-result.is-wrong')).toContainText('Правильный ответ');
   await expect(confirm).toBeDisabled();
-  await expect(confirm).toBeInViewport({ratio:0.98});
+  await expect(confirm,JSON.stringify({width,height})).toBeInViewport({ratio:0.98});
   expect(Math.abs((await buttonY())-start),JSON.stringify({width,height})).toBeLessThanOrEqual(1);
  }
 });

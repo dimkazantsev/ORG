@@ -164,7 +164,7 @@
        const focusBox=regionViewBox(focusId);
        if(focusBox){
          t.focusKey=focusKey;t.zoomBox=focusBox;nextSvg.setAttribute('viewBox',focusBox);
-         requestAnimationFrame(()=>{if(!t.closed&&t.focusKey===focusKey)revealTarget(t,'.geo-map-frame')});
+         if(qmode!=='locate')requestAnimationFrame(()=>{if(!t.closed&&t.focusKey===focusKey)revealTarget(t,'.geo-map-frame')});
        }
      }
    }
@@ -191,7 +191,7 @@
  async function queryView(t,answer){
   try{
    const request=t.client.rpc('qwiz_geo_play',{p_room:t.roomId,p_answer:answer});
-   const {data,error}=await (answer===null&&typeof request.abortSignal==='function'?request.abortSignal(AbortSignal.timeout(4500)):request);
+   const {data,error}=await (answer===null&&typeof request.abortSignal==='function'&&typeof AbortSignal.timeout==='function'?request.abortSignal(AbortSignal.timeout(4500)):request);
    if(t.closed)return;
    if(error)throw error;
    if(data.last_answer&&(answer!==null||data.timed_out===true)){
