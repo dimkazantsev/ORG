@@ -332,6 +332,12 @@ window.QwizCardSandbox=(()=>{
   const current=steps[s.step];
   const visibleStep=s.step+':'+s.view;
   const changed=s.visibleStep!==visibleStep;s.visibleStep=visibleStep;
+  el('cardPlaySequence').hidden=!s.sequence;
+  if(s.sequence){
+   el('cardPlaySequenceCount').textContent='Карточка '+(s.sequenceIndex+1)+' / '+s.sequence.length;
+   el('cardPlayPreviousCard').disabled=s.sequenceIndex===0;
+   el('cardPlayNextCard').disabled=s.sequenceIndex===s.sequence.length-1;
+  }
   el('cardPlayTitle').textContent=s.card.title||'Проверка карточки';
   el('cardPlayMeta').textContent='Этап '+(s.step+1)+' из '+steps.length+' · '+(s.topic||'Конструктор');
   el('cardPlaySafety').textContent=s.loading?'Загружаем данные для локальной проверки…':s.error?
@@ -360,17 +366,17 @@ window.QwizCardSandbox=(()=>{
   const dialog=el('cardPlayDialog');if(dialog?.open)dialog.close();
   if(el('cardPlayScreen'))el('cardPlayScreen').replaceChildren();
  }
- async function open({card,topic,loadQuestions,loadMap,loadCatalog}){
+ async function open({card,topic,loadQuestions,loadMap,loadCatalog,sequence,sequenceIndex=0,view="player"}){
   const dialog=el('cardPlayDialog');if(!dialog)return;
-  if(dialog.open)dialog.close();
+  if(session)clearTimeout(session.secretTimer);
   const token=++seq;
-  session={previewId:'card-preview-'+token,card:JSON.parse(JSON.stringify(card)),topic:String(topic||''),view:'player',step:0,questions:[],geoQuestions:[],mapRegions:[],optionOrder:new WeakMap(),loading:false,error:''};
+  session={previewId:'card-preview-'+token,card:JSON.parse(JSON.stringify(card)),topic:String(topic||''),view,sequence,sequenceIndex,step:0,questions:[],geoQuestions:[],mapRegions:[],optionOrder:new WeakMap(),loading:false,error:''};
   resetRound();
   const s=session;
   const mode=s.card.settings?.arcade_mode;
   const needsData=mode==='sequence_memory'||(s.card.type==='round'&&(!mode||mode==='russia_map'));
   s.loading=needsData;
-  dialog.showModal();
+  if(!dialog.open)dialog.showModal();
   paint();
   if(!needsData)return;
   const queued=dataQueue.then(async()=>{
@@ -417,6 +423,11 @@ window.QwizCardSandbox=(()=>{
    const button=e.target.closest('button');
    if(!button||!session)return;
    const s=session;
+   if(s.sequence&&['cardPlayPreviousCard','cardPlayNextCard'].includes(button.id)){
+    const sequenceIndex=s.sequenceIndex+(button.id==='cardPlayNextCard'?1:-1);
+    if(s.sequence[sequenceIndex])void open({...s.sequence[sequenceIndex],sequence:s.sequence,sequenceIndex,view:s.view});
+    return;
+   }
    if(button.matches('[data-card-close]')){close();return}
    if(button.hasAttribute('data-card-step')){s.step=Number(button.dataset.cardStep);paint();return}
    if(button.id==='cardPlayPrev'){s.step-=1;paint();return}

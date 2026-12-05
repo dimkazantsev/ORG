@@ -1,178 +1,86 @@
 'use strict';
-/* Teacher-only editor for server-backed eligibility thresholds on saved bonus mini-game cards.
- * No active-room mutation, no polling, no changes to point awards.
- */
+// Edit the same local cards as the round editor. Only the normal build save writes.
 window.QwizBonusSettings=(()=>{
- const $=id=>document.getElementById(id);
- const modes={tug:'Тап-баттл',blitz:'Блиц-консенсус',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
- const ratingDefaults={tug:15,blitz:10,captain:15,sequence_memory:10};
- let builds=[],cards=[],loading=0,loadedBuild='',initialised=false,busy=false;
- const status=(msg,error=false)=>{const el=$('bonusRulesStatus');if(!el)return;el.textContent=msg;el.classList.toggle('error',error)};
- const option=(value,label)=>new Option(label,String(value));
- const current=()=>cards.find(c=>String(c.id)===$('bonusRulesCard')?.value);
- const activeBuild=()=>$('bonusRulesBuild')?.value||'';
- function populateBuilds(list){
-  if(!$('bonusRulesBuild'))return;
-  const select=$('bonusRulesBuild'),before=select.value;
-  const previousUpdated=builds.find(b=>String(b.id)===before)?.updated_at;
-  builds=Array.isArray(list)?list.slice():[];
-  const currentUpdated=builds.find(b=>String(b.id)===before)?.updated_at;
-  const buildChanged=!!before&&previousUpdated!==undefined&&currentUpdated!==previousUpdated;
-  select.replaceChildren(option('','Выберите сохранённую сборку'));
-  for(const b of builds)select.add(option(b.id,b.title));
-  select.value=builds.some(b=>String(b.id)===before)?before:'';
-  if(buildChanged){loadedBuild='';cards=[];$('bonusRulesForm').hidden=true;}
-  if(!select.value){
-   cards=[];loadedBuild='';$('bonusRulesCard').replaceChildren(option('','Сначала выберите сборку'));
-   $('bonusRulesCard').disabled=true;$('bonusRulesForm').hidden=true;
-   status(builds.length?'Выберите сборку, затем конкретную мини-игру.':'Сохранённых сборок нет. Сначала создайте и сохраните сборку.');
-  }else if(buildChanged&&$('bonusesPage')?.hidden===false)void load();
+ const mode=c=>c?.settings?.arcade_mode;
+ const low=c=>['blitz','sequence_memory'].includes(mode(c));
+ const active=c=>['tug','blitz','captain','sequence_memory'].includes(mode(c))&&['round','bonus','duel'].includes(c.type);
+ const options=[['auto','Автоматически · 18–24 сек.'],...[18,19,20,21,22,23,24].map(n=>[String(n),n+' сек.'])];
+ const timing=c=>c.settings.bonus_vote_seconds==null?'auto':String(c.settings.bonus_vote_seconds);
+ const allowed=value=>options.some(([v])=>v===String(value));
+ const fields=c=>[
+  ['arcade_score_points','Баллы в рейтинг',0,low(c)?10:200,low(c)?10:15],
+  ...(mode(c)==='blitz'?[]:[['bonus_min_points','Минимум игровых очков',1,low(c)?10:200,1]]),
+  ...(['tug','sequence_memory'].includes(mode(c))?[['bonus_percent','Участие команды, %',50,100,70]]:[]),
+  ...(mode(c)==='blitz'?[]:[['bonus_lead','Минимальный отрыв в очках',0,200,15]])
+ ];
+ const value=(c,[key,,,,fallback])=>c.settings[key]??fallback;
+ const valid=(v,min,max)=>v!==''&&Number.isInteger(Number(v))&&Number(v)>=min&&Number(v)<=max;
+ function issues(c){
+  if(!active(c))return [];
+  const invalid=fields(c).filter(f=>!valid(value(c,f),f[2],f[3])).map(([,label,min,max])=>label+': от '+min+' до '+max);
+  if(!allowed(timing(c)))invalid.push('Время голосования: автоматически или 18–24 сек.');
+  return invalid;
  }
- async function load(){
-  const id=activeBuild(),request=++loading;
-  if(!id){cards=[];loadedBuild='';$('bonusRulesForm').hidden=true;return;}
-  const choice=$('bonusRulesCard');choice.disabled=true;$('bonusRulesForm').hidden=true;
-  status('Загружаем действующие мини-игры и их условия…');
-  try{
-   if(!window.QwizBonusRulesApi)throw Error('Модуль кабинета ещё не готов. Обновите страницу.');
-   const data=await window.QwizBonusRulesApi.list(id);
-   if(request!==loading||activeBuild()!==id)return;
-   cards=Array.isArray(data?.cards)?data.cards.filter(x=>Object.hasOwn(modes,x.mode)):[];
-   loadedBuild=id;choice.replaceChildren(option('','Выберите мини-игру'));
-   for(const card of cards){
-    const modeTitle=modes[card.mode],customTitle=String(card.title||'').trim();
-    const title=customTitle&&customTitle.toLocaleLowerCase('ru')!==modeTitle.toLocaleLowerCase('ru')
-     ?customTitle+' · '+modeTitle:modeTitle;
-    choice.add(option(card.id,(Number(card.position)+1)+'. '+title));
-   }
-   choice.disabled=cards.length===0;
-   if(cards.length){choice.value=String(cards[0].id);presentCard();status('Настройки загружены. Можно изменять условия выбранной мини-игры.');}
-   else status('В этой сборке нет действующих мини-игр с бонусным голосованием. Архивные механики скрыты.');
-  }catch(e){if(request!==loading)return;loadedBuild='';cards=[];status(e?.message||'Не удалось загрузить условия.',true)}
+ const summary=c=>fields(c).map((f,i)=>{
+  const v=value(c,f);
+  return i===0?'В рейтинг: +'+v:f[0]==='bonus_min_points'?'От '+v+' игровых очков':f[0]==='bonus_percent'?'Участие от '+v+'%':'Отрыв от '+v;
+ }).concat(mode(c)==='blitz'?['Правильный ответ']:[]).join(' · ');
+ function optionMarkup(current){
+  const choices=allowed(current)?options:[['','Разное по играм'],...options];
+  return choices.map(([val,label])=>'<option value="'+val+'"'+(val===current?' selected':'')+(val===''?' disabled':'')+'>'+label+'</option>').join('');
  }
- const int=id=>Number($(id)?.value);
- const vote=()=> $('bonusRulesVote').value==='auto'?null:Number($('bonusRulesVote').value);
- function thresholds(){
-  return {arcade_score_points:int('bonusRulesReward'),bonus_min_points:int('bonusRulesMin'),bonus_percent:int('bonusRulesActivity'),
-    bonus_lead:int('bonusRulesGap'),bonus_vote_seconds:vote()};
- }
- function presentCard(){
-  const card=current(),form=$('bonusRulesForm');if(!card){form.hidden=true;return}
-  form.hidden=false;
-  $('bonusRulesReward').max=['blitz','sequence_memory'].includes(card.mode)?'10':'200';
-  $('bonusRulesReward').value=card.arcade_score_points??ratingDefaults[card.mode]??0;
-  $('bonusRulesRewardHelp').textContent=card.mode==='sequence_memory'?'До 10 баллов за победу команды со средним результатом памяти. Каждый участник получает 0–10 игровых очков.':card.mode==='blitz'?'Начисляется каждой команде за правильный итоговый ответ, даже если несколько команд ответили верно. От 0 до 10 — правило единой шкалы вопросов.':'Начисляется только команде-победителю в общий рейтинг. От 0 до 200.';
-  const minInput=$('bonusRulesMin'),fixedBlitz=card.mode==='blitz';
-  // Blitz yields only 0 or 10 game points. Thresholds 1–10 are equivalent.
-  minInput.max=['blitz','sequence_memory'].includes(card.mode)?'10':'200';
-  minInput.readOnly=fixedBlitz;
-  minInput.value=fixedBlitz?10:(card.bonus_min_points??1);
-  $('bonusRulesMinLabel').textContent=fixedBlitz?'Условие Блиц-консенсуса':'Минимальный игровой результат';
-  $('bonusRulesMinHelp').textContent=card.mode==='sequence_memory'?'Средний результат игроков команды: от 1 до 10. Победа определяется по среднему баллу всех участников.':fixedBlitz?
-   'Фиксировано: правильный ответ = 10 игровых очков, неправильный = 0. Порог 15 и выше невозможен. Это не баллы общего рейтинга.':
-   'Укажите от 1 до 200 игровых очков победителя; это условие допуска к бонусу, а не награда в рейтинг.';
-  $('bonusRulesActivity').value=card.bonus_percent??70;
-  $('bonusRulesGap').value=card.bonus_lead??15;
-  $('bonusRulesVote').value=card.bonus_vote_seconds==null?'auto':String(card.bonus_vote_seconds);
-  const tap=['tug','sequence_memory'].includes(card.mode),blitz=card.mode==='blitz';
-  $('bonusRulesActivityWrap').hidden=!tap;$('bonusRulesGapWrap').hidden=blitz;
-  $('bonusRulesActivity').disabled=!tap;$('bonusRulesGap').disabled=blitz;
-  $('bonusRulesModeHint').textContent=tap?
-   'Тап-баттл: победитель получает право голосовать, если набрал достаточно игровых очков, выдержал порог участия и необходимый отрыв.':
-   blitz?'Блиц-консенсус: игровой результат бывает только 0 или 10. Нужен правильный ответ и участие делегата; процент участия всей команды и отрыв здесь не применяются. Условие выше 10 очков невозможно.':
-   'Мэмори капитанов: достаточно участия капитана. Требуются минимальные игровые очки и установленный отрыв от соперника.';
-  showPreview();
- }
- function showPreview(){
-  const card=current();if(!card)return;
-  const t=thresholds(),blitz=card.mode==='blitz',secret=card.mode==='sequence_memory',tap=['tug','sequence_memory'].includes(card.mode);
-  const errors=[];
-  if(!Number.isInteger(t.arcade_score_points)||t.arcade_score_points<0||t.arcade_score_points>(blitz||secret?10:200))
-   errors.push(blitz?'Блиц-консенсус: награда за правильный ответ может составлять от 0 до 10 баллов рейтинга.':secret?'Награда Секретного кода должна быть от 0 до 10 баллов.':'Награда в рейтинг должна быть целым числом от 0 до 200.');
-  if(!Number.isInteger(t.bonus_min_points)||t.bonus_min_points<1||t.bonus_min_points>(blitz||secret?10:200))
-   errors.push(blitz?'В Блиц-консенсусе результат бывает только 0 или 10. Условие выше 10 игровых очков недостижимо.':secret?'В Секретном коде средний результат команды составляет от 0 до 10. Укажите порог допуска от 1 до 10.':'Минимальный игровой результат должен быть целым числом от 1 до 200.');
-  if(!Number.isInteger(t.bonus_percent)||t.bonus_percent<50||t.bonus_percent>100)
-   errors.push('Доля активных игроков должна быть целым числом от 50 до 100%.');
-  if(!Number.isInteger(t.bonus_lead)||t.bonus_lead<0||t.bonus_lead>200)
-   errors.push('Минимальный отрыв должен быть целым числом от 0 до 200.');
-  if(t.bonus_vote_seconds!==null&&(!Number.isInteger(t.bonus_vote_seconds)||t.bonus_vote_seconds<18||t.bonus_vote_seconds>24))
-   errors.push('Время голосования должно быть от 18 до 24 секунд.');
-  const valid=errors.length===0;
-  const validation=$('bonusRulesValidation');
-  if(validation){validation.hidden=valid;validation.textContent=errors.join(' ');}
-
-  const pointWord=n=>(n%10===1&&n%100!==11?'очка':'очков');
-  const ratingWord=n=>n%100>=11&&n%100<=14?'баллов':n%10===1?'балл':n%10>=2&&n%10<=4?'балла':'баллов';
-  const thresholdText=blitz?'правильный ответ (10 игровых очков)':
-   (Number.isInteger(t.bonus_min_points)?'не менее '+t.bonus_min_points+' '+pointWord(t.bonus_min_points):'минимальный результат не задан');
-  const lines=['Победа в мини-игре',thresholdText];
-  if(tap)lines.push('участие от '+t.bonus_percent+'% команды');
-  if(!blitz)lines.push('отрыв от соперника от '+t.bonus_lead+' '+pointWord(t.bonus_lead));
-  if(blitz)lines.push('результат не хуже другой команды');
-  lines.push('2 голосования большинством','следующий обычный раунд с вопросами');
-  $('bonusRulesPreview').textContent='В общий рейтинг: '+(Number.isInteger(t.arcade_score_points)?'+'+t.arcade_score_points+' '+ratingWord(t.arcade_score_points):'награда не задана')+(blitz?' каждой команде с правильным ответом.':' команде-победителю.')+' Кредиты достижений рассчитываются отдельно. '+(valid?'Право на бонус: ':'Условия (не сохранены): ')+lines.join(' · ')+'. Голосование: '+(t.bonus_vote_seconds===null?'автоматически 18–24 секунды':t.bonus_vote_seconds+' секунд')+'.';
-  $('bonusRulesSave').disabled=!valid||busy;
- }
- async function save(event){
-  event?.preventDefault();const card=current(),id=activeBuild();
-  if(!card||busy||loadedBuild!==id)return;
-  if(!$('bonusRulesForm').reportValidity())return;
-  const payload=thresholds();
-  if($('bonusRulesSave').disabled)return;
-  busy=true;showPreview();status('Сохраняем условия на сервере…');
-  try{
-   const result=await window.QwizBonusRulesApi.save(id,card.id,payload);
-   if(activeBuild()!==id)return;
-   cards=Array.isArray(result?.cards)?result.cards.filter(c=>Object.hasOwn(modes,c.mode)):[];
-   if(!cards.some(c=>String(c.id)===String(card.id)))throw Error('Сервер не подтвердил сохранение карточки.');
-   $('bonusRulesCard').value=String(card.id);presentCard();
-   status('Условия сохранены в сборке. Они будут применяться в новых комнатах. Уже созданные и текущие комнаты не изменены.');
-  }catch(e){status(e?.message||'Не удалось сохранить условия.',true)}
-  finally{busy=false;showPreview()}
- }
- function init(){
-  if(initialised||!$('bonusRulesEditor'))return;initialised=true;
-  $('bonusRulesJump')?.addEventListener('click',()=>$('bonusRulesEditor').scrollIntoView({behavior:'smooth',block:'start'}));
-  $('bonusRulesBuild').addEventListener('change',()=>{void load()});
-  $('bonusRulesCard').addEventListener('change',()=>{presentCard();status('Редактирование условий выбранной мини-игры. Сохранение не влияет на текущие комнаты.')});
-  $('bonusRulesForm').addEventListener('submit',save);
-  $('bonusRulesForm').addEventListener('input',showPreview);
-  $('bonusRulesForm').addEventListener('change',showPreview);
-  $('bonusRulesReset').addEventListener('click',()=>{
-   const card=current();if(!card)return;
-   $('bonusRulesReward').value=ratingDefaults[card.mode]??0;
-   $('bonusRulesMin').value=card.mode==='blitz'?10:card.mode==='sequence_memory'?3:1;$('bonusRulesActivity').value=70;$('bonusRulesGap').value=15;$('bonusRulesVote').value='auto';
-   showPreview();status('Стандартные баллы в рейтинг и пороги восстановлены в форме. Нажмите «Сохранить условия», чтобы записать их в сборку.');
-  });
-  if(typeof state!=='undefined'&&Array.isArray(state.builds))populateBuilds(state.builds);
- }
- function loadIfNeeded(){
-  if(!initialised)init();
-  if(activeBuild()&&loadedBuild!==activeBuild())void load();
- }
- function focusBuild(buildId){
-  if(!initialised)init();
-  const select=$('bonusRulesBuild');
-  if(!select)return;
-  const desired=String(buildId||'');
-  if(desired&&builds.some(b=>String(b.id)===desired)){
-   if(select.value!==desired||loadedBuild!==desired){
-    select.value=desired;
-    void load();
-   }
-  }else if(!desired){
-   // Unpublished drafts cannot be edited by the server-backed bonus editor.
-   select.value='';
-   loadedBuild='';cards=[];loading++;
-   $('bonusRulesCard').replaceChildren(option('','Сначала выберите сборку'));
-   $('bonusRulesCard').disabled=true;
-   $('bonusRulesForm').hidden=true;
-   status('Текущая сборка ещё не сохранена. Сохраните её в конструкторе, затем вернитесь сюда. Или выберите другую сохранённую сборку.');
-  }else{
-   status('Не удалось найти сборку. Обновите список или сначала сохраните её в конструкторе.',true);
+ function applyTime(cards,value){
+  if(!allowed(value))return false;
+  for(const c of cards.filter(active)){
+   if(value==='auto')delete c.settings.bonus_vote_seconds;
+   else c.settings.bonus_vote_seconds=Number(value);
   }
-  $('bonusRulesEditor')?.scrollIntoView({behavior:'smooth',block:'start'});
+  return true;
  }
- document.addEventListener('DOMContentLoaded',init);
- return Object.freeze({refreshBuilds:populateBuilds,loadIfNeeded,focusBuild,init});
+ let getCards=()=>[], onChange=()=>{};
+ function syncTime(reset=false){
+  const select=document.getElementById('buildVoteTime'), times=new Set(getCards().filter(active).map(timing));
+  if(reset){
+   const common=times.size===1?[...times][0]:'';
+   select.innerHTML=optionMarkup(allowed(common)?common:'');
+  }
+  document.getElementById('buildApplyVote').disabled=!allowed(select.value)||times.size===0||(times.size===1&&times.has(select.value));
+ }
+ function render(cards,esc,title){
+  const el=document.getElementById('buildBonusRows'),list=cards.filter(active);
+  document.getElementById('buildBonusTime').hidden=list.length===0;
+  el.innerHTML=list.length?list.map(c=>{
+   const i=cards.indexOf(c);
+   return '<details class="build-bonus-row" data-bonus-card="'+i+'"><summary><strong>'+esc((i+1)+'. '+title(c))+'</strong><span data-bonus-summary>'+esc(summary(c))+'</span></summary><div class="build-bonus-fields">'+
+    fields(c).map(f=>'<label>'+f[1]+'<input type="number" inputmode="numeric" step="1" required min="'+f[2]+'" max="'+f[3]+'" data-bonus-key="'+f[0]+'" value="'+esc(value(c,f))+'"><small>'+f[2]+'–'+f[3]+'</small></label>').join('')+
+    '<label>Время для этой игры<select data-bonus-key="bonus_vote_seconds">'+optionMarkup(timing(c))+'</select></label></div></details>';
+  }).join(''):'<p class="empty">В этой сборке нет мини-игр с бонусным голосованием. Их можно добавить во вкладке «Раунды».</p>';
+  syncTime(true);
+ }
+ function bind(cards,changed){
+  getCards=cards;onChange=changed;
+  document.getElementById('buildVoteTime').addEventListener('change',()=>syncTime());
+  document.getElementById('buildApplyVote').addEventListener('click',()=>{
+   const select=document.getElementById('buildVoteTime');
+   if(!applyTime(getCards(),select.value))return;
+   for(const field of document.querySelectorAll('#buildBonusRows select'))field.value=select.value;
+   syncTime(true);onChange();
+  });
+  document.getElementById('buildBonusRows').addEventListener('input',e=>{
+   const field=e.target,key=field.dataset.bonusKey,row=field.closest('[data-bonus-card]');
+   if(!key||!row)return;
+   const c=getCards()[Number(row.dataset.bonusCard)];
+   if(!active(c))return;
+   if(key==='bonus_vote_seconds'){
+    if(!applyTime([c],field.value))return;
+    syncTime(true);
+   }else{
+    if(!fields(c).some(f=>f[0]===key))return;
+    c.settings[key]=field.value===''?'':Number(field.value);
+    row.querySelector('[data-bonus-summary]').textContent=summary(c);
+   }
+   onChange();
+  });
+ }
+ return Object.freeze({render,bind,issues,applyTime,timing,fields});
 })();

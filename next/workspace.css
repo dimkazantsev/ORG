@@ -1877,3 +1877,22 @@ body.studio-polish .page>.page-head{position:relative;isolation:isolate;overflow
 #cardStudentFrame[hidden],#cardPlayScreen[hidden]{display:none}
 .card-play-shell:has(#cardStudentFrame:not([hidden])){height:calc(100dvh - 28px)}
 .card-play-screen-frame:has(#cardStudentFrame:not([hidden])){overflow:hidden}
+
+/* Saved-build editor: compact sections, shared draft, mobile-sized controls. */
+.build-editor-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:5px;background:#f2edf8;border-radius:14px;margin:14px 0}
+.build-editor-tabs button{flex:1 1 auto;min-height:44px;padding:8px 12px;border:1px solid transparent;border-radius:10px;background:none;color:#4e425e;font:inherit;font-weight:700;cursor:pointer}
+.build-editor-tabs button[aria-pressed="true"]{border-color:#ddccef;background:#fff;color:#56279a}
+.build-editor-tabs button:focus-visible,.build-bonus-row summary:focus-visible,.build-bonus-guide summary:focus-visible{outline:2px solid #6e44b4;outline-offset:2px}
+.build-bonus-time{display:flex;align-items:end;flex-wrap:wrap;gap:8px 14px}
+.build-bonus-time label,.build-bonus-fields label{display:grid;gap:5px;min-width:0;font-size:13px;font-weight:700}
+.build-bonus-time select,.build-bonus-fields select,.build-bonus-fields input{box-sizing:border-box;width:100%;min-height:44px}
+.build-bonus-time button{min-height:44px}
+.build-bonus-row,.build-bonus-guide{margin:8px 0;border:1px solid #e5dbf1;border-radius:12px;background:white}
+.build-bonus-row summary,.build-bonus-guide>summary{padding:12px;min-height:44px;box-sizing:border-box;cursor:pointer;color:#38244f;overflow-wrap:anywhere}
+.build-bonus-row summary span{display:block;margin-top:4px;color:#61566f;font-size:13px}
+.build-bonus-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;padding:0 12px 12px}
+.build-bonus-fields small{font-weight:400;color:#61566f}
+.build-bonus-guide>.team-lab-bonuses{margin:0 8px 8px}
+.build-preview-nav{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:0 10px}
+.build-preview-nav .small-button{min-height:44px}
+#buildBonusTime[hidden],#cardPlaySequence[hidden]{display:none}
