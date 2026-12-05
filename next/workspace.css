@@ -1967,3 +1967,65 @@ body.studio-polish .page>.page-head{position:relative;isolation:isolate;overflow
 @media(pointer:coarse),(max-width:600px){
  #roundCards .round-card .round-actions{--action-size:44px}
 }
+
+/* Builder: saved games are a separate view; only the active draft has a toolbar. */
+#builderPage .composer{margin-top:0}
+.build-library-head,.build-library-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.build-library-head{margin-bottom:12px}
+.build-library-head h1{margin:0;font-size:clamp(20px,3vw,29px);line-height:1.2}
+.build-library-actions button{min-height:44px}
+#builderLibrary .saved-area{padding:12px}
+.build-toolbar{
+ position:sticky;top:0;z-index:10;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:7px;
+ padding:6px 8px;border:1px solid var(--line);border-radius:13px;background:var(--surface);box-shadow:0 4px 16px #4f358610;
+}
+.build-toolbar>button{min-height:44px;white-space:nowrap;padding-inline:11px;font-size:13px}
+.build-toolbar #saveBuild[data-dirty=true]{background:var(--accent);color:#fff;border-color:var(--accent)}
+.build-toolbar #saveBuild[data-dirty=true]:not(:disabled):hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.build-toolbar #saveBuild:disabled{opacity:.6}
+.build-name{display:flex;align-items:center;min-width:0;gap:0;border:1px solid transparent;border-radius:8px}
+.build-name:focus-within{border-color:var(--accent)}
+.build-toolbar .build-name input{
+ width:100%;min-width:0;min-height:42px;margin:0;padding:4px 0 4px 5px;background:transparent;
+ color:var(--ink);border:0;box-shadow:none;font-size:clamp(14px,2vw,19px);font-weight:800;text-overflow:ellipsis;
+}
+.build-toolbar #renameBuild{
+ display:grid;place-items:center;width:44px;min-width:44px;height:44px;padding:0;border:0;background:none;color:var(--accent-hover);
+}
+#renameBuild svg{height:16px;width:16px}
+#renameBuild:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:7px}
+.build-toolbar #buildSaveNotice{grid-column:1/-1;margin:0;padding:6px 8px}
+#composer .build-editor-tabs{
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:9px 0 12px;
+}
+#composer .build-editor-tabs button{min-width:0;padding:5px;line-height:1.25}
+.build-tab-short{display:none}
+.build-rounds-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;margin:0 0 8px}
+.build-rounds-head h2{display:flex;align-items:center;gap:6px;margin:0;font-size:18px;line-height:1.3}
+#buildRoundCount{font-size:12px;line-height:1.5;color:var(--accent-hover);background:var(--accent-soft);padding:0 7px;border-radius:12px}
+#insertAfterHint{margin:2px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#toggleCardPalette{min-height:44px;white-space:nowrap;color:var(--accent-hover)}
+#toggleCardPalette[aria-expanded=true]{background:var(--accent-soft)}
+.build-add-panel{padding:8px;margin:0 0 9px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+#addCardPanel .card-library{margin:0}
+#addCardPanel #cardPalette{display:flex;flex-wrap:wrap;gap:6px}
+#addCardPanel #cardPalette button{min-height:44px;flex:1 1 112px}
+#addCardPanel #gamesPalette{margin:8px 0 0}
+#addCardPanel #cardPalette [hidden]{display:none}
+#roundCards.round-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+#roundCards .round-card{scroll-margin-top:92px}
+@media(max-width:600px){
+ #roundCards.round-grid{grid-template-columns:minmax(0,1fr)}
+ .build-tab-full{display:none}
+ .build-tab-short{display:inline}
+}
+@media(max-width:380px){
+ .build-toolbar{padding:4px;gap:3px}
+ .build-toolbar>button{padding-inline:7px;font-size:12px}
+ .build-toolbar #renameBuild{width:32px;min-width:32px}
+}
+@supports(field-sizing:content){
+ .build-toolbar .build-name input{field-sizing:content;width:auto;min-width:3ch;max-width:calc(100% - 44px)}
+}
+#addCardPanel #arcadePalette button{min-height:50px;padding:6px 9px;gap:8px}
+#addCardPanel #arcadePalette .arcade-palette-icon{width:30px;height:30px;flex-basis:30px}

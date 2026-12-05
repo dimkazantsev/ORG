@@ -123,7 +123,7 @@ let autoLoadingBuild=false;
 async function ensureLastBuildOpen(){
  if(autoLoadingBuild||!state.buildsReady||state.activePage!=='builder')return;
  // Never overwrite open drafts or loaded games merely by switching sections.
- if(!$('composer').hidden)return;
+ if(!$('composer').hidden||state.browsingBuilds)return;
  const id=lastAvailableBuild();if(!id)return;
  autoLoadingBuild=true;
  try{await loadBuild(id)}finally{autoLoadingBuild=false}
@@ -509,7 +509,34 @@ function card(type){
 }
 function ensureFinale(){state.cards=state.cards.filter((c,i)=>c.type!=='finale'||i===state.cards.length-1);
  if(!state.cards.some(c=>c.type==='finale'))state.cards.push(card('finale'))}
-function newBuild(){if($('saveBuild')?.disabled)return;requestedBuildSerial++;state.buildId=null;state.buildDescription='';state.savedBuildSignature=null;state.editorTab='rounds';state.selectedCard=null;state.cards=[card('intro'),card('round'),card('finale')];$('buildTitle').value='';$('composer').hidden=false;renderCards();$('buildTitle').focus()}
+function updateBuildToolbar(){
+ const dirty=!!state.cards.length&&buildSignature()!==state.savedBuildSignature;
+ $('saveBuild').dataset.dirty=String(dirty);
+}
+function setCardPaletteOpen(open){
+ $('addCardPanel').hidden=!open;
+ $('toggleCardPalette').setAttribute('aria-expanded',String(open));
+ if(!open){$('gamesPalette').hidden=true;$('openGamesPalette').setAttribute('aria-expanded','false')}
+}
+function setBuilderView(editing){
+ state.browsingBuilds=!editing;
+ $('builderLibrary').hidden=editing;
+ $('composer').hidden=!editing;
+ $('resumeBuildDraft').hidden=!state.cards.length;
+ if(!editing)setCardPaletteOpen(false);
+}
+function mayReplaceBuild(){
+ return !state.cards.length||buildSignature()===state.savedBuildSignature||
+  confirm('В текущей сборке есть несохранённые изменения. Открыть другую сборку без сохранения?');
+}
+function newBuild(){
+ if($('saveBuild')?.disabled||!mayReplaceBuild())return;
+ requestedBuildSerial++;
+ state.buildId=null;state.buildDescription='';state.savedBuildSignature=null;state.editorTab='rounds';state.selectedCard=null;
+ state.cards=[card('intro'),card('round'),card('finale')];
+ $('buildTitle').value='';
+ setCardPaletteOpen(false);setBuilderView(true);buildSaveNotice();renderCards();$('buildTitle').focus();
+}
 function cardInsertIndex(){
  const index=state.cards.indexOf(state.selectedCard);
  return index<0?Math.max(0,state.cards.length-1):Math.min(index+1,state.cards.length-1);
@@ -526,9 +553,8 @@ function updateCardSelection(){
    '. Выбрать позицию вставки; двойное нажатие — настройки.'));
  }
  const hint=$('insertAfterHint');
- if(hint)hint.textContent=selected<0?'Новые карточки добавляются перед финалом':
-  selected===state.cards.length-1?'Следующая карточка — перед финалом':
-  'Следующая карточка — после «'+gameTitle(state.cards[selected])+'»';
+ if(hint)hint.textContent=selected<0||selected===state.cards.length-1?'Добавление перед финалом':
+  'Добавление после «'+gameTitle(state.cards[selected])+'»';
 }
 function selectCard(index){state.selectedCard=state.cards[index]||null;updateCardSelection()}
 function appendCard(type='round',arcadeMode=null){
@@ -799,6 +825,10 @@ function openGeneralBonusRules(){
 }
 function setBuildEditorTab(tab){
  state.editorTab=tab;
+ if(tab!=='rounds')setCardPaletteOpen(false);
+ $('buildRoundCount').textContent=state.cards.length;
+ $('cardPalette').querySelector('[data-card="intro"]').hidden=state.cards.some(c=>c.type==='intro');
+ updateBuildToolbar();
  for(const button of all('[data-build-tab]')){
   const active=button.dataset.buildTab===tab;
   button.setAttribute('aria-pressed',String(active));
@@ -910,11 +940,11 @@ async function deleteBuild(id){
  try{
   await studio('build_delete',{id});
   forgetLastBuild(id);
-  if(state.buildId===id){requestedBuildSerial++;state.buildId=null;state.cards=[];state.selectedCard=null;$('composer').hidden=true;savePosition()}
+  if(state.buildId===id){requestedBuildSerial++;state.buildId=null;state.cards=[];state.selectedCard=null;setBuilderView(false);savePosition()}
   state.builds=state.builds.filter(b=>b.id!==id);
   refreshBuildChoices();renderBuilds();
-  msg('buildMessage','Сборка удалена. История сыгранных комнат сохранена.');
- }catch(error){msg('buildMessage',error.message,true)}
+  msg('savedBuildNotice','Сборка удалена. История сыгранных комнат сохранена.');
+ }catch(error){msg('savedBuildNotice',error.message,true)}
 }
 async function deleteRoom(id){
  const room=state.hostRooms?.find(x=>x.id===id);if(!room)return;
@@ -992,12 +1022,12 @@ async function loadBuild(id){
   const inferred=state.cards.filter(c=>synchronizeCardTopic(c)).length;
   state.savedBuildSignature=inferred?null:normalizedSignature;
   ensureFinale();
-  $('composer').hidden=false;
+  setCardPaletteOpen(false);setBuilderView(true);buildSaveNotice();
   rememberLastBuild(state.buildId);
   renderCards();renderBuilds();section('builder');savePosition();
   if(inferred)msg('buildMessage','Темы '+inferred+' карточек восстановлены по выбранным механикам. Сохраните сборку, чтобы применить изменения.');
   return true;
- }catch(e){if(serial===requestedBuildSerial)msg('buildMessage',e.message,true);return false}
+ }catch(e){if(serial===requestedBuildSerial)msg($('composer').hidden?'savedBuildNotice':'buildMessage',e.message,true);return false}
  finally{if(loads.get(id)===request)loads.delete(id);}
 }
 function validBuildActivity(card){
@@ -1056,7 +1086,7 @@ async function saveBuild(){
 
  }catch(e){
   buildSaveNotice(e?.message||'Не удалось сохранить сборку.',true);
- }finally{$('composer').inert=false;disable('saveBuild',false)}
+ }finally{$('composer').inert=false;disable('saveBuild',false);updateBuildToolbar()}
 }
 function roomRowMarkup(room){
  return '<article class="room-row"><div><div class="question-meta"><span class="chip">'+esc(QwizStage.phaseLabel(room.phase))+'</span><span class="chip lilac">'+esc(room.code)+'</span></div><h3>'+esc(QwizStage.capitalize(room.title))+'</h3><p>'+esc(QwizStage.countLabel(room.players,{one:'участник',few:'участника',many:'участников',other:'участника'}))+' · '+esc(QwizStage.countLabel(room.teams,{one:'команда',few:'команды',many:'команд',other:'команды'}))+'</p></div><div class="room-row-actions"><button class="primary-button" data-room="'+esc(room.code)+'">'+(room.phase==='finished'?'Результаты →':'Управлять →')+'</button><button type="button" class="card-trash" data-delete-room="'+esc(room.id)+'" title="Удалить комнату" aria-label="Удалить комнату '+esc(room.title)+'">'+trashSvg+'</button></div></article>';
@@ -1542,24 +1572,32 @@ function wire(){
  $('studioSound').setAttribute('aria-pressed',String(QwizStage.audio.enabled));
  $('studioSound').onclick=async()=>{const enabled=await QwizStage.audio.toggle();$('studioSound').setAttribute('aria-pressed',String(enabled));QwizStage.iconLabel($('studioSound'),enabled?'Звук включён':'Звук выключен',enabled?'volume':'muted')};
  $('cardSoundPreview').onclick=async()=>{if(!QwizStage.audio.enabled)await QwizStage.audio.toggle();await QwizStage.audio.unlock();QwizStage.audio.play($('cardSound').value)};
- $('addCard').onclick=()=>appendCard('round');$('appendRound').onclick=()=>appendCard('round');
- $('cardPalette').onclick=e=>{const b=e.target.closest('[data-card]');if(!b)return;
-   if(b.dataset.geo==='russia_map'){
-    const c=appendCard('round');if(!c)return;c.title='География России · карта 89 субъектов';c.icon='map';
-    c.topic_id=state.topics.find(t=>t.name==='География России')?.id||null;
-    c.settings={...c.settings,arcade_mode:'russia_map',geo_count:15,geo_seconds:150,answer_seconds:10,geo_modes:[]};renderCards();
-   }else appendCard(b.dataset.card,b.dataset.arcade||null);
-  };
- $('openGamesPalette').onclick=()=>{const panel=$('gamesPalette'),show=panel.hidden;panel.hidden=!show;$('openGamesPalette').setAttribute('aria-expanded',String(show));};
- $('addFinaleCard').onclick=()=>{ensureFinale();editCard(state.cards.length-1)};
- $('arcadePalette').onclick=e=>{const b=e.target.closest('[data-arcade],[data-geo]');if(!b)return;
-  if(b.dataset.geo==='russia_map'){
-   const c=appendCard('round');if(!c)return;c.title='География России · карта 89 субъектов';c.icon='map';
-   c.topic_id=state.topics.find(t=>t.name==='География России')?.id||null;
-   c.settings={...c.settings,arcade_mode:'russia_map',geo_count:15,geo_seconds:150,answer_seconds:10,
-    geo_modes:[]};renderCards();
-  }else appendCard(b.dataset.card,b.dataset.arcade);
+ $('showBuildLibrary').onclick=()=>{
+  requestedBuildSerial++;setBuilderView(false);window.scrollTo(0,0);
+  ($('resumeBuildDraft').hidden?$('newBuild'):$('resumeBuildDraft')).focus();
  };
+ $('resumeBuildDraft').onclick=()=>{requestedBuildSerial++;setBuilderView(true);$('showBuildLibrary').focus()};
+ $('renameBuild').onclick=()=>{$('buildTitle').focus();$('buildTitle').select()};
+ $('toggleCardPalette').onclick=()=>setCardPaletteOpen($('addCardPanel').hidden);
+ $('buildRounds').addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!$('addCardPanel').hidden&&(e.target===$('toggleCardPalette')||$('addCardPanel').contains(e.target))){setCardPaletteOpen(false);$('toggleCardPalette').focus()}
+ });
+ const addAndFocus=(type,mode)=>{
+  const added=appendCard(type,mode);
+  if(!added)return;
+  if(mode==='russia_map'){
+   added.title='География России · карта 89 субъектов';added.icon='map';
+   added.topic_id=state.topics.find(t=>t.name==='География России')?.id||null;
+   added.settings={...added.settings,arcade_mode:mode,geo_count:15,geo_seconds:150,answer_seconds:10,geo_modes:[]};
+   renderCards();
+  }
+  setCardPaletteOpen(false);
+  const focused=$('roundCards').querySelector('.round-card.is-selected');
+  focused?.focus({preventScroll:true});focused?.scrollIntoView({block:'nearest'});
+ };
+ $('cardPalette').onclick=e=>{const b=e.target.closest('[data-card]');if(b)addAndFocus(b.dataset.card)};
+ $('openGamesPalette').onclick=()=>{const panel=$('gamesPalette'),show=panel.hidden;panel.hidden=!show;$('openGamesPalette').setAttribute('aria-expanded',String(show));};
+ $('arcadePalette').onclick=e=>{const b=e.target.closest('[data-arcade],[data-geo]');if(b)addAndFocus(b.dataset.card,b.dataset.geo||b.dataset.arcade)};
  let lastCardTap=null;
  $('roundCards').onclick=e=>{
   if(e.target.closest('button,a,input,select,textarea'))lastCardTap=null;
@@ -1595,8 +1633,8 @@ function wire(){
  if(state.dragFrom!==null)moveCard(state.dragFrom,Number(x.dataset.index));state.dragFrom=null});
  $('roundCards').addEventListener('dragend',()=>{state.dragFrom=null;all('.round-card').forEach(x=>x.classList.remove('dragging','drop-here'))});
  for(const button of all('[data-build-tab]'))button.onclick=()=>setBuildEditorTab(button.dataset.buildTab);
- $('buildTitle').addEventListener('input',()=>{if(state.editorTab==='check')renderBuildCheck()});
- window.QwizBonusSettings.bind(()=>state.cards,()=>buildSaveNotice('Изменения пока только в редакторе. Сохраните сборку, чтобы применить их.'));
+ $('buildTitle').addEventListener('input',()=>{updateBuildToolbar();if(state.editorTab==='check')renderBuildCheck()});
+ window.QwizBonusSettings.bind(()=>state.cards,()=>{updateBuildToolbar();buildSaveNotice('Изменения пока только в редакторе. Сохраните сборку, чтобы применить их.')});
  $('buildCheckCards').onclick=e=>{
   const target=e.target.closest('[data-fix-build-card]');if(!target)return;
   const i=Number(target.dataset.fixBuildCard);
@@ -1611,10 +1649,10 @@ function wire(){
  $('cardForm').onsubmit=saveCard;$('saveBuild').onclick=saveBuild;
  $('savedBuilds').onclick=e=>{const copy=e.target.closest('[data-copy-build]');if(copy){void copySavedBuild(copy);return}
   const d=e.target.closest('[data-delete-build]');if(d){deleteBuild(d.dataset.deleteBuild);return}
-  const b=e.target.closest('[data-load-build]');if(b&&!$('saveBuild').disabled){state.editorTab='rounds';void loadBuild(b.dataset.loadBuild)}};
+  const b=e.target.closest('[data-load-build]');if(b&&!$('saveBuild').disabled){if(b.dataset.loadBuild===state.buildId&&state.cards.length){$('resumeBuildDraft').click();return}if(!mayReplaceBuild())return;state.editorTab='rounds';void loadBuild(b.dataset.loadBuild).then(opened=>{if(opened)$('showBuildLibrary').focus({preventScroll:true})})}};
  $('launchButton').onclick=launch;$('reloadRooms').onclick=loadRooms;
  $('launchBuild').addEventListener('change',()=>void previewLaunchBuild());
- $('launchPlanEdit').onclick=()=>{if($('launchBuild').value)void loadBuild($('launchBuild').value)};
+ $('launchPlanEdit').onclick=()=>{if($('launchBuild').value&&mayReplaceBuild())void loadBuild($('launchBuild').value)};
  // Team setup handlers are owned by workspace-teams.js; no duplicate listeners here.
  $('hostRoomList').onclick=e=>{if(e.target.closest('#clearFinishedArchive')){void clearFinishedArchive();return}const d=e.target.closest('[data-delete-room]');if(d){deleteRoom(d.dataset.deleteRoom);return}
   const b=e.target.closest('[data-room]');if(b)selectRoom(b.dataset.room)};
