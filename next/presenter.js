@@ -480,8 +480,12 @@ function render(state){
  if(state.phase!=='intermission'||state.activity?.settings?.arcade_mode!=='russia_map')window.QwizGeo?.stop('screen');
  if(state.phase==='lobby'&&state.team_lobby){
   const lobby=state.team_lobby;
-  if(lobby.mode==='random'&&lobby.confirmed){
-   $('projectionMain').innerHTML='<section class="projection-lobby has-team-entry"><div><div class="projection-eyebrow">КОМАНДЫ СФОРМИРОВАНЫ</div><h1>Идите к своей команде!</h1><p>Найдите название и значок своей команды. При необходимости сканируйте её QR-код.</p><strong class="projection-code">'+escapeText(state.code)+'</strong></div><div class="projection-qr" id="projectionQr"></div></section><section class="projection-team-entry"><h2>Ваши команды</h2><p>Команды отмечены иконками и названиями.</p><div class="team-board" id="projectionTeamBoard"></div></section>';
+  if(['random','election'].includes(lobby.mode)&&lobby.confirmed){
+   const electing=lobby.mode==='election'&&!lobby.captains_ready;
+   const title=electing?'Выбираем капитанов':'Идите к своей команде!';
+   const detail=lobby.mode==='election'?(electing?'Голосуйте на своих устройствах. Капитаны избраны: '+(Number(lobby.captain_count)||0)+' из '+(Number(lobby.team_count)||0)+'.':'Капитаны избраны. Ожидайте начала игры.'):
+    'Найдите название и значок своей команды. При необходимости сканируйте QR комнаты.';
+   $('projectionMain').innerHTML='<section class="projection-lobby has-team-entry"><div><div class="projection-eyebrow">КОМАНДЫ СФОРМИРОВАНЫ</div><h1>'+title+'</h1><p>'+detail+'</p><strong class="projection-code">'+escapeText(state.code)+'</strong></div><div class="projection-qr" id="projectionQr"></div></section><section class="projection-team-entry"><h2>Ваши команды</h2><p>Команды отмечены иконками и названиями.</p><div class="team-board" id="projectionTeamBoard"></div></section>';
    qr($('projectionQr'),link(state.code));makeRoomQrExpandable($('projectionQr'),state.code);QwizTeams.board($('projectionTeamBoard'),state.lobby_teams||[],state.code);
    scheduleFitProjection();return;
   }

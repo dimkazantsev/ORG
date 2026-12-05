@@ -1094,7 +1094,7 @@ async function saveBuild(){
  }finally{$('composer').inert=false;disable('saveBuild',false);updateBuildToolbar()}
 }
 function roomRowMarkup(room){
- return '<article class="room-row"><div><div class="question-meta"><span class="chip">'+esc(QwizStage.phaseLabel(room.phase))+'</span><span class="chip lilac">'+esc(room.code)+'</span></div><h3>'+esc(QwizStage.capitalize(room.title))+'</h3><p>'+esc(QwizStage.countLabel(room.players,{one:'участник',few:'участника',many:'участников',other:'участника'}))+' · '+esc(QwizStage.countLabel(room.teams,{one:'команда',few:'команды',many:'команд',other:'команды'}))+'</p></div><div class="room-row-actions"><button class="primary-button" data-room="'+esc(room.code)+'">'+(room.phase==='finished'?'Результаты →':'Управлять →')+'</button><button type="button" class="card-trash" data-delete-room="'+esc(room.id)+'" title="Удалить комнату" aria-label="Удалить комнату '+esc(room.title)+'">'+trashSvg+'</button></div></article>';
+ return '<article class="room-row"><div><div class="question-meta"><span class="chip">'+esc(QwizStage.phaseLabel(room.phase))+'</span><span class="chip lilac">'+esc(room.code)+'</span></div><h3>'+esc(QwizStage.capitalize(room.title))+'</h3><p>'+esc(QwizStage.countLabel(room.players,{one:'участник',few:'участника',many:'участников',other:'участника'}))+' · '+esc(QwizStage.countLabel(room.teams,{one:'команда',few:'команды',many:'команд',other:'команды'}))+'</p></div><div class="room-row-actions"><button class="primary-button" data-room="'+esc(room.code)+'">'+(room.phase==='finished'?'Итоги →':'Открыть →')+'</button><button type="button" class="card-trash" data-delete-room="'+esc(room.id)+'" title="Удалить комнату" aria-label="Удалить комнату '+esc(room.title)+'">'+trashSvg+'</button></div></article>';
 }
 function roomsListMarkup(rooms,archiveCount=null){
  const current=rooms.filter(room=>room.phase!=='finished');
@@ -1111,7 +1111,7 @@ function roomsListMarkup(rooms,archiveCount=null){
   '<p class="rooms-history-note">Показано '+history.length+' из '+total+'. Очистка удалит все завершённые игры, включая скрытые.</p>':'';
  return '<div class="active-rooms" aria-label="Текущие комнаты">'+
   (current.length?current.map(roomRowMarkup).join(''):'<p class="empty rooms-empty-active">Активных комнат пока нет. Выберите сборку и создайте новую игру.</p>')+
-  '</div><div class="rooms-history-group"><details class="rooms-history"><summary>История завершённых игр <span class="rooms-history-count">'+
+  '</div><div class="rooms-history-group"><details class="rooms-history"><summary><svg class="ui-icon rooms-archive-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1.5"/><path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7M9 15h6M6 5h12"/></svg> Архив игр <span class="rooms-history-count">'+
   total+'</span></summary><div class="rooms-history-list">'+summary+remainder+
   '</div></details><button type="button" class="clear-archive-button" id="clearFinishedArchive" title="Безвозвратно удалить все завершённые игры" aria-label="Очистить архив завершённых игр" data-archive-empty="'+archiveEmpty+'" '+
   (archiveEmpty?'hidden disabled ':archiveBusy?'disabled ':'')+(archiveBusy?'aria-busy="true" ':'')+'>'+
@@ -1258,8 +1258,7 @@ async function selectRoom(code){
  state.roomCode=code;sessionStorage.setItem('qwiz-host-room',code);
  setHostRoomView(true);subscribeRoom(code);
  const snapshot=await refreshLive();if(state.roomCode!==code)return;
- if(snapshot)void loadProjectorPreferences();
- else if(!state.room&&!$('liveMessage').textContent)msg('liveMessage','Данные комнаты пока недоступны. Выберите её снова или обновите кабинет.',true);
+ if(!snapshot&&!state.room&&!$('liveMessage').textContent)msg('liveMessage','Данные комнаты пока недоступны. Выберите её снова или обновите кабинет.',true);
  $('liveConsole').scrollIntoView({behavior:'instant',block:'start'});savePosition()}
 async function refreshLive(afterChange=false){
  const code=state.roomCode;
@@ -1387,40 +1386,72 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
 }
 let moderatorDeckKey='',moderatorDeckBusy=false;
 let projectorPrefsCode='',projectorPrefs={sound_enabled:true,volume:45,music_enabled:false};
+let projectorPrefsRead=null,projectorPrefsWrite=null,projectorVolumeTimer=null,projectorQueuedVolume=null;
+function showProjectorVolume(value){
+ const label=value+'%';
+ $('hostProjectorVolumeLabel').textContent=label;
+ const range=$('hostProjectorVolume');
+ range.setAttribute('aria-valuetext',label);
+ range.style.setProperty('--volume-value',label);
+}
 function renderProjectorPreferences(){
- const btn=$('hostProjectorSound'),range=$('hostProjectorVolume');
- if(!btn||!range)return;
- const soundLabel=btn.querySelector('.projector-pref-label');
- if(soundLabel)soundLabel.textContent='Звук проектора: '+(projectorPrefs.sound_enabled?'вкл.':'выкл.');
+ const btn=$('hostProjectorSound'),music=$('hostProjectorMusic'),range=$('hostProjectorVolume');
+ if(!btn||!music||!range)return;
+ const soundLabel='Звук проектора: '+(projectorPrefs.sound_enabled?'включён':'выключен');
+ btn.setAttribute('aria-label',soundLabel);btn.title=soundLabel;
  btn.setAttribute('aria-pressed',String(!!projectorPrefs.sound_enabled));
- const music=$('hostProjectorMusic');
- if(music){
-  const musicLabel=music.querySelector('.projector-pref-label');
-  if(musicLabel)musicLabel.textContent='Музыка на всю игру: '+(projectorPrefs.music_enabled?'вкл.':'выкл.');
-  music.setAttribute('aria-pressed',String(!!projectorPrefs.music_enabled));
- }
+ const musicLabel='Фоновая музыка: '+(projectorPrefs.music_enabled?'включена':'выключена');
+ music.setAttribute('aria-label',musicLabel);music.title=musicLabel;
+ music.setAttribute('aria-pressed',String(!!projectorPrefs.music_enabled));
  range.value=String(projectorPrefs.volume);
- $('hostProjectorVolumeLabel').textContent=projectorPrefs.volume+'%';
+ showProjectorVolume(projectorPrefs.volume);
+ for(const el of [btn,music,range])el.disabled=!!(
+  projectorPrefsRead?.code===state.room?.code||projectorPrefsWrite?.code===state.room?.code||
+  (state.room?.code&&projectorPrefsCode!==state.room.code));
 }
 async function loadProjectorPreferences(){
- const room=state.room;if(!room||projectorPrefsCode===room.code)return;
- try{
-  const value=await rpc('qwiz_projector_settings',{p_room:room.room_id});
-  if(state.room?.code!==room.code)return;
-  projectorPrefsCode=room.code;projectorPrefs=value;renderProjectorPreferences();
- }catch(err){msg('liveMessage','Настройки проектора: '+err.message,true)}
+ const room=state.room;
+ if(!room||projectorPrefsCode===room.code)return;
+ if(projectorPrefsRead?.code===room.code)return projectorPrefsRead.promise;
+ const read={code:room.code};
+ projectorPrefsRead=read;renderProjectorPreferences();
+ read.promise=(async()=>{
+  try{
+   const value=await rpc('qwiz_projector_settings',{p_room:room.room_id});
+   if(state.room?.code!==room.code||projectorPrefsRead!==read)return;
+   if(value&&typeof value==='object'){projectorPrefsCode=room.code;projectorPrefs={...projectorPrefs,...value};}
+  }catch(err){
+   if(state.room?.code===room.code)msg('hostSettingsNotice','Не удалось загрузить звук проектора. Закройте настройки и откройте снова.',true);
+  }finally{if(projectorPrefsRead===read){projectorPrefsRead=null;renderProjectorPreferences();}}
+ })();
+ return read.promise;
 }
 async function updateProjectorPreferences(update){
- const room=state.room;if(!room)return;
- const previous={...projectorPrefs};
- projectorPrefs={...projectorPrefs,...update};renderProjectorPreferences();
+ const room=state.room;
+ if(!room||projectorPrefsCode!==room.code)return;
+ if(projectorPrefsWrite?.code===room.code){
+  if('volume' in update)projectorQueuedVolume={code:room.code,volume:update.volume};
+  return;
+ }
+ if(Object.entries(update).every(([key,value])=>projectorPrefs[key]===value))return;
+ const previous={...projectorPrefs},write={code:room.code};
+ projectorPrefsWrite=write;projectorPrefs={...previous,...update};renderProjectorPreferences();
  try{
   const params={p_room:room.room_id};
   if('sound_enabled' in update)params.p_enabled=update.sound_enabled;
   if('volume' in update)params.p_volume=update.volume;
-  projectorPrefs=('music_enabled' in update)?{...projectorPrefs,...await rpc('qwiz_projector_music',{p_room:room.room_id,p_enable:update.music_enabled})}:await rpc('qwiz_projector_settings',params);
-  renderProjectorPreferences();
- }catch(err){projectorPrefs=previous;renderProjectorPreferences();msg($('hostRoomSettings').open?'hostSettingsNotice':'liveMessage','Звук проектора: '+err.message,true)}
+  const value=('music_enabled' in update)?await rpc('qwiz_projector_music',{p_room:room.room_id,p_enable:update.music_enabled}):
+   await rpc('qwiz_projector_settings',params);
+  if(state.room?.code===room.code&&projectorPrefsWrite===write)projectorPrefs={...projectorPrefs,...value};
+ }catch(err){
+  if(state.room?.code===room.code&&projectorPrefsWrite===write){projectorPrefs=previous;msg('hostSettingsNotice','Звук проектора: '+err.message,true);}
+ }finally{
+  if(projectorPrefsWrite===write){
+   projectorPrefsWrite=null;renderProjectorPreferences();
+   const queued=projectorQueuedVolume;projectorQueuedVolume=null;
+   if(queued?.code&&state.room?.code===queued.code)void updateProjectorPreferences({volume:queued.volume});
+  }
+ }
 }
 let moderatorDeckRefreshAt=0;
 async function updateModeratorLiveStats(s){
@@ -1576,9 +1607,20 @@ function projection(){const u=new URL('./presenter.html',location.href);if(state
    if(!audienceWindow){msg('liveMessage','Браузер заблокировал отдельный экран. Разрешите всплывающие окна для QWIZ-PARTY.',true);return false}
    audienceWindow.opener=null;return true
   }catch(e){msg('liveMessage','Не удалось открыть экран аудитории: '+e.message,true);return false}}
- async function copyRoom(){const u=new URL('./',location.href);u.searchParams.set('room',state.roomCode);
- try{await navigator.clipboard.writeText(u.toString());msg($('hostRoomSettings').open?'hostSettingsNotice':'liveMessage','Ссылка на вход скопирована.')}
- catch{prompt('Ссылка:',u.toString())}}
+let copyRoomTimer=null,copyRoomSerial=0;
+ async function copyRoom(){
+  const code=state.roomCode;if(!code)return;
+  const serial=++copyRoomSerial;
+  const u=new URL('./',location.href);u.searchParams.set('room',code);
+  clearTimeout(copyRoomTimer);
+  try{
+   await navigator.clipboard.writeText(u.toString());
+   if(serial!==copyRoomSerial||state.roomCode!==code||!$('hostRoomSettings').open)return;
+   $('hostCopyStatus').textContent='Скопировано';
+   copyRoomTimer=setTimeout(()=>{$('hostCopyStatus').textContent=''},2200);
+  }catch{if(serial===copyRoomSerial&&state.roomCode===code)prompt('Ссылка для входа:',u.toString());}
+ }
+
 let insightRequest=null;
 function setInsightTab(id){
  for(const button of all('[data-insight-tab]')){
@@ -1767,10 +1809,17 @@ function wire(){
  $('liveNext').onclick=()=>control('next');$('livePause').onclick=()=>control(state.room?.paused?'resume':'pause');$('liveFinish').onclick=()=>control('finish');
  $('hostProjectorSound').onclick=()=>updateProjectorPreferences({sound_enabled:!projectorPrefs.sound_enabled});
  $('hostProjectorMusic').onclick=()=>updateProjectorPreferences({music_enabled:!projectorPrefs.music_enabled});
- $('hostProjectorVolume').oninput=e=>{$('hostProjectorVolumeLabel').textContent=Number(e.target.value)+'%'};
- $('hostProjectorVolume').onchange=e=>updateProjectorPreferences({volume:Number(e.target.value)});
+ $('hostProjectorVolume').oninput=e=>showProjectorVolume(Number(e.target.value));
+ $('hostProjectorVolume').onchange=e=>{
+  const volume=Number(e.target.value),code=state.room?.code;
+  clearTimeout(projectorVolumeTimer);
+  projectorVolumeTimer=setTimeout(()=>{if(code&&state.room?.code===code)void updateProjectorPreferences({volume});},180);
+ };
  $('copyRoomUrl').onclick=copyRoom;$('showPublicScreen').onclick=projection;$('showRoomProjection').onclick=projection;
- $('hostOpenSettings').onclick=()=>{msg('hostSettingsNotice','');$('hostRoomSettings').showModal();};
+ $('hostOpenSettings').onclick=()=>{
+  msg('hostSettingsNotice','');$('hostCopyStatus').textContent='';++copyRoomSerial;
+  $('hostRoomSettings').showModal();refreshTeamWheels();renderProjectorPreferences();void loadProjectorPreferences();
+ };
  $('hostBackRooms').onclick=()=>{showRoomDirectory();$('hostRoomDirectory').focus({preventScroll:true});window.scrollTo({top:0,behavior:'instant'});};
  $('buildTeamSimulation').addEventListener('toggle',()=>{
   if(!$('buildTeamSimulation').open||$('teamLabStage').hidden===false||!state.buildId)return;

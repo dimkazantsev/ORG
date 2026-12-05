@@ -67,7 +67,7 @@ test('Shuffle uses the server action and redraws balanced memberships',async({pa
  expect(await page.evaluate(()=>window.actions.some(([n,a])=>n==='qwiz_team_admin'&&a.p_action==='shuffle'))).toBe(true);
 });
 test('Teacher can drag a student with avatar to another team',async({page})=>{
- await host(page);const player=uid(101),target=uid(2);await page.locator('[data-player-id="'+player+'"] .team-member-name').dragTo(page.locator('[data-drop-team="'+target+'"] .team-card-head'));
+ await host(page);await page.locator('#teamGrid').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));const player=uid(101),target=uid(2);await page.locator('[data-player-id="'+player+'"] .team-member-name').dragTo(page.locator('[data-drop-team="'+target+'"] .team-card-head'));
  await expect(page.locator('[data-drop-team="'+target+'"] [data-player-id="'+player+'"]')).toBeVisible();
  expect(await page.evaluate(()=>window.actions.filter(([n,a])=>n==='qwiz_team_admin'&&a.p_action==='move').at(-1)[1].p_input)).toEqual({player_id:player,team_id:target});
 });
@@ -77,7 +77,7 @@ test('Mobile transfer works without dragging and fits 390 pixels',async({page})=
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await page.screenshot({path:'visual-artifacts/teams-mobile-390.png',fullPage:true,animations:'disabled'});
 });
 test('Manual mode exposes the pending list and lets teacher assign a newcomer',async({page})=>{
- await host(page);await page.locator('#teamMode').selectOption('manual');await page.locator('#applyTeamSettings').click();await expect(page.locator('#teamPool')).toBeVisible();await expect(page.locator('#teamPool')).toContainText('Новый Студент');
+ await host(page);await page.locator('#teamModeWheel').press('End');await page.locator('#applyTeamSettings').click();await expect(page.locator('#teamPool')).toBeVisible();await expect(page.locator('#teamPool')).toContainText('Новый Студент');
  await page.locator('#teamPool [data-team-player]').selectOption(uid(4));await expect(page.locator('#teamPool')).toBeHidden();await expect(page.locator('[data-drop-team="'+uid(4)+'"]')).toContainText('Новый Студент');
 });
 test('Failed move preserves the roster and displays a retry message',async({page})=>{

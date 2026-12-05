@@ -158,8 +158,6 @@ test('Lobby, directory and tools do not stack or repeat',async({page})=>{
  await expect(page.locator('#hostRoomSettings')).toBeVisible();
  await expect(page.locator('#teamManager')).toBeVisible();
  await expect(page.locator('#hostRoomSettings #showRoomProjection')).toHaveCount(0);
- await expect(page.locator('#hostRoomSettings #hostProjectorSound')).toBeHidden();
- await page.locator('#hostRoomSettings summary').click();
  await expect(page.locator('#hostProjectorSound')).toBeVisible();
  await page.locator('#hostRoomSettings [data-close]').click();
  await page.screenshot({path:'/tmp/qwiz-min-lobby-phone.png',animations:'disabled'});
@@ -168,4 +166,70 @@ test('Lobby, directory and tools do not stack or repeat',async({page})=>{
  await expect(page.locator('#hostRoomDirectory')).toBeVisible();
  expect(await page.evaluate(()=>sessionStorage.getItem('qwiz-host-room'))).toBeNull();
  expect(liveRequests).toEqual([]);
+});
+
+test('Room settings stay aligned and only save volume once; copied link does not move the panel',async({page})=>{
+ await boot(page,390);
+ await page.evaluate(()=>{
+  Object.defineProperty(navigator,'clipboard',{value:{writeText:async url=>{window.copiedRoomURL=url}}});
+  window.audioCalls=[];
+  const old=state.db.rpc;
+  state.db.rpc=async(name,args)=>{
+   if(name==='qwiz_projector_settings'){
+    window.audioCalls.push(args);
+    return {data:{sound_enabled:args.p_enabled??true,music_enabled:false,volume:args.p_volume??45}};
+   }
+   return old(name,args);
+  };
+ });
+ await page.locator('#hostOpenSettings').click();
+ const modal=page.locator('#hostRoomSettings'), range=page.locator('#hostProjectorVolume');
+ await expect(range).toBeEnabled();
+ const [close,sound,music,copy]=await Promise.all(
+  ['[data-close=hostRoomSettings]','#hostProjectorSound','#hostProjectorMusic','#copyRoomUrl'].map(x=>modal.locator(x).boundingBox()));
+ expect(close.width).toBe(close.height);
+ expect(sound.y+sound.height/2).toBe(music.y+music.height/2);
+ expect(copy.height).toBe(sound.height);
+ const before=await modal.locator('#teamManager').boundingBox();
+ await modal.locator('#copyRoomUrl').click();
+ await expect(modal.locator('#hostCopyStatus')).toHaveText('Скопировано');
+ expect((await modal.locator('#teamManager').boundingBox()).y).toBe(before.y);
+ expect(await page.evaluate(()=>window.copiedRoomURL)).toContain('room=AABBCCDD');
+ // Multiple keyboard-generated changes coalesce. No write during drag/input.
+ await range.evaluate(n=>{for(const v of [53,54,55]){n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));}});
+ await expect.poll(()=>page.evaluate(()=>window.audioCalls)).toEqual([{p_room:'sample-room'},{p_room:'sample-room',p_volume:55}]);
+ await expect(range).toHaveAttribute('aria-valuetext','55%');
+ await range.dispatchEvent('change');
+ await page.waitForTimeout(270);
+ expect((await page.evaluate(()=>window.audioCalls)).length).toBe(2);
+ await page.screenshot({path:'/tmp/qwiz-wheel-audio.png',animations:'disabled'});
+});
+test('Room team wheels use local navigation, align actions and hide unsupported elections',async({page})=>{
+ await boot(page,1050);
+ await page.evaluate(()=>{
+  setHostRoomView(true);
+  const s={...window.roomFixture,phase:'lobby',index:-1,team_mode:'random',public_stats:{},team_lobby:{mode:'random',confirmed:false}};
+  state.room=s;renderLive(s);
+ });
+ await page.locator('#hostOpenSettings').click();
+ const count=page.locator('#teamCountWheel'),mode=page.locator('#teamModeWheel');
+ await expect(count.getByRole('option')).toHaveCount(15);
+ await expect(mode.getByRole('option',{name:'Выборы',exact:true})).toHaveCount(0);
+ const before=await page.evaluate(()=>window.hostCalls.length);
+ await count.press('End');
+ await count.press('ArrowUp');
+ await expect(page.locator('#teamCount')).toHaveValue('14');
+ await count.evaluate(n=>{n.scrollTop=72;n.dispatchEvent(new Event('scroll'));});
+ await expect(page.locator('#teamCount')).toHaveValue('3');
+ await mode.press('ArrowDown');
+ await expect(page.locator('#teamMode')).toHaveValue('captain');
+ await expect(page.locator('#teamModeHelp')).toContainText('QR-кодам');
+ expect(await page.evaluate(()=>window.hostCalls.length)).toBe(before);
+ expect((await page.locator('.team-setup-actions button:visible').evaluateAll(nodes=>nodes.map(n=>Math.round(n.getBoundingClientRect().height)))).every((x,i,a)=>x===a[0])).toBe(true);
+ await page.evaluate(()=>{state.room.team_lobby.election_supported=true;renderLive(state.room)});
+ await expect(mode.getByRole('option',{name:'Выборы',exact:true})).toHaveCount(1);
+ await mode.press('End');
+ await expect(page.locator('#teamMode')).toHaveValue('election');
+ await expect(page.locator('#teamModeHelp')).toContainText('голосует');
+ await page.screenshot({path:'/tmp/qwiz-wheel-teams.png',animations:'disabled'});
 });
