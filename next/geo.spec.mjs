@@ -80,7 +80,7 @@ test('Geography Russia question round has eight mechanics and teacher-owned topi
  await page.locator('#roundCards [data-index="2"] [data-edit-card]').click();
  await expect(page.locator('#cardGeoSettings')).toBeVisible();
  await expect(page.locator('#cardGeoModes input:not(:disabled)')).toHaveCount(8);
- await expect(page.locator('#cardGeoModes [value="coat"]')).toBeDisabled();
+ await expect(page.locator('#cardGeoModes [value="coat"]')).toHaveCount(0);
  await expect(page.locator('#cardGeoCount')).toHaveValue('15');
  await expect(page.locator('#cardGeoModes input:checked')).toHaveCount(0);
  await page.locator('#cardGeoModes [value="locate"]').check();
