@@ -29,6 +29,9 @@ test('Teacher-scoped remembered game, first valid fallback, and no duplicate res
  composer.hidden=false;
  await api.ensureLastBuildOpen();
  assert.deepEqual(opened,['B'],'Do not reopen over an already visible editor');
+ composer.hidden=true;state.browsingBuilds=true;
+ await api.ensureLastBuildOpen();
+ assert.deepEqual(opened,['B'],'Do not reopen while the teacher is browsing saved builds');
  state.accountId='teacher-B';
  assert.equal(api.storedLastBuild(),null,'Do not show another teacher’s game');
  state.accountId='teacher-A';
@@ -44,11 +47,11 @@ test('Restored cards retain their settings; an outdated response cannot replace 
  const pending=new Map(),remembered=[];
  const api=new Function('state','$','studio','gameTitle','synchronizeCardTopic',
   'ensureFinale','rememberLastBuild','renderCards','renderBuilds','section',
-  'savePosition','msg','card',
+  'savePosition','msg','card','setCardPaletteOpen','setBuilderView','buildSaveNotice','mayReplaceBuild',
   'let requestedBuildSerial=0;'+loader+newBuild+';return {loadBuild,newBuild}')(
    state,id=>elements[id],(_action,input)=>new Promise(resolve=>pending.set(input.id,resolve)),
    c=>c.title,()=>false,()=>{},id=>remembered.push(id),()=>{},()=>{},()=>{},()=>{},()=>{},
-   type=>({type,title:type,settings:{}})
+   type=>({type,title:type,settings:{}}),()=>{},editing=>{elements.composer.hidden=!editing},()=>{},()=>true
   );
  const slow=api.loadBuild('A');
  const fast=api.loadBuild('B');
@@ -83,10 +86,10 @@ test('rapid repeated openings of one build share a single read',async()=>{
  let complete,calls=0,rendered=0;
  const build=()=>({build:{id:'A',title:'A'},cards:[]});
  const api=new Function('state','$','studio','gameTitle','synchronizeCardTopic',
-  'ensureFinale','rememberLastBuild','renderCards','renderBuilds','section','savePosition','msg',
+  'ensureFinale','rememberLastBuild','renderCards','renderBuilds','section','savePosition','msg','setCardPaletteOpen','setBuilderView','buildSaveNotice',
   'let requestedBuildSerial=0;'+loader+';return {loadBuild}')(
   state,id=>fields[id],()=>{calls++;return new Promise(resolve=>{complete=resolve;});},
-  c=>c.title,()=>false,()=>{},()=>{},()=>{rendered++},()=>{},()=>{},()=>{},()=>{});
+  c=>c.title,()=>false,()=>{},()=>{},()=>{rendered++},()=>{},()=>{},()=>{},()=>{},()=>{},()=>{},()=>{});
  const first=api.loadBuild('A'),second=api.loadBuild('A');
  assert.equal(calls,1);
  complete(build());

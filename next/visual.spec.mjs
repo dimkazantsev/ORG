@@ -898,6 +898,8 @@ test('Game buttons fit their full labels and the Games chevron stays inside its 
    document.documentElement.classList.remove('studio-starting');
    document.getElementById('builderPage').hidden=false;
    document.getElementById('composer').hidden=false;
+   document.getElementById('builderLibrary').hidden=true;
+   document.getElementById('addCardPanel').hidden=false;
    document.getElementById('gamesPalette').hidden=false;
    document.getElementById('openGamesPalette').setAttribute('aria-expanded','true');
   });
@@ -911,7 +913,7 @@ test('Game buttons fit their full labels and the Games chevron stays inside its 
     scrollWidth:label.scrollWidth,clientWidth:label.clientWidth,
     scrollHeight:label.scrollHeight,clientHeight:label.clientHeight};
   }));
-  expect(items.map(x=>x.text)).toEqual(['Карта регионов России','Дино-забег','Блиц-вопрос','Тап-баттл','Дуэль капитанов']);
+  expect(items.map(x=>x.text)).toEqual(['Карта регионов России','Блиц-консенсус','Тап-баттл','Дуэль капитанов','Секретный код']);
   for(const item of items){
    expect(item.labelLeft,'label starts inside button at '+width).toBeGreaterThanOrEqual(item.buttonLeft);
    expect(item.labelRight,'label ends inside button at '+width).toBeLessThanOrEqual(item.buttonRight+1);

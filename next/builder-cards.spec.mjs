@@ -15,6 +15,7 @@ test('Selecting a card controls insertion order; controls do not accidentally se
  await expect(cards).toHaveCount(3);
  await cards.nth(0).click();
  await expect(cards.nth(0)).toHaveAttribute('aria-current','true');
+ await page.locator('#toggleCardPalette').click();
  await page.locator('#cardPalette [data-card="round"]').click();
  await expect(cards).toHaveCount(4);
  await expect(cards.nth(1).locator('h3')).toHaveText('Раунд вопросов');
@@ -40,10 +41,13 @@ test('Two separate taps on a card open its settings',async({page})=>{
 test('New geography and arcade cards insert after current card, retaining their settings',async({page})=>{
  const cards=page.locator('#roundCards .round-card');
  await cards.first().click();
+ await page.locator('#toggleCardPalette').click();
  await page.locator('#openGamesPalette').click();
  await page.locator('#arcadePalette [data-geo="russia_map"]').click();
  await expect(cards.nth(1).locator('h3')).toContainText('География России');
  await expect(cards.nth(1)).toHaveAttribute('aria-current','true');
+ await page.locator('#toggleCardPalette').click();
+ await page.locator('#openGamesPalette').click();
  await page.locator('#arcadePalette [data-arcade="captain"]').click();
  await expect(cards.nth(2).locator('h3')).toHaveText('Мэмори капитанов');
  await expect(cards.nth(2)).toHaveAttribute('aria-current','true');
@@ -397,6 +401,7 @@ test('New Russia map mechanic never silently selects all eight geography modes',
   state.topics=[{id:'geography',name:'География России'},{id:'flags',name:'Флаги мира'}];
   fillSelect($('cardTopic'),[['geography','География России'],['flags','Флаги мира']],'Без темы','geography');
  });
+ await page.locator('#toggleCardPalette').click();
  await page.locator('#openGamesPalette').click();
  await page.locator('#arcadePalette [data-geo="russia_map"]').click();
  const mode=await page.evaluate(()=>state.selectedCard?.settings?.geo_modes);
@@ -712,6 +717,7 @@ test('Duplicating a saved build preserves its settings and leaves the open draft
   }};
   renderBuilds();
  });
+ await page.locator('#showBuildLibrary').click();
  const copy=page.getByRole('button',{name:'Дублировать сборку ОРГ',exact:true});
  await copy.click();
  await expect(copy).toBeDisabled();
@@ -720,6 +726,7 @@ test('Duplicating a saved build preserves its settings and leaves the open draft
  await page.evaluate(()=>window.copyFixture.release());
  await expect(page.locator('#savedBuildNotice')).toContainText('ОРГ (копия 2)');
  await expect(page.locator('#savedBuilds .saved-build')).toHaveCount(3);
+ await page.locator('#resumeBuildDraft').click();
  await expect(page.locator('#buildTitle')).toHaveValue('Несохранённые изменения');
  const result=await page.evaluate(()=>{
   const f=window.copyFixture;
@@ -731,3 +738,71 @@ test('Duplicating a saved build preserves its settings and leaves the open draft
  expect(result.unchanged).toBe(true);
  expect(result.launchId).toBe('00000000-0000-4000-8000-000000000203');
 });
+
+test('Compact builder keeps a single add flow and preserves the draft when browsing builds',async({page})=>{
+ const calls=[];
+ page.on('request',r=>{if(r.url().includes('/rest/v1/'))calls.push(r.url())});
+ await page.evaluate(()=>{
+  $('buildTitle').value='ОРГ';
+  state.buildId='current';
+  state.savedBuildSignature=buildSignature();
+  state.builds=[{id:'current',title:'ОРГ'},{id:'different',title:'Другая'}];
+  renderBuilds();renderCards();
+ });
+ await expect(page.locator('#saveBuild')).toHaveAttribute('data-dirty','false');
+ await expect(page.locator('#builderLibrary')).toBeHidden();
+ await expect(page.locator('#addCardPanel')).toBeHidden();
+ await page.locator('#renameBuild').click();
+ await expect(page.locator('#buildTitle')).toBeFocused();
+ await page.locator('#buildTitle').fill('Черновик ОРГ');
+ await expect(page.locator('#saveBuild')).toHaveAttribute('data-dirty','true');
+ await page.locator('#toggleCardPalette').click();
+ await expect(page.locator('#cardPalette [data-card=intro]')).toBeHidden();
+ await expect(page.locator('#cardPalette [data-card=finale]')).toHaveCount(0);
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#toggleCardPalette')).toBeFocused();
+ await page.locator('#toggleCardPalette').click();
+ await page.locator('#appendRound').click();
+ await expect(page.locator('#addCardPanel')).toBeHidden();
+ await expect(page.locator('#buildRoundCount')).toHaveText('4');
+ await page.locator('#showBuildLibrary').click();
+ await expect(page.locator('#composer')).toBeHidden();
+ await expect(page.locator('#builderLibrary')).toBeVisible();
+ page.once('dialog',d=>d.dismiss());
+ await page.locator('[data-load-build=different]').click();
+ await expect(page.locator('#builderLibrary')).toBeVisible();
+ await page.locator('#resumeBuildDraft').click();
+ await expect(page.locator('#buildTitle')).toHaveValue('Черновик ОРГ');
+ await expect(page.locator('#buildRoundCount')).toHaveText('4');
+ expect(calls).toEqual([]);
+});
+
+for(const [width,columns] of [[320,1],[390,1],[768,2],[1024,2],[1280,3],[1440,4]]){
+ test('Compact builder toolbar and tabs fit and stay usable at '+width,async({page})=>{
+  await page.setViewportSize({width,height:660});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.evaluate(()=>{
+   section('builder');
+   $('buildTitle').value='Длинное название сборки для учебного квиза — '.repeat(3);
+   for(let i=0;i<17;i++)state.cards.splice(-1,0,card('round'));
+   renderCards();
+   document.activeElement.blur();
+   scrollTo(0,0);
+  });
+  await expect(page.locator('#roundCards .round-card')).toHaveCount(20);
+  const data=await page.evaluate(()=>{
+   const tabTops=[...document.querySelectorAll('[data-build-tab]')].map(b=>b.getBoundingClientRect().top);
+   const grid=getComputedStyle($('roundCards')).gridTemplateColumns.split(' ').length;
+   const before=$('roundCards').getBoundingClientRect().top;
+   scrollTo({top:500,behavior:'instant'});
+   const bar=document.querySelector('.build-toolbar').getBoundingClientRect();
+   return {grid,before,tabTops,sticky:bar.top,overflow:document.documentElement.scrollWidth-innerWidth};
+  });
+  expect(data.grid).toBe(columns);
+  expect(new Set(data.tabTops).size).toBe(1);
+  expect(data.before).toBeLessThan(500);
+  expect(data.sticky).toBeGreaterThanOrEqual(-1);
+  expect(data.sticky).toBeLessThan(3);
+  expect(data.overflow).toBeLessThanOrEqual(2);
+ });
+}

@@ -5,10 +5,10 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=manrope-woff2-20261204-v1">
-<link rel="stylesheet" href="./workspace.css?v=direct-round-actions-20261205-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
+<link rel="stylesheet" href="./workspace.css?v=compact-builder-20261205-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="./stage.css?v=flag-drag-lifecycle-20261205-v1"><script defer src="./stage.js?v=flag-drag-lifecycle-20261205-v1"></script>
-<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=direct-round-actions-20261205-v1"></script>
+<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=compact-builder-20261205-v1"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
 <link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=team-lab-recovery-20261028-3"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=adaptive-teams-20261205-v2"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
 <link rel="stylesheet" href="./arcade.css?v=audience-ballot-20261030"><script defer src="./arcade.js?v=adaptive-teams-20261205-v2"></script><script defer src="./secret-code.js?v=secret-code-live-20261028-1"></script>
@@ -50,33 +50,50 @@
  <p id="bankMessage" class="message" role="status"></p>
 </section>
 <section class="page" id="builderPage" hidden>
- <div class="page-head"><div><span class="eyebrow">КОНСТРУКТОР ИГРЫ</span><h1>Сборки и раунды</h1><p>Соберите программу игры из карточек в нужном порядке.</p></div><button class="primary-button" id="newBuild"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg> Новая сборка</button></div>
- <div class="saved-area"><div class="section-head"><h2>Сохранённые игры</h2><span class="small-help">Доступны на всех ваших устройствах</span></div><div id="savedBuilds" class="saved-builds"><div class="empty">Пока нет сохранённых сборок.</div></div><p id="savedBuildNotice" class="message" role="status" aria-live="polite"></p></div>
- <div class="composer" id="composer" hidden><div class="composer-head">
- <label>Название сборки<input id="buildTitle" placeholder="Например, Большая игра: 7 раундов" maxlength="140"></label>
- <div class="composer-actions"><button type="button" class="small-button" id="addCard">+ Карточка</button><button type="button" class="primary-button" id="saveBuild">Сохранить сборку</button></div></div><div id="buildSaveNotice" class="build-save-notice" role="status" aria-live="polite" hidden></div>
- <nav class="build-editor-tabs" aria-label="Разделы редактора сборки">
-  <button type="button" data-build-tab="rounds" aria-controls="buildRounds" aria-pressed="true">Раунды</button>
-  <button type="button" data-build-tab="bonuses" aria-controls="buildBonuses" aria-pressed="false">Бонусы и штрафы</button>
-  <button type="button" data-build-tab="check" aria-controls="buildCheck" aria-pressed="false">Проверка и запуск</button>
- </nav>
- <section id="buildRounds" aria-label="Раунды">
- <div class="card-library card-main-palette" id="cardPalette">
- <button type="button" data-card="intro"><span class="palette-name">Вступление</span></button>
- <button type="button" data-card="round"><span class="palette-name">Вопросы</span></button>
- <button type="button" id="openGamesPalette" aria-expanded="false" aria-controls="gamesPalette"><span class="palette-name">Игры</span><span class="games-chevron-box" aria-hidden="true"><svg class="games-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></button>
- <button type="button" id="addFinaleCard"><span class="palette-name">Финал</span></button>
+ <div id="builderLibrary">
+  <div class="build-library-head"><h1>Сохранённые сборки</h1><div class="build-library-actions">
+   <button type="button" class="small-button" id="resumeBuildDraft" hidden>Вернуться к редактору</button>
+   <button type="button" class="primary-button" id="newBuild">+ Новая сборка</button>
+  </div></div>
+  <div class="saved-area"><div id="savedBuilds" class="saved-builds"><div class="empty">Пока нет сохранённых сборок.</div></div>
+  <p id="savedBuildNotice" class="message" role="status"></p></div>
  </div>
- <div class="game-palette" id="gamesPalette" hidden><span class="small-help">Выберите командную или индивидуальную игру</span>
- <div class="card-library arcade-palette" id="arcadePalette">
-  <button type="button" data-card="round" data-geo="russia_map">Карта регионов России</button>
-  <button type="button" data-card="bonus" data-arcade="blitz">Блиц-консенсус</button>
-  <button type="button" data-card="bonus" data-arcade="tug">Тап-баттл</button>
-  <button type="button" data-card="duel" data-arcade="captain">Дуэль капитанов</button>
-   <button type="button" data-card="bonus" data-arcade="sequence_memory">Секретный код</button>
- </div></div>
- <div class="section-head"><h2>Последовательность карточек</h2><span class="small-help">Тема, вопросы и время меняются через «Настроить раунд» на карточке. Для порядка используй стрелки; финал всегда последний.</span></div><p id="insertAfterHint" class="card-selection-hint" role="status" aria-live="polite">Новые карточки добавляются перед финалом</p>
- <div id="roundCards" class="round-grid"></div><div class="composer-bottom"><button type="button" class="secondary-button" id="appendRound">+ Добавить раунд</button></div></section>
+ <div class="composer" id="composer" hidden>
+  <header class="build-toolbar" aria-label="Сборка">
+   <button type="button" class="small-button" id="showBuildLibrary" aria-label="К списку сборок">‹ Сборки</button>
+   <div class="build-name">
+    <input id="buildTitle" aria-label="Название сборки" placeholder="Название сборки" maxlength="140">
+    <button type="button" id="renameBuild" title="Переименовать сборку" aria-label="Переименовать сборку"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 5 5 5M4 20l5-1L20 8a2 2 0 0 0-4-4L5 15z"/></svg></button>
+   </div>
+   <button type="button" class="small-button" id="saveBuild" aria-label="Сохранить сборку">Сохранить</button>
+   <div id="buildSaveNotice" class="build-save-notice" role="status" aria-live="polite" hidden></div>
+  </header>
+  <nav class="build-editor-tabs" aria-label="Разделы редактора сборки">
+   <button type="button" data-build-tab="rounds" aria-controls="buildRounds" aria-pressed="true">Раунды</button>
+   <button type="button" data-build-tab="bonuses" aria-controls="buildBonuses" aria-pressed="false" aria-label="Бонусы и штрафы"><span class="build-tab-full">Бонусы и штрафы</span><span class="build-tab-short" aria-hidden="true">Бонусы</span></button>
+   <button type="button" data-build-tab="check" aria-controls="buildCheck" aria-pressed="false" aria-label="Проверка и запуск"><span class="build-tab-full">Проверка и запуск</span><span class="build-tab-short" aria-hidden="true">Запуск</span></button>
+  </nav>
+  <section id="buildRounds" aria-label="Раунды">
+   <div class="build-rounds-head"><div><h2>Раунды <span id="buildRoundCount"></span></h2>
+    <p id="insertAfterHint" class="small-help" role="status">Добавление перед финалом</p></div>
+    <button type="button" class="small-button" id="toggleCardPalette" aria-expanded="false" aria-controls="addCardPanel">+ Добавить</button>
+   </div>
+   <div class="build-add-panel" id="addCardPanel" hidden>
+    <div class="card-library card-main-palette" id="cardPalette">
+     <button type="button" data-card="intro"><span class="palette-name">Вступление</span></button>
+     <button type="button" data-card="round" id="appendRound"><span class="palette-name">Вопросы</span></button>
+     <button type="button" id="openGamesPalette" aria-expanded="false" aria-controls="gamesPalette"><span class="palette-name">Игры</span><span class="games-chevron-box" aria-hidden="true"><svg class="games-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></button>
+    </div>
+    <div class="game-palette" id="gamesPalette" hidden><div class="card-library arcade-palette" id="arcadePalette">
+     <button type="button" data-card="round" data-geo="russia_map">Карта регионов России</button>
+     <button type="button" data-card="bonus" data-arcade="blitz">Блиц-консенсус</button>
+     <button type="button" data-card="bonus" data-arcade="tug">Тап-баттл</button>
+     <button type="button" data-card="duel" data-arcade="captain">Дуэль капитанов</button>
+     <button type="button" data-card="bonus" data-arcade="sequence_memory">Секретный код</button>
+    </div></div>
+   </div>
+   <div id="roundCards" class="round-grid"></div>
+  </section>
  <section id="buildBonuses" hidden aria-label="Бонусы и штрафы">
   <div id="bonusRulesEditor">
    <div class="build-settings-card" id="buildBonusTime" hidden>
