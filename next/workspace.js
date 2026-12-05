@@ -51,6 +51,7 @@ function cardIconSvg(type,glyph=null){
  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(cardSvgPaths[key]||cardSvgPaths.round)+'</svg>';
 }
 const copySvg='<svg class="copy-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
+const settingsCardSvg='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg>';
 const playCardSvg='<svg class="play-card-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z" fill="currentColor" stroke="none"/></svg>';
 const trashSvg='<svg class="trash-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 4h4m-7 3 1 13h8l1-13M10 11v6m4-6v6"/></svg>';
 const moveIconLeft='<svg class="move-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>';
@@ -554,21 +555,22 @@ function cardDesc(c){const settings=c.settings||{};
 function renderCards(){state.cards=state.cards.filter(c=>c.settings?.arcade_mode!=='rocket');ensureFinale();if(!state.cards.includes(state.selectedCard))state.selectedCard=null;$('roundCards').innerHTML=state.cards.map((c,i)=>{
  const final=c.type==='finale',emblem=final?'<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M15 7h18v13c0 13-18 13-18 0V7ZM15 11H7v6c0 7 8 10 12 8M33 11h8v6c0 7-8 10-12 8M24 30v10M16 41h16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>':cardIconSvg(c.type,arcadeGames[c.settings?.arcade_mode]?.icon||(c.settings?.arcade_mode==='russia_map'?'map':c.icon));
  const title=esc(gameTitle(c)),desc=esc(cardDesc(c)),mode=c.settings?.arcade_mode;
- const shortDesc=final?'Итоги команд и игроков':mode==='russia_map'?
+ const shortDesc=final?'Итоги команд и игроков':c.type==='intro'?'Заставка перед первым раундом':mode==='russia_map'?
   esc((c.settings.geo_count||15)+' субъектов · '+(c.settings.seconds||30)+' с на выбор · '+(c.settings.answer_seconds||10)+' с на ответ'):
-  mode&&arcadeGames[mode]&&mode!=='sequence_memory'?
+  mode==='sequence_memory'?esc(c.settings.secret_challenge?'Задание №'+c.settings.secret_challenge+' · средний балл команды':'Случайное задание · средний балл команды'):
+  mode&&arcadeGames[mode]?
   esc(Math.max(30,Math.min(120,Number(c.settings.arcade_seconds)||arcadeGames[mode].seconds))+' с · голосование за эффект'):desc;
- const editLabel=final?'Настроить финал':c.type==='intro'?'Настроить старт':c.type==='round'?'Настроить раунд':'Настроить игру';
+ const editLabel=final?'Настроить финал':c.type==='intro'?'Настроить вступление':mode||c.type==='bonus'||c.type==='duel'?'Настроить игру':c.type==='round'?'Настроить раунд':'Настроить карточку';
  return '<article class="round-card'+(c===state.selectedCard?' is-selected':'')+'" data-index="'+i+'" data-type="'+esc(c.type)+'" data-mechanic="'+esc(c.settings?.arcade_mode||'')+'" tabindex="0" role="group" aria-current="'+(c===state.selectedCard?'true':'false')+'" aria-label="'+title+'. Выбрать позицию вставки; двойное нажатие — настройки" draggable="'+!final+'">'+
  '<div class="round-card-heading"><span class="round-icon" aria-hidden="true">'+emblem+'</span><h3 title="'+title+'">'+title+'</h3><span class="small-help" aria-label="Карточка '+(i+1)+'">'+(i+1).toString().padStart(2,'0')+'</span></div>'+
  '<p class="round-sub" title="'+desc+'">'+shortDesc+'</p>'+
  '<div class="round-actions">'+
  (!final?'<button type="button" data-move="'+i+':-1" aria-label="Раньше" title="Раньше" '+(i===0?'disabled':'')+'>'+moveIconLeft+'</button><button type="button" data-move="'+i+':1" aria-label="Позже" title="Позже" '+(i>=state.cards.length-2?'disabled':'')+'>'+moveIconRight+'</button>':'')+
- '<button type="button" class="round-edit" data-edit-card="'+i+'" aria-label="'+editLabel+'">Настроить</button>'+
- '<div class="round-card-tools"><button type="button" class="card-play round-play" data-play-card="'+i+'" title="Предпросмотр" aria-label="Проверить карточку '+title+' в тестовом режиме">'+playCardSvg+'</button>'+
- (final?'':'<details class="round-more"><summary aria-label="Ещё: '+title+'" title="Ещё"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></summary><div class="round-more-menu">'+
- '<button type="button" class="card-copy round-copy" data-duplicate-card="'+i+'" aria-label="Дублировать карточку '+title+'">'+copySvg+' Дублировать</button>'+
- '<button type="button" class="card-trash round-trash" data-delete-card="'+i+'" aria-label="Удалить карточку '+title+'">'+trashSvg+' Удалить</button></div></details>')+'</div></div></article>'; }).join('');updateCardSelection();setBuildEditorTab(state.editorTab||'rounds');}
+ '<button type="button" class="round-edit" data-edit-card="'+i+'" title="'+editLabel+'" aria-label="'+editLabel+'">'+settingsCardSvg+'</button>'+
+ '<button type="button" class="card-play round-play" data-play-card="'+i+'" title="Предпросмотр" aria-label="Проверить карточку '+title+' в тестовом режиме">'+playCardSvg+'</button>'+
+ (final?'':'<button type="button" class="card-copy round-copy" data-duplicate-card="'+i+'" title="Дублировать" aria-label="Дублировать карточку '+title+'">'+copySvg+'</button>'+
+ '<button type="button" class="card-trash round-trash" data-delete-card="'+i+'" title="Удалить" aria-label="Удалить карточку '+title+'">'+trashSvg+'</button>')+
+ '</div></article>'; }).join('');updateCardSelection();setBuildEditorTab(state.editorTab||'rounds');}
 
 // This preview never creates a room or modifies a score. Question reads happen once per open.
 const sandboxQuestionReads=new Map();
@@ -1560,17 +1562,11 @@ function wire(){
  };
  let lastCardTap=null;
  $('roundCards').onclick=e=>{
-  if(e.target.closest('button,summary,a,input,select,textarea'))lastCardTap=null;
-  const toggle=e.target.closest('.round-more summary');
-  if(toggle){
-   for(const d of $('roundCards').querySelectorAll('.round-more[open]'))if(d!==toggle.parentElement)d.open=false;
-   return;
-  }
-  if(!e.target.closest('.round-more'))for(const d of $('roundCards').querySelectorAll('.round-more[open]'))d.open=false;
+  if(e.target.closest('button,a,input,select,textarea'))lastCardTap=null;
   const play=e.target.closest('[data-play-card]');if(play){playCardPreview(Number(play.dataset.playCard));return}
   const edit=e.target.closest('[data-edit-card]');if(edit){editCard(Number(edit.dataset.editCard));return}
   const copy=e.target.closest('[data-duplicate-card]');if(copy){duplicateCard(Number(copy.dataset.duplicateCard));return}
-  const del=e.target.closest('[data-delete-card]');if(del){const i=Number(del.dataset.deleteCard),c=state.cards[i];if(c&&confirm('Удалить раунд «'+c.title+'» из сборки? Для сохранения изменений нажмите «Сохранить сборку».')){if(state.selectedCard===c)state.selectedCard=null;state.cards.splice(i,1);renderCards();msg('buildMessage','Раунд удалён из конструктора. Сохраните сборку, чтобы применить изменения.')}return}
+  const del=e.target.closest('[data-delete-card]');if(del){const i=Number(del.dataset.deleteCard),c=state.cards[i];if(c&&confirm('Удалить раунд «'+c.title+'» из сборки? Для сохранения изменений нажмите «Сохранить сборку».')){if(state.selectedCard===c)state.selectedCard=null;state.cards.splice(i,1);renderCards();$('roundCards').querySelector('.round-card[data-index="'+Math.min(i,state.cards.length-1)+'"]')?.focus({preventScroll:true});msg('buildMessage','Раунд удалён из конструктора. Сохраните сборку, чтобы применить изменения.')}return}
   const move=e.target.closest('[data-move]');if(move){
    const [a,d]=move.dataset.move.split(':').map(Number);moveCard(a,a+d);
    const moved=$('roundCards').querySelector('.round-card[data-index="'+(a+d)+'"]');
@@ -1586,8 +1582,6 @@ function wire(){
   }
  };
  $('roundCards').addEventListener('keydown',e=>{
-  const openMenu=e.target.closest('.round-more[open]');
-  if(e.key==='Escape'&&openMenu){openMenu.open=false;openMenu.querySelector('summary').focus();return}
   if(!e.target.matches('.round-card')||(e.key!=='Enter'&&e.key!==' '))return;
   e.preventDefault();
   if(e.shiftKey&&e.key==='Enter')editCard(Number(e.target.dataset.index));

@@ -57,22 +57,48 @@ for(const width of [320,390,768,1440]){
   await expect(cards).toHaveCount(3);
   const measurements=await cards.evaluateAll(nodes=>nodes.map(n=>{
    const r=n.getBoundingClientRect();
-   const controls=[...n.querySelectorAll('.round-actions > button,.round-card-tools > button,.round-card-tools summary')];
+   const controls=[...n.querySelectorAll('.round-actions > button')];
    return {width:r.width,height:r.height,controls:controls.map(b=>{
     const q=b.getBoundingClientRect();
-    return {inside:q.left>=r.left-1&&q.right<=r.right+1&&q.top>=r.top-1&&q.bottom<=r.bottom+1,width:q.width,height:q.height};
+    return {inside:q.left>=r.left-1&&q.right<=r.right+1&&q.top>=r.top-1&&q.bottom<=r.bottom+1,width:q.width,height:q.height,top:q.top,left:q.left,right:q.right};
    })};
   }));
   for(const c of measurements){
    expect(c.height).toBeLessThan(Math.min(c.width,160));
    expect(c.controls.every(b=>b.inside)).toBe(true);
-   expect(c.controls.every(b=>b.width>=28&&b.height>=28)).toBe(true);
+   expect(c.controls.every(b=>b.width>=(width<=600?36:30)&&b.height>=(width<=600?44:34))).toBe(true);
+   expect(new Set(c.controls.map(b=>b.top)).size).toBe(1);
+   expect(c.controls.every((b,i)=>i===0||b.left>=c.controls[i-1].right-1)).toBe(true);
   }
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
   expect(overflow).toBeLessThanOrEqual(2);
  });
 }
 
+
+test('Round actions are directly visible and editing the draft does not call the server',async({page})=>{
+ const requests=[];
+ page.on('request',r=>{if(r.url().includes('/rest/v1/'))requests.push(r.url())});
+ const cards=page.locator('#roundCards .round-card');
+ const controls=cards.nth(1).locator('.round-actions > button');
+ await expect(controls).toHaveCount(6);
+ await expect(cards.last().locator('.round-actions > button')).toHaveCount(2);
+ await expect(cards.nth(1).getByRole('button',{name:'Настроить раунд'})).toBeVisible();
+ await expect(cards.nth(1).locator('[data-edit-card] svg')).toBeVisible();
+ await cards.nth(1).locator('[data-edit-card]').click();
+ await expect(page.locator('#cardDialog')).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#cardDialog')).toBeHidden();
+ await cards.nth(1).locator('[data-duplicate-card]').click();
+ await expect(cards).toHaveCount(4);
+ page.once('dialog',d=>d.dismiss());
+ await cards.nth(2).locator('[data-delete-card]').click();
+ await expect(cards).toHaveCount(4);
+ page.once('dialog',d=>d.accept());
+ await cards.nth(2).locator('[data-delete-card]').click();
+ await expect(cards).toHaveCount(3);
+ expect(requests).toEqual([]);
+});
 
 test('Mechanics expand by default with aligned SVG chevron and selected card has even borders',async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'});
@@ -393,7 +419,6 @@ test('Duplicated cards keep the original title without copy or repeated-copy suf
   renderCards();
  });
  await expect(cards.nth(1).locator('h3')).toHaveText('Раунд вопросов');
- await cards.nth(1).locator('.round-more summary').click();
  await cards.nth(1).locator('[data-duplicate-card]').click();
  await expect(cards).toHaveCount(4);
  await expect(cards.nth(1).locator('h3')).toHaveText('Раунд вопросов');

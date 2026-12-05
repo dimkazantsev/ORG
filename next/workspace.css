@@ -1921,49 +1921,49 @@ body.studio-polish .page>.page-head{position:relative;isolation:isolate;overflow
 
 .build-adaptive-toggle{display:flex;align-items:center;gap:9px;min-height:44px;color:var(--accent-hover);font-weight:750}
 .build-adaptive-toggle input{margin:0;width:18px;height:18px;flex:0 0 18px}
-/* Round cards: one command row, quieter icons, and no height inherited from neighbours. */
+/* One visible action row; the fixed finale has only settings and preview. */
 #roundCards.round-grid{align-items:start;gap:9px}
-#roundCards .round-card,#roundCards .round-card:has(.round-card-tools){
- display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto;
- align-items:start;aspect-ratio:auto;min-height:0;padding:11px;gap:7px;
+#roundCards .round-card{
+ display:grid;grid-template-columns:minmax(0,1fr);align-items:start;
+ aspect-ratio:auto;min-height:0;padding:9px 10px;gap:5px;
 }
-#roundCards .round-card-heading{min-height:26px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:7px;text-align:left}
-#roundCards .round-card .round-icon,#roundCards .round-card[data-type=finale] .round-icon{width:26px;height:26px;border-radius:7px}
-#roundCards .round-card .round-icon svg,#roundCards .round-card[data-type=finale] .round-icon svg{width:16px;height:16px}
+#roundCards .round-card-heading{
+ min-height:25px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:7px;text-align:left;
+}
+#roundCards .round-card .round-icon,#roundCards .round-card[data-type=finale] .round-icon{
+ width:25px;height:25px;border-radius:7px;
+}
+#roundCards .round-card .round-icon svg,#roundCards .round-card[data-type=finale] .round-icon svg{width:15px;height:15px}
 #roundCards .round-card .round-card-heading h3{
  color:var(--ink);font-size:clamp(14px,1.06vw,16px);margin:0;line-height:1.25;
- display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
+ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;
 }
 #roundCards .round-card-heading .small-help{font-size:10px;color:var(--subtle);font-variant-numeric:tabular-nums}
 #roundCards .round-card .round-sub{
- color:var(--subtle);margin:0;min-height:0;font-size:12px;line-height:1.4;
+ color:var(--subtle);margin:0;min-height:0;font-size:12px;line-height:1.35;
  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
 }
-#roundCards .round-actions{display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-start;gap:4px;padding:6px 0 0;margin:0;border-top:1px solid var(--mechanic-border)}
-#roundCards .round-actions .round-edit{flex:1 1 0;white-space:nowrap;padding:0 5px;font-size:12px;min-width:0}
-#roundCards .round-actions > button,
-#roundCards .round-card-tools .round-play,
-#roundCards .round-more summary{
- display:inline-grid;place-items:center;min-height:34px;height:34px;border-radius:8px;box-shadow:none;
+#roundCards .round-card .round-actions{
+ --action-size:34px;
+ display:grid;grid-template-columns:repeat(6,minmax(0,var(--action-size)));justify-content:space-between;
+ gap:2px;padding:4px 0 0;margin:0;border-top:1px solid var(--mechanic-border);
 }
-#roundCards .round-actions > button[data-move],#roundCards .round-card-tools .round-play,#roundCards .round-more summary{
- width:34px;min-width:34px;flex:0 0 34px;padding:0;
+#roundCards .round-card[data-type=finale] .round-actions{
+ grid-template-columns:repeat(2,minmax(0,var(--action-size)));justify-content:start;
 }
-#roundCards .round-actions > button[data-move] svg,#roundCards .round-card-tools .round-play svg,#roundCards .round-more svg{width:16px;height:16px}
-#roundCards .round-card .round-card-tools{position:static;display:flex;align-items:center;gap:4px;margin:0;flex:none}
-#roundCards .round-card-tools .round-play{background:var(--accent-soft)}
-#roundCards .round-more{position:relative}
-#roundCards .round-more summary{background:var(--surface);color:var(--mechanic-ink);border:1px solid var(--mechanic-border);cursor:pointer;list-style:none}
-#roundCards .round-more summary::-webkit-details-marker{display:none}
-#roundCards .round-more summary svg{fill:currentColor}
-#roundCards .round-more summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#roundCards .round-more-menu{
- position:absolute;right:0;top:calc(100% + 4px);z-index:2;width:max-content;min-width:150px;
- padding:4px;display:grid;gap:3px;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);
+#roundCards .round-card .round-actions > button{
+ position:static;display:grid;place-items:center;min-width:0;width:100%;height:var(--action-size);min-height:0;
+ margin:0;padding:0;border:1px solid transparent;border-radius:7px;background:transparent;
+ color:var(--mechanic-ink);box-shadow:none;
 }
-#roundCards .round-card:has(.round-more[open]){z-index:3}
-#roundCards .round-card-tools .round-more-menu button{display:flex;align-items:center;justify-content:flex-start;gap:7px;width:100%;height:auto;min-height:44px;padding:6px 10px;white-space:nowrap}
+#roundCards .round-card .round-actions > button svg{display:block;width:17px;height:17px;pointer-events:none}
+#roundCards .round-card .round-actions .round-edit,
+#roundCards .round-card .round-actions .round-play{
+ background:var(--surface);border-color:var(--mechanic-border);color:var(--mechanic-ink);
+}
+#roundCards .round-card .round-actions .round-trash{color:#a05f76}
+#roundCards .round-card .round-actions .round-trash:not(:disabled):hover{background:#fff0f5;color:#a4234f}
+#roundCards .round-card .round-actions > button:focus-visible{outline:2px solid var(--accent);outline-offset:0}
 @media(pointer:coarse),(max-width:600px){
- #roundCards .round-actions > button,#roundCards .round-card-tools .round-play,#roundCards .round-more summary{height:44px;min-height:44px}
- #roundCards .round-actions > button[data-move],#roundCards .round-card-tools .round-play,#roundCards .round-more summary{width:44px;min-width:44px;flex-basis:44px}
+ #roundCards .round-card .round-actions{--action-size:44px}
 }
