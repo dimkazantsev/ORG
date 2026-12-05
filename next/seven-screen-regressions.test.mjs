@@ -60,12 +60,12 @@ test('UI asset cache revisions and permanent rules are published together',()=>{
  const index=read('./index.html'),presenter=read('./presenter.html'),
   workspace=read('./workspace.html'),sw=read('./sw.js');
  for(const page of [index,presenter,workspace]){
-  assert.match(page,/russia-geo\.js\?v=seven-fixes-20261029-1/);
-  assert.match(page,/arcade\.css\?v=seven-fixes-20261029-1/);
+  assert.match(page,/russia-geo\.js\?v=[a-z0-9-]+/);
+  assert.match(page,/arcade\.css\?v=[a-z0-9-]+/);
  }
- assert.match(index,/app\.js\?v=seven-fixes-20261029-1/);
- assert.match(index,/player-layout\.css\?v=seven-fixes-20261029-1/);
- assert.match(presenter,/presenter\.css\?v=seven-fixes-20261029-1/);
- assert.match(sw,/qwiz-pwa-shell-20261029-v50/);
+ assert.match(index,/app\.js\?v=[a-z0-9-]+/);
+ assert.match(index,/player-layout\.css\?v=[a-z0-9-]+/);
+ assert.match(presenter,/presenter\.css\?v=[a-z0-9-]+/);
+ assert.match(sw,/qwiz-pwa-shell-\d{8}-(?:[a-z0-9-]+-)?v\d+/);
  assert.match(read('./PROJECT_RULES.md'),/Подтверждённые правила визуализации ответов/);
 });

@@ -44,9 +44,9 @@ test('Internal functions cannot be called directly by anonymous or player roles'
 
 test('Completion checks stay efficient with 40 concurrent participants',()=>{
  assert.match(optimized,/WITH eligible_players AS MATERIALIZED/);
- assert.match(optimized,/LEFT JOIN public\\.org_next_answers ans/);
+ assert.match(optimized,/LEFT JOIN public\.org_next_answers ans/);
  assert.match(optimized,/RETURN eligible>0 AND eligible=answered/);
- assert.match(optimized,/IF NOT EXISTS\\(SELECT 1 FROM public\\.org_next_answers ans/);
+ assert.match(optimized,/IF NOT EXISTS\(SELECT 1 FROM public\.org_next_answers ans/);
  assert.match(optimized,/REVOKE EXECUTE ON FUNCTION/);
 });
 
@@ -55,7 +55,7 @@ test('Database lifecycle fixtures are rollback-only and cover bonus voting',()=>
                     './migrations/qa_early_advance_full_lifecycle_rollback.sql',
                     './migrations/qa_early_advance_bonus_rollback.sql']){
   const sql=read(path);
-  assert.match(sql,/^BEGIN;/);
+  assert.match(sql,/(?:^|\n)BEGIN;/);
   assert.match(sql,/ROLLBACK;\s*$/);
   assert.match(sql,/public\.qwiz_stage_everyone_done/);
  }
