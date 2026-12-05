@@ -34,3 +34,16 @@ test('Shared time only touches supported cards, preserves mode-specific settings
  assert.equal(api.timing(secret),'auto');
  assert.ok(!Object.hasOwn(secret.settings,'bonus_vote_seconds'));
 });
+
+test('Teacher can choose a positive whole-second window outside 18–24',()=>{
+ const tap=card('tug');
+ for(const v of ['2','12','45','120','3600']){
+  assert.equal(api.applyTime([tap],v),true);
+  assert.equal(api.timing(tap),v);
+  assert.deepEqual(api.issues(tap),[]);
+ }
+ for(const v of ['0','1','-2','2.5','2147483647','abc']){
+  assert.equal(api.applyTime([tap],v),false);
+  assert.equal(api.timing(tap),'3600');
+ }
+});

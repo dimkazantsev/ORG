@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="./stage.css?v=flag-drag-lifecycle-20261205-v1"><script defer src="./stage.js?v=flag-drag-lifecycle-20261205-v1"></script>
 <script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=unified-builder-20261205-v2"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
-<link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=team-lab-recovery-20261028-3"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=unified-builder-20261205-v2"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
+<link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=team-lab-recovery-20261028-3"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=free-vote-20261205-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
 <link rel="stylesheet" href="./arcade.css?v=audience-ballot-20261030"><script defer src="./arcade.js?v=shared-intro-bonus-20261031-v2"></script><script defer src="./secret-code.js?v=secret-code-live-20261028-1"></script>
 <link rel="stylesheet" href="./russia-geo.css?v=geo-tap-20261205-v1"><script defer src="./russia-geo.js?v=student-preview-20261205-v1"></script>
 <script defer src="./card-geo-preview.js?v=student-preview-20261205-v1"></script><script defer src="./card-sandbox.js?v=unified-builder-20261205-v1"></script><!-- qwiz-release --><script defer src="./pwa.js?v=student-preview-20261205-v1"></script><link rel="stylesheet" href="./qa-polish.css?v=shared-intro-bonus-20261031-v1">
@@ -81,13 +81,13 @@
   <div id="bonusRulesEditor">
    <div class="build-settings-card" id="buildBonusTime" hidden>
     <div><span class="eyebrow">ВСЯ СБОРКА</span><h3>Время голосования</h3>
-    <p class="small-help">Общий лимит на выбор стратегии и эффекта. Впиши от 18 до 24 секунд.</p>
+    <p class="small-help">Общий лимит на выбор стратегии и эффекта. Впиши нужное время в секундах (от двух, чтобы хватило на два этапа).</p>
     <p class="small-help" id="buildVoteCurrent"></p></div>
     <div class="build-bonus-time">
-     <label for="buildVoteTime">Секунды<input id="buildVoteTime" type="number" inputmode="numeric" min="18" max="24" step="1" aria-describedby="buildVoteCurrent buildVoteError"></label>
+     <label for="buildVoteTime">Секунды<input id="buildVoteTime" type="number" inputmode="numeric" min="2" max="2147480000" step="1" aria-describedby="buildVoteCurrent buildVoteError"></label>
      <button type="button" class="secondary-button" id="buildApplyVote">Применить ко всем</button>
     </div>
-    <p id="buildVoteError" class="message error" role="status" hidden>Введите целое число от 18 до 24.</p>
+    <p id="buildVoteError" class="message error" role="status" hidden>Введите целое число секунд, не меньше двух.</p>
    </div>
    <p class="build-settings-note small-help">Можно задать другое время у отдельной игры. Изменения действуют в новых комнатах после сохранения сборки.</p>
    <div id="buildBonusRows"></div>
@@ -101,7 +101,7 @@
  </div>
  <details class="team-lab-eligibility">
   <summary>Когда в настоящей игре доступно голосование за бонус?</summary>
-  <p>В серверной версии нужна победа и минимальный результат, указанный преподавателем (по умолчанию 1 очко). Для «Тап-баттла» действует настраиваемый порог активности (по умолчанию 70%) и отрыв (15 очков). Для «Мэмори капитанов» достаточно участия капитана при настроенном отрыве. В «Блиц-консенсусе» действует отдельное сравнение результатов делегатов. Также необходим следующий обычный раунд с вопросами и большинство голосов за стратегию и за конкретный эффект. Окно голосования по умолчанию 18–24 секунды в зависимости от результата, либо фиксированное значение преподавателя.</p>
+  <p>В серверной версии нужна победа и минимальный результат, указанный преподавателем (по умолчанию 1 очко). Для «Тап-баттла» действует настраиваемый порог активности (по умолчанию 70%) и отрыв (15 очков). Для «Мэмори капитанов» достаточно участия капитана при настроенном отрыве. В «Блиц-консенсусе» действует отдельное сравнение результатов делегатов. Также необходим следующий обычный раунд с вопросами и большинство голосов за стратегию и за конкретный эффект. Преподаватель задаёт общее время двух этапов. Если поле не заполнено, сохраняется прежнее правило игры.</p>
  </details>
  <div class="team-lab-demo-controls">
   <label>Кто выиграл мини-игру?
