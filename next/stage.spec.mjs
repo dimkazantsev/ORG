@@ -130,7 +130,7 @@ test('Bulk timing reaches all rounds and persists in the build payload',async({p
 test('Final card stays last and opens settings only on double click',async({page})=>{
  await workspace(page);await page.locator('[data-section="builder"]').click();await page.locator('#newBuild').click();
  const final=page.locator('.round-card[data-type="finale"]');
- await expect(final.locator('svg')).toBeVisible();await expect(final.locator('[data-delete-card]')).toHaveCount(0);
+ await expect(final.locator('.round-icon svg')).toBeVisible();await expect(final.locator('[data-delete-card]')).toHaveCount(0);
  await final.locator('h3').click();await expect(final).toHaveAttribute('aria-current','true');
  await expect(page.locator('#cardDialog')).not.toBeVisible();
  await page.waitForTimeout(600); // a new deliberate double tap, not a third click in the prior sequence
