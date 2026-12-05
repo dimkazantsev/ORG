@@ -131,6 +131,20 @@ html.player-compact #gameView{position:fixed;z-index:20;inset:var(--player-top,0
 @media(prefers-reduced-motion:reduce){.player-sheet[open]{animation:none}}
 
 
+
+/* A reveal may carry many results. Let the card scroll instead of centering
+   an oversized response column back over the timed question. */
+.player-compact #gameView .game-card:has(>.player-question-layout .answer-reveal){
+ overflow-y:auto;overscroll-behavior:contain;justify-content:flex-start;
+}
+.player-compact #gameView .player-question-layout:has(.answer-reveal){
+ flex:none;
+}
+.player-compact #gameView .player-question-layout:has(.answer-reveal)>.player-prompt{justify-content:flex-start}
+.player-compact #gameView .player-responses:has(>.answer-reveal){
+ flex:none;justify-content:flex-start;
+}
+
 /* Full results must scroll inside the fixed mobile player view. */
 .player-compact #gameView .game-card:has(.player-final-results){
  overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;justify-content:flex-start;
