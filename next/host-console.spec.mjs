@@ -190,6 +190,7 @@ test('Room settings stay aligned and only save volume once; copied link does not
  expect(close.width).toBe(close.height);
  expect(sound.y+sound.height/2).toBe(music.y+music.height/2);
  expect(copy.height).toBe(sound.height);
+ expect(await modal.locator('#hostProjectorSound svg').evaluate(n=>getComputedStyle(n).width)).toBe('24px');
  const before=await modal.locator('#teamManager').boundingBox();
  await modal.locator('#copyRoomUrl').click();
  await expect(modal.locator('#hostCopyStatus')).toHaveText('Скопировано');
@@ -219,17 +220,38 @@ test('Room team wheels use local navigation, align actions and hide unsupported 
  await count.press('End');
  await count.press('ArrowUp');
  await expect(page.locator('#teamCount')).toHaveValue('14');
- await count.evaluate(n=>{n.scrollTop=72;n.dispatchEvent(new Event('scroll'));});
+ await count.evaluate(n=>{n.scrollTop=88;n.dispatchEvent(new Event('scroll'));});
  await expect(page.locator('#teamCount')).toHaveValue('3');
  await mode.press('ArrowDown');
  await expect(page.locator('#teamMode')).toHaveValue('captain');
- await expect(page.locator('#teamModeHelp')).toContainText('QR-кодам');
+ await expect(page.locator('#teamModeHelp')).toContainText('по QR');
  expect(await page.evaluate(()=>window.hostCalls.length)).toBe(before);
  expect((await page.locator('.team-setup-actions button:visible').evaluateAll(nodes=>nodes.map(n=>Math.round(n.getBoundingClientRect().height)))).every((x,i,a)=>x===a[0])).toBe(true);
  await page.evaluate(()=>{state.room.team_lobby.election_supported=true;renderLive(state.room)});
  await expect(mode.getByRole('option',{name:'Выборы',exact:true})).toHaveCount(1);
  await mode.press('End');
  await expect(page.locator('#teamMode')).toHaveValue('election');
- await expect(page.locator('#teamModeHelp')).toContainText('голосует');
- await page.screenshot({path:'/tmp/qwiz-wheel-teams.png',animations:'disabled'});
+ await expect(page.locator('#teamModeHelp')).toContainText('голосуют');
+ await page.screenshot({path:'/tmp/qwiz-compact-teams-wide.png',animations:'disabled'});
+ for(const width of [320,390,768,1050]){
+  await page.setViewportSize({width,height:850});
+  const boxes=()=>page.evaluate(()=>['#teamSettings','#teamCountWheel','#teamModeWheel','#applyTeamSettings','#shuffleTeams','#confirmTeams','#teamGrid'].map(id=>{
+   const r=document.querySelector(id).getBoundingClientRect();return [r.x,r.y,r.width,r.height];
+  }));
+  await mode.press('Home');
+  const random=await boxes();
+  await page.locator('[data-team-wheel-next=teamMode]').click();
+  await expect(mode.getByRole('option',{name:'Капитаны',selected:true})).toHaveCount(1);
+  expect(await boxes()).toEqual(random);
+  await page.locator('[data-team-wheel-next=teamMode]').click();
+  await expect(mode.getByRole('option',{name:'Выборы',selected:true})).toHaveCount(1);
+  expect(await boxes()).toEqual(random);
+  expect(random.slice(1,6).map(r=>r[3])).toEqual([44,44,44,44,44]);
+  if(width<800)expect(random[3][1]).toBeGreaterThan(random[2][1]);
+  else{expect(random[3][1]).toBe(random[2][1]);expect(random[2][2]).toBeLessThanOrEqual(176);}
+  expect(random[3][1]).toBe(random[5][1]);
+  expect(await page.evaluate(()=>document.querySelector('#hostRoomSettings').scrollWidth-document.querySelector('#hostRoomSettings').clientWidth)).toBeLessThanOrEqual(1);
+  if(width===390)await page.screenshot({path:'/tmp/qwiz-compact-teams-phone.png',animations:'disabled'});
+ }
+ expect(await page.evaluate(()=>window.hostCalls.length)).toBe(before);
 });

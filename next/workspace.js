@@ -119,6 +119,35 @@ function lastAvailableBuild(){
  const candidate=[storedLastBuild(),readPosition()?.buildId,state.buildId];
  return candidate.find(id=>id&&state.builds.some(b=>b.id===id))||state.builds[0].id;
 }
+const workspaceSections=['bank','builder','rooms','insights','bonuses'];
+const validHostRoom=code=>/^[A-F0-9]{8}$/.test(code||'');
+const lastHostRoomKey=()=>state.accountId?'qwiz-studio-last-opened-room-v1:'+state.accountId:null;
+function storedHostRoom(){
+ const key=lastHostRoomKey();if(!key)return null;
+ try{const code=localStorage.getItem(key);return validHostRoom(code)?code:null}catch{return null}
+}
+function rememberHostRoom(code){
+ const key=lastHostRoomKey();if(!key||!validHostRoom(code))return;
+ try{localStorage.setItem(key,code);sessionStorage.setItem('qwiz-host-room',code)}catch{}
+}
+function forgetHostRoom(code){
+ const key=lastHostRoomKey();if(!key||!code)return;
+ try{
+  if(localStorage.getItem(key)===code)localStorage.removeItem(key);
+  if(sessionStorage.getItem('qwiz-host-room')===code)sessionStorage.removeItem('qwiz-host-room');
+ }catch{}
+}
+function previousHostRoomCode(){
+ try{const code=sessionStorage.getItem('qwiz-host-room');return validHostRoom(code)?code:null}catch{return null}
+}
+function legacyHostRoom(last){
+ try{
+  const code=last?.roomCode||previousHostRoomCode();
+  // Previous versions wrote a room code before opening it. Confirm that it
+  // belongs to the current teacher's directory before migrating that marker.
+  return state.hostRooms?.some(room=>room.code===code)?code:null;
+ }catch{return null}
+}
 let autoLoadingBuild=false;
 async function ensureLastBuildOpen(){
  if(autoLoadingBuild||!state.buildsReady||state.activePage!=='builder')return;
@@ -134,7 +163,7 @@ function savePosition(){
  if(restoringView)return;
  try{sessionStorage.setItem(resumeKey,JSON.stringify({
   section:state.activePage,scrollY:Math.max(0,Math.round(window.scrollY)),
-  buildId:state.buildId,roomCode:state.roomCode,bankOffset:state.bankOffset,
+  buildId:state.buildId,roomCode:state.roomCode,roomDirectory:state.roomDirectory===true,bankOffset:state.bankOffset,
   search:$('bankSearch')?.value||'',topic:$('bankTopic')?.value||'',
   mode:$('bankMode')?.value||'',sort:$('bankSort')?.value||''
  }))}catch{}
@@ -159,8 +188,8 @@ async function restorePosition(last=readPosition()){
    const id=last.buildId&&state.builds.some(b=>b.id===last.buildId)?last.buildId:lastAvailableBuild();
    if(id)await loadBuild(id);
    else section('builder');
-  }else await section(last.section);
-  if(last.section==='rooms'&&last.roomCode&&state.hostRooms?.some(r=>r.code===last.roomCode))await selectRoom(last.roomCode);
+  }else if(last.section==='rooms')await enterHostRooms(last);
+  else await section(last.section);
   const target=Math.max(0,Number(last.scrollY)||0);
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   window.scrollTo({top:target,behavior:'instant'});
@@ -168,13 +197,13 @@ async function restorePosition(last=readPosition()){
   requestAnimationFrame(()=>window.scrollTo({top:target,behavior:'instant'}));
  }finally{restoringView=false;savePosition()}
 }
-function section(section){
+function section(section,{loadDirectory=true}={}){
  if(section==='bonuses'){section='builder';setBuildEditorTab('bonuses')}
  state.activePage=section;for(const id of ['bank','builder','rooms','insights'])$(id+'Page').hidden=id!==section;
  for(const n of all('[data-section]')){const selected=n.dataset.section===section;n.classList.toggle('selected',selected);if(selected)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current')}
  animatePage($(section+'Page'));
  if(section==='bank'&&state.buildsReady&&!state.bankLoaded&&!state.bankLoading&&!state.bankTimer)void loadQuestions();
- const roomsRead=section==='rooms'?loadRooms():null;if(section==='insights')loadInsights();if(section==='builder')void ensureLastBuildOpen();
+ const roomsRead=section==='rooms'&&loadDirectory?loadRooms():null;if(section==='insights'){if($('insightHistory').hidden)loadInsights();else loadInsightHistory();}if(section==='builder')void ensureLastBuildOpen();
  window.scrollTo({top:0,behavior:'instant'});if(!restoringView)history.replaceState(null,'','#'+section);savePosition();return roomsRead}
 function createOption(value,label){const n=document.createElement('option');n.value=value;n.textContent=label;return n}
 function fillSelect(select,options,placeholder,selected=''){select.replaceChildren();if(placeholder!==null)select.add(createOption('',placeholder));for(const [value,title]of options)select.add(createOption(value,title));select.value=selected}
@@ -951,6 +980,7 @@ async function deleteRoom(id){
  if(!confirm('Убрать комнату «'+room.title+'»? Если в ней уже участвовали студенты, результаты сохранятся в архиве.'))return;
  try{
   const result=await rpc('qwiz_remove_room',{p_room:id});
+  forgetHostRoom(room.code);
   if(state.roomCode===room.code){showRoomDirectory()}
   await loadRooms();
   msg('launchMessage',result.archived?'Комната убрана из списка. История ответов сохранена.':'Пустая комната удалена.');
@@ -980,6 +1010,7 @@ async function clearFinishedArchive(){
   const result=await rpc('qwiz_clear_finished_rooms',{p_confirm:true});
   const deleted=Number(result?.count)||0;
   if(state.room?.phase==='finished'){
+   forgetHostRoom(state.roomCode);
    showRoomDirectory();
   }
   await loadRooms();
@@ -1117,14 +1148,21 @@ function roomsListMarkup(rooms,archiveCount=null){
   (archiveEmpty?'hidden disabled ':archiveBusy?'disabled ':'')+(archiveBusy?'aria-busy="true" ':'')+'>'+
   trashSvg+'<span>Очистить архив</span></button></div>';
 }
-let roomsLoadRevision=0;
+let roomsLoadRevision=0, hostRoomListRead=null;
+function readHostRoomList(){
+ if(!hostRoomListRead)hostRoomListRead=rpc('qwiz_host_rooms').then(rooms=>{
+  state.hostRooms=Array.isArray(rooms)?rooms:[];
+  return state.hostRooms;
+ }).finally(()=>{hostRoomListRead=null});
+ return hostRoomListRead;
+}
 async function loadRooms(){
  const revision=++roomsLoadRevision;
  try{
   // The host list is capped; the archive count must come from the server.
   // A failed count request must not hide the button or break room management.
   const [roomResult,countResult]=await Promise.allSettled([
-   rpc('qwiz_host_rooms'),
+   readHostRoomList(),
    rpc('qwiz_clear_finished_rooms',{p_confirm:false})
   ]);
   if(revision!==roomsLoadRevision)return;
@@ -1132,7 +1170,7 @@ async function loadRooms(){
   const list=Array.isArray(roomResult.value)?roomResult.value:[];
   const raw=countResult.status==='fulfilled'?countResult.value?.count:null;
   const archiveCount=raw!==null&&Number.isInteger(Number(raw))?Math.max(0,Number(raw)):null;
-  state.hostRooms=list;
+  state.hostRooms=list;state.roomsDirectoryLoaded=true;
   $('hostRoomList').innerHTML=roomsListMarkup(list,archiveCount);
  }catch(e){if(revision===roomsLoadRevision)msg('launchMessage',e.message,true)}
 }
@@ -1224,7 +1262,7 @@ function subscribeRoom(code){if(state.channel){state.db.removeChannel(state.chan
  .on('broadcast',{event:'team'},scheduleRoomRefresh)
  .subscribe(status=>{
   if(code!==state.roomCode)return;
-  if(status==='SUBSCRIBED')scheduleRoomRefresh();
+  if(status==='SUBSCRIBED'&&Date.now()-(state.hostRoomVerifiedAt||0)>1000)scheduleRoomRefresh();
   else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status))scheduleRoomRefresh();
  });
 }
@@ -1232,34 +1270,90 @@ function setHostRoomView(open){
  $('liveConsole').hidden=!open;
  $('hostRoomDirectory').hidden=open;
 }
-function showRoomDirectory(){
+function clearHostRoomLink(code){
+ const url=new URL(location.href);
+ if(url.searchParams.get('room')?.toUpperCase()!==code)return;
+ url.searchParams.delete('room');
+ url.hash='rooms';
+ history.replaceState(history.state,'',url);
+}
+function showRoomDirectory({deliberate=false}={}){
+ if(deliberate)clearHostRoomLink(state.roomCode);
+ state.roomDirectory=deliberate;state.roomOpen=null;
  for(const id of ['hostRoomSettings','hostRanksDialog'])if($(id).open)$(id).close();
  setHostRoomView(false);
- state.roomCode=null;state.room=null;
+ state.roomCode=null;state.room=null;state.hostRoomError=null;
  if(state.channel)state.db?.removeChannel?.(state.channel);
  state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
  window.QwizArcade?.stop('host');
- sessionStorage.removeItem('qwiz-host-room');
+ try{sessionStorage.removeItem('qwiz-host-room')}catch{}
  savePosition();
 }
-async function selectRoom(code){
+function selectRoom(code){
+ if(!validHostRoom(code))return Promise.resolve(null);
+ if(state.roomOpen?.code===code)return state.roomOpen.promise;
+ const opening={code};
+ state.roomOpen=opening;
+ opening.promise=openHostRoom(code).finally(()=>{if(state.roomOpen===opening)state.roomOpen=null});
+ return opening.promise;
+}
+async function openHostRoom(code){
+ if(state.roomCode===code&&state.room)return state.room;
  if(state.roomCode!==code){
+  if(state.channel)state.db.removeChannel(state.channel);
+  state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
   if($('hostRanksDialog').open)$('hostRanksDialog').close();
   $('hostRankSearch').value='';
   if($('hostRoomSettings').open)$('hostRoomSettings').close();
   $('liveConsole').dataset.hostLoading='true';
   $('activeRoomName').textContent='Открываем комнату…';$('activeRoomCode').textContent=code;
-  msg('liveMessage','');state.room=null;
+  msg('liveMessage','');state.room=null;state.hostRoomError=null;
   $('hostNextStage').hidden=true;
   for(const id of ['hostTeamTop','hostPlayerTop','liveRanking','liveRoster'])updateLiveMarkup(id,'');
   $('liveRoundStats').textContent='';
   $('moderatorSlides').replaceChildren();moderatorDeckKey='';
  }
- state.roomCode=code;sessionStorage.setItem('qwiz-host-room',code);
- setHostRoomView(true);subscribeRoom(code);
- const snapshot=await refreshLive();if(state.roomCode!==code)return;
+ state.roomDirectory=false;state.roomCode=code;
+ setHostRoomView(true);
+ const snapshot=await refreshLive();
+ if(state.roomCode!==code)return null;
  if(!snapshot&&!state.room&&!$('liveMessage').textContent)msg('liveMessage','Данные комнаты пока недоступны. Выберите её снова или обновите кабинет.',true);
- $('liveConsole').scrollIntoView({behavior:'instant',block:'start'});savePosition()}
+ if(snapshot){
+  rememberHostRoom(code);
+  subscribeRoom(code);
+ }
+ $('liveConsole').scrollIntoView({behavior:'instant',block:'start'});savePosition();
+ return snapshot;
+}
+async function enterHostRooms(last=null,explicit=null){
+ const code=explicit||(last?.roomDirectory?null:storedHostRoom());
+ if(code){
+  section('rooms',{loadDirectory:false});
+  // Render the live shell in this same turn; never show the directory first.
+  await openRememberedHostRoom(code);
+ }else{
+  if(last?.roomDirectory)state.roomDirectory=true;
+  await section('rooms');
+  if(!last?.roomDirectory&&state.activePage==='rooms'){
+   const legacy=legacyHostRoom(last);
+   if(legacy)await openRememberedHostRoom(legacy,{directoryReady:true});
+  }
+ }
+}
+async function openRememberedHostRoom(code,{directoryReady=false}={}){
+ if(!validHostRoom(code))return;
+ const snapshot=await selectRoom(code);
+ if(snapshot||state.roomCode!==code)return;
+ const error=state.hostRoomError||'Не удалось открыть комнату.';
+ // Temporary failures must not erase the last confirmed room.
+ if(['Комната не найдена','Нет доступа к комнате','Недостаточно прав'].includes(error)){
+  forgetHostRoom(code);
+  clearHostRoomLink(code);
+ }
+ showRoomDirectory();
+ msg('launchMessage',error,true);
+ if(!directoryReady)await loadRooms();
+}
 async function refreshLive(afterChange=false){
  const code=state.roomCode;
  if(!code)return null;
@@ -1296,11 +1390,13 @@ async function readLiveRoom(code){
  try{
   const s=await boundedRoomRpc('qwiz_party_state',{p_code:code},'Сервер не ответил за 10 секунд');
   if(code!==state.roomCode||s?.code!==code)return null;
+  if(s.host===false)throw Error('Нет доступа к комнате');
+  state.hostRoomError=null;state.hostRoomVerifiedAt=Date.now();
   if(s.server_now)state.clockOffset=Date.parse(s.server_now)-Date.now();
   state.room=s;renderLive(s);msg('liveMessage','');
   return s;
  }catch(e){
-  if(code===state.roomCode)msg('liveMessage',e.message,true);
+  if(code===state.roomCode){state.hostRoomError=e.message;msg('liveMessage',e.message,true);}
   return null;
  }
 }
@@ -1621,13 +1717,70 @@ let copyRoomTimer=null,copyRoomSerial=0;
   }catch{if(serial===copyRoomSerial&&state.roomCode===code)prompt('Ссылка для входа:',u.toString());}
  }
 
-let insightRequest=null;
+let insightRequest=null, insightHistoryRead=null, insightHistorySerial=0;
+const insightRoomReads=new Map();
+function insightRoomStatus(message='',error=false){
+ const notice=$('insightRoomNotice');
+ notice.textContent=message;notice.hidden=!message;notice.classList.toggle('error',error);
+}
+function insightRoomSnapshot(code,force){
+ if(state.room?.code===code&&state.room.phase==='finished'&&state.room.host===true)return Promise.resolve(state.room);
+ const cached=insightRoomReads.get(code);
+ if(cached&&(!force||!cached.done))return cached.read;
+ const entry={done:false};
+ entry.read=boundedRoomRpc('qwiz_party_state',{p_code:code},'Комната не ответила за 10 секунд.').then(s=>{
+  if(s?.code!==code||s.phase!=='finished'||s.host!==true)throw Error('Сохранённые итоги комнаты недоступны.');
+  entry.done=true;
+  return s;
+ }).catch(error=>{if(insightRoomReads.get(code)===entry)insightRoomReads.delete(code);throw error});
+ insightRoomReads.set(code,entry);
+ return entry.read;
+}
+async function renderInsightRoom(code,force=false){
+ const serial=++insightHistorySerial, target=$('insightRoomResults');
+ target.replaceChildren();
+ if(!code){insightRoomStatus('Завершённых игр в недавнем архиве нет.');return;}
+ insightRoomStatus('Загружаются итоги игры…');
+ try{
+  const s=await insightRoomSnapshot(code,force);
+  if(serial!==insightHistorySerial)return;
+  const teams=(s.teams||[]).slice().sort((a,b)=>Number(b.score||0)-Number(a.score||0))
+   .map((t,i)=>({label:String(t.name||'Команда'),rank:i+1,score:t.score}));
+  const players=(s.public_stats?.players||[]).map((p,i)=>({
+   label:String(p.nickname||p.name||'Участник'),rank:p.position||i+1,score:p.score,answers:p.answers,correct:p.correct
+  }));
+  insightRoomStatus();
+  target.innerHTML='<section aria-label="Командный рейтинг"><h3>Команды</h3>'+hostRankRows(teams,'teams')+'</section>'+
+   '<section aria-label="Личный рейтинг"><h3>Участники</h3>'+
+   (players.length?hostRankRows(players,'players'):'<p class="host-rank-empty">Нет сохранённых личных итогов.</p>')+'</section>';
+ }catch(e){if(serial===insightHistorySerial)insightRoomStatus('Не удалось открыть итоги: '+e.message,true)}
+}
+function loadInsightHistory(force=false){
+ if(insightHistoryRead)return insightHistoryRead;
+ const picker=$('insightRoom'),reload=$('reloadInsights');
+ reload.disabled=true;
+ insightHistoryRead=(async()=>{
+  try{
+   const rooms=(force||!Array.isArray(state.hostRooms)?await readHostRoomList():state.hostRooms).filter(r=>r.phase==='finished');
+   const live=state.room;
+   if(live?.phase==='finished'&&live.host===true&&!rooms.some(r=>r.code===live.code))rooms.unshift(live);
+   const choice=picker.value;
+   picker.replaceChildren(...rooms.map(r=>new Option((r.title||'Игра')+' · '+r.code,r.code)));
+   $('insightRoomPicker').hidden=!rooms.length;
+   if(rooms.some(r=>r.code===choice))picker.value=choice;
+   await renderInsightRoom(picker.value,force);
+  }catch(e){insightRoomStatus('Не удалось загрузить архив: '+e.message,true)}
+  finally{reload.disabled=false;insightHistoryRead=null;}
+ })();
+ return insightHistoryRead;
+}
 function setInsightTab(id){
  for(const button of all('[data-insight-tab]')){
   const active=button.dataset.insightTab===id;
   button.setAttribute('aria-pressed',String(active));
   $(button.dataset.insightTab).hidden=!active;
  }
+ if(id==='insightHistory')void loadInsightHistory();
 }
 function loadInsights(){
  if(insightRequest)return insightRequest;
@@ -1689,7 +1842,15 @@ function wire(){
    ?'<span class="arcade-palette-icon" aria-hidden="true">'+icon+'</span><span>'+esc(label)+'</span>'
    :icon+'<span>'+esc(label)+'</span>';
  }
- for(const b of all('[data-section]'))b.onclick=()=>section(b.dataset.section);
+ for(const b of all('[data-section]'))b.onclick=async()=>{
+  const target=b.dataset.section,previous=state.activePage;
+  if(target==='rooms'){
+   if(previous!=='rooms'){
+    if(state.roomCode&&state.room)section('rooms',{loadDirectory:false});
+    else await enterHostRooms();
+   }
+  }else await section(target);
+ };
  $('signOut').onclick=()=>{sessionStorage.removeItem(resumeKey);signOut()};
  window.addEventListener('scroll',()=>{if(!restoreScrollQueued){restoreScrollQueued=true;requestAnimationFrame(()=>{restoreScrollQueued=false;savePosition()})}},{passive:true});
  window.addEventListener('pagehide',savePosition);
@@ -1820,7 +1981,11 @@ function wire(){
   msg('hostSettingsNotice','');$('hostCopyStatus').textContent='';++copyRoomSerial;
   $('hostRoomSettings').showModal();refreshTeamWheels();renderProjectorPreferences();void loadProjectorPreferences();
  };
- $('hostBackRooms').onclick=()=>{showRoomDirectory();$('hostRoomDirectory').focus({preventScroll:true});window.scrollTo({top:0,behavior:'instant'});};
+ $('hostBackRooms').onclick=()=>{
+  showRoomDirectory({deliberate:true});
+  $('hostRoomDirectory').focus({preventScroll:true});window.scrollTo({top:0,behavior:'instant'});
+  if(!state.roomsDirectoryLoaded)void loadRooms();
+ };
  $('buildTeamSimulation').addEventListener('toggle',()=>{
   if(!$('buildTeamSimulation').open||$('teamLabStage').hidden===false||!state.buildId)return;
   const pick=$('teamLabBuild');
@@ -1832,7 +1997,8 @@ function wire(){
   $('hostRanksDialog').showModal();
  };
  $('hostRankSearch').oninput=renderFullHostRanks;
- $('reloadInsights').onclick=loadInsights;$('studentSort').onchange=renderStudentRanking;
+ $('reloadInsights').onclick=()=>$('insightHistory').hidden?loadInsights():loadInsightHistory(true);$('studentSort').onchange=renderStudentRanking;
+ $('insightRoom').onchange=e=>renderInsightRoom(e.target.value);
  for(const b of all('[data-insight-tab]'))b.onclick=()=>setInsightTab(b.dataset.insightTab);
  for(const b of all('[data-close]'))b.onclick=()=>$(b.dataset.close).close();
  for(const dialog of all('dialog'))dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()});
@@ -1897,15 +2063,20 @@ async function init(){
    if(!state.buildsReady)window.QwizTeamLab?.loadError('Сервер не ответил за 15 секунд.');
   },15000);
   try{await overview({loadBank:false})}finally{clearTimeout(buildsLoadingTimeout)}
-  if(savedBeforeBoot){await restorePosition(savedBeforeBoot)}
-  else{
-   const hash=location.hash.slice(1);
-   const code=sessionStorage.getItem('qwiz-host-room');
-   if(code){section('rooms');await selectRoom(code)}
-   else if(['bank','builder','rooms','insights','bonuses'].includes(hash))section(hash);
-   else await loadQuestions();
-   restoringView=false;savePosition();
-  }
+  const hash=location.hash.slice(1);
+  const requested=new URLSearchParams(location.search).get('room')?.toUpperCase();
+  // A direct room link or an explicit different section overrides the
+  // previous screen. In Rooms, remember the last successful teacher room.
+  if(validHostRoom(requested)){
+   await enterHostRooms(null,requested);
+  }else if(workspaceSections.includes(hash)&&hash!==savedBeforeBoot?.section){
+   if(hash==='rooms')await enterHostRooms();else await section(hash);
+  }else if(savedBeforeBoot){
+   await restorePosition(savedBeforeBoot);
+  }else if(storedHostRoom()||previousHostRoomCode()){
+   await enterHostRooms();
+  }else await loadQuestions();
+  restoringView=false;savePosition();
   state.roomTimer=setInterval(()=>{if(state.roomCode&&!document.hidden&&navigator.onLine)refreshLive()},4500);
   setInterval(()=>{if(!state.room||document.hidden)return;const s=state.room;if(['question','result'].includes(s.phase)&&!s.paused){const left=QwizStage.updateClock(s,state.clockOffset,document,'liveTimer');if(left===0&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}}else if(s.phase==='countdown'&&!s.paused&&Date.parse(s.ends_at)<=Date.now()+state.clockOffset&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}},250);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.roomCode)refreshLive()});

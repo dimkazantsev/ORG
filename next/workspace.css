@@ -2166,7 +2166,7 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
 #insightMetrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}
 #insightMetrics>div{display:grid;min-width:0;gap:0;padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 #insightMetrics strong{font-size:clamp(18px,2.6vw,26px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.insight-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;margin:10px 0;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.insight-nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;padding:4px;margin:10px 0;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 .insight-nav button{min-height:44px;padding:4px 5px;border:0;border-radius:7px;background:transparent;color:var(--ink);font:inherit;font-weight:750}
 .insight-nav button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-hover)}
 .insight-nav button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -2181,8 +2181,11 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
 .insight-panel thead th:nth-child(3){width:16%}
 .insight-panel .student-table tbody th{color:var(--ink);background:none;letter-spacing:normal;text-transform:none;font-size:inherit}
 .insight-cell-label{display:none}
-.insight-student-chart{margin-top:10px;border-top:1px solid var(--line)}
-.insight-student-chart summary{min-height:44px;padding:11px 0;cursor:pointer;color:var(--accent-hover);font-weight:750}
+.insight-room-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.insight-room-results section{min-width:0}
+.insight-room-results h3{margin:9px 0 3px;font-size:15px}
+.insight-room-results .host-rank-name,.insight-room-results .host-rank-row strong{overflow-wrap:anywhere}
+#insightRoomPicker select{width:min(100%,250px)}
 .insight-panel .chart{gap:7px;margin:8px 0 0}
 .insight-bar{display:grid;min-width:0;gap:4px;padding:8px 9px;border:1px solid var(--line);border-radius:8px}
 .insight-bar-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;font-size:13px}
@@ -2192,6 +2195,7 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
 .insight-count{color:var(--muted);font-size:12px}
 @media(max-width:700px){
  #insightMetrics,.insight-nav{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .insight-room-results{grid-template-columns:minmax(0,1fr)}
  .insight-panel .student-table,.insight-panel tbody{display:block}
  .insight-panel .student-table thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
  .insight-panel .student-table tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;padding:8px;border:1px solid var(--line);border-radius:9px;margin:7px 0}
@@ -2455,31 +2459,51 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 .host-volume input::-moz-range-thumb{
  width:20px;height:20px;border:0;border-radius:50%;background:#7045c7 url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M8 8v8m4-11v14m4-11v8'/%3E%3C/svg%3E") center/15px no-repeat
 }
+/* A single visible snap row. Buttons and copy stay put while draft choices change. */
+.host-settings-dialog #hostProjectorSound .projector-pref-icon,.host-settings-dialog #hostProjectorSound .ui-icon{width:24px;height:24px}
 .host-settings-dialog #teamSettings{
- display:grid;grid-template-columns:minmax(76px,.65fr) minmax(144px,1.1fr) minmax(0,2fr);
- gap:9px 12px;align-items:center;margin:12px 0;padding:12px
+ display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);
+ gap:7px 10px;align-items:start;margin:12px 0;padding:10px
 }
 .team-wheel-group{min-width:0;display:grid;gap:4px;font-size:12px;font-weight:750;color:#655277}
 .team-wheel-group [hidden]{display:none!important}
+.team-wheel-field{
+ display:grid;grid-template-columns:minmax(0,1fr) 36px;min-width:0;
+ box-shadow:inset 0 0 0 1px #dfd4ed;border-radius:10px;background:#f7f2fc;
+}
 .team-wheel{
- display:block;box-sizing:border-box;height:108px;overflow:auto hidden;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;
- scroll-snap-type:y mandatory;scrollbar-width:none;border-radius:12px;outline:1px solid #e0d6ef;background:linear-gradient(#f3eef9,#fff 48%,#f3eef9);
+ display:block;box-sizing:border-box;height:44px;overflow:hidden auto;overscroll-behavior-y:contain;
+ scroll-snap-type:y mandatory;scrollbar-width:none;border-radius:10px 0 0 10px;
 }
 .team-wheel::-webkit-scrollbar{display:none}
-.team-wheel::before,.team-wheel::after{content:"";display:block;height:36px;pointer-events:none}
 .team-wheel [role="option"]{
- height:36px;display:grid;place-items:center;padding:2px 5px;text-align:center;scroll-snap-align:center;overflow-wrap:anywhere;
- white-space:normal;font-size:13px;color:#574769;cursor:pointer;box-sizing:border-box
+ height:44px;display:grid;place-items:center;padding:0 4px;text-align:center;scroll-snap-align:start;
+ white-space:nowrap;font-size:clamp(11px,2.8vw,13px);color:#574769;cursor:pointer;box-sizing:border-box
 }
-.team-wheel [role="option"][aria-selected="true"]{background:#eee5fb;color:#542e9d;font-weight:850}
+.team-wheel [role="option"][aria-selected="true"]{color:#542e9d;font-weight:850}
 .team-wheel[aria-disabled="true"]{overflow:hidden;opacity:.65}
-.team-wheel:focus-visible,.host-volume input:focus-visible,.host-dialog-close:focus-visible{outline:2px solid #946ae0;outline-offset:3px}
-.team-setup-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));grid-auto-rows:1fr;align-items:stretch;gap:6px}
-.host-settings-dialog .team-setup-actions button{
- min-height:46px;height:100%;padding:5px 6px;line-height:1.17;font-size:11px;white-space:normal
+.team-wheel:focus-visible,.team-wheel-next:focus-visible,.host-volume input:focus-visible,.host-dialog-close:focus-visible{outline:2px solid #946ae0;outline-offset:2px;z-index:1}
+.host-settings-dialog .team-wheel-next{
+ display:grid;place-items:center;width:36px;height:44px;padding:0;margin:0;
+ border:0;border-left:1px solid #e7dcf3;border-radius:0 10px 10px 0;background:transparent;color:#6543a4;box-shadow:none
 }
-.host-settings-dialog .team-setup-actions [hidden]{display:none!important}
-#teamModeHelp{grid-column:1/-1;margin:0;min-height:1.45em}
+.team-wheel-next .ui-icon{width:16px;height:16px}
+.team-setup-actions{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:6px}
+.host-settings-dialog .team-setup-actions button{
+ height:44px;min-width:0;min-height:44px;margin:0;padding:4px;
+ line-height:1.14;font-size:11px;white-space:normal;overflow-wrap:anywhere
+}
+#applyTeamSettings{grid-area:1/1}
+#shuffleTeams{grid-area:1/2}
+#confirmTeams,#hostRestartElection{grid-area:1/3}
+.host-settings-dialog .team-setup-actions [hidden]{display:block!important;visibility:hidden}
+.host-settings-dialog #teamModeHelp{grid-column:1/-1;margin:0;block-size:2.8em;line-height:1.4}
+.team-settings-feedback{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);height:32px;margin:0 0 6px}
+.host-settings-dialog #teamEditHint,.host-settings-dialog #teamMessage{
+ grid-area:1/1;margin:0;min-height:0;font-size:11px;line-height:15px;overflow:auto;scrollbar-width:thin
+}
+.host-settings-dialog #teamMessage{background:#fff}
+.host-settings-dialog #teamMessage:empty{background:none;pointer-events:none}
 #hostRoomDirectory .host-directory-heading .small-button{min-height:42px}
 #hostRoomDirectory .room-row{padding:12px 14px;border-radius:14px;min-height:0;box-shadow:none}
 #hostRoomDirectory .room-row h3{font-size:16px;margin:5px 0 2px;overflow-wrap:anywhere}
@@ -2488,11 +2512,17 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 #hostRoomDirectory .rooms-history{border-radius:14px;border-color:#e1d5ef;background:#faf7ff}
 #hostRoomDirectory .rooms-history>summary{min-height:52px;padding-top:10px;padding-bottom:10px}
 #hostRoomDirectory .rooms-archive-icon{width:18px;height:18px;color:#7952bc}
-@media(max-width:740px){
- .host-settings-dialog #teamSettings{grid-template-columns:minmax(74px,.75fr) minmax(120px,1.25fr)}
- .team-setup-actions{grid-column:1/-1}
- .host-settings-dialog .team-setup-actions button{min-height:46px}
-}
 @media(max-width:410px){
  .host-settings-dialog .host-room-tools{row-gap:20px}
+}
+@media(min-width:800px){
+ .host-settings-dialog #teamSettings{grid-template-columns:minmax(95px,122px) minmax(136px,176px) minmax(0,1fr);align-items:end}
+ .host-settings-dialog .team-setup-actions{grid-column:3}
+}
+@media(max-width:520px){
+ .team-setup-actions #shuffleTeams .ui-icon{display:none}
+}
+@media(min-width:520px){
+ .host-settings-dialog #teamModeHelp{block-size:1.4em}
+ .team-settings-feedback{height:30px}
 }
