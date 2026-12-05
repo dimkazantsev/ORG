@@ -1036,11 +1036,11 @@ function validBuildActivity(card){
  return false;
 }
 let buildSaveToastTimer;
-function buildSaveToast(text=''){
+function buildSaveToast(text='',persist=false){
  const toast=$('buildSaveToast');
  clearTimeout(buildSaveToastTimer);
  toast.textContent=text;
- if(text)buildSaveToastTimer=setTimeout(()=>{toast.textContent=''},4000);
+ if(text&&!persist)buildSaveToastTimer=setTimeout(()=>{toast.textContent=''},4000);
 }
 function buildSaveNotice(text='',isError=false){
  buildSaveToast();
@@ -1055,7 +1055,8 @@ async function saveBuild(){
  if($('saveBuild')?.disabled)return;
  disable('saveBuild',true);
  $('composer').inert=true;
- buildSaveNotice('Сохранение сборки…');
+ buildSaveNotice();
+ buildSaveToast('Сохранение сборки…',true);
  try{
   ensureFinale();
   if(!state.cards.some(validBuildActivity)){

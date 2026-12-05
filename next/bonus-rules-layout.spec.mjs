@@ -220,3 +220,22 @@ for (const w of [320,768,1440]) {
   expect((await page.evaluate(()=>window.calls)).map(c=>c[1].p_action)).toEqual(['build_save']);
  });
 }
+
+test('A slow save shows progress only in the floating notification',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>{
+  const rpc=state.db.rpc;
+  state.db.rpc=(method,args)=>args.p_action==='build_save'
+   ?new Promise(resolve=>{window.finishSaving=()=>rpc(method,args).then(resolve)})
+   :rpc(method,args);
+ });
+ await page.locator('#buildTitle').fill('ОРГ новая');
+ await page.locator('#saveBuild').click();
+ await expect(page.locator('#buildSaveToast')).toHaveText('Сохранение сборки…');
+ await expect(page.locator('#buildSaveNotice')).toBeHidden();
+ await expect(page.locator('#saveBuild')).toHaveText('Сохранить');
+ await expect(page.locator('#saveBuild')).toBeDisabled();
+ await page.evaluate(()=>window.finishSaving());
+ await expect(page.locator('#buildSaveToast')).toHaveText('Сборка сохранена');
+ await expect(page.locator('#saveBuild')).toBeEnabled();
+});

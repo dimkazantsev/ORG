@@ -10,12 +10,28 @@ window.QwizCardSandbox=(()=>{
  const secretGlyphs={red:'🔴',blue:'🔵',yellow:'🟡',green:'🟢',ru:'🇷🇺',cn:'🇨🇳',br:'🇧🇷',jp:'🇯🇵',fr:'🇫🇷',de:'🇩🇪',it:'🇮🇹',star:'⭐',shield:'🛡️',crown:'👑',eagle:'🦅',globe:'🌐',torch:'🔥',letter:'📜',dove:'🕊️',key:'🔑',seal:'📩'};
  const secretGlyph=value=>secretGlyphs[value]||'◆';
  let session=null,seq=0,dataQueue=Promise.resolve();
+ const devices={player:[390,844,'iPhone'],tablet:[820,1180,'iPad'],desktop:[1280,800,'Компьютер'],audience:[1280,720,'ТВ в аудитории']};
+ function fitDevice(){
+  if(!session||!el('cardPlayDialog').open)return;
+  const [width,height]=devices[session.view]||devices.player;
+  const fit=el('cardPreviewFit'),device=el('cardPreviewDevice');
+  const style=getComputedStyle(fit);
+  const w=fit.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-18;
+  const h=fit.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom)-20;
+  const scale=Math.max(.01,Math.min(1,w/width,h/height));
+  device.style.setProperty('--preview-w',width*scale+'px');
+  device.style.setProperty('--preview-h',height*scale+'px');
+  const frame=el(session.view==='audience'?'cardAudienceFrame':'cardStudentFrame');
+  frame.style.width=width+'px';frame.style.height=height+'px';
+  frame.style.transform='scale('+scale+')';
+ }
  const safeImage=url=>typeof url==='string'&&(/^https:\/\//i.test(url)||/^\.\/assets\//.test(url))?url:'';
  const cap=(x,min,max)=>Math.min(max,Math.max(min,Number(x)||min));
  const unique=items=>items.filter((x,i)=>items.indexOf(x)===i);
  function shuffle(values){const arr=values.slice();for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]]}return arr}
  function resetRound(){
   if(!session)return;
+  session.draw=(session.draw||0)+1;
   session.picks=new Map();session.mapPicks=new Map();session.geoPicks=new Map();session.taps=0;session.blitzVote=null;session.captainVote=null;
   session.faces=shuffle(['◆','✦','☼','●','▲','♣','◆','✦','☼','●','▲','♣']);
   session.faceUp=[];session.matched=[];session.moves=0;
@@ -307,18 +323,30 @@ window.QwizCardSandbox=(()=>{
    timed_out:revealing,last_answer:revealing?{correct:false,correct_region_id:g.correctId,correct_text:g.correctText}:null}:null;
   return {state,geo,geometry:isGeo?s.mapRegions:null,expected:Array.isArray(solution.order)?solution.order:solution.flag_assembly?raw.options:null};
  }
- function paintStudent(s,current){
-  const frame=el('cardStudentFrame');
-  const screen=el('cardPlayScreen');
-  const data=s.view==='audience'?null:studentScene(s,current);
-  frame.classList.toggle('is-desktop',s.view==='desktop');
-  frame.hidden=!data;screen.hidden=!!data;
-  if(!data){frame.contentWindow?.QwizStudentPreview?.clear();return false;}
+ function paintDevice(s,current){
+  const audience=s.view==='audience';
+  const student=el('cardStudentFrame'),projector=el('cardAudienceFrame'),screen=el('cardPlayScreen');
+  const data=audience&&(['geo-question','geo-answer'].includes(current.kind)||
+   (current.kind==='generic'&&!['break','team_stats','player_stats'].includes(s.card.type)))?null:studentScene(s,current);
+  const frame=audience?projector:student;
+  student.hidden=audience||!data;projector.hidden=!audience||!data;screen.hidden=!!data;
+  if(!data)return false;
+  const method=audience?'QwizAudiencePreview':'QwizStudentPreview';
+  const key=[s.previewId,s.draw,s.step].join('/');
   function show(){
-   if(session===s&&!frame.hidden)frame.contentWindow?.QwizStudentPreview?.show(data.state,data.geo,data.geometry,data.expected);
+   if(session!==s||frame.hidden||frame.dataset.scene===key)return;
+   const api=frame.contentWindow?.[method];if(!api)return;
+   if(audience){
+    const snapshot=data.state;
+    api.show({...snapshot,players:snapshot.public_stats.players,
+     answer:snapshot.answer?{...snapshot.answer,indices:snapshot.answer.correct_indices,explanation:snapshot.question?.explanation}:null});
+   }else api.show(data.state,data.geo,data.geometry,data.expected);
+   frame.dataset.scene=key;
+   // A local renderer is allowed to retain responses while the device changes.
+   screen.replaceChildren();
   }
   frame.onload=show;
-  if(!frame.getAttribute('src'))frame.src='./index.html?card-preview=1';
+  if(!frame.getAttribute('src'))frame.src=audience?'./presenter.html?card-preview=1':'./index.html?card-preview=1';
   else show();
   return true;
  }
@@ -348,13 +376,18 @@ window.QwizCardSandbox=(()=>{
   el('cardPlaySteps').innerHTML=steps.map((step,i)=>'<button type="button" data-card-step="'+i+'" class="'+(i===s.step?' is-current':'')+'" aria-current="'+(i===s.step?'step':'false')+'">'+esc(step.label)+'</button>').join('');
   el('cardPlayPrev').disabled=s.step<=0;
   el('cardPlayNext').disabled=s.step>=steps.length-1;
-  el('cardPlayNext').innerHTML=icon('forward')+'<span>'+(s.step>=steps.length-1?'Последний этап':'Далее')+'</span>';
+  el('cardPlayNext').setAttribute('aria-label',s.step>=steps.length-1?'Последний этап':'Далее');
+  el('cardPlayNext').title=s.step>=steps.length-1?'Последний этап':'Далее';
   for(const b of dialog.querySelectorAll('[data-card-view]'))b.setAttribute('aria-pressed',String(b.dataset.cardView===s.view));
   el('cardPlayScreen').classList.toggle('is-audience',s.view==='audience');
   el('cardPlayScreen').classList.toggle('is-player',s.view==='player');
-  if(!paintStudent(s,current)){
+  const [w,h,label]=devices[s.view]||devices.player;
+  el('cardPreviewFit').parentElement.dataset.device=s.view;
+  el('cardPreviewCaption').textContent=label+' · '+w+' × '+h;
+  fitDevice();
+  if(!paintDevice(s,current)){
    el('cardPlayScreen').innerHTML=scene(s,current);
-   if(s.view!=='audience'&&!s.loading&&!s.error)el('cardPlaySafety').textContent='Локальная демонстрация действий · этот экран пока не повторяет экран участника';
+   if(!s.loading&&!s.error)el('cardPlaySafety').textContent=s.view==='audience'?'Демонстрационная схема этапа · не точный экран аудитории':'Локальная демонстрация действий · этот экран пока не повторяет экран участника';
   }
   if(changed){const scroll=el('cardPlayScreen')?.parentElement;if(scroll)scroll.scrollTop=0}
   el('cardPlaySteps').querySelector('.is-current')?.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -362,7 +395,9 @@ window.QwizCardSandbox=(()=>{
  function close(){
   if(session)clearTimeout(session.secretTimer);
   ++seq;session=null;
-  const frame=el('cardStudentFrame');frame.hidden=true;frame.contentWindow?.QwizStudentPreview?.clear();
+  for(const [id,method] of [['cardStudentFrame','QwizStudentPreview'],['cardAudienceFrame','QwizAudiencePreview']]){
+   const frame=el(id);frame.hidden=true;delete frame.dataset.scene;frame.contentWindow?.[method]?.clear();
+  }
   const dialog=el('cardPlayDialog');if(dialog?.open)dialog.close();
   if(el('cardPlayScreen'))el('cardPlayScreen').replaceChildren();
  }
@@ -417,6 +452,8 @@ window.QwizCardSandbox=(()=>{
  }
  function init(){
   const dialog=el('cardPlayDialog');if(!dialog)return;
+  if(typeof ResizeObserver==='function')new ResizeObserver(fitDevice).observe(el('cardPreviewFit'));
+  else window.addEventListener('resize',fitDevice);
   dialog.addEventListener('close',()=>{if(!dialog.open)close()});
   dialog.addEventListener('click',e=>{
    if(e.target===dialog){close();return}
