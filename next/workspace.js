@@ -554,7 +554,7 @@ function cardDesc(c){const settings=c.settings||{};
 function renderCards(){state.cards=state.cards.filter(c=>c.settings?.arcade_mode!=='rocket');ensureFinale();if(!state.cards.includes(state.selectedCard))state.selectedCard=null;$('roundCards').innerHTML=state.cards.map((c,i)=>{
  const final=c.type==='finale',emblem=final?'<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M15 7h18v13c0 13-18 13-18 0V7ZM15 11H7v6c0 7 8 10 12 8M33 11h8v6c0 7-8 10-12 8M24 30v10M16 41h16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>':cardIconSvg(c.type,arcadeGames[c.settings?.arcade_mode]?.icon||(c.settings?.arcade_mode==='russia_map'?'map':c.icon));
  return '<article class="round-card'+(c===state.selectedCard?' is-selected':'')+'" data-index="'+i+'" data-type="'+esc(c.type)+'" data-mechanic="'+esc(c.settings?.arcade_mode||'')+'" tabindex="0" role="group" aria-current="'+(c===state.selectedCard?'true':'false')+'" aria-label="'+esc(gameTitle(c))+'. Выбрать позицию вставки; двойное нажатие — настройки" draggable="'+!final+'"><div class="round-card-heading"><span class="round-icon" aria-hidden="true">'+emblem+'</span><span class="small-help">'+(final?'ФИНАЛ ИГРЫ':'КАРТОЧКА '+(i+1).toString().padStart(2,'0'))+'</span></div><h3>'+esc(gameTitle(c))+'</h3><p class="round-sub">'+esc(cardDesc(c))+'</p>'+
- (final?'<div class="finale-card-tags"><span>Команды</span><span>Участники</span><span>3 + 3 вопроса</span></div>':'')+'<div class="round-actions">'+(!final?'<button type="button" data-move="'+i+':-1" aria-label="Раньше" '+(i===0?'disabled':'')+'>'+moveIconLeft+'</button><button type="button" data-move="'+i+':1" aria-label="Позже" '+(i>=state.cards.length-2?'disabled':'')+'>'+moveIconRight+'</button>':'')+'<button type="button" class="round-edit" data-edit-card="'+i+'">'+(final?'Настроить финал':'Настроить')+'</button></div>'+'<div class="round-card-tools"><button type="button" class="card-play round-play" data-play-card="'+i+'" title="Проверить карточку в тестовом режиме" aria-label="Проверить карточку '+esc(gameTitle(c))+' в тестовом режиме">'+playCardSvg+'</button>'+(final?'':'<button type="button" class="card-copy round-copy" data-duplicate-card="'+i+'" title="Дублировать карточку" aria-label="Дублировать карточку '+esc(c.title)+'">'+copySvg+'</button><button type="button" class="card-trash round-trash" data-delete-card="'+i+'" title="Удалить карточку" aria-label="Удалить карточку '+esc(c.title)+'">'+trashSvg+'</button>')+'</div>'+'</article>';
+ (final?'<div class="finale-card-tags"><span>Команды</span><span>Участники</span><span>3 + 3 вопроса</span></div>':'')+'<div class="round-actions">'+(!final?'<button type="button" data-move="'+i+':-1" aria-label="Раньше" '+(i===0?'disabled':'')+'>'+moveIconLeft+'</button><button type="button" data-move="'+i+':1" aria-label="Позже" '+(i>=state.cards.length-2?'disabled':'')+'>'+moveIconRight+'</button>':'')+'<button type="button" class="round-edit" data-edit-card="'+i+'">'+(final?'Настроить финал':c.type==='intro'?'Настроить старт':c.type==='round'?'Настроить раунд':'Настроить игру')+'</button></div>'+'<div class="round-card-tools"><button type="button" class="card-play round-play" data-play-card="'+i+'" title="Проверить карточку в тестовом режиме" aria-label="Проверить карточку '+esc(gameTitle(c))+' в тестовом режиме">'+playCardSvg+'</button>'+(final?'':'<button type="button" class="card-copy round-copy" data-duplicate-card="'+i+'" title="Дублировать карточку" aria-label="Дублировать карточку '+esc(c.title)+'">'+copySvg+'</button><button type="button" class="card-trash round-trash" data-delete-card="'+i+'" title="Удалить карточку" aria-label="Удалить карточку '+esc(c.title)+'">'+trashSvg+'</button>')+'</div>'+'</article>';
  }).join('');updateCardSelection();setBuildEditorTab(state.editorTab||'rounds');}
 
 // This preview never creates a room or modifies a score. Question reads happen once per open.
@@ -775,7 +775,7 @@ function saveGeneralSettings(event){
   else if(['blitz','tug','captain'].includes(c.settings?.arcade_mode))
    c.settings={...c.settings,stats_seconds:timing.stats_seconds,lead_seconds:timing.lead_seconds};
  }
- $('generalDialog').close();renderCards();msg('buildMessage','Общие настройки применены. Сохраните сборку, чтобы использовать их в игре.');QwizStage.audio.play('accept');
+ $('generalDialog').close();renderCards();buildSaveNotice('Настройки применены в редакторе. Сохраните сборку, чтобы использовать их в игре.');QwizStage.audio.play('accept');
 }
 function openGeneralBonusRules(){
  $('generalDialog').close();
@@ -798,7 +798,7 @@ function buildSignature(){
 function buildCheckRows(){
  return state.cards.map(c=>{
   const row=describeLaunchCard(c), bonus=window.QwizBonusSettings.issues(c);
-  return bonus.length?{...row,invalid:true,description:'Исправьте условия: '+bonus.join('; ')}:row;
+  return bonus.length?{...row,invalid:true,bonus:true,description:'Исправьте условия: '+bonus.join('; ')}:row;
  });
 }
 function renderBuildCheck(){
@@ -810,7 +810,9 @@ function renderBuildCheck(){
  if(!playable)notes.push('Добавьте раунд вопросов или мини-игру.');
  if(invalid)notes.push('Проверьте отмеченные карточки: '+invalid+'.');
  if(!saved)notes.push('Сохраните сборку перед созданием комнаты.');
- $('buildCheckStatus').textContent=notes.join(' ')||'Сборка сохранена. Можно создать комнату.';
+ const status=$('buildCheckStatus');
+ status.textContent=notes.join(' ')||'Сборка сохранена. Можно создать комнату.';
+ status.dataset.ready=String(!notes.length);
  $('buildCheckCards').innerHTML=launchPlanMarkup(plan,true);
  $('buildTry').disabled=!plan.length;
  $('buildGoLaunch').disabled=!saved||!playable||!!invalid||!named;
@@ -1117,7 +1119,7 @@ function launchPlanMarkup(plan,editable=false){
  return plan.map((row,i)=>'<li class="launch-plan-item'+(row.invalid?' is-unconfigured':'')+'">'+
   '<span class="launch-plan-number">'+(i+1)+'</span><span class="launch-plan-detail"><strong>'+
   esc(row.title)+'</strong><span>'+esc(row.description)+'</span>'+
-  (editable&&row.invalid?'<span>Уточните в настройках раунда или бонусов.</span>':'')+'</span></li>').join('');
+  '</span>'+(editable&&row.invalid?'<button type="button" class="small-button" data-fix-build-card="'+i+'"'+(row.bonus?' data-fix-bonus':'')+'>Исправить</button>':'')+'</li>').join('');
 }
 let launchPlanRequest=0;
 async function previewLaunchBuild(){
@@ -1567,6 +1569,15 @@ function wire(){
  for(const button of all('[data-build-tab]'))button.onclick=()=>setBuildEditorTab(button.dataset.buildTab);
  $('buildTitle').addEventListener('input',()=>{if(state.editorTab==='check')renderBuildCheck()});
  window.QwizBonusSettings.bind(()=>state.cards,()=>buildSaveNotice('Изменения пока только в редакторе. Сохраните сборку, чтобы применить их.'));
+ $('buildCheckCards').onclick=e=>{
+  const target=e.target.closest('[data-fix-build-card]');if(!target)return;
+  const i=Number(target.dataset.fixBuildCard);
+  if(target.hasAttribute('data-fix-bonus')){
+   setBuildEditorTab('bonuses');
+   const row=$('buildBonusRows').querySelector('[data-bonus-card="'+i+'"]');
+   if(row){row.open=true;row.querySelector('input:invalid, input')?.focus()}
+  }else{setBuildEditorTab('rounds');editCard(i)}
+ };
  $('buildTry').onclick=startBuildPreview;
  $('buildGoLaunch').onclick=goFromBuildToLaunch;
  $('cardForm').onsubmit=saveCard;$('saveBuild').onclick=saveBuild;

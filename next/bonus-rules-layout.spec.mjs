@@ -45,10 +45,24 @@ for(const w of [320,768,1440]){
   const rows=page.locator('.build-bonus-row');
   await expect(rows).toHaveCount(2);
   await expect(rows.first().locator('summary')).toContainText('Правильный ответ');
-  await expect(rows.first().locator('input')).toBeHidden();
+  await expect(rows.first().locator('input:visible')).toHaveCount(0);
   await expect(page.locator('#teamLabBonusPositive')).toBeHidden();
   await rows.last().locator('summary').click();
   await expect(rows.last().locator('input').first()).toBeVisible();
+  const fields=rows.last().locator('.build-bonus-fields input');
+  await expect(fields).toHaveCount(5);
+  for(const field of await fields.all()){
+   const hint=await field.getAttribute('aria-describedby');
+   await expect(page.locator('#'+hint)).toBeVisible();
+  }
+  const positions=await fields.evaluateAll(nodes=>nodes.map(node=>({
+   field:node.getBoundingClientRect().top,label:node.closest('label').getBoundingClientRect().top,
+   height:node.getBoundingClientRect().height
+  })));
+  for(const field of positions){
+   expect(field.height).toBe(44);
+   expect(positions.filter(n=>Math.abs(n.label-field.label)<1).every(n=>Math.abs(n.field-field.field)<1)).toBe(true);
+  }
   expect(await page.locator('#composer').evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
   expect(await page.evaluate(()=>window.calls)).toEqual([]);
  });
@@ -57,14 +71,18 @@ test('Shared time only changes the same draft on Apply and saves together, retai
  await boot(page);
  await bonusTab(page).click();
  const vote=page.locator('#buildVoteTime');
- await expect(vote.locator('option:checked')).toHaveText('Разное по играм');
+ await expect(vote).toHaveValue('');
+ await expect(page.locator('#buildVoteCurrent')).toContainText('разное время по играм');
  await expect(page.locator('#buildApplyVote')).toBeDisabled();
- await vote.selectOption('20');
+ await vote.fill('25');
+ await expect(page.locator('#buildVoteError')).toBeVisible();
+ await expect(page.locator('#buildApplyVote')).toBeDisabled();
+ await vote.fill('20');
  expect(await page.evaluate(()=>state.cards[1].settings.bonus_vote_seconds)).toBeUndefined();
  await page.locator('#buildApplyVote').click();
  const rows=page.locator('.build-bonus-row');
  await rows.last().locator('summary').click();
- await rows.last().locator('select').selectOption('24');
+ await rows.last().locator('[data-bonus-key=bonus_vote_seconds]').fill('24');
  await rows.first().locator('summary').click();
  const reward=rows.first().locator('[data-bonus-key="arcade_score_points"]');
  await expect(reward).toHaveAttribute('max','10');
@@ -108,4 +126,28 @@ test('Student walkthrough changes cards and never creates a room',async({page})=
  await expect(page.locator('#buildCheck')).toBeVisible();
  expect(await page.evaluate(()=>window.calls)).toEqual([]);
  expect(network).toEqual([]);
+});
+
+test('One round is edited on its card and shared timing lives in the launch tab',async({page})=>{
+ await boot(page,390);
+ await expect(page.locator('#generalSettings')).toBeHidden();
+ await page.locator('#appendRound').click();
+ const round=page.locator('#roundCards [data-type=round]').first();
+ await round.getByRole('button',{name:'Настроить раунд',exact:true}).click();
+ await expect(page.locator('#cardDialog')).toBeVisible();
+ await page.locator('#cardDialog [data-close]').first().click();
+ await checkTab(page).click();
+ await expect(page.locator('#buildCheckStatus')).toContainText('Проверьте отмеченные карточки');
+ await page.locator('#buildCheckCards [data-fix-build-card]').first().click();
+ await expect(page.locator('#cardDialog')).toBeVisible();
+ await page.locator('#cardDialog [data-close]').first().click();
+ await checkTab(page).click();
+ await page.getByRole('button',{name:'Настроить все раунды',exact:true}).click();
+ await expect(page.locator('#generalDialog')).toBeVisible();
+ await page.locator('#generalSeconds').fill('45');
+ await page.locator('#generalForm button[type=submit]').click();
+ await expect(page.locator('#buildCheck')).toBeVisible();
+ await expect(page.locator('#buildSaveNotice')).toContainText('Настройки применены в редакторе');
+ expect(await page.evaluate(()=>state.cards.find(c=>c.type==='round').settings.seconds)).toBe(45);
+ expect(await page.evaluate(()=>window.calls)).toEqual([]);
 });

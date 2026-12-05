@@ -1878,21 +1878,42 @@ body.studio-polish .page>.page-head{position:relative;isolation:isolate;overflow
 .card-play-shell:has(#cardStudentFrame:not([hidden])){height:calc(100dvh - 28px)}
 .card-play-screen-frame:has(#cardStudentFrame:not([hidden])){overflow:hidden}
 
-/* Saved-build editor: compact sections, shared draft, mobile-sized controls. */
-.build-editor-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:5px;background:#f2edf8;border-radius:14px;margin:14px 0}
-.build-editor-tabs button{flex:1 1 auto;min-height:44px;padding:8px 12px;border:1px solid transparent;border-radius:10px;background:none;color:#4e425e;font:inherit;font-weight:700;cursor:pointer}
-.build-editor-tabs button[aria-pressed="true"]{border-color:#ddccef;background:#fff;color:#56279a}
-.build-editor-tabs button:focus-visible,.build-bonus-row summary:focus-visible,.build-bonus-guide summary:focus-visible{outline:2px solid #6e44b4;outline-offset:2px}
-.build-bonus-time{display:flex;align-items:end;flex-wrap:wrap;gap:8px 14px}
-.build-bonus-time label,.build-bonus-fields label{display:grid;gap:5px;min-width:0;font-size:13px;font-weight:700}
-.build-bonus-time select,.build-bonus-fields select,.build-bonus-fields input{box-sizing:border-box;width:100%;min-height:44px}
-.build-bonus-time button{min-height:44px}
-.build-bonus-row,.build-bonus-guide{margin:8px 0;border:1px solid #e5dbf1;border-radius:12px;background:white}
-.build-bonus-row summary,.build-bonus-guide>summary{padding:12px;min-height:44px;box-sizing:border-box;cursor:pointer;color:#38244f;overflow-wrap:anywhere}
-.build-bonus-row summary span{display:block;margin-top:4px;color:#61566f;font-size:13px}
-.build-bonus-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;padding:0 12px 12px}
-.build-bonus-fields small{font-weight:400;color:#61566f}
-.build-bonus-guide>.team-lab-bonuses{margin:0 8px 8px}
+/* Saved-build editor uses the same Lavender surfaces and controls as Studio. */
+.build-editor-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:4px;border:1px solid var(--line);background:var(--surface);border-radius:var(--radius-sm);margin:14px 0}
+.build-editor-tabs button{flex:1 1 auto;min-height:44px;padding:8px 12px;border:0;border-radius:9px;background:none;color:var(--muted);font:inherit;font-weight:750}
+.build-editor-tabs button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-hover)}
+.build-editor-tabs button:focus-visible,.build-bonus-row summary:focus-visible,.build-bonus-guide summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.build-settings-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px 20px;padding:clamp(14px,2.3vw,22px);margin:0 0 10px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);box-shadow:var(--shadow)}
+.build-settings-card .eyebrow{margin-bottom:4px}
+.build-settings-card h3+.small-help,.build-settings-card h3+.build-check-status{margin-top:6px}
+.build-settings-card .small-help,.build-bonus-fields small{color:var(--muted);font-size:12px;line-height:1.45}
+.build-settings-note{padding:3px 2px 7px}
+.build-bonus-time{display:flex;align-items:end;gap:8px;min-width:0}
+.build-bonus-time label{width:90px}
+.build-bonus-time input,.build-bonus-fields input{height:44px;padding-block:8px}
+#buildVoteCurrent{margin-top:6px;color:var(--accent-hover)}
+#buildVoteError{grid-column:1/-1;margin:0}
+.build-bonus-row,.build-bonus-guide{margin:8px 0;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface)}
+.build-bonus-row summary,.build-bonus-guide>summary{padding:12px 15px;min-height:44px;cursor:pointer;color:var(--ink);overflow-wrap:anywhere}
+.build-bonus-row[open]>summary,.build-bonus-guide[open]>summary{background:var(--accent-soft);border-radius:11px 11px 0 0}
+.build-bonus-row summary span{display:block;margin:4px 0 0 17px;color:var(--muted);font-size:12px}
+.build-bonus-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:8px 14px;padding:14px 15px}
+.build-bonus-fields label{grid-template-rows:subgrid;grid-row:span 3}
+.build-bonus-fields input:not(:placeholder-shown):invalid{border-color:var(--danger)}
+.build-bonus-fields small{font-weight:450}
+.build-bonus-guide>.team-lab-bonuses{margin:8px}
+.build-check-review{display:block}
+.build-check-status{font-size:13px;color:var(--muted)}
+.build-check-status[data-ready="true"]{color:var(--success)}
+#buildCheckCards{grid-template-columns:minmax(0,1fr);gap:4px;margin:12px 0 0}
+#buildCheckCards .launch-plan-item{align-items:center;border:0;border-top:1px solid var(--line);border-radius:0;padding:8px 0}
+#buildCheckCards .launch-plan-item.is-unconfigured{color:var(--danger);background:none}
+#buildCheckCards .launch-plan-detail{flex:1}
+#buildCheckCards .small-button{min-height:44px}
+@media(max-width:680px){
+ .build-settings-card{grid-template-columns:minmax(0,1fr)}
+ .build-check-settings>button,.build-check-actions button{min-height:44px}
+}
 .build-preview-nav{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:0 10px}
 .build-preview-nav .small-button{min-height:44px}
 #buildBonusTime[hidden],#cardPlaySequence[hidden]{display:none}
