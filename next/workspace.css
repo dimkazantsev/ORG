@@ -1893,9 +1893,7 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
 .card-play-headline p{margin:2px 0}
 .card-play-header-actions{display:flex;align-items:center;gap:5px;flex:none}
 .card-play-header-actions button{display:grid;place-items:center;min-width:42px;width:42px;height:42px;min-height:42px;flex:none;padding:0;font-size:18px;border-radius:12px}
-.card-play-header-actions .card-play-next svg{display:none}
-.card-play-header-actions .card-play-next span{font-size:0}
-.card-play-header-actions .card-play-next::after{content:"→";grid-area:1/1}
+.card-play-header-actions button svg{display:block;width:20px;height:20px;margin:0;pointer-events:none}
 .card-preview-layout{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:205px minmax(0,1fr)}
 .card-preview-controls{min-height:0;display:flex;flex-direction:column;gap:8px;padding:15px 12px;border-right:1px solid #e8dff5;background:#fcfbff}
 .card-preview-heading{padding:0 6px;font-size:11px;font-weight:850;letter-spacing:.06em;color:#6b5a82;text-transform:uppercase}
@@ -1940,7 +1938,7 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
  .card-play-shell{height:calc(100dvh - 10px);max-height:none}
  .card-play-header{padding:7px 8px;gap:5px}
  .card-play-header-actions{gap:3px}
- .card-play-header-actions button{min-width:36px;width:36px;height:39px;min-height:39px}
+ .card-play-header-actions button{min-width:38px;width:38px;height:38px;min-height:38px}
  .card-play-label{font-size:8px;letter-spacing:.05em}
  .card-play-safety{padding:4px 8px}
  .card-preview-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}

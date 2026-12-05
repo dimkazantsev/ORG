@@ -337,7 +337,7 @@
  width:100%;min-width:0;height:100%;min-height:0;max-height:100%;
  padding:clamp(15px,2.5dvh,42px)!important;margin:0!important;
  gap:clamp(7px,1.45dvh,20px)!important;overflow-y:auto;overflow-x:hidden;
- text-align:center;isolation:isolate;
+ text-align:center;position:relative;isolation:isolate;
  background:
   radial-gradient(ellipse at 50% 28%,#fff 0%,#f0e6ffb0 30%,transparent 64%),
   radial-gradient(ellipse at 0 100%,#eee6fa,transparent 50%),
@@ -347,26 +347,26 @@
  color:#68439d;letter-spacing:.12em;font-size:clamp(10px,1.5dvh,17px);
  font-weight:850;line-height:1.3;
 }
-.shared-game-start .start-orbit{
- position:relative;display:grid;place-items:center;flex:none;isolation:isolate;
- width:clamp(88px,19dvh,200px);height:clamp(88px,19dvh,200px);
- border-radius:50%;border:2px solid #cdb1ed;
- background:radial-gradient(circle at 44% 35%,#fff 5%,#dfccff 58%,#b28ae8 100%);
- box-shadow:0 0 0 8px #e9dcfa80,0 15px 34px #7c49bf30,inset 0 5px 18px #ffffffbd;
- animation:start-orbit-float 4s ease-in-out infinite;
+/* Restore the original projector's star drift and five pulsing points on both screens. */
+.shared-game-start .welcome-orbit{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:-1}
+.shared-game-start .welcome-orbit span{
+ position:absolute;display:block;font-size:clamp(33px,11vw,154px);line-height:1;opacity:.48;
+ animation:qwiz-float 5s ease-in-out infinite alternate
 }
-.shared-game-start .start-orbit::before{
- content:"";position:absolute;inset:11%;border-radius:50%;
- border:1.5px dashed #af89e4;opacity:.8;
+.shared-game-start .welcome-orbit span:nth-child(1){top:9%;left:8%;color:#9176ea}
+.shared-game-start .welcome-orbit span:nth-child(2){bottom:8%;right:10%;color:#d79c39;animation-delay:-2s}
+.shared-game-start .welcome-orbit span:nth-child(3){top:15%;right:11%;color:#af88e7;animation-delay:-3s}
+@keyframes qwiz-float{from{transform:translateY(-12px) rotate(-8deg)}to{transform:translateY(14px) rotate(11deg)}}
+.shared-game-start .welcome-dots{display:flex;flex:none;gap:8px;margin:0}
+.shared-game-start .welcome-dots i{
+ width:clamp(6px,1.3dvh,12px);height:clamp(6px,1.3dvh,12px);
+ border-radius:50%;background:#9470e2;animation:qwiz-pulse 1.2s ease-in-out infinite alternate
 }
-.shared-game-start .start-orbit i{
- position:absolute;display:block;font-style:normal;font-size:clamp(15px,3dvh,33px);
- color:#7951bd;text-shadow:0 3px 8px #ffffffb8;
-}
-.shared-game-start .start-orbit i:nth-child(1){top:5%;left:40%;font-size:clamp(23px,4.2dvh,46px)}
-.shared-game-start .start-orbit i:nth-child(2){left:13%;top:43%}
-.shared-game-start .start-orbit i:nth-child(3){right:14%;top:39%}
-.shared-game-start .start-orbit i:nth-child(4){bottom:13%;left:44%}
+.shared-game-start .welcome-dots i:nth-child(2){animation-delay:.2s}
+.shared-game-start .welcome-dots i:nth-child(3){animation-delay:.4s}
+.shared-game-start .welcome-dots i:nth-child(4){animation-delay:.6s}
+.shared-game-start .welcome-dots i:nth-child(5){animation-delay:.8s}
+@keyframes qwiz-pulse{to{transform:scale(.45);opacity:.4}}
 .shared-game-start h1{
  font-size:clamp(28px,5.8dvh,72px)!important;line-height:1.12!important;
  letter-spacing:-.04em;margin:0!important;color:#2e263a;
@@ -398,15 +398,12 @@
  color:#584374;font-size:clamp(11px,1.7dvh,17px);font-weight:750;
  overflow-wrap:anywhere;
 }
-@keyframes start-orbit-float{50%{transform:translateY(-5px)}}
 @media(max-height:560px){
- .shared-game-start .start-orbit{width:clamp(62px,14dvh,100px);height:clamp(62px,14dvh,100px)}
  .shared-game-start .start-team-list{max-height:17dvh}
  #gameContent>.shared-game-start,#projectionMain>.shared-game-start{gap:6px!important}
 }
-@media(prefers-reduced-motion:reduce){.shared-game-start .start-orbit{animation:none}}
+@media(prefers-reduced-motion:reduce){.shared-game-start .welcome-orbit span,.shared-game-start .welcome-dots i{animation:none}}
 @media(min-width:900px) and (min-height:580px){
  #projectionMain>.shared-game-start h1{font-size:clamp(48px,8.1dvh,106px)!important}
  #projectionMain>.shared-game-start .start-subtitle{font-size:clamp(17px,2.6dvh,28px)!important}
- #projectionMain>.shared-game-start .start-orbit{width:clamp(125px,20dvh,225px);height:clamp(125px,20dvh,225px)}
 }
