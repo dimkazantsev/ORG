@@ -94,21 +94,19 @@
 .geo-game .geo-options button:disabled{cursor:default}
 
 
-/* Map interaction: confirmation is revealed by one tap, not a disabled footnote. */
+/* The confirmation action remains visible while its enabled state changes. */
 .geo-game .geo-confirm{
- display:block;position:sticky;bottom:6px;z-index:8;
+ display:block;
  width:100%;min-height:54px;margin:10px 0 6px;
  border:2px solid #6d39cb;border-radius:15px;
  background:linear-gradient(140deg,#8a55ec,#6938ca);
  color:white;font-size:clamp(14px,3.8vw,19px);font-weight:850;
  box-shadow:0 9px 25px #51348b42;
- cursor:pointer;animation:geo-confirm-appear .25s cubic-bezier(.2,.8,.2,1);
+ cursor:pointer;
 }
 .geo-game .geo-map-svg .geo-region.geo-selected{fill:#9160eb!important;stroke:#37188d!important;stroke-width:4!important}
 .geo-game .geo-map-frame{outline:1px solid #ddcef0}
 .geo-game .geo-answer-feedback{font-size:clamp(14px,3.9vw,19px);padding:14px 16px;line-height:1.4}
-@keyframes geo-confirm-appear{from{opacity:.2;transform:translateY(8px)}to{opacity:1;transform:none}}
-@media(prefers-reduced-motion:reduce){.geo-game .geo-confirm:not([hidden]){animation:none}}
 
 /* First-tap response: instantly visible request state, with no accidental second input. */
 .geo-game .geo-options .geo-option-pending{
@@ -345,24 +343,12 @@
 .geo-game .geo-message .geo-result-label.is-wrong{color:#655184}
 
 
-/* After map confirmation, replace the action in the same fixed slot
-   with the server-authoritative answer; no second click required. */
-.geo-game .geo-confirm-result{
- box-sizing:border-box;display:flex;align-items:center;justify-content:center;
- gap:12px;position:sticky;bottom:6px;z-index:8;
- width:100%;min-height:60px;padding:9px 14px;margin:10px 0 6px;
- border:2px solid;border-radius:15px;font-size:clamp(13px,3.6vw,17px);
- box-shadow:0 6px 20px #251b3720;overflow-wrap:anywhere;
-}
-.geo-game .geo-confirm-result>span:last-child{display:flex;flex-direction:column;gap:3px;min-width:0}
-.geo-game .geo-confirm-result strong{font-weight:900;line-height:1.12}
-.geo-game .geo-confirm-result small{font-size:clamp(12px,3.2vw,15px);line-height:1.25;font-weight:750}
-.geo-game .geo-confirm-result-icon{flex:none;font-size:23px;line-height:1}
-.geo-game .geo-confirm-result.is-correct{
- border-color:#228954;background:#e2f7e9;color:#11613d;
-}
-.geo-game .geo-confirm-result.is-wrong{
- border-color:#c44c65;background:#ffebef;color:#a22246;
+/* Keep the Confirm button and feedback at fixed heights through reveal. */
+.geo-game .geo-confirm-result.is-correct{color:#167849}
+.geo-game .geo-confirm-result.is-wrong{color:#a22246}
+.geo-game:has(>.geo-confirm)>.geo-message{min-height:2.4em;line-height:1.2}
+.player-compact #gameView #gameContent .geo-game:has(>.geo-confirm)>.geo-message{
+ flex:0 0 26px;min-height:26px;max-height:26px;line-height:13px;overflow:hidden;
 }
 /* Wrong selected region is red even if it retained the purple 'selected'
    class. The authoritative right region is always green. */

@@ -5,6 +5,8 @@
 (()=>{
  const MAP_URL='https://raw.githubusercontent.com/prokopenkoad42-creator/karta-rossii/ea0c39727c406603402ce35121cc5f52dcdc9e3a/data/regions.topojson';
  const sessions=new Map();
+ const FULL_MAP='0 0 1120 480';
+ const tapSlop=e=>e.pointerType==='touch'||e.pointerType==='pen'?12:7;
  const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const labels={locate:'Найди субъект',identify:'Определи субъект',capital:'Административный центр',flag:'Узнай по флагу',
   silhouette:'Узнай по контуру',neighbour:'Соседние субъекты',detective:'Географический детектив',district:'Федеральный округ',coat:'Герб субъекта'};
@@ -102,9 +104,9 @@
   // The final answer must be revealed even when the server closes the round.
   if(!v.active&&!feedbackActive){root.innerHTML='<div class="geo-wait">Раунд карты завершён.</div>';return}
    const q=feedbackActive?(t.revealQuestion||v.question):v.question,done=!q||(!v.open&&!feedbackActive);
-   const key=[v.index,q?.mode,q?.name,q?.region,feedbackActive].join(':');
+   const key=[v.index,q?.mode,q?.name,q?.region,feedbackActive,done].join(':');
    const taskKey=[v.index,q?.mode,q?.name,q?.region].join(':');
-   if(t.taskKey!==undefined&&t.taskKey!==taskKey&&!feedbackActive){t.selectedRegion=null;t.message='';}
+   if(t.taskKey!==undefined&&t.taskKey!==taskKey&&!feedbackActive){t.selectedRegion=null;t.message='';t.pointers?.clear();}
    if(!feedbackActive)t.taskKey=taskKey;
    if(t.renderKey===key&&root.querySelector('.geo-game')){
      const time=root.querySelector('.geo-footer>span');if(time)time.textContent='Осталось '+Math.max(0,v.remaining)+' сек.';
@@ -116,7 +118,7 @@
    // A new "find this region" task must not inherit the previous answer's zoom.
    if(t.viewportTaskKey!==taskKey){
      t.viewportTaskKey=taskKey;
-     if(q?.mode==='locate'&&!feedbackActive)t.zoomBox=null;
+     if(q?.mode==='locate'&&!feedbackActive){t.zoomBox=null;t.zoomAnchor=null;}
    }
   let hint='';
   if(q?.mode==='detective')hint='<div class="geo-clues"><span>Подсказка 1: '+esc(q.region_type)+'</span><span>Подсказка 2: '+esc(q.district)+'</span><span>Подсказка 3: центр — '+esc(q.capital)+'</span></div>';
@@ -135,24 +137,18 @@
    (done?'<div class="geo-done"><h2>'+(v.finished?'Готово!':'Время вышло')+'</h2><p>Верно: '+v.correct+' из '+v.total+'. Баллы сохранены на сервере.</p></div>':
    '<h2>'+esc(prompt(q))+'</h2>'+hint+visual+
    (showMap&&qmode!=='silhouette'?'<div class="geo-map-toolbar" aria-label="Масштаб карты"><button type="button" data-geo-zoom="in" aria-label="Увеличить">＋</button><button type="button" data-geo-zoom="out" aria-label="Уменьшить">−</button><button type="button" data-geo-zoom="reset">Вся карта</button></div>':'')+
-   (interactive?'<p class="geo-tip">Коснитесь региона и подтвердите выбор. Карту можно перемещать одним пальцем, увеличивать двумя.</p>'+
-    (feedbackActive?'<div class="geo-confirm-result '+(t.lastAnswer.correct?'is-correct':'is-wrong')+'" role="status" aria-live="assertive">'+
-      '<span class="geo-confirm-result-icon" aria-hidden="true">'+(t.lastAnswer.correct?'✓':'✕')+'</span>'+
-      '<span><strong>'+(t.lastAnswer.correct?'Верно!':'Неверно!')+'</strong><small>Правильный ответ: '+esc(correctName||'выделенный зелёным регион')+'</small></span></div>':
-     '<button type="button" class="geo-confirm" data-geo-confirm '+(!t.selectedRegion||t.busy?'disabled':'')+' aria-label="Подтвердить выбранный регион">Подтвердить выбор</button>')
+   (interactive?'<p class="geo-tip">Коснитесь региона, затем подтвердите. Перемещайте карту пальцем, приближайте двумя или кнопкой «+».</p>'+
+     '<button type="button" class="geo-confirm" data-geo-confirm '+(feedbackActive||!t.selectedRegion||t.busy?'disabled':'')+' aria-label="Подтвердить выбранный регион">Подтвердить выбор</button>'
     :options(q,t,feedbackActive)))+
-   '<p class="geo-message" role="status" aria-live="polite">'+(feedbackActive?(interactive?'':feedback+' Правильный ответ: '+esc(correctName||'см. выделенный вариант')):esc(t.message||''))+'</p>'+
+   '<p class="geo-message" role="status" aria-live="polite">'+(feedbackActive?
+    (interactive?'<span class="geo-confirm-result '+(t.lastAnswer.correct?'is-correct':'is-wrong')+'">'+(t.lastAnswer.correct?'Верно!':'Неверно!')+' Правильный ответ: '+esc(correctName||'выделенный зелёным регион')+'</span>':feedback+' Правильный ответ: '+esc(correctName||'см. выделенный вариант'))
+    :esc(t.message||''))+'</p>'+
    '<div class="geo-footer"><span>Осталось '+v.remaining+' сек.</span><small>Результат каждого игрока индивидуален</small></div></section>';
   const nextSvg=root.querySelector('.geo-map-frame .geo-map-svg');
    if(nextSvg&&!nextSvg.classList.contains('geo-silhouette')){
      // Fill the available phone viewport without distorting the outline.
      // Touch drag and zoom controls expose regions outside the initial crop.
      nextSvg.setAttribute('preserveAspectRatio','xMidYMid meet');
-     if(!t.zoomBox&&window.matchMedia('(max-width:680px)').matches){
-        // Start at a readable crop and allow horizontal dragging to every region.
-        const w=Math.max(440,Math.min(790,Math.round(window.innerWidth*1.9)));
-        t.zoomBox=[Math.round((1120-w)/2),0,w,480].join(' ');
-     }
      if(t.zoomBox)nextSvg.setAttribute('viewBox',t.zoomBox);
      if(t.selectedRegion&&!feedbackActive)nextSvg.querySelectorAll('.geo-region').forEach(p=>p.classList.toggle('geo-selected',p.dataset.region===t.selectedRegion));
      const correctId=feedbackActive?(t.lastAnswer.correct_region_id||(qmode==='identify'?q?.region:null)):null;
@@ -179,10 +175,24 @@
    if(showMap&&!geometry&&!done&&!t.mapPending&&!t.mapError){t.mapPending=true;loadMap().then(()=>{t.mapPending=false;t.renderKey=null;roundState(t)}).catch(e=>{t.mapPending=false;t.mapError=true;t.renderKey=null;t.message='Геометрия недоступна: '+e.message;roundState(t)})}
  }
  async function fetchView(t,answer=null){
-  if(t.busy||t.closed)return;
+  if(t.closed||t.busy)return;
+  if(answer===null){
+   if(!t.reading)t.reading=queryView(t,null).finally(()=>{t.reading=null;});
+   return t.reading;
+  }
+  const taskKey=t.taskKey;
   t.busy=true;
   try{
-   const {data,error}=await t.client.rpc('qwiz_geo_play',{p_room:t.roomId,p_answer:answer});
+   // Do not let a delayed poll advance the question beneath a queued answer.
+   await t.reading;
+   if(!t.closed&&t.view?.open&&t.taskKey===taskKey&&Date.now()>=t.feedbackUntil)await queryView(t,answer);
+  }finally{t.busy=false;}
+ }
+ async function queryView(t,answer){
+  try{
+   const request=t.client.rpc('qwiz_geo_play',{p_room:t.roomId,p_answer:answer});
+   const {data,error}=await (answer===null&&typeof request.abortSignal==='function'?request.abortSignal(AbortSignal.timeout(4500)):request);
+   if(t.closed)return;
    if(error)throw error;
    if(data.last_answer&&(answer!==null||data.timed_out===true)){
      t.revealQuestion=t.view?.question;
@@ -194,16 +204,16 @@
      }},1770);
    }
    t.view=data;
-   t.message=answer===null?'':data.last_correct?'Верно! +10 очков':'Нет, этот ответ неверный.';
+   if(answer!==null)t.message=data.last_correct?'Верно! +10 очков':'Нет, этот ответ неверный.';
    roundState(t);
   }catch(e){
+    if(t.closed||(answer===null&&t.busy))return;
     t.message=e.message||'Нет связи. Попробуйте ещё раз.';
     const notice=t.root?.querySelector('.geo-message');
     if(notice)notice.textContent=t.message;
     const buttons=t.root?.querySelectorAll('[data-geo-answer], [data-geo-confirm]');
-    buttons?.forEach(button=>{button.disabled=false;button.removeAttribute('aria-busy');button.classList.remove('geo-option-pending');if(button.matches('[data-geo-confirm]'))button.textContent='Подтвердить выбор'});
+    buttons?.forEach(button=>{button.disabled=button.matches('[data-geo-confirm]')&&!t.selectedRegion;button.removeAttribute('aria-busy');button.classList.remove('geo-option-pending');if(button.matches('[data-geo-confirm]'))button.textContent='Подтвердить выбор'});
   }
-  finally{t.busy=false}
  }
  function bindZoom(root){
   const svg=root.querySelector('.geo-map-svg');if(!svg)return;
@@ -223,18 +233,21 @@
   const rect=svg.getBoundingClientRect();
   if(!rect.width||!rect.height)return;
   let [x,y,w,h]=svg.getAttribute('viewBox').split(' ').map(Number);
-  const u=px===null?.5:Math.max(0,Math.min(1,(px-rect.left)/rect.width));
-  const v=py===null?.5:Math.max(0,Math.min(1,(py-rect.top)/rect.height));
+  const fit=Math.min(rect.width/w,rect.height/h),mapW=w*fit,mapH=h*fit;
+  const u=px===null?.5:Math.max(0,Math.min(1,(px-rect.left-(rect.width-mapW)/2)/mapW));
+  const v=py===null?.5:Math.max(0,Math.min(1,(py-rect.top-(rect.height-mapH)/2)/mapH));
   const nw=Math.max(55,Math.min(1120,w/Math.max(.4,Math.min(2.5,scale)))),nh=nw*480/1120;
-  x=Math.max(0,Math.min(1120-nw,x+(w-nw)*u-dx*nw/rect.width));
-  y=Math.max(0,Math.min(480-nh,y+(h-nh)*v-dy*nh/rect.height));
+  x=Math.max(0,Math.min(1120-nw,x+(w-nw)*u-dx*nw/mapW));
+  y=Math.max(0,Math.min(480-nh,y+(h-nh)*v-dy*nh/mapH));
   svg.setAttribute('viewBox',[x,y,nw,nh].join(' '));
  }
  function selectRegion(t,node){
   const selected=node?.dataset?.region;
   if(!selected||t.busy||!t.view?.open||t.view?.question?.mode!=='locate')return false;
   t.selectedRegion=selected;
-  t.root.querySelectorAll('.geo-region').forEach(p=>p.classList.toggle('geo-selected',p.dataset.region===selected));
+  const previous=t.root.querySelector('.geo-region.geo-selected');
+  if(previous!==node)previous?.classList.remove('geo-selected');
+  node.classList.add('geo-selected');
   const button=t.root.querySelector('[data-geo-confirm]');
   if(button){button.disabled=false;button.textContent='Подтвердить выбор';button.setAttribute('aria-label','Подтвердить выбранный регион');}
   t.message='Регион выбран. Нажмите «Подтвердить».';
@@ -253,15 +266,10 @@
    if(e.target.closest('[data-geo-map-retry]')){t.mapError=false;t.message='Повторяем загрузку карты…';roundState(t);return}
    const zoom=e.target.closest('[data-geo-zoom]');
    if(zoom){const svg=root.querySelector('.geo-map-frame .geo-map-svg');if(!svg)return;
-    const action=zoom.dataset.geoZoom;let [x,y,w,h]=svg.getAttribute('viewBox').split(' ').map(Number);
-    if(action==='reset'){
-      const narrow=window.matchMedia('(max-width:680px)').matches;
-      w=narrow?Math.max(440,Math.min(790,Math.round(window.innerWidth*1.9))):1120;
-      x=(1120-w)/2;y=0;h=480;
-     }
-    else{const f=action==='in'?.72:1.38;const nw=Math.max(55,Math.min(1120,w*f)),nh=nw*480/1120;
-     x=Math.max(0,Math.min(1120-nw,x+(w-nw)/2));y=Math.max(0,Math.min(480-nh,y+(h-nh)/2));w=nw;h=nh}
-    t.zoomBox=[x,y,w,h].join(' ');svg.setAttribute('viewBox',t.zoomBox);return;
+    const action=zoom.dataset.geoZoom;
+    if(action==='reset'){t.zoomAnchor=null;svg.setAttribute('viewBox',FULL_MAP);}
+    else modifyView(svg,action==='in'?1/.72:1/1.38,0,0,t.zoomAnchor?.x??null,t.zoomAnchor?.y??null);
+    t.zoomBox=svg.getAttribute('viewBox');return;
    }
    if(Date.now()<t.feedbackUntil||t.busy)return;
    // Map dragging suppression never blocks an ordinary answer or Confirm button.
@@ -293,9 +301,12 @@
   };
   root.addEventListener('click',t.onClick);
   t.onPointerDown=e=>{
-   const svg=e.target.closest?.('.geo-map-frame .geo-map-svg');if(!svg||t.busy||Date.now()<t.feedbackUntil)return;
+   const svg=e.target.closest?.('.geo-map-frame .geo-map-svg');if(!svg||t.busy||Date.now()<t.feedbackUntil||e.button!==0)return;
+   // Keep tracking the gesture if the pointer leaves the map frame.
+   try{svg.setPointerCapture(e.pointerId)}catch{}
    t.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY,region:e.target.closest?.('[data-region]')||null});
    if(t.pointers.size===1)t.gestureMoved=false;
+   else t.gestureMoved=true;
     // A drag or pinch must not submit a region as an answer.
   };
   t.onPointerMove=e=>{
@@ -306,7 +317,7 @@
    t.pointers.set(e.pointerId,{...old,x:e.clientX,y:e.clientY});
    const now=[...t.pointers.values()];
    const dragDistance=Math.hypot(e.clientX-old.startX,e.clientY-old.startY);
-   if(before.length===1&&dragDistance<14)return; // A small normal click must still select a region.
+   if(before.length===1&&!t.gestureMoved&&dragDistance<=tapSlop(e))return;
    if(Math.abs(dx)+Math.abs(dy)<.5)return;
    t.gestureMoved=true;t.suppressUntil=Date.now()+850;e.preventDefault();
    if(before.length===1)modifyView(svg,1,dx,dy);
@@ -323,16 +334,13 @@
    t.pointers.delete(e.pointerId);
    if(e.type==='pointercancel'||!pointer)return;
    const traveled=Math.hypot(e.clientX-pointer.startX,e.clientY-pointer.startY);
-   if(t.gestureMoved||traveled>7||t.pointers.size){
+   if(t.gestureMoved||traveled>tapSlop(e)||t.pointers.size){
      t.suppressUntil=Date.now()+550;return;
    }
-   // Only accept the exact path under the released pointer, and only if it
-   // agrees with the region that received pointerdown. A border or a pan
-   // must not select a different overlapping polygon.
-   const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('.geo-map-svg path.geo-region[data-region]');
-   if(hit&&hit===pointer.region&&t.root.contains(hit)){
-     if(selectRegion(t,hit))t.regionPointerSelectedUntil=Date.now()+850;
-   }
+   // For a short tap, keep the polygon actually pressed; a finger may
+   // drift a few pixels across its border. Never infer a nearby region.
+   t.zoomAnchor={x:e.clientX,y:e.clientY};
+   if(pointer.region&&t.root.contains(pointer.region))selectRegion(t,pointer.region);
   };
   t.onWheel=e=>{
    const svg=e.target.closest?.('.geo-map-frame .geo-map-svg');if(!svg)return;
@@ -343,7 +351,7 @@
   t.onKeyDown=e=>{
    if((e.key!=='Enter'&&e.key!==' ')||!e.target.matches?.('.geo-region[data-region]'))return;
    e.preventDefault();if(t.busy||!t.view?.open||t.view?.question?.mode!=='locate')return;
-   if(selectRegion(t,e.target))root.querySelector('[data-geo-confirm]')?.focus();
+   if(selectRegion(t,e.target))root.querySelector('[data-geo-confirm]')?.focus({preventScroll:true});
   };
   root.addEventListener('pointerdown',t.onPointerDown);
   root.addEventListener('pointermove',t.onPointerMove);
