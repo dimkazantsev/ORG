@@ -152,23 +152,24 @@ test('One round is edited on its card and shared timing lives in the launch tab'
  expect(await page.evaluate(()=>window.calls)).toEqual([]);
 });
 
-test('Tap Battle adaptation is optional per saved round and only saves on the normal build action',async({page})=>{
+test('One roster setting applies to all four mini-games without changing other cards or sending extra requests',async({page})=>{
  await boot(page);
  await page.evaluate(()=>{
-  state.cards.splice(2,0,{type:'bonus',title:'Тап-баттл',settings:{arcade_mode:'tug',arcade_score_points:15}});
+  for(const [title,arcade_mode] of [['Тап-баттл','tug'],['Мэмори капитанов','captain']]){
+   state.cards.splice(-1,0,{type:'bonus',title,settings:{arcade_mode,arcade_score_points:15}});
+  }
  });
  await bonusTab(page).click();
- const tap=page.locator('.build-bonus-row', {hasText:'Тап-баттл'});
- await tap.locator('summary').click();
- await expect(page.locator('#buildBonusRows input[type=checkbox]')).toHaveCount(1);
- const control=tap.getByRole('checkbox',{name:/Учитывать размер команд/});
+ const control=page.getByRole('checkbox',{name:/Подстраивать под размер команд/});
  await expect(control).not.toBeChecked();
  await control.check();
- await expect(tap.locator('summary')).toContainText('Учёт размера команд');
+ await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(4);
  expect(await page.evaluate(()=>window.calls)).toEqual([]);
  await page.locator('#saveBuild').click();
  await expect(page.locator('#buildSaveNotice')).toContainText('Сборка сохранена');
  const cards=await page.evaluate(()=>window.calls.find(([,args])=>args.p_action==='build_save')[1].p_input.cards);
- expect(cards.find(c=>c.settings.arcade_mode==='tug').settings.adaptive_team_size).toBe(true);
- expect(cards.find(c=>c.settings.arcade_mode==='blitz').settings.adaptive_team_size).toBeUndefined();
+ expect(cards.filter(c=>c.settings.adaptive_team_size).map(c=>c.settings.arcade_mode)).toEqual(['blitz','sequence_memory','tug','captain']);
+ expect(cards[0].settings.adaptive_team_size).toBeUndefined();
+ await control.uncheck();
+ await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(0);
 });

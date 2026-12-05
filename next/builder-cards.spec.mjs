@@ -51,7 +51,7 @@ test('New geography and arcade cards insert after current card, retaining their 
 });
 
 for(const width of [390,768,1440]){
- test('Cards remain square, without clipping controls at width '+width,async({page})=>{
+ test('Compact cards contain all controls at width '+width,async({page})=>{
   await page.setViewportSize({width,height:940});
   const cards=page.locator('#roundCards .round-card');
   await expect(cards).toHaveCount(3);
@@ -64,7 +64,7 @@ for(const width of [390,768,1440]){
    })};
   }));
   for(const c of measurements){
-   expect(Math.abs(c.width-c.height)).toBeLessThanOrEqual(2);
+   expect(c.height).toBeLessThan(Math.min(c.width,210));
    expect(c.controls.every(b=>b.inside)).toBe(true);
    expect(c.controls.every(b=>b.width>=28&&b.height>=28)).toBe(true);
   }
