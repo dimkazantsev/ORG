@@ -95,7 +95,7 @@ test('Shared time only changes the same draft on Apply and saves together, retai
  await checkTab(page).click();
  await expect(page.locator('#buildGoLaunch')).toBeDisabled();
  await page.locator('#saveBuild').click();
- await expect(page.locator('#buildSaveNotice')).toContainText('Сборка сохранена');
+ await expect(page.locator('#buildSaveToast')).toHaveText('Сборка сохранена');
  await expect(page.locator('#buildGoLaunch')).toBeEnabled();
  const calls=await page.evaluate(()=>window.calls);
  expect(calls.map(c=>c[1].p_action)).toEqual(['build_save']);
@@ -167,7 +167,7 @@ test('One roster setting applies to all four mini-games without changing other c
  await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(4);
  expect(await page.evaluate(()=>window.calls)).toEqual([]);
  await page.locator('#saveBuild').click();
- await expect(page.locator('#buildSaveNotice')).toContainText('Сборка сохранена');
+ await expect(page.locator('#buildSaveToast')).toHaveText('Сборка сохранена');
  const cards=await page.evaluate(()=>window.calls.find(([,args])=>args.p_action==='build_save')[1].p_input.cards);
  expect(cards.filter(c=>c.settings.adaptive_team_size).map(c=>c.settings.arcade_mode)).toEqual(['blitz','sequence_memory','tug','captain']);
  expect(cards[0].settings.adaptive_team_size).toBeUndefined();
@@ -179,7 +179,7 @@ test('Save and delete refresh the build list without fetching the question bank 
  await boot(page);
  await page.locator('#buildTitle').fill('ОРГ короткий');
  await page.locator('#saveBuild').click();
- await expect(page.locator('#buildSaveNotice')).toContainText('Сборка сохранена');
+ await expect(page.locator('#buildSaveToast')).toHaveText('Сборка сохранена');
  await expect(page.locator('#savedBuilds [data-load-build="saved"]')).toContainText('ОРГ короткий');
  await expect(page.locator('#launchBuild option[value=saved]')).toHaveText('ОРГ короткий');
  await page.locator('#showBuildLibrary').click();
@@ -189,3 +189,34 @@ test('Save and delete refresh the build list without fetching the question bank 
  await expect(page.locator('#launchBuild option[value=saved]')).toHaveCount(0);
  expect(await page.evaluate(()=>window.calls.map(([,args])=>args.p_action))).toEqual(['build_save','build_delete']);
 });
+
+for (const w of [320,768,1440]) {
+ test('Save confirmation is transient, button-free and does not cover the update notice at '+w+'px',async({page})=>{
+  await boot(page,w);
+  await page.clock.install();
+  await page.evaluate(()=>{
+   const update=document.createElement('aside');
+   update.id='qwizUpdateBanner';
+   update.style.cssText='position:fixed;bottom:12px;left:50%;transform:translateX(-50%);width:220px;height:48px';
+   update.append(Object.assign(document.createElement('button'),{textContent:'Обновить'}));
+   document.body.append(update);
+  });
+  await page.locator('#renameBuild').click();
+  await page.locator('#buildTitle').fill('ОРГ новая');
+  await page.locator('#saveBuild').click();
+  const notice=page.locator('#buildSaveToast');
+  await expect(notice).toHaveText('Сборка сохранена');
+  await expect(notice).toHaveAttribute('role','status');
+  await expect(notice.getByRole('button')).toHaveCount(0);
+  await expect(page.locator('#buildSaveNotice')).toBeHidden();
+  await expect(page.getByRole('button',{name:'Обновить',exact:true})).toBeVisible();
+  const toast=await notice.boundingBox(), update=await page.locator('#qwizUpdateBanner').boundingBox();
+  expect(toast.x).toBeGreaterThanOrEqual(0);
+  expect(toast.x+toast.width).toBeLessThanOrEqual(w);
+  expect(toast.y+toast.height).toBeGreaterThan(800);
+  expect(toast.y+toast.height).toBeLessThan(update.y);
+  await page.clock.fastForward(5000);
+  await expect(notice).toBeEmpty();
+  expect((await page.evaluate(()=>window.calls)).map(c=>c[1].p_action)).toEqual(['build_save']);
+ });
+}

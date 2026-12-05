@@ -1217,7 +1217,7 @@ test('Arcade-only builds save and compile without a standard question round',()=
  assert.equal([card('round'),card('finale')].some(canPlay),true);
  assert.match(editor,/if\(!state\.cards\.some\(validBuildActivity\)\)/);
  assert.doesNotMatch(editor,/if\(!state\.cards\.some\(c=>c\.type==='round'\)\)/);
- assert.match(editor,/buildSaveNotice\('Сборка сохранена/);
+ assert.match(editor,/buildSaveToast\('Сборка сохранена'\)/);
  assert.match(html,/id="buildSaveNotice"/);
  assert.match(migration,/jsonb_array_elements\(v_timeline\)/);
  assert.match(migration,/('blitz','captain','tug','russia_map')/);

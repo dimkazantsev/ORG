@@ -1035,7 +1035,15 @@ function validBuildActivity(card){
   ['blitz','captain','tug','sequence_memory','russia_map'].includes(card?.settings?.arcade_mode))return true;
  return false;
 }
+let buildSaveToastTimer;
+function buildSaveToast(text=''){
+ const toast=$('buildSaveToast');
+ clearTimeout(buildSaveToastTimer);
+ toast.textContent=text;
+ if(text)buildSaveToastTimer=setTimeout(()=>{toast.textContent=''},4000);
+}
 function buildSaveNotice(text='',isError=false){
+ buildSaveToast();
  msg('buildMessage',text,isError);
  const el=$('buildSaveNotice');
  if(!el)return;
@@ -1081,7 +1089,8 @@ async function saveBuild(){
   rememberSavedSummary(result.id,title,state.buildDescription||'');
   renderBuilds();renderCards();
   savePosition();
-  buildSaveNotice('Сборка сохранена. Игры можно запускать без обычных раундов вопросов.');
+  buildSaveNotice();
+  buildSaveToast('Сборка сохранена');
 
  }catch(e){
   buildSaveNotice(e?.message||'Не удалось сохранить сборку.',true);
