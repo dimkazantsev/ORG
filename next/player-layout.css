@@ -1279,3 +1279,5 @@ html.player-compact #gameView{position:fixed;z-index:20;inset:var(--player-top,0
 .player-compact #gameContent .arcade-player[data-arcade-root="sequence_memory"] .arcade-secret-panel{
  flex:0 0 auto
 }
+
+.player-compact #gameView video.rich-media{max-height:clamp(118px,24dvh,190px);border-radius:10px;background:#211b31}

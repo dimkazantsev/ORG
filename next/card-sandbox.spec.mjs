@@ -45,8 +45,9 @@ test('Intro and final show the exact participant renderer without Supabase or ro
  await page.locator('[data-play-card="0"]').click();
  await expect(student.locator('#gameContent .shared-game-start h1')).toHaveText('Начало игры');
  await expect(page.locator('#cardPlaySteps option')).toHaveCount(1);
- await expect(page.locator('#cardPlayPrev')).toBeDisabled();
- await expect(page.locator('#cardPlayNext')).toBeEnabled();
+ await expect(page.locator('#cardPlayStageNavigation')).toBeHidden();
+ await expect(page.locator('#cardPlayPreviousCard')).toBeDisabled();
+ await expect(page.locator('#cardPlayNextCard')).toBeEnabled();
  const child=await page.locator('#cardStudentFrame').evaluate(n=>({width:n.contentWindow.innerWidth,member:n.contentWindow.ctx?.roomCode??null}));
  expect(child.member).toBeNull();
  await page.locator('[data-card-close]').click();
@@ -334,7 +335,7 @@ test('Preview controls have centered SVGs in equally sized buttons at phone and 
   await page.setViewportSize({width,height:800});
   await page.locator('[data-play-card="1"]').click();
   const buttons=page.locator('.card-play-header-actions button:visible');
-  await expect(buttons).toHaveCount(4);
+  await expect(buttons).toHaveCount(2);
   const positions=await buttons.evaluateAll(nodes=>nodes.map(b=>{
    const r=b.getBoundingClientRect(),g=b.querySelector('svg').getBoundingClientRect();
    return {x:g.x+g.width/2-r.x-r.width/2,y:g.y+g.height/2-r.y-r.height/2,w:r.width,h:r.height,icon:g.width,row:r.y};
@@ -397,7 +398,7 @@ test('Secret Code remains interactive in iPad and computer preview',async({page}
 });
 
 
-test('Back moves within a round, crosses the card boundary, and reuses question reads',async({page})=>{
+test('Stage arrows label a card boundary and card arrows reuse question reads',async({page})=>{
  await page.evaluate(()=>{
   state.topics=[{id:'flags',name:'Флаги мира'}];state.cards[1].topic_id='flags';
   window.backTestReads=0;
@@ -409,15 +410,21 @@ test('Back moves within a round, crosses the card boundary, and reuses question 
  const prev=page.locator('#cardPlayPrev'),next=page.locator('#cardPlayNext');
  await expect(page.locator('#cardPlaySteps option')).toHaveCount(4);
  await next.click();
- await expect(page.locator('#cardPlayMeta')).toContainText('Этап 2 из 4');
+ await expect(page.locator('#cardPlayStageCount')).toHaveText('Этап 2 / 4');
  await prev.click();
- await expect(page.locator('#cardPlayMeta')).toContainText('Этап 1 из 4');
+ await expect(page.locator('#cardPlayStageCount')).toHaveText('Этап 1 / 4');
+ await expect(prev).toHaveAccessibleName('К предыдущей карточке · последний этап');
+ await expect(prev).toHaveAttribute('data-card-boundary','');
  await prev.click();
  await expect(page.locator('#cardPlayTitle')).toHaveText('Начало игры');
- await expect(prev).toBeDisabled();
- await next.click();
+ await expect(page.locator('#cardPlayStageNavigation')).toBeHidden();
+ await expect(page.locator('#cardPlayPreviousCard')).toBeDisabled();
+ await page.locator('#cardPlayNextCard').click();
  await expect(page.locator('#cardPlaySteps option')).toHaveCount(4);
- await expect(page.locator('#cardPlayMeta')).toContainText('Этап 1 из 4');
+ await expect(page.locator('#cardPlayStageCount')).toHaveText('Этап 1 / 4');
+ await page.locator('#cardPlaySteps').selectOption('3');
+ await expect(next).toHaveAccessibleName('К следующей карточке · первый этап');
+ await expect(page.locator('#cardPlayTitle')).not.toHaveText('Финал игры');
  expect(await page.evaluate(()=>window.backTestReads)).toBe(1);
 });
 
@@ -441,4 +448,37 @@ test('Geography editor lists eight usable map modes without coat-of-arms or lice
  expect(await panel.locator('#cardGeoModes input:not(:disabled)').count()).toBe(8);
  expect(await panel.locator('#cardGeoModes input[value=coat]').count()).toBe(0);
  expect(await panel.textContent()).not.toMatch(/герб|лицензи/i);
+});
+
+
+test('The preview navigation strip keeps arrows, labels and target sizes in view',async({page})=>{
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await page.evaluate(()=>{
+  state.cards[1].title='Политический анализ · раунд 1';
+  state.topics=[{id:'politics',name:'Политический анализ'}];state.cards[1].topic_id='politics';
+  loadSandboxQuestions=async()=>[{id:'q-demo',kind:'single',prompt:'Что измеряет явку?',options:['Долю участников','Размер выборки'],solution:{correct:0}}];
+ });
+ for(const width of [320,390,768,1440]){
+  await page.setViewportSize({width,height:850});
+  await page.locator('[data-play-card="1"]').click();
+  await expect(page.getByRole('group',{name:'Карточки сборки'})).toBeVisible();
+  await expect(page.getByRole('group',{name:'Этапы карточки'})).toBeVisible();
+  await page.locator('#cardPlayNext').click();
+  await expect(page.frameLocator('#cardStudentFrame').locator('.player-prompt h1')).toHaveText('Что измеряет явку?');
+  const groups=await page.locator('.card-preview-nav-group').evaluateAll(nodes=>nodes.map(n=>{
+   const r=n.getBoundingClientRect();
+   return {x:r.x,y:r.y,r:r.right,b:r.bottom,
+    fits:[...n.querySelectorAll('button,select')].every(e=>{
+     const x=e.getBoundingClientRect();
+     return x.left>=r.left-.5&&x.right<=r.right+.5&&x.top>=r.top-.5&&x.bottom<=r.bottom+.5&&parseFloat(getComputedStyle(e).height)>=44;
+    })};
+  }));
+  expect(groups.every(g=>g.fits&&g.x>=0&&g.r<=width)).toBe(true);
+  if(width<=540)expect(groups[0].b).toBeLessThan(groups[1].y);
+  else expect(groups[0].r).toBeLessThan(groups[1].x);
+  if(width===390||width===1440)await page.locator('#cardPlayDialog').screenshot({
+   path:'/tmp/qwiz-preview-nav-'+width+'.png',animations:'disabled'
+  });
+  await page.locator('[data-card-close]').click();
+ }
 });

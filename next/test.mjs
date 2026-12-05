@@ -290,7 +290,7 @@ test('Flag imagery remains visible and visual answers show the flag instead of p
  assert.match(shared,/function updateMemory\(root,s,offset=0\)\{/);
  assert.match(shared,/\[data-memory-study\]/);
  assert.match(shared,/\[data-memory-answer\]/);
- assert.match(projection,/const frame=selectingFlag\|\|hideFiller\|\|q\.flag_assembly\|\|!hasVisual\?'':QwizStage\.illustration\(q,state\.phase==='result'\?state\.answer:null\)/);
+ assert.match(projection,/const frame=media\|\|selectingFlag\|\|hideFiller\|\|q\.flag_assembly\|\|!hasVisual\?'':QwizStage\.illustration\(q,state\.phase==='result'\?state\.answer:null\)/);
  assert.match(projection.slice(projection.indexOf('function questionScene('),projection.indexOf('function applyProjectionSettings(')),/projection-public-options/);
  assert.match(app,/result-flag-image/);
  assert.match(app,/s\.answer\.image_url/);

@@ -20,13 +20,15 @@ window.addEventListener('message',e=>{
  if(e.origin!==location.origin||e.source!==window.opener||e.data?.type!=='qwiz-preview-data')return;
  const {question:q,index,total}=e.data;if(!q)return;
  clearInterval(memoryTimer);
- $('previewMode').textContent=({country:'Страна по флагу',picker:'Флаг по названию',colors:'Цвета и полосы',symbols:'Символы и гербы',fragments:'Фрагменты и пиксели',errors:'Поиск ошибок на флагах',similar:'Похожие флаги',assemble:'Сборка флага',multiple:'Несколько правильных ответов',memory:'Задания на память',geo:'География и карты',history:'История и символика'})[q.solution?.flag_mode]||'Флаги мира';
+ const cinema=q.solution?.cinema===true;
+ $('previewMode').textContent=cinema?'Стоп-кадр':({country:'Страна по флагу',picker:'Флаг по названию',colors:'Цвета и полосы',symbols:'Символы и гербы',fragments:'Фрагменты и пиксели',errors:'Поиск ошибок на флагах',similar:'Похожие флаги',assemble:'Сборка флага',multiple:'Несколько правильных ответов',memory:'Задания на память',geo:'География и карты',history:'История и символика'})[q.solution?.flag_mode]||'Флаги мира';
  $('previewPosition').textContent='Вопрос '+index+' из '+total;
  $('previewPrompt').textContent=q.prompt||'Без текста';
  const isVisual=['symbols','fragments'].includes(q.solution?.flag_mode);
  const media=['country','symbols','fragments','geo'].includes(q.solution?.flag_mode)?q.solution?.media_url:q.solution?.illustration_url;
- $('previewMedia').innerHTML=typeof media==='string'&&/^https:\/\//.test(media)?
-  (isVisual?QwizStage.flagVisualContent(media,q.solution.flag_visual,false):'<img src="'+esc(media)+'" alt="Изображение к вопросу" loading="lazy">'):'';
+ const clip=q.kind==='video'?QwizStage.videoMarkup(q.solution?.media_url,'preview-video'):'';
+ $('previewMedia').innerHTML=clip||(typeof media==='string'&&/^https:\/\//.test(media)?
+  (isVisual?QwizStage.flagVisualContent(media,q.solution.flag_visual,false):'<img src="'+esc(media)+'" alt="Изображение к вопросу" loading="lazy">'):'');
  QwizStage.hydrateFlagVisuals($('previewMedia'));
  $('previewMedia').hidden=!$('previewMedia').innerHTML;
  $('previewChoices').innerHTML=(q.options||[]).map((o,i)=>'<div class="preview-choice">'+optionMarkup(o,i)+'</div>').join('');

@@ -1994,9 +1994,45 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
  .build-settings-card{grid-template-columns:minmax(0,1fr)}
  .build-check-settings>button,.build-check-actions button{min-height:44px}
 }
-.build-preview-nav{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:0 10px}
-.build-preview-nav .small-button{min-height:44px}
-#buildBonusTime[hidden],#cardPlaySequence[hidden]{display:none}
+.card-preview-navigation{
+ display:flex;align-items:center;gap:10px;padding:6px 20px 8px;
+ background:#fff;border-bottom:1px solid #e8dff5;flex:0 0 auto;
+}
+.card-preview-nav-group{
+ display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;
+ gap:4px;min-width:0;padding:2px;border:1px solid #e7def2;border-radius:12px;background:#f8f5fc;
+}
+.card-preview-nav-cards{width:214px;flex:none;max-width:100%}
+.card-preview-nav-stages{width:min(390px,100%);flex:0 1 auto;background:#fbfaff}
+.card-preview-nav-button{
+ display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:9px;
+ color:#623e90;background:transparent;cursor:pointer;
+}
+.card-preview-nav-button svg{
+ display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;
+ stroke-linecap:round;stroke-linejoin:round;pointer-events:none;
+}
+.card-preview-boundary-icon,.card-preview-nav-button[data-card-boundary] svg path:first-child{display:none}
+.card-preview-nav-button[data-card-boundary] .card-preview-boundary-icon{display:block}
+.card-preview-nav-button:hover:not(:disabled){background:#efe5fb}
+.card-preview-nav-button:focus-visible{outline:2px solid #8850c6;outline-offset:-2px}
+.card-preview-nav-button:disabled{opacity:.37;cursor:default}
+.card-preview-card-count{
+ text-align:center;color:#433359;font-size:12px;font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums;
+}
+.card-preview-nav-group .card-preview-step-picker{
+ display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:7px;
+ min-width:0;color:#59456f;font-size:11px;font-weight:750;white-space:nowrap;
+}
+.card-preview-nav-group .card-preview-step-picker select{
+ width:100%;min-width:0;height:44px;padding:0 24px 0 7px;font-size:13px;line-height:normal;
+}
+#buildBonusTime[hidden],.card-preview-navigation[hidden],.card-preview-nav-group[hidden]{display:none}
+@media(max-width:540px){
+ .card-preview-navigation{flex-direction:column;align-items:stretch;gap:4px;padding:4px 8px 6px}
+ .card-preview-nav-cards,.card-preview-nav-stages{width:100%}
+}
+
 
 
 .build-adaptive-toggle{display:flex;align-items:center;gap:9px;min-height:44px;color:var(--accent-hover);font-weight:750}
