@@ -369,7 +369,10 @@ window.QwizStage=(()=>{
   if(values.some(v=>v==='')||new Set(values).size!==values.length)return null;
   return values.map(v=>q.options[Number(v)]);
  }
+ const assemblyDrags=new WeakMap();
+ function cancelAssemblyDrag(root){assemblyDrags.get(root)?.();}
  function hydrateAssembly(root,q){
+  cancelAssemblyDrag(root);
   if(!q?.flag_assembly)return;
   const builder=root.querySelector('[data-assembly-builder]');
   if(!builder||builder.dataset.assemblyLocked==='true')return;
@@ -378,7 +381,8 @@ window.QwizStage=(()=>{
   const submit=root.querySelector('[data-submit-rich]');
   const palette=q.flag_assembly.colors||{};
   const state=Array(slots.length).fill(null);
-  let dragging=null,pointer=null,ghost=null;
+  const timer=root.querySelector('#playerTimer');
+  let dragging=null,pointer=null,ghost=null,touchEvents=null,dropTarget=null;
   const paint=()=>{
    slots.forEach((slot,i)=>{
     const n=state[i],name=n===null?'':q.options[n],hex=palette[name]||'';
@@ -409,6 +413,7 @@ window.QwizStage=(()=>{
    return null;
   };
   builder.addEventListener('dragstart',event=>{
+   if(pointer||timer?.textContent==='0'){event.preventDefault();return;}
    const n=sourceIndex(event.target);
    if(n===null)return;
    dragging=n;event.dataTransfer.setData('text/plain',String(n));
@@ -425,41 +430,62 @@ window.QwizStage=(()=>{
    event.preventDefault();place(Number(target.dataset.assemblySlot),dragging);dragging=null;
   });
   builder.addEventListener('dragend',()=>{dragging=null});
-  // Drag the chip itself with the finger. A tap alone NEVER teleports a colour.
+  // A touch drag belongs to this question, never to document.body.
+  const cleanup=()=>{
+   const id=pointer?.id;
+   pointer=null;ghost?.remove();ghost=null;
+   dropTarget?.classList.remove('is-drop-target');dropTarget=null;
+   touchEvents?.abort();touchEvents=null;
+   assemblyDrags.delete(root);
+   if(id!==undefined&&builder.hasPointerCapture(id))builder.releasePointerCapture(id);
+  };
+  const endTouch=event=>{
+   if(!pointer||event.pointerId!==pointer.id)return;
+   const {moved,n}=pointer;
+   const slot=event.type==='pointerup'&&moved&&timer?.textContent!=='0'
+    ?document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-assembly-slot]'):null;
+   cleanup();
+   if(slot&&builder.isConnected&&builder.contains(slot))place(Number(slot.dataset.assemblySlot),n);
+  };
   builder.addEventListener('pointerdown',event=>{
-   if(event.pointerType==='mouse')return;
+   if(event.pointerType==='mouse'||pointer||timer?.textContent==='0')return;
    const n=sourceIndex(event.target);
    if(n===null)return;
-   pointer={id:event.pointerId,n,x:event.clientX,y:event.clientY,moved:false};
+   const rect=builder.getBoundingClientRect();
+   pointer={id:event.pointerId,n,x:event.clientX,y:event.clientY,left:rect.left,top:rect.top,moved:false};
+   assemblyDrags.set(root,cleanup);
+   touchEvents=new AbortController();
+   const options={capture:true,signal:touchEvents.signal};
+   window.addEventListener('pointerup',endTouch,options);
+   window.addEventListener('pointercancel',endTouch,options);
+   window.addEventListener('blur',cleanup,options);
+   window.addEventListener('pagehide',cleanup,options);
+   window.addEventListener('resize',cleanup,options);
+   document.addEventListener('visibilitychange',()=>{if(document.hidden)cleanup();},options);
    try{builder.setPointerCapture(event.pointerId)}catch{}
   },{passive:true});
   builder.addEventListener('pointermove',event=>{
    if(!pointer||event.pointerId!==pointer.id)return;
+   if(timer?.textContent==='0'){cleanup();return;}
    if(Math.hypot(event.clientX-pointer.x,event.clientY-pointer.y)<7&&!pointer.moved)return;
    event.preventDefault();pointer.moved=true;
    if(!ghost){
     ghost=document.createElement('div');ghost.className='assembly-drag-ghost';
+    ghost.setAttribute('aria-hidden','true');
     ghost.innerHTML='<span class="assembly-swatch" style="background:'+
       esc(palette[q.options[pointer.n]]||q.options[pointer.n]||'#999')+'"></span>';
-    ghost.style.pointerEvents='none';document.body.appendChild(ghost);
+    builder.append(ghost);
    }
-   ghost.style.transform='translate3d('+(event.clientX-62)+'px,'+(event.clientY-24)+'px,0)';
-   const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-assembly-slot]');
-   slots.forEach(x=>x.classList.toggle('is-drop-target',x===target));
+   ghost.style.transform='translate3d('+(event.clientX-pointer.left-62)+'px,'+(event.clientY-pointer.top-24)+'px,0)';
+   const hit=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-assembly-slot]');
+   const target=hit&&builder.contains(hit)?hit:null;
+   if(target!==dropTarget){
+    dropTarget?.classList.remove('is-drop-target');
+    target?.classList.add('is-drop-target');
+    dropTarget=target;
+   }
   },{passive:false});
-  const cleanup=()=>{
-   ghost?.remove();ghost=null;pointer=null;
-   slots.forEach(x=>x.classList.remove('is-drop-target'));
-  };
-  builder.addEventListener('pointerup',event=>{
-   if(!pointer||event.pointerId!==pointer.id)return;
-   if(pointer.moved){
-    const slot=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-assembly-slot]');
-    if(slot&&builder.contains(slot))place(Number(slot.dataset.assemblySlot),pointer.n);
-   }
-   cleanup();
-  });
-  builder.addEventListener('pointercancel',cleanup);
+  builder.addEventListener('lostpointercapture',endTouch);
   // Accessible keyboard alternative; touch remains drag-only.
   let keyboardColor=null;
   builder.addEventListener('keydown',event=>{
@@ -505,5 +531,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{esc,fmt,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{esc,fmt,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();

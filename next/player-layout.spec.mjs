@@ -646,3 +646,44 @@ test('Question and game results stay separated across phone, tablet and desktop'
   await expect(last).toBeInViewport();
  }
 });
+
+test('Flag drag chip disappears on deadline, interrupted touch and question changes',async({page})=>{
+ await page.setViewportSize({width:390,height:690});
+ await setup(page);
+ const row=rows.find(x=>x.mode==='assemble');
+ const q={kind:row.kind,prompt:row.prompt,options:row.options,flag_assembly:row.solution.flag_assembly};
+ const ghost=page.locator('.assembly-drag-ghost');
+ async function startDrag(){
+  await question(page,q);
+  await page.evaluate(()=>{
+   const source=document.querySelector('[data-assembly-color="0"]');
+   const r=source.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+   const send=(type,x,y)=>source.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:7,pointerType:'touch',button:0,clientX:x,clientY:y}));
+   send('pointerdown',x,y);send('pointermove',x+16,y-14);
+  });
+  await expect(ghost).toHaveCount(1);
+ }
+ await startDrag();
+ await question(page,{kind:'single',prompt:'Следующий вопрос',options:['А','Б','В','Г']});
+ await expect(ghost).toHaveCount(0);
+ for(const reason of ['lostpointercapture','pointercancel','blur','pagehide','resize','deadline','reveal']){
+  await startDrag();
+  await page.evaluate(reason=>{
+   const builder=document.querySelector('[data-assembly-builder]');
+   if(reason==='deadline'){ctx.room.ends_at=new Date(Date.now()-100).toISOString();updateClocks();}
+   else if(reason==='reveal'){ctx.room.phase='result';ctx.room.answer={text:'Флаг'};renderGame();}
+   else if(reason==='blur'||reason==='pagehide'||reason==='resize')window.dispatchEvent(new Event(reason));
+   else builder.dispatchEvent(new PointerEvent(reason,{bubbles:true,pointerId:7,pointerType:'touch'}));
+  },reason);
+  await expect(ghost,reason).toHaveCount(0);
+  await expect(page.locator('.is-drop-target'),reason).toHaveCount(0);
+ }
+ await startDrag();
+ await page.evaluate(()=>{
+  const slot=document.querySelector('[data-assembly-slot="0"]');const r=slot.getBoundingClientRect();
+  window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:7,pointerType:'touch',clientX:r.x+r.width/2,clientY:r.y+r.height/2}));
+ });
+ await expect(ghost).toHaveCount(0);
+ await expect(page.locator('[data-assembly-slot="0"]')).toHaveAttribute('data-value','0');
+ await expect(page.locator('[data-submit-rich]')).toBeDisabled();
+});
