@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Проверка видео · QWIZ</title>
+<link rel="stylesheet" href="./stage.css?v=cinema-connect-diagnostic">
+<style>body{margin:1.5rem auto;padding:0 1rem;max-width:920px;font:16px system-ui,sans-serif;color:#211732}main{min-width:0}p,details{line-height:1.5}pre{overflow:auto;padding:12px;background:#f1edf6;white-space:pre-wrap}button{min-height:44px}</style>
+<h1>Проверка видео QWIZ</h1>
+<p>Здесь запускается тот же плеер, что в игре. Проверка не создаёт комнату и не требует входа.</p>
+<main id="sample"></main>
+<p><button id="rerun" type="button">Повторить проверку</button> · <a href="https://rutube.ru/play/embed/c3473ffe835764b9c8b4e1889d0f7e11?t=29&amp;stopTime=39&amp;autoplay=true&amp;autostartmute=true" target="_blank" rel="noopener noreferrer">Сравнить с прямым плеером RUTUBE</a></p>
+<details open><summary>Состояние и сообщения плеера (не отправляются)</summary><pre id="status" aria-live="polite"></pre></details>
+<script src="./stage.js?v=cinema-connect-diagnostic"></script>
+<script>
+'use strict';
+const media=document.querySelector('#sample'),status=document.querySelector('#status');
+const url='https://rutube.ru/play/embed/c3473ffe835764b9c8b4e1889d0f7e11?t=29&stopTime=39';
+let zero;
+const add=s=>{status.textContent+=(performance.now()-zero).toFixed(0)+' ms '+s+'\n';};
+window.addEventListener('message',e=>{
+ if(e.origin!=='https://rutube.ru'||e.source!==media.querySelector('iframe')?.contentWindow)return;
+ try {
+  const d=typeof e.data==='string'?JSON.parse(e.data):e.data;
+  if(/^(player:)?(ready|init|playStart|playComplete|changeState|currentTime|error|adStart|adEnd|rollState)$/.test(d?.type||'')){
+   const info=d.type==='player:currentTime'?d.data?.time:d.data?.state??d.data?.code??'';
+   add(d.type+' '+info);
+  }
+ } catch {}
+});
+function run(){
+ zero=performance.now();status.textContent='';add('Старт проверки');
+ media.innerHTML=QwizStage.videoMarkup(url,'test-video');QwizStage.hydrateRutube(media);
+ const f=media.querySelector('iframe');
+ if(!f){add('Плеер не был создан.');return}
+ f.addEventListener('load',()=>add('iframe load'),{once:true});
+ const screen=media.querySelector('[role="status"]');
+ const observe=new MutationObserver(()=>add(screen.hidden?'Отрывок показан':screen.textContent));
+ observe.observe(screen,{attributes:true,childList:true,subtree:true});
+ setTimeout(()=>observe.disconnect(),45000);
+}
+document.querySelector('#rerun').addEventListener('click',run);run();
+</script></html>
