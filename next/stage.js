@@ -85,7 +85,7 @@ window.QwizStage=(()=>{
   box.dataset.mounted='true';
   const status=box.querySelector('[role="status"]'),retry=box.querySelector('.rutube-retry');
   const session=new AbortController(),opts={signal:session.signal};
-  let finished=false,started=false,ad=false,last=null,error=false,ready=false;
+  let finished=false,started=false,resuming=false,ad=false,last=null,error=false,ready=false;
   let phase='',watchdog=0,nudge=0,cutoff=0,autoNudged=false,muted=null,soundRequested=false,soundRecovered=false;
   const command=(type,data={})=>frame.contentWindow?.postMessage(JSON.stringify({type,data}),rutubeOrigin);
   function show(message='',action=''){
@@ -101,7 +101,7 @@ window.QwizStage=(()=>{
   function monitor(){
    clearTimeout(watchdog);
    watchdog=setTimeout(()=>{
-    if(finished||started||error)return;
+    if(finished||started&&!resuming||error)return;
     if(ad)show('RUTUBE ещё показывает рекламу.');
     else if(ready&&!autoNudged){kick();monitor();}
     else if(ready)show('RUTUBE не запустил отрывок.','Повторить подключение');
@@ -126,9 +126,9 @@ window.QwizStage=(()=>{
   }
   mode('waiting');monitor();
   retry.addEventListener('click',()=>{
-   if(ad||finished||started)return;
-   clearTimeout(nudge);nudge=0;const next=frame.cloneNode(false);frame.replaceWith(next);frame=next;
-   last=null;error=false;ready=false;autoNudged=false;phase='';muted=null;soundRequested=false;soundRecovered=false;
+   if(ad||finished||started&&!resuming)return;
+   clearTimeout(cutoff);clearTimeout(nudge);nudge=0;const next=frame.cloneNode(false);frame.replaceWith(next);frame=next;
+   started=false;resuming=false;last=null;error=false;ready=false;autoNudged=false;phase='';muted=null;soundRequested=false;soundRecovered=false;
    mode('waiting');show();monitor();
   },opts);
   const observer=new MutationObserver(()=>{
@@ -151,11 +151,15 @@ window.QwizStage=(()=>{
    }
    if(type==='player:volumeChange'&&typeof data?.muted==='boolean')muted=data.muted;
    if(type==='player:changeState')phase=String(data?.state||'');
-   if(type==='player:adStart'||(type==='player:rollState'&&data?.state==='play')||phase==='advert'&&type==='player:changeState'){
-    if(!ad){ad=true;last=null;mode('ad');show('Реклама RUTUBE перед отрывком.');monitor();}
+   if(type==='player:adStart'||(type==='player:rollState'&&data?.state==='play')||!started&&phase==='advert'&&type==='player:changeState'){
+    if(!ad){
+     ad=true;resuming=started;last=null;autoNudged=false;clearTimeout(cutoff);
+     mode('ad');show(started?'RUTUBE вставил рекламу. Отрывок продолжится.':'Реклама RUTUBE перед отрывком.');monitor();
+    }
     return;
    }
    if(type==='player:adEnd'||(type==='player:rollState'&&data?.state==='complete')){
+    if(!ad)return;
     ad=false;last=null;if(phase==='advert')phase='';mode('waiting');command('player:hideControls');
     show();monitor();queueAutoplay();return;
    }
@@ -163,9 +167,9 @@ window.QwizStage=(()=>{
     ad=false;phase='playing';command('player:hideControls');clearTimeout(nudge);nudge=0;
    }
    if(type==='player:changeState'&&['pause','paused','stopped'].includes(phase)&&!ad){
-    if(started&&last!==null&&last>=segment.end-.45){end();return;}
+    if(started&&!resuming&&last!==null&&last>=segment.end-.45){end();return;}
     // Some browsers pause when the provider unmutes without a user gesture.
-    if(started&&soundRequested&&!soundRecovered&&phase!=='stopped'&&last<segment.start+1.5){
+    if(started&&!resuming&&soundRequested&&!soundRecovered&&phase!=='stopped'&&last<segment.start+1.5){
      soundRecovered=true;command('player:mute');command('player:play');
     }
     command('player:hideControls');queueAutoplay();
@@ -174,13 +178,13 @@ window.QwizStage=(()=>{
    if(type==='player:currentTime'&&!ad&&!error&&Number.isFinite(data?.time)){
     const prev=last;last=data.time;
     if(last>=segment.end){if(started||phase==='playing')end();return;}
-    if(!started&&last>=segment.start&&(phase==='playing'||(prev>=segment.start&&last>prev&&last-prev<.8&&!['seeking','pause','paused','stopped'].includes(phase)))){
-     started=true;mode('quiz');clearTimeout(watchdog);clearTimeout(nudge);
-     // The provider enforces stopTime; cap playback even if its messages stop.
+    if((!started||resuming)&&last>=segment.start&&(phase==='playing'||(prev>=segment.start&&last>prev&&last-prev<.8&&!['seeking','pause','paused','stopped'].includes(phase)))){
+     resuming=false;started=true;mode('quiz');clearTimeout(watchdog);clearTimeout(nudge);
+     // Reserve only the remaining media time; advertising does not spend it.
      cutoff=setTimeout(end,Math.min(sceneSeconds,segment.end-last)*1000);
      show();command('player:hideControls');
      // Request audio only after real playback to preserve reliable browser autoplay.
-     if(muted!==false){soundRequested=true;command('player:unMute');}
+     if(!soundRequested&&muted!==false){soundRequested=true;command('player:unMute');}
     }
    }
   },opts);
