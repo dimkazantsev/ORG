@@ -2,9 +2,11 @@ import {test,expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 const origin=process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8194';
 const doc=JSON.parse(readFileSync(new URL('./portrait-catalog.json',import.meta.url),'utf8'));
-test('catalog has 77 unique credits and contains playable local WebP assets per era',()=>{
- expect(doc.cards).toHaveLength(77);
- expect(new Set(doc.cards.map(x=>x.id)).size).toBe(77);
+test('catalog has 200 unique credits and contains playable local WebP assets per era',()=>{
+ expect(doc.cards).toHaveLength(200);
+ expect(new Set(doc.cards.map(x=>x.id)).size).toBe(200);
+ expect(new Set(doc.cards.map(x=>x.name)).size).toBe(200);
+ expect(new Set(doc.cards.map(x=>x.source)).size).toBe(200);
  expect(new Set(doc.cards.map(x=>x.era)).size).toBe(7);
  for(const q of doc.cards){
   expect(new Set(q.options).size).toBe(4);
