@@ -953,9 +953,9 @@ function saveCard(event){
  $('cardTopic').setCustomValidity('');
  $('cardDialog').close();renderCards();
 }
-const generalTimingFields=[
+const generalNumberFields=[
  ['generalSeconds','seconds',10,120],['generalAnswerSeconds','answer_seconds',5,30],
- ['generalLeadSeconds','lead_seconds',1,5],['generalStatsSeconds','stats_seconds',5,10]
+ ['generalLeadSeconds','lead_seconds',1,5],['generalStatsSeconds','stats_seconds',5,10],['generalCount','count',1,100]
 ];
 function generalSettings(){
  const rounds=state.cards.filter(c=>c.type==='round');
@@ -963,29 +963,26 @@ function generalSettings(){
  const fill=(id,key,cards=rounds)=>{
   const control=$(id),values=new Set(cards.map(c=>String(c.settings?.[key]??buildDefaults[key])));
   control.value=values.size>1?'':values.size===1?[...values][0]:buildDefaults[key];
-  control.placeholder=values.size>1?'Разные значения':'';
+  const mixed=values.size>1;
+  if(control instanceof HTMLSelectElement)control.options[0].textContent=mixed?'Разные значения':'Не менять';
+  else control.placeholder=mixed?'Разные значения':'';
   control.dataset.initial=control.value;
  };
- for(const [id,key] of generalTimingFields)fill(id,key,['lead_seconds','stats_seconds'].includes(key)?rounds.concat(games):rounds);
- fill('generalCount','count');fill('generalSound','sound');
- $('generalApplyCount').checked=false;$('generalApplySound').checked=false;$('generalCount').disabled=true;$('generalSound').disabled=true;
+ for(const [id,key] of generalNumberFields)fill(id,key,['lead_seconds','stats_seconds'].includes(key)?rounds.concat(games):rounds);
+ fill('generalSound','sound');
  $('generalRoundCount').textContent=rounds.length;
  $('generalSettingsNotice').textContent='';
 }
 function saveGeneralSettings(event){
  event.preventDefault();
  const timing={};
- for(const [id,key,min,max] of generalTimingFields){
+ for(const [id,key,min,max] of generalNumberFields){
   const input=$(id),n=Number(input.value);
   if(input.validity.badInput||input.value!==''&&(!Number.isInteger(n)||n<min||n>max)){input.reportValidity();return}
   if(input.value!==''&&input.value!==input.dataset.initial)timing[key]=n;
  }
- if($('generalApplyCount').checked){
-  const n=Number($('generalCount').value);
-  if(!Number.isInteger(n)||n<1||n>100){$('generalSettingsNotice').textContent='Укажите число вопросов от 1 до 100.';return}
-  timing.count=n;
- }
- if($('generalApplySound').checked&&$('generalSound').value)timing.sound=$('generalSound').value;
+ const sound=$('generalSound');
+ if(sound.value&&sound.value!==sound.dataset.initial)timing.sound=sound.value;
  if(!Object.keys(timing).length){$('generalSettingsNotice').textContent='Нет изменений для применения.';return}
  Object.assign(buildDefaults,timing);
  for(const c of state.cards){
@@ -2052,7 +2049,6 @@ function wire(){
  };
  $('questionForm').onsubmit=saveQuestion;
  $('newBuild').onclick=newBuild;$('generalForm').onsubmit=saveGeneralSettings;$('generalOpenBonusRules').onclick=openGeneralBonusRules;
- $('generalApplyCount').onchange=e=>{$('generalCount').disabled=!e.target.checked};$('generalApplySound').onchange=e=>{$('generalSound').disabled=!e.target.checked};
  QwizStage.decorateControls();
  QwizStage.iconLabel($('studioSound'),QwizStage.audio.enabled?'Звук включён':'Звук выключен',QwizStage.audio.enabled?'volume':'muted');
  $('studioSound').setAttribute('aria-pressed',String(QwizStage.audio.enabled));

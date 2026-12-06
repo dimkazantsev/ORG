@@ -242,7 +242,7 @@ test('A slow save shows progress only in the floating notification',async({page}
  await expect(page.locator('#saveBuild')).toBeEnabled();
 });
 
-test('Mobile settings remain compact and extra controls are one click away',async({page})=>{
+test('Mobile settings stay compact and secondary sections stay easy to reach',async({page})=>{
  await boot(page,390);
  await page.evaluate(()=>{
   state.cards.splice(-1,0,{type:'round',title:'Раунд',settings:{seconds:30,count:5}});
@@ -261,11 +261,55 @@ test('Mobile settings remain compact and extra controls are one click away',asyn
  const panel=page.locator('#generalDialog');
  await expect(panel).toBeVisible();await expect(page.locator('#generalLeadSeconds')).toBeVisible();
  expect((await panel.boundingBox()).height).toBeLessThan(470);
- await expect(page.locator('#generalCount')).toBeHidden();
- await page.getByText('Число вопросов и звук запуска',{exact:true}).click();
- await page.locator('#generalApplyCount').check();await page.locator('#generalCount').fill('9');
+ await expect(page.locator('#generalCount')).toBeVisible();
+ await page.locator('#generalCount').fill('9');
  await page.locator('#generalForm button[type=submit]').click();
  expect(await page.evaluate(()=>state.cards.find(c=>c.type==='round').settings.count)).toBe(9);
  await page.locator('#generalOpenBonusRules').click();
  await expect(page.locator('#buildSharedBonusFields')).toBeVisible();
+});
+
+for(const width of [320,390,768,1440]){
+ test('All six round controls are visible and editable without opening anything at '+width+'px',async({page})=>{
+  await boot(page,width);
+  await page.locator('#appendRound').click();
+  await checkTab(page).click();
+  const panel=page.locator('#generalDialog'),fields=panel.locator('input,select');
+  await expect(fields).toHaveCount(6);
+  for(const field of await fields.all()){
+   await expect(field).toBeVisible();await expect(field).toBeEnabled();
+  }
+  await expect(panel.locator('details')).toHaveCount(0);
+  const boxes=await fields.evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().toJSON()));
+  expect(boxes.every(r=>r.height>=44&&r.left>=0&&r.right<=width)).toBe(true);
+  expect(new Set(boxes.map(r=>Math.round(r.top))).size).toBe(width>=1200?1:width>=700?2:3);
+  await expect(page.locator('#buildCheckPlan')).toHaveJSProperty('open',false);
+ });
+}
+
+test('Mixed question counts and sounds stay untouched until edited explicitly',async({page})=>{
+ const production=await boot(page);
+ await page.evaluate(()=>{
+  state.cards.splice(-1,0, ...[4,7].map((count,i)=>({
+   type:'round',title:'Раунд '+i,settings:{count,sound:i?'retro':'fanfare',seconds:25}
+  })));
+  renderCards();
+ });
+ await checkTab(page).click();
+ const set=page.locator('#generalForm button[type=submit]');
+ await expect(page.locator('#generalCount')).toHaveAttribute('placeholder','Разные значения');
+ await expect(page.locator('#generalSound')).toHaveValue('');
+ await expect(page.locator('#generalSound option:checked')).toHaveText('Разные значения');
+ await page.locator('#generalSeconds').fill('40');
+ await set.click();
+ const values=()=>page.evaluate(()=>state.cards.filter(c=>c.type==='round').map(({settings:s})=>[s.count,s.sound,s.seconds]));
+ expect(await values()).toEqual([[4,'fanfare',40],[7,'retro',40]]);
+ await page.locator('#generalCount').fill('12');
+ await set.click();
+ expect(await values()).toEqual([[12,'fanfare',40],[12,'retro',40]]);
+ await page.locator('#generalSound').selectOption('none');
+ await set.click();
+ expect(await values()).toEqual([[12,'none',40],[12,'none',40]]);
+ expect(await page.evaluate(()=>window.calls)).toEqual([]);
+ expect(production).toEqual([]);
 });
