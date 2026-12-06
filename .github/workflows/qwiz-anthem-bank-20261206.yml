@@ -1,0 +1,59 @@
+name: QWIZ UN anthem audio bank
+on:
+  push:
+    branches: [main]
+    paths: ['next/anthem-catalog.json', 'next/migrations/20261206_anthem_bank.sql', '.github/workflows/qwiz-anthem-bank-20261206.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qwiz-anthem-bank
+  cancel-in-progress: false
+jobs:
+  seed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate countries, media references and answers
+        run: node --test next/anthem-catalog.test.mjs
+      - name: Import and verify the isolated QWIZ topic
+        shell: bash
+        env:
+          QWIZ_TARGET_DB_URL: ${{ secrets.QWIZ_TARGET_DB_URL }}
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PYRUN'
+          import importlib.util, json, os, subprocess
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('pooler',Path('next/isolation/safe-session-pooler.py'))
+          mod=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          user,password,host,_=mod.credentials('QWIZ_TARGET_DB_URL')
+          if user!='postgres.vwsoergltegncrretxnz':
+              raise SystemExit('Invalid QWIZ database scope')
+          if len(password)>=2 and (password[0],password[-1]) in (('[',']'),('"','"'),("'", "'")):
+              password=password[1:-1]
+          env={**os.environ,'PGPASSWORD':password,'PGSSLMODE':'require','PGCONNECT_TIMEOUT':'10'}
+          env.pop('QWIZ_TARGET_DB_URL', None)
+          data=json.loads(Path('next/anthem-catalog.json').read_text())
+          payload=json.dumps(data,ensure_ascii=False,separators=(',',':'))
+          if '$anthem_payload$' in payload:
+              raise SystemExit('Invalid payload delimiters')
+          query=Path('next/migrations/20261206_anthem_bank.sql').read_text().replace('__ANTHEM_PACK__',payload)
+          args=['psql','-X','-w','-v','ON_ERROR_STOP=1','-h',host,'-p','5432','-U',user,'-d','postgres']
+          p=subprocess.run(args,input=query,env=env,timeout=50,capture_output=True,text=True)
+          if p.returncode or 'COMMIT' not in p.stdout:
+              raise SystemExit('QWIZ anthem import was not confirmed')
+          verify="""
+            select count(*)
+            from public.qwiz_topics t join public.qwiz_bank b on b.owner_id=t.owner_id and b.topic_id=t.id
+            where t.name='Гимны государств — членов ООН' and b.kind='audio'
+              and b.tags @> ARRAY['anthem:un-members-v1','anthem:published'];"""
+          v=subprocess.run(args+['-At'],input=verify,env=env,timeout=25,capture_output=True,text=True)
+          if v.returncode or v.stdout.strip()!=str(len(data['cards'])):
+              raise SystemExit('QWIZ live verification failed')
+          print('QWIZ_ANTHEM_BANK_VERIFIED:',v.stdout.strip())
+          PYRUN
