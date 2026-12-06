@@ -492,6 +492,11 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
   return;
  }
  delete el.dataset.cinemaHold;const me=s.me;const myTeam=(s.teams||[]).find(t=>t.id===me?.team_id);
+ const badge=$('playerRoomAvatar'),portrait=typeof me?.avatar==='string'&&/^fauna-(?:0[1-9]|[1-4][0-9]|50)$/.test(me.avatar)?me.avatar:'';
+ if(badge&&badge.dataset.avatar!==portrait){
+  badge.dataset.avatar=portrait;badge.hidden=!portrait;
+  badge.innerHTML=portrait?QwizTeams.avatar(portrait):'';
+ }
  text('playerGameTitle',s.title);const hideScoreboard=['random','election'].includes(s.team_lobby?.mode)&&!s.team_lobby.confirmed;
  text('playerTeamName',hideScoreboard?'Команда появится после подтверждения':myTeam?.name||'Команда пока не назначена');
  const scoreboard=hideScoreboard?'':teamMarkup(s.teams);

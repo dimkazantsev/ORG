@@ -406,7 +406,7 @@ test('Replay remains enabled in finished state after the team readiness check',(
  assert.match(host,/QwizStage\.iconLabel\(\$\('liveStart'\)/);
  assert.match(host,/qwiz_repeat_finished_room/);
  assert.match(page,/id="liveControlsHint"/);
- assert.match(page,/workspace-teams\.js\?v=clean-lobby-20261206-v1/);
+ assert.match(page,/workspace-teams\.js\?v=inline-room-tools-20261206-v1/);
 });
 test('3D avatars render in team roster, profile and new optional gallery',()=>{
  const src=readFileSync(new URL('./teams.js',import.meta.url),'utf8');
@@ -424,7 +424,7 @@ test('3D avatars render in team roster, profile and new optional gallery',()=>{
  assert.match(imageSources,/data:image\/webp;base64,/);
  for(const filename of pages){
    const html=readFileSync(new URL('./'+filename,import.meta.url),'utf8');
-   assert.match(html,/avatar-art\.js\?v=avatar-3d-20261024-16/);
+   assert.match(html,/avatar-art\.js\?v=room-fauna-20261206-v1/);
  }
 });
 test('Projector hides flag-picker filler art, reveals actual answers and fits the viewport',()=>{

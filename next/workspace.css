@@ -2340,7 +2340,6 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 #liveConsole[data-host-loading] #showRoomProjection{display:none!important}
 .host-settings-body{display:grid;min-width:0;gap:8px;padding:clamp(10px,2vw,16px)}
 .host-settings header h3{margin:0;font-size:18px;line-height:1.25}
-.host-settings #teamManagerHeading{margin:0 0 3px;font-size:16px}
 .host-settings #hostRetryAudio{justify-self:start;min-height:44px}
 .host-settings .projector-pref-icon{display:inline-grid;place-items:center;width:18px;height:18px;color:var(--accent)}
 .host-settings .projector-pref-icon .ui-icon{width:18px;height:18px}
@@ -2452,27 +2451,14 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
  font-size:11px;font-weight:700;color:#326651;white-space:nowrap;pointer-events:none
 }
 .host-settings .host-audio-controls{display:flex;gap:5px;margin:0;justify-content:flex-start}
+/* The volume wheel matches the team wheels and ticks through every whole percent. */
 .host-volume{
- display:grid;grid-template-columns:16px minmax(63px,1fr) 35px;align-items:center;gap:6px;
- height:44px;width:clamp(126px,22vw,182px);border:1px solid var(--line);padding:0 8px;border-radius:11px;background:#fff;color:#6940b8
+ display:grid;grid-template-columns:minmax(54px,1fr) 36px;flex:none;width:94px;
+ box-shadow:inset 0 0 0 1px #dfd4ed;border-radius:10px;background:#f7f2fc;
 }
-.host-volume>.ui-icon{width:16px;height:16px}
-.host-volume output{font-size:11px;font-variant-numeric:tabular-nums;text-align:right}
-.host-settings .host-volume input{
- appearance:none;-webkit-appearance:none;display:block;min-width:0;width:100%;height:42px;padding:0;margin:0;border:0;
- background:transparent;cursor:ew-resize;touch-action:pan-y
-}
-.host-volume input::-webkit-slider-runnable-track{
- height:4px;border-radius:10px;background:linear-gradient(to right,#8356db var(--volume-value,45%),#e4daf2 0)
-}
-.host-volume input::-moz-range-track{
- height:4px;border-radius:10px;background:linear-gradient(to right,#8356db var(--volume-value,45%),#e4daf2 0)
-}
-.host-volume input::-webkit-slider-thumb{
- -webkit-appearance:none;width:20px;height:20px;margin-top:-8px;border:0;border-radius:50%;background:#7045c7 url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M8 8v8m4-11v14m4-11v8'/%3E%3C/svg%3E") center/15px no-repeat
-}
-.host-volume input::-moz-range-thumb{
- width:20px;height:20px;border:0;border-radius:50%;background:#7045c7 url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M8 8v8m4-11v14m4-11v8'/%3E%3C/svg%3E") center/15px no-repeat
+.host-volume-value{
+ display:grid;place-items:center;height:44px;box-sizing:border-box;
+ scroll-snap-align:start;font-size:13px;color:#542e9d;font-weight:850;font-variant-numeric:tabular-nums;
 }
 /* A single visible snap row. Buttons and copy stay put while draft choices change. */
 .host-settings #hostProjectorSound .projector-pref-icon,.host-settings #hostProjectorSound .ui-icon{width:24px;height:24px}
@@ -2497,7 +2483,7 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 }
 .team-wheel [role="option"][aria-selected="true"]{color:#542e9d;font-weight:850}
 .team-wheel[aria-disabled="true"]{overflow:hidden;opacity:.65}
-.team-wheel:focus-visible,.team-wheel-next:focus-visible,.host-volume input:focus-visible{outline:2px solid #946ae0;outline-offset:2px;z-index:1}
+.team-wheel:focus-visible,.team-wheel-next:focus-visible{outline:2px solid #946ae0;outline-offset:2px;z-index:1}
 .host-settings .team-wheel-next{
  display:grid;place-items:center;width:36px;height:44px;padding:0;margin:0;
  border:0;border-left:1px solid #e7dcf3;border-radius:0 10px 10px 0;background:transparent;color:#6543a4;box-shadow:none
@@ -2652,20 +2638,51 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
  color:var(--ink);font:inherit;font-size:12px;line-height:1.3;cursor:pointer;overflow-wrap:anywhere;
 }
 .host-slide-tile:hover,.host-slide-tile[aria-pressed="true"]{border-color:#7841cf;background:#e9dcfb}
-.host-slide-tile:focus-visible,.host-team-settings>summary:focus-visible,.host-slide-return:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.host-slide-tile:focus-visible,.host-slide-return:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .host-slide-direction{font-size:11px;font-weight:750;color:#6237aa}
 .host-slide-prompt{font-size:11px;color:var(--subtle);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .host-slide-return{min-height:44px;margin:0 0 5px}
 #liveConsole .host-correct-label{margin-inline-start:auto;font-size:10px;font-weight:750;color:#136440}
-.host-team-settings{min-width:0;border-top:1px solid var(--line)}
-.host-team-settings>summary{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;font-size:14px;font-weight:750;cursor:pointer}
-.host-team-settings>summary::-webkit-details-marker{display:none}
-.host-team-settings>summary::after{content:"";width:7px;height:7px;margin-inline-end:4px;border:solid var(--accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
-.host-team-settings[open]>summary::after{transform:rotate(225deg)}
-.host-settings .host-team-settings #teamManager{padding-top:4px;border:0}
-.host-team-settings:not([open]) #teamManager{display:none}
 @media(max-width:850px){
  #liveConsole .host-stage .moderator-slides{
   grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"current current" "prev next";
  }
+}
+
+/* Join, team setup and audio share one toolbar without a disclosure. */
+.host-settings-body{container:room-tools / inline-size}
+.host-settings .host-room-tools{
+ display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-items:end;
+ padding:0 0 8px;margin:0;
+}
+.host-settings .host-room-tools .host-copy-slot{justify-self:start}
+.host-settings .host-room-tools .host-audio-controls{justify-self:end;justify-content:flex-end}
+.host-settings #teamManager{margin:0;padding:0;border:0}
+.host-settings .host-room-tools #teamSettings{margin:0;min-width:0}
+.host-settings .host-room-tools #teamModeHelp{block-size:2.8em;min-block-size:2.8em}
+.host-settings .host-room-tools #copyRoomUrl{white-space:nowrap}
+.host-settings .host-room-tools .host-copy-slot{margin-bottom:5px}
+.host-settings .host-room-tools .team-setup-actions button{overflow-wrap:normal}
+@container room-tools (max-width:255px){
+ .host-settings .host-room-tools #teamModeHelp{block-size:4.2em}
+}
+@container room-tools (min-width:620px){
+ .host-settings .host-room-tools{grid-template-columns:auto minmax(0,1fr) auto;column-gap:12px;align-items:center}
+ .host-settings .host-room-tools #teamSettings{
+  grid-template-columns:minmax(90px,1fr) minmax(110px,1.4fr);align-items:end;
+  gap:5px 7px;padding:8px;border-color:#e6dcf3;background:#fbf9fe;
+ }
+ .host-settings .host-room-tools .team-setup-actions{grid-column:1/-1}
+ .host-settings .host-room-tools .team-setup-actions #shuffleTeams .ui-icon{display:none}
+ .host-settings .host-room-tools .host-copy-slot{margin-bottom:0}
+}
+@container room-tools (min-width:890px){
+ .host-settings .host-room-tools{align-items:end;padding-bottom:18px}
+ .host-settings .host-room-tools #teamSettings{
+  position:relative;grid-template-columns:minmax(92px,.8fr) minmax(122px,1fr) minmax(248px,2.2fr);
+  padding:0;border:0;background:none;
+ }
+ .host-settings .host-room-tools .team-setup-actions{grid-column:3}
+ .host-settings .host-room-tools .team-setup-actions #shuffleTeams .ui-icon{display:inline-block}
+ .host-settings .host-room-tools #teamModeHelp{position:absolute;inset:100% 0 auto;block-size:1.4em;min-block-size:0;font-size:10px;margin-top:2px;pointer-events:none}
 }

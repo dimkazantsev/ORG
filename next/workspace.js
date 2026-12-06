@@ -1464,7 +1464,6 @@ async function openHostRoom(code){
   for(const id of ['hostTeamTop','hostPlayerTop','liveRanking','liveRoster'])updateLiveMarkup(id,'');
   $('liveRoundStats').textContent='';
   resetModeratorDeck();
-  $('hostTeamSettings').open=false;
  }
  state.roomDirectory=false;state.roomCode=code;
  setHostRoomView(true);
@@ -1617,8 +1616,6 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
  const introPlaying=s.phase==='intermission'&&s.activity?.type==='card_intro';
  QwizStage.iconLabel($('liveNext'),geoPlaying?'Следующий вопрос':introPlaying?'Запустить испытание':'Далее','forward');$('liveReveal').hidden=true;$('liveFinish').hidden=false;$('liveFinish').disabled=['lobby','finished'].includes(s.phase);
  $('liveConsole').classList.toggle('is-finished',s.phase==='finished');
- const previousHostPhase=$('liveConsole').dataset.hostPhase;
- if(previousHostPhase!==s.phase&&(s.phase==='countdown'||previousHostPhase==='lobby'))$('hostTeamSettings').open=false;
  $('liveConsole').dataset.hostPhase=s.phase;
  $('liveControlsHint').textContent=s.phase==='finished'?
    'Начните новую сессию той же сборки. Предыдущая игра и результаты сохранятся.':
@@ -1659,12 +1656,34 @@ function resetHostRoomSettings(){
  clearTimeout(projectorVolumeTimer);clearTimeout(copyRoomTimer);++copyRoomSerial;
  $('hostCopyStatus').textContent='';msg('hostSettingsNotice','');$('hostRetryAudio').hidden=true;
 }
-function showProjectorVolume(value){
- const label=value+'%';
- $('hostProjectorVolumeLabel').textContent=label;
- const range=$('hostProjectorVolume');
- range.setAttribute('aria-valuetext',label);
- range.style.setProperty('--volume-value',label);
+const projectorVolumeRow=44;
+function showProjectorVolume(value,scroll=false){
+ const wheel=$('hostProjectorVolume');
+ wheel.setAttribute('aria-valuenow',String(value));
+ wheel.setAttribute('aria-valuetext',value+'%');
+ if(scroll&&Math.abs(wheel.scrollTop-value*projectorVolumeRow)>1)wheel.scrollTop=value*projectorVolumeRow;
+}
+function wireProjectorVolume(){
+ const wheel=$('hostProjectorVolume');
+ wheel.replaceChildren(...Array.from({length:101},(_,value)=>{
+  const item=document.createElement('div');
+  item.className='host-volume-value';item.textContent=value+'%';item.setAttribute('aria-hidden','true');
+  return item;
+ }));
+ const value=()=>Number(wheel.getAttribute('aria-valuenow'));
+ const change=(requested,scroll)=>{
+  const volume=Math.max(0,Math.min(100,requested)),code=state.room?.code;
+  if(wheel.getAttribute('aria-disabled')==='true'||volume===value())return;
+  showProjectorVolume(volume,scroll);
+  clearTimeout(projectorVolumeTimer);
+  projectorVolumeTimer=setTimeout(()=>{if(code&&state.room?.code===code)void updateProjectorPreferences({volume});},220);
+ };
+ wheel.addEventListener('scroll',()=>{if(wheel.clientHeight)change(Math.round(wheel.scrollTop/projectorVolumeRow),false);},{passive:true});
+ wheel.addEventListener('keydown',event=>{
+  const n=value(),next={ArrowUp:n-1,ArrowDown:n+1,ArrowLeft:n-1,ArrowRight:n+1,PageUp:n-10,PageDown:n+10,Home:0,End:100}[event.key];
+  if(Number.isInteger(next)){event.preventDefault();change(next,true);}
+ });
+ $('hostVolumeNext').onclick=()=>change(value()+1,true);
 }
 function renderProjectorPreferences(){
  const btn=$('hostProjectorSound'),music=$('hostProjectorMusic'),range=$('hostProjectorVolume');
@@ -1675,11 +1694,13 @@ function renderProjectorPreferences(){
  const musicLabel='Фоновая музыка: '+(projectorPrefs.music_enabled?'включена':'выключена');
  music.setAttribute('aria-label',musicLabel);music.title=musicLabel;
  music.setAttribute('aria-pressed',String(!!projectorPrefs.music_enabled));
- range.value=String(projectorPrefs.volume);
- showProjectorVolume(projectorPrefs.volume);
- for(const el of [btn,music,range])el.disabled=!!(
+ const disabled=!!(
   projectorPrefsRead?.code===state.room?.code||projectorPrefsWrite?.code===state.room?.code||
   (state.room?.code&&projectorPrefsCode!==state.room.code));
+ btn.disabled=music.disabled=$('hostVolumeNext').disabled=disabled;
+ range.setAttribute('aria-disabled',String(disabled));
+ range.tabIndex=disabled?-1:0;
+ showProjectorVolume(Math.max(0,Math.min(100,Math.round(Number(projectorPrefs.volume)||0))),true);
 }
 async function loadProjectorPreferences(){
  const room=state.room;
@@ -2205,12 +2226,7 @@ function wire(){
  $('liveNext').onclick=()=>control('next');$('livePause').onclick=()=>control(state.room?.paused?'resume':'pause');$('liveFinish').onclick=()=>control('finish');
  $('hostProjectorSound').onclick=()=>updateProjectorPreferences({sound_enabled:!projectorPrefs.sound_enabled});
  $('hostProjectorMusic').onclick=()=>updateProjectorPreferences({music_enabled:!projectorPrefs.music_enabled});
- $('hostProjectorVolume').oninput=e=>showProjectorVolume(Number(e.target.value));
- $('hostProjectorVolume').onchange=e=>{
-  const volume=Number(e.target.value),code=state.room?.code;
-  clearTimeout(projectorVolumeTimer);
-  projectorVolumeTimer=setTimeout(()=>{if(code&&state.room?.code===code)void updateProjectorPreferences({volume});},180);
- };
+ wireProjectorVolume();
  $('copyRoomUrl').onclick=copyRoom;$('showPublicScreen').onclick=projection;$('showRoomProjection').onclick=projection;
  $('hostRetryAudio').onclick=()=>void loadProjectorPreferences();
  $('hostBackRooms').onclick=()=>{
