@@ -454,6 +454,9 @@ function applyProjectionSettings(settings){
  }
 }
 function render(state){
+ const main=$('projectionMain');
+ if(!cardPreview&&QwizStage.holdCinema(main,state.code,state.index,state.phase,()=>render(state)))return;
+ delete main.dataset.cinemaHold;
  if(state?.activity)state={...state,activity:screenArcadeActivity(state.activity)};
  applyProjectionSettings(state.screen_settings);
  document.body.classList.toggle('projection-screen-ready',Boolean(state.code));
@@ -556,7 +559,8 @@ function render(state){
   return;
  }
  if(state.phase==='result')tone('reveal');else if(previous!=='question'||ctx.previousQuestion!==state.index)tone('pop');ctx.previousQuestion=state.index;
- $('projectionMain').innerHTML=questionScene(state);
+ main.innerHTML=questionScene(state);
+ if(state.phase==='question')QwizStage.stampCinema(main,state.code,state.index);
  // Keep new content invisible for the two-frame geometry fitter. No flash at
  // unmeasured scale; the clock remains visible and anchored throughout.
  const entering=$('projectionMain').querySelector('.projection-question-flow');
