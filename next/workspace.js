@@ -314,19 +314,33 @@ function previewQuestion(id){
  const view=state.bankView,index=state.questions.findIndex(q=>q.id===id);
  if(!view||index<0)return;
  const url=new URL('./question-preview.html',location.href);
- url.searchParams.set('v','cinema-audio-20261206-v6');
+ url.searchParams.set('v','cinema-audio-20261206-v7');
+ const dialog=$('cinemaBankPreview');
+ if(typeof dialog?.showModal==='function'&&QwizStage.rutubeSegment(state.questions[index]?.solution?.media_url)){
+  if(previewWindow&&!previewSession?.inline&&!previewWindow.closed)previewWindow.close();
+  const frame=document.createElement('iframe');
+  frame.title='Предпросмотр кинофрагмента';frame.allow='autoplay; fullscreen';frame.src=url.href;
+  previewSession={view,index,offset:view.offset,total:state.questionTotal,pending:false,inline:true,pages:new Map([[view.offset,state.questions.slice()]])};
+  dialog.replaceChildren(frame);previewWindow=frame.contentWindow;dialog.showModal();
+  return;
+ }
  const popup=window.open(url.href,'qwiz_party_question_preview','popup=yes,width=1020,height=780,resizable=yes,scrollbars=yes');
  if(!popup){msg('bankMessage','Браузер заблокировал окно. Разрешите всплывающие окна для сайта.',true);return}
  previewWindow=popup;
  previewSession={view,index,offset:view.offset,total:state.questionTotal,pending:false,pages:new Map([[view.offset,state.questions.slice()]])};
  previewWindow.focus();
 }
+$('cinemaBankPreview')?.addEventListener('close',()=>{
+ if(!previewSession?.inline)return;
+ $('cinemaBankPreview').replaceChildren();previewSession=null;previewWindow=null;
+});
 window.addEventListener('message',async e=>{
  const session=previewSession;
  if(!session||e.origin!==location.origin||e.source!==previewWindow)return;
  if(e.data?.type==='qwiz-preview-ready'){previewSend(session);return}
  const items=session.pages.get(session.offset);
- if(e.data?.type==='qwiz-preview-edit'){const q=items?.[session.index];if(q)editQuestion(q.id,q);return}
+ if(e.data?.type==='qwiz-preview-close'){if(session.inline)$('cinemaBankPreview').close();return}
+ if(e.data?.type==='qwiz-preview-edit'){const q=items?.[session.index];if(session.inline)$('cinemaBankPreview').close();if(q)editQuestion(q.id,q);return}
  if(e.data?.type!=='qwiz-preview-step'||session.pending)return;
  const target=session.offset+session.index+(Number(e.data.step)===-1?-1:1);
  if(target<0||target>=session.total)return;

@@ -16,6 +16,8 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  await page.setContent('<link rel=stylesheet href="/next/stage.css"><main></main>');
  await page.addScriptTag({url:origin+'/next/stage.js'});
  await page.evaluate(src=>{
+  let clicked=false;document.addEventListener('click',e=>{if(e.isTrusted)clicked=true},{capture:true});
+  Object.defineProperty(navigator,'userActivation',{configurable:true,get:()=>({hasBeenActive:clicked})});
   const root=document.querySelector('main');
   root.innerHTML=QwizStage.videoMarkup(src+'?t=28&stopTime=38','rich-media');
  },embed);
@@ -50,6 +52,9 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  await signal('player:volumeChange',{muted:true,volume:1});
  await signal('player:changeState',{state:'playing'});
  await signal('player:currentTime',{time:28});await signal('player:currentTime',{time:28.25});
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ expect(await frame.evaluate(()=>commands.filter(x=>x==='player:unMute'))).toEqual([]);
+ await pane.click();
  await expect.poll(()=>frame.evaluate(()=>commands.filter(x=>x==='player:unMute'))).toEqual(['player:unMute']);
  await expect.poll(()=>frame.evaluate(()=>window.commands.includes('player:hideControls'))).toBe(true);
  await expect(pane.getByRole('button',{name:'Включить звук'})).toHaveCount(0);
@@ -164,4 +169,32 @@ test('ignores speculative advert states, waits through confirmed midroll and res
  await page.clock.fastForward(3000);
  await expect(pane).toHaveAttribute('data-playback','ended');
  expect(requests).toHaveLength(1);
+});
+
+test('the normal cinema preview click enables audio in the inline preview without a second click',async({page})=>{
+ const requests=[];await mockPlayer(page,requests);
+ await page.context().route('https://cdn.jsdelivr.net/**',route=>route.fulfill({
+  contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'
+ }));
+ await page.goto(origin+'/next/workspace.html');
+ await expect(page.locator('#workspaceLoading')).toBeHidden();
+ await page.evaluate(src=>{
+  const q={id:'rutube-test',topic_id:'cine',kind:'video',prompt:'Как называется фильм?',options:['Первый','Второй'],solution:{cinema:true,media_url:src+'?t=28&stopTime=38'},difficulty:2};
+  state.topics=[{id:'cine',name:'Стоп-кадр: кино и мультфильмы'}];updateSelectors();$('bankTopic').value='cine';configureBankModes();
+  studio=async()=>({total:1,items:[q]});
+  return loadQuestions();
+ },embed);
+ await page.locator('[data-preview-question="rutube-test"]').click();
+ const dialog=page.locator('#cinemaBankPreview');
+ await expect(dialog).toBeVisible();
+ await expect(dialog.locator('iframe')).toHaveAttribute('allow',/autoplay/);
+ const preview=dialog.frameLocator('iframe');
+ await expect(preview.locator('#previewPrompt')).toHaveText('Как называется фильм?');
+ const frame=page.frames().find(f=>f.url().startsWith(embed))||await page.waitForEvent('framenavigated',f=>f.url().startsWith(embed));
+ await frame.evaluate(()=>{movieEvent('player:ready',{});movieEvent('player:volumeChange',{muted:true,volume:1});movieEvent('player:changeState',{state:'playing'});movieEvent('player:currentTime',{time:28.2})});
+ await expect.poll(()=>frame.evaluate(()=>commands.filter(x=>x==='player:unMute'))).toEqual(['player:unMute']);
+ expect(requests).toHaveLength(1);
+ await preview.locator('#previewClose').click();
+ await expect(dialog).toBeHidden();
+ await expect(dialog.locator('iframe')).toHaveCount(0);
 });

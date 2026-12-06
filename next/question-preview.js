@@ -1,6 +1,10 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const inline=window.parent!==window;
+const previewHost=inline?window.parent:window.opener;
+const send=message=>previewHost?.postMessage(message,location.origin);
+const closePreview=()=>inline?send({type:'qwiz-preview-close'}):window.close();
 let ready=false;
 let memoryTimer=null;
 function stripesMarkup(option){
@@ -17,7 +21,7 @@ function optionMarkup(option,index){
  return letter+'<span>Вариант '+String.fromCharCode(65+index)+'</span>';
 }
 window.addEventListener('message',e=>{
- if(e.origin!==location.origin||e.source!==window.opener||e.data?.type!=='qwiz-preview-data')return;
+ if(e.origin!==location.origin||e.source!==previewHost||e.data?.type!=='qwiz-preview-data')return;
  const {question:q,index,total}=e.data;if(!q)return;
  clearInterval(memoryTimer);
  const cinema=q.solution?.cinema===true;
@@ -49,10 +53,10 @@ window.addEventListener('message',e=>{
  if(q.solution?.flag_mode!=='multiple')$('previewMessage').textContent='';
  ready=true;
 });
-function step(d){if(!ready)return;window.opener?.postMessage({type:'qwiz-preview-step',step:d},location.origin)}
+function step(d){if(!ready)return;send({type:'qwiz-preview-step',step:d})}
 $('previewPrev').onclick=()=>step(-1);$('previewNext').onclick=()=>step(1);
-$('previewEdit').onclick=()=>window.opener?.postMessage({type:'qwiz-preview-edit'},location.origin);
-$('previewClose').onclick=()=>window.close();
-document.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();step(-1)}else if(e.key==='ArrowRight'){e.preventDefault();step(1)}else if(e.key==='Escape')window.close()});
-if(window.opener)window.opener.postMessage({type:'qwiz-preview-ready'},location.origin);
+$('previewEdit').onclick=()=>send({type:'qwiz-preview-edit'});
+$('previewClose').onclick=closePreview;
+document.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();step(-1)}else if(e.key==='ArrowRight'){e.preventDefault();step(1)}else if(e.key==='Escape')closePreview()});
+if(previewHost)send({type:'qwiz-preview-ready'});
 else $('previewMessage').textContent='Откройте предпросмотр из кабинета преподавателя.';
