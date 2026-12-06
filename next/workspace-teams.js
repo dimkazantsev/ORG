@@ -85,13 +85,11 @@ function roomReadiness(s){
   !formed&&lobby?.mode==='election'&&lobby.confirmed?'Капитаны избраны: '+lobby.captain_count+' из '+lobby.team_count+'.':
   !formed?'Подтвердите составы команд или завершите выбор капитанов.':
   teamUI.busy?'Применяем настройки команд…':'Все условия выполнены. Можно запускать игру.';
- $('roomReadiness').hidden=s.phase!=='lobby';
- $('roomReadinessTitle').textContent=!ready?'Комната создана · подготовка не завершена':
-  hasQuestions?'Вопросы готовы · '+s.total:
-  hasArcade&&hasGeography?'Мини-игры и карта России готовы':
-  hasArcade?'Мини-игры готовы · обычные вопросы не требуются':
-  'Карта России готова · 89 субъектов';
- $('roomReadinessText').textContent=missing;
+ // A ready room needs no banner; reserve this block for content that needs fixing.
+ const showSetupIssue=s.phase==='lobby'&&!ready;
+ $('roomReadiness').hidden=!showSetupIssue;
+ $('roomReadinessTitle').textContent=showSetupIssue?'Подготовка не завершена':'';
+ $('roomReadinessText').textContent=showSetupIssue?missing:'';
  $('addRoomQuestions').hidden=ready;
  $('refreshRoomContent').hidden=s.phase!=='lobby'||ready;
  $('liveStart').disabled=!(replay||canStart);

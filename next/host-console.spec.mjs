@@ -174,7 +174,22 @@ test('Lobby, directory and tools do not stack or repeat',async({page})=>{
  await expect(page.locator('#liveConsole')).toBeVisible();
  await expect(page.locator('#hostRoomDirectory')).toBeHidden();
  await expect(page.locator('.host-live-grid')).toBeHidden();
- await expect(page.locator('#roomReadinessText')).toContainText('хотя бы один');
+ await expect(page.locator('#roomReadiness')).toBeHidden();
+ await expect(page.locator('#liveStart')).toHaveAccessibleDescription(/хотя бы один/);
+ await expect(page.locator('#livePlayers')).toHaveText('0');
+ await page.evaluate(()=>{
+  state.room={...state.room,players:window.roomFixture.players};
+  renderLive(state.room);
+ });
+ await expect(page.locator('#liveStart')).toBeEnabled();
+ await expect(page.locator('#roomReadiness')).toBeHidden();
+ await page.evaluate(()=>{
+  state.room={...state.room,total:0,setup_issues:[{title:'Кино',reason:'Нет игровых вопросов'}]};
+  renderLive(state.room);
+ });
+ await expect(page.locator('#roomReadiness')).toBeVisible();
+ await expect(page.locator('#roomReadinessText')).toContainText('Нет игровых вопросов');
+ await expect(page.locator('#refreshRoomContent')).toBeVisible();
  await expect(page.locator('#liveStart')).toBeDisabled();
  await expect(page.locator('#liveConsole #showRoomProjection')).toHaveCount(1);
  await expect(page.locator('#roomsPage #teamLab')).toHaveCount(0);
