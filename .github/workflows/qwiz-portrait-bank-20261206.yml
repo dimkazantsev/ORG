@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           set +x
           python3 - <<'PY'
-          import importlib.util, os, subprocess
+          import importlib.util, json, os, subprocess
           from pathlib import Path
           spec=importlib.util.spec_from_file_location('pooler',Path('next/isolation/safe-session-pooler.py'))
           mod=importlib.util.module_from_spec(spec)
@@ -55,5 +55,6 @@ jobs:
           p=subprocess.run(['psql','-X','-w','-v','ON_ERROR_STOP=1','-h',host,'-p','5432','-U',user,'-d','postgres','-f','next/migrations/20261206_portrait_history.sql'],env=env,timeout=45,capture_output=True)
           if p.returncode:
               raise SystemExit('The QWIZ import was not confirmed. No successful commit was reported.')
-          print('QWIZ_PORTRAIT_BANK_VERIFIED: 52')
+          count=len(json.loads(Path('next/portrait-catalog.json').read_text())['cards'])
+          print(f'QWIZ_PORTRAIT_BANK_VERIFIED: {count}')
           PY
