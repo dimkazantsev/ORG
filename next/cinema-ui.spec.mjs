@@ -45,7 +45,7 @@ test('A cinema question plays a short clip in bank preview and saves in its own 
  expect(sent.options[3]).toBe('Зимний праздник');
 });
 
-for(const imageFile of ['frame-13.jpg','altai-shukshin-house.jpg','altai-food-illustration.jpg','orda.jpg'])
+for(const imageFile of ['frame-13.jpg','altai-shukshin-house.jpg','altai-food-illustration.jpg','orda.jpg','c100-ivan-grozny.jpg','c100-rybka.jpg'])
 test('Image  '+imageFile+' loads on demand in the student device preview',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await page.context().route('https://cdn.jsdelivr.net/**',route=>route.fulfill({

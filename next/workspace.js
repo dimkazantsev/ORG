@@ -348,7 +348,7 @@ window.addEventListener('message',async e=>{
 function renderQuestions(){
  $('bankItems').innerHTML=state.questions.length?state.questions.map(q=>{
   const geography=!!q.solution?.geo_mode,cinema=isCinemaQuestion(q);
-  const mode=cinema?(q.kind==='video'?'Кинофрагмент':q.solution?.illustration_url?'Кадр из фильма':'Киновопрос'):
+  const mode=cinema?(q.kind==='video'?'Кинофрагмент':q.solution?.illustration_url?(q.solution.cinema_media==='photo'?'Фото со съёмок':'Кадр из фильма'):'Киновопрос'):
    geography?geoModeNames[q.solution.geo_mode]||'География России':titleKind(q.solution?.flag_mode);
   const reviewed=cinema||geography||q.tags?.includes('fw:published');
   const text=geography?'Проверен по справочнику регионов · готов к игре':
@@ -471,7 +471,11 @@ async function saveQuestion(event){
   if(!isCinemaTopic(topic)||!urlOk||options.length!==4||options.some(x=>!x)||new Set(options.map(x=>x.toLocaleLowerCase('ru-RU'))).size!==4){
    msg('questionSaveMessage','Выберите кинотему, заполните четыре разных ответа и проверьте защищённые ссылки.',true);return;
   }
-  const solution={correct,cinema:true,source_urls:[source],...(clip?{media_url:clip}:illustration?{illustration_url:illustration}:{})};
+  const previous=state.questions.find(q=>q.id===state.editingQuestion)?.solution;
+  const sourceUrls=previous?.source_urls?.[0]===source?previous.source_urls:[source];
+  const unchangedImage=!clip&&illustration&&previous?.illustration_url===illustration;
+  const media=unchangedImage&&previous.cinema_media?{cinema_media:previous.cinema_media,cinema_year:previous.cinema_year}:{};
+  const solution={correct,cinema:true,source_urls:sourceUrls,...media,...(clip?{media_url:clip}:illustration?{illustration_url:illustration}:{})};
   disable('questionSubmit',true);
   try{await studio('question_save',{id:state.editingQuestion||undefined,kind:clip?'video':'single',topic_id:topic,
    prompt:$('editPrompt').value.trim(),options,solution,difficulty:Number($('editDifficulty').value),
