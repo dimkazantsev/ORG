@@ -147,3 +147,56 @@ test('manual and automatic Next advance exactly once, keep display timers, and w
   await assert.rejects(call(geo),/Состояние игры изменилось/);
  }finally{await db.close()}
 });
+
+test('Blitz enters captain selection only after all eligible ballots, preserving reading and timeouts',{skip:!pg&&'PGlite not installed'},async()=>{
+ const db=new pg.PGlite();
+ try{
+  const [room,team,first,second,late]=[1,2,3,4,5].map(n=>'33333333-3333-4333-8333-00000000000'+n);
+  await db.exec(`
+   CREATE ROLE anon; CREATE ROLE authenticated; CREATE SCHEMA auth;
+   CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('app.actor',true),'')::uuid$$;
+   CREATE TABLE public.org_next_rooms(id uuid PRIMARY KEY,phase text);
+   CREATE TABLE public.org_next_teams(id uuid PRIMARY KEY,room_id uuid,name text,position int);
+   CREATE TABLE public.org_next_players(id uuid PRIMARY KEY,room_id uuid,team_id uuid,user_id uuid,joined_at timestamptz);
+   CREATE TABLE public.qwiz_room_activity(room_id uuid,card_position int,settings jsonb);
+   CREATE TABLE public.qwiz_player_device_access(room_id uuid,player_id uuid,user_id uuid);
+   CREATE TABLE public.qwiz_lobby_captains(room_id uuid,team_id uuid,player_id uuid);
+   CREATE TABLE public.qwiz_arcade_runs(room_id uuid,card_position int,mode text,question_id uuid,awarded_at timestamptz,started_at timestamptz);
+   CREATE FUNCTION public.qwiz_party_paused(uuid) RETURNS bool LANGUAGE sql AS $$SELECT false$$;
+   CREATE FUNCTION public.qwiz_arcade_duration(jsonb,text) RETURNS int LANGUAGE sql AS $$SELECT 60$$;
+   CREATE FUNCTION public.qwiz_arcade_ensure(uuid) RETURNS public.qwiz_arcade_runs LANGUAGE sql AS $$SELECT * FROM public.qwiz_arcade_runs r WHERE r.room_id=$1$$;
+  `);
+  await db.exec(read('20261027_blitz_consensus_core.sql'));
+  await db.exec(read('20261027_fix_consensus_vote_alias_collision.sql'));
+  const q=async(sql,args=[])=>(await db.query(sql,args)).rows;
+  const state=async()=> (await q('SELECT public.qwiz_consensus_state($1,0) AS v',[room]))[0].v;
+  const act=who=>q("SELECT set_config('app.actor',$1,false)",[who]);
+  const vote=async(which)=>(await q('SELECT public.qwiz_consensus_vote($1,1,$2) AS v',[room,which]))[0].v;
+  await q("INSERT INTO public.org_next_rooms VALUES($1,'intermission')",[room]);
+  await q("INSERT INTO public.org_next_teams VALUES($1,$2,'Team',1)",[team,room]);
+  await q("INSERT INTO public.org_next_players VALUES($1,$2,$3,$1,now()-interval '10 seconds'),($4,$2,$3,$4,now()-interval '8 seconds'),($5,$2,$3,$5,now()+interval '10 seconds')",[first,room,team,second,late]);
+  await q("INSERT INTO public.qwiz_room_activity VALUES($1,0,'{\"arcade_mode\":\"blitz\"}')",[room]);
+  await q("INSERT INTO public.qwiz_arcade_runs VALUES($1,0,'blitz',$1,NULL,now())",[room]);
+  await act(first);
+  const migration=read('20261206_blitz_vote_early_cutoff.sql');
+  assert.equal((await state()).stage,'reading');
+  await db.exec(migration);
+  await db.exec(migration);
+  assert.equal((await state()).stage,'reading');
+  await assert.rejects(vote('vote'),/ещё не наступило/);
+  await q("UPDATE public.qwiz_arcade_runs SET started_at=clock_timestamp()-interval '5 seconds'");
+  assert.equal((await state()).stage,'voting');
+  assert.equal((await vote('vote')).phase,'vote');
+  assert.equal((await state()).stage,'voting');
+  await assert.rejects(vote('final'),/ещё не открыт/);
+  await act(second);
+  assert.equal((await vote('vote')).phase,'vote');
+  assert.equal((await state()).stage,'captain');
+  await assert.rejects(vote('final'),/выбирает капитан/);
+  await act(first);
+  assert.equal((await vote('final')).phase,'final');
+  assert.equal((await q('SELECT count(*)::int FROM public.qwiz_consensus_decisions'))[0].count,1);
+  await q("UPDATE public.qwiz_arcade_runs SET started_at=clock_timestamp()-interval '61 seconds'");
+  assert.equal((await state()).stage,'completed');
+ }finally{await db.close()}
+});
