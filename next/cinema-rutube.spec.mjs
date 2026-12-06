@@ -47,8 +47,10 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  expect(await iframe.evaluate(el=>getComputedStyle(el).pointerEvents)).not.toBe('none');
  expect(await paneCover(iframe)).toBe('hidden');
  await expect(iframe).toBeVisible();
+ await signal('player:volumeChange',{muted:true,volume:1});
  await signal('player:changeState',{state:'playing'});
  await signal('player:currentTime',{time:28});await signal('player:currentTime',{time:28.25});
+ await expect.poll(()=>frame.evaluate(()=>commands.filter(x=>x==='player:unMute'))).toEqual(['player:unMute']);
  await expect.poll(()=>frame.evaluate(()=>window.commands.includes('player:hideControls'))).toBe(true);
  await expect(pane.getByRole('button',{name:'Включить звук'})).toHaveCount(0);
  await expect(frame.locator('#spoiler')).not.toBeVisible();

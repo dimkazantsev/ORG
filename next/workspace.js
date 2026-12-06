@@ -314,7 +314,7 @@ function previewQuestion(id){
  const view=state.bankView,index=state.questions.findIndex(q=>q.id===id);
  if(!view||index<0)return;
  const url=new URL('./question-preview.html',location.href);
- url.searchParams.set('v','cinema-audio-20261206-v3');
+ url.searchParams.set('v','cinema-audio-20261206-v4');
  const popup=window.open(url.href,'qwiz_party_question_preview','popup=yes,width=1020,height=780,resizable=yes,scrollbars=yes');
  if(!popup){msg('bankMessage','Браузер заблокировал окно. Разрешите всплывающие окна для сайта.',true);return}
  previewWindow=popup;
