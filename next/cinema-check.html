@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Проверка видео · QWIZ</title>
-<link rel="stylesheet" href="./stage.css?v=cinema-audio-20261206-v8">
+<link rel="stylesheet" href="./stage.css?v=cinema-playback-20261206-v9">
 <style>body{margin:1.5rem auto;padding:0 1rem;max-width:920px;font:16px system-ui,sans-serif;color:#211732}main{min-width:0}p,details{line-height:1.5}pre{overflow:auto;padding:12px;background:#f1edf6;white-space:pre-wrap}button{min-height:44px}dialog{width:min(1020px,94vw);height:min(780px,94dvh);padding:0;border:0;border-radius:18px}dialog iframe{width:100%;height:100%;border:0;display:block}</style>
 <h1>Проверка видео QWIZ</h1>
 <p>Здесь запускается тот же плеер, что в игре. Проверка не создаёт комнату и не требует входа.</p>
@@ -9,7 +9,7 @@
 <p><button id="rerun" type="button">Повторить проверку</button> <button id="preview" type="button">Открыть тестовый вопрос</button> · <a id="source" href="https://rutube.ru/play/embed/8e8558827af070a377363f320f94c288?t=19&amp;stopTime=29&amp;autoplay=true&amp;autostartmute=true" target="_blank" rel="noopener noreferrer">Сравнить с прямым плеером RUTUBE</a></p>
 <dialog id="testQuestion" aria-label="Тестовый киновопрос"></dialog>
 <details open><summary>Состояние и сообщения плеера (не отправляются)</summary><pre id="status" aria-live="polite"></pre></details>
-<script src="./stage.js?v=cinema-audio-20261206-v8"></script>
+<script src="./stage.js?v=cinema-playback-20261206-v9"></script>
 <script>
 'use strict';
 const media=document.querySelector('#sample'),status=document.querySelector('#status');
@@ -45,7 +45,7 @@ dialog.addEventListener('close',()=>{dialog.replaceChildren();questionWindow=nul
 document.querySelector('#preview').addEventListener('click',()=>{
  media.replaceChildren();
  const frame=document.createElement('iframe');
- frame.allow='autoplay; fullscreen';frame.title='Предпросмотр кинофрагмента';frame.src='./question-preview.html?v=cinema-audio-20261206-v8';
+ frame.allow='autoplay; fullscreen';frame.title='Предпросмотр кинофрагмента';frame.src='./question-preview.html?v=cinema-playback-20261206-v9';
  dialog.replaceChildren(frame);questionWindow=frame.contentWindow;dialog.showModal();
 });
 window.addEventListener('message',e=>{

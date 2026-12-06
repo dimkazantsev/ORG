@@ -176,7 +176,7 @@ html:fullscreen{overflow-y:auto}
 .qwiz-rutube{box-sizing:border-box;position:relative;display:grid!important;grid-template-rows:minmax(0,1fr) auto;align-items:stretch;min-width:0;overflow:hidden;background:#100d17!important;color:#fff;border-radius:14px;border:0!important;padding:0;aspect-ratio:16/9}
 .rutube-screen{position:relative;min-height:0;isolation:isolate}
 .rutube-screen iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
-.rutube-screen::after{content:"";position:absolute;inset:0 0 auto;height:min(64px,30%);background:#100d17;pointer-events:none}
+.rutube-screen::after{content:"";position:absolute;inset:0 0 auto;height:min(44px,30%);background:#100d17;pointer-events:none}
 .qwiz-rutube[data-playback="waiting"] .rutube-screen::after{height:100%}
 .qwiz-rutube[data-playback="waiting"] .rutube-screen::before{content:"";position:absolute;z-index:1;top:50%;left:50%;width:24px;height:24px;margin:-12px;border:2px solid #765ca2;border-top-color:#f3eaff;border-radius:50%;animation:rutube-wait .85s linear infinite}
 .qwiz-rutube[data-playback="waiting"]:has(.rutube-retry:not([hidden])) .rutube-screen::before{display:none}
