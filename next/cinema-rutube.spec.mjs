@@ -32,7 +32,7 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  const signal=(type,data)=>frame.evaluate(x=>window.movieEvent(...x),[type,data]);
  await expect.poll(()=>requests.length).toBe(1);
  const url=new URL(requests[0]);
- expect(url.searchParams.get('t')).toBe('28');expect(url.searchParams.get('stopTime')).toBe('38');
+ expect(url.searchParams.get('t')).toBe('28');expect(url.searchParams.has('stopTime')).toBe(false);
  expect(url.searchParams.get('autoplay')).toBe('true');expect(url.searchParams.get('autostartmute')).toBe('false');
  await page.evaluate(()=>{const root=document.querySelector('main');QwizStage.hydrateRutube(root);QwizStage.hydrateRutube(root);});
  await signal('player:ready',{});
@@ -143,9 +143,10 @@ test('automatically retries once, then counts media time instead of network stal
  await page.clock.fastForward(12000);
  await expect(pane).toHaveAttribute('data-playback','quiz');
  await signal('player:changeState',{state:'playing'});
- await signal('player:currentTime',{time:37.96});
+ await signal('player:currentTime',{time:33});
+ await signal('player:currentTime',{time:38.24});
  await expect(pane).toHaveAttribute('data-playback','quiz');
- await signal('player:currentTime',{time:38});
+ await signal('player:currentTime',{time:38.25});
  await expect(pane).toHaveAttribute('data-playback','ended');
  await expect(pane.locator('iframe')).toHaveCount(0);
  expect(requests).toHaveLength(1);
@@ -166,7 +167,7 @@ test('ignores speculative advert states, waits through confirmed midroll and res
  await signal('player:currentTime',{time:28});
  await expect(pane).toHaveAttribute('data-playback','quiz');
  await signal('player:changeState',{state:'advert'});
- await signal('player:currentTime',{time:34.6});
+ await signal('player:currentTime',{time:34.5});
  await page.clock.runFor(120);
  await expect(pane).toHaveAttribute('data-playback','quiz');
  await signal('player:rollState',{state:'play'});
@@ -182,6 +183,8 @@ test('ignores speculative advert states, waits through confirmed midroll and res
  await expect(pane).toHaveAttribute('data-playback','quiz');
  await expect(pane.locator('iframe')).toHaveCount(1);
  await signal('player:currentTime',{time:38});
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await signal('player:currentTime',{time:38.5});
  await expect(pane).toHaveAttribute('data-playback','ended');
  expect(requests).toHaveLength(1);
 });
@@ -212,4 +215,32 @@ test('the normal cinema preview click enables audio in the inline preview withou
  await preview.locator('#previewClose').click();
  await expect(dialog).toBeHidden();
  await expect(dialog.locator('iframe')).toHaveCount(0);
+});
+
+test('gives ten seconds from the first displayed scene frame, never from preroll or the URL timestamp',async({page})=>{
+ const requests=[];await mockPlayer(page,requests);
+ await page.goto(origin+'/next/question-preview.html');
+ await page.setContent('<main></main>');
+ await page.addScriptTag({url:origin+'/next/stage.js'});
+ await page.clock.install();
+ await page.evaluate(src=>{const el=document.querySelector('main');el.innerHTML=QwizStage.videoMarkup(src+'?t=28&stopTime=38','rich-media');QwizStage.hydrateRutube(el)},embed);
+ const frame=page.frames().find(f=>f.url().startsWith(embed))||await page.waitForEvent('framenavigated',f=>f.url().startsWith(embed));
+ const signal=(type,data)=>frame.evaluate(x=>movieEvent(...x),[type,data]);
+ const pane=page.locator('.qwiz-rutube');
+ await signal('player:rollState',{state:'play'});
+ await signal('player:playStart',{});
+ await signal('player:currentTime',{time:36});
+ await page.clock.fastForward(16000);
+ await expect(pane).toHaveAttribute('data-playback','ad');
+ await signal('player:rollState',{state:'complete'});
+ await signal('player:changeState',{state:'playing'});
+ await signal('player:currentTime',{time:32.5});
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await signal('player:currentTime',{time:38});
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await signal('player:currentTime',{time:42.49});
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await signal('player:currentTime',{time:42.5});
+ await expect(pane).toHaveAttribute('data-playback','ended');
+ expect(requests).toHaveLength(1);
 });
