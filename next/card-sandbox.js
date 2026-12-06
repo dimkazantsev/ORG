@@ -199,10 +199,11 @@ window.QwizCardSandbox=(()=>{
    clearTimeout(s.secretTimer);
    s.secretTimer=setTimeout(()=>{if(session===s&&s.step===1)paint()},Math.max(20,remaining+12));
   }
-  const glyph=showing&&index>=0&&index<code.length?secretGlyph(code[index]):answering?'🔒':result?'✓':readySeconds+' с';
+  const resultIcon=s.secretSubmitted?'m5 12 4 4 10-10':'M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z';
+  const glyph=showing&&index>=0&&index<code.length?secretGlyph(code[index]):answering?'🔒':result?'<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="'+resultIcon+'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>':readySeconds+' с';
   const label=showing?(index<0?'ПРОЧИТАЙТЕ ПРАВИЛА':'ЗАПОМНИТЕ СИМВОЛ'):answering?'ВОССТАНОВИТЕ КОД':'РЕЗУЛЬТАТ';
   const progress=showing?(index<0?'Запомните порядок символов. После показа повторите его и нажмите «Подтвердить».':(Math.min(code.length,index+1)+' / '+code.length)):
-   answering?'Введите символы в показанном порядке':'Локальный результат испытания';
+   answering?'Введите символы в показанном порядке':s.secretSubmitted?'Ответ подтверждён':'Ожидает подтверждения';
   let panel='';
   if(answering){
    const chosen=s.secretAnswer||[];
@@ -222,7 +223,7 @@ window.QwizCardSandbox=(()=>{
   }
   return '<section class="card-play-arcade card-play-secret"><div class="arcade-shell arcade-player" data-arcade-root="sequence_memory">'+
    '<p class="card-play-overline">'+esc(template.name)+' · уровень '+Number(template.level||1)+' · '+code.length+' символов</p>'+
-   '<div class="arcade-scene"><div class="arcade-secret-scene" data-secret-state="'+(showing?(index<0?'ready':'show'):answering?'answer':'result')+'" role="status" aria-live="off">'+
+   '<div class="arcade-scene"><div class="arcade-secret-scene" data-secret-state="'+(showing?(index<0?'ready':'show'):answering?'answer':'result')+'"'+(result&&s.secretSubmitted?' data-secret-confirmed':'')+' role="status" aria-live="off">'+
    '<span class="arcade-secret-eyebrow">'+label+'</span><span class="arcade-secret-symbol">'+glyph+'</span>'+
    '<span class="arcade-secret-progress">'+progress+'</span></div></div>'+
    '<div class="arcade-secret-panel">'+panel+'</div></div></section>';
