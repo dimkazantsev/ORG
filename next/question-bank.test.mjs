@@ -11,7 +11,7 @@ function setup(studio){
  const $=id=>{if(!fields.has(id))fields.set(id,{value:'',textContent:'',disabled:false});return fields.get(id);};
  const state={db:{},buildsReady:true,activePage:'bank',bankLoaded:false,bankOffset:0,bankPageSize:25,bankRequest:0};
  const vm=runInNewContext(slice('async function overview(', 'function updateSelectors')+slice('async function loadQuestions(', 'let previewWindow=')+'\n;({loadQuestions,overview,scheduleBankSearch:typeof scheduleBankSearch==="function"?scheduleBankSearch:null})',{
-   $,state,studio,window:{},updateSelectors(){},configureBankModes(){},renderBuilds(){},updateBankHeading(){},renderTopics(){},msg(){},fmt:String,isGeoTopic:()=>false,isFlagTopic:()=>false,
+   $,state,studio,window:{},updateSelectors(){},configureBankModes(){},renderBuilds(){},updateBankHeading(){},renderTopics(){},msg(){},fmt:String,isGeoTopic:()=>false,isFlagTopic:()=>false,isCinemaTopic:()=>false,
    renderQuestions(){rendered.push(state.questions[0]?.id)},savePosition(){},clearTimeout:id=>cleared.push(id),setTimeout:fn=>({fn})
  });
  return {...vm,state,$,rendered,cleared};

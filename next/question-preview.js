@@ -21,7 +21,7 @@ window.addEventListener('message',e=>{
  const {question:q,index,total}=e.data;if(!q)return;
  clearInterval(memoryTimer);
  const cinema=q.solution?.cinema===true;
- $('previewMode').textContent=cinema?'Стоп-кадр':({country:'Страна по флагу',picker:'Флаг по названию',colors:'Цвета и полосы',symbols:'Символы и гербы',fragments:'Фрагменты и пиксели',errors:'Поиск ошибок на флагах',similar:'Похожие флаги',assemble:'Сборка флага',multiple:'Несколько правильных ответов',memory:'Задания на память',geo:'География и карты',history:'История и символика'})[q.solution?.flag_mode]||'Флаги мира';
+ $('previewMode').textContent=cinema?(QwizStage.rutubeSegment(q.solution?.media_url)?'10-секундный отрывок':'Стоп-кадр'):({country:'Страна по флагу',picker:'Флаг по названию',colors:'Цвета и полосы',symbols:'Символы и гербы',fragments:'Фрагменты и пиксели',errors:'Поиск ошибок на флагах',similar:'Похожие флаги',assemble:'Сборка флага',multiple:'Несколько правильных ответов',memory:'Задания на память',geo:'География и карты',history:'История и символика'})[q.solution?.flag_mode]||'Флаги мира';
  $('previewPosition').textContent='Вопрос '+index+' из '+total;
  $('previewPrompt').textContent=q.prompt||'Без текста';
  const isVisual=['symbols','fragments'].includes(q.solution?.flag_mode);
@@ -52,6 +52,6 @@ function step(d){if(!ready)return;window.opener?.postMessage({type:'qwiz-preview
 $('previewPrev').onclick=()=>step(-1);$('previewNext').onclick=()=>step(1);
 $('previewEdit').onclick=()=>window.opener?.postMessage({type:'qwiz-preview-edit'},location.origin);
 $('previewClose').onclick=()=>window.close();
-document.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();step(-1)}else if(e.key==='ArrowRight'){e.preventDefault();step(1)}else if(e.key==='Escape')window.close()});
+document.addEventListener('keydown',e=>{if(document.querySelector('.rutube-panel[open]'))return;if(e.key==='ArrowLeft'){e.preventDefault();step(-1)}else if(e.key==='ArrowRight'){e.preventDefault();step(1)}else if(e.key==='Escape')window.close()});
 if(window.opener)window.opener.postMessage({type:'qwiz-preview-ready'},location.origin);
 else $('previewMessage').textContent='Откройте предпросмотр из кабинета преподавателя.';

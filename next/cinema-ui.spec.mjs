@@ -17,7 +17,7 @@ test('A cinema question plays a short clip in bank preview and saves in its own 
   studio=async(action,input)=>{window.cinemaCalls.push([action,input]);return action==='questions'?{total:1,items:[q]}:{id:'c1'};};
   return loadQuestions();
  });
- await expect(page.locator('#bankHeading')).toHaveText('Стоп-кадр: кино и мультфильмы');
+ await expect(page.locator('#bankHeading')).toHaveText('Кино и мультфильмы');
  await expect(page.locator('#bankItems')).toContainText('Кинофрагмент');
  const media=readFileSync(new URL('./media/cinema/clip-03.webm',import.meta.url));
  await page.context().route('https://dimkazantsev.github.io/ORG/next/media/cinema/clip-03.webm',r=>{

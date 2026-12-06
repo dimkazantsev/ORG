@@ -63,7 +63,96 @@ window.QwizStage=(()=>{
    if(image.complete)draw();else image.addEventListener('load',draw,{once:true});
   }
  }
+ const rutubeOrigin='https://rutube.ru';
+ const sceneSeconds=10;
+ function rutubeSegment(value){
+  if(typeof value!=='string')return null;
+  try{
+   const url=new URL(value);
+   if(url.origin!==rutubeOrigin||url.username||url.password||!/^\/play\/embed\/[a-f0-9]{32}\/?$/.test(url.pathname))return null;
+   const raw=url.searchParams.get('t');
+   if(!/^\d{1,6}$/.test(raw||''))return null;
+   const start=Number(raw),end=start+sceneSeconds;
+   if(start<3||url.searchParams.has('stopTime')&&url.searchParams.get('stopTime')!==String(end))return null;
+   return {start,end,url:rutubeOrigin+url.pathname.replace(/\/$/,'')+'?t='+start+'&stopTime='+end+'&autoplay=true&autostartmute=true'};
+  }catch{return null}
+ }
+ function playRutube(button){
+  const box=button.closest('.qwiz-rutube'),segment=rutubeSegment(box.dataset.scene);
+  if(!segment)return;
+  const shell=box.querySelector('.rutube-panel'),screen=box.querySelector('.rutube-screen');
+  const status=box.querySelector('[role="status"]'),sound=box.querySelector('.rutube-sound');
+  const frame=document.createElement('iframe');
+  frame.title='Видеофрагмент задания';frame.allow='autoplay; fullscreen';frame.allowFullscreen=true;
+  frame.referrerPolicy='strict-origin-when-cross-origin';
+  const session=new AbortController(),opts={signal:session.signal};
+  let begun=false,ad=false,shown=false,muted=true,last=segment.start,watchdog,expiry;
+  const command=(type,data={})=>frame.contentWindow?.postMessage(JSON.stringify({type,data}),rutubeOrigin);
+  function finish(message){
+   if(session.signal.aborted)return;
+   session.abort();clearTimeout(watchdog);clearTimeout(expiry);
+   command('player:pause');frame.remove();
+   if(shell.open)shell.close();
+   button.disabled=false;button.textContent='Повторить отрывок · 10 с';
+   box.querySelector('.rutube-note').textContent=message;
+   if(button.isConnected)button.focus({preventScroll:true});
+  }
+  function guard(delay){
+   clearTimeout(watchdog);
+   watchdog=setTimeout(()=>finish('Видеоплеер не отвечает. Попробуйте ещё раз.'),delay);
+  }
+  const reveal=value=>{shown=value;frame.classList.toggle('is-playing',value);sound.disabled=!value;};
+  status.textContent='Загружаем отрывок…';sound.textContent='Включить звук';sound.disabled=true;
+  button.disabled=true;shell.showModal();guard(18000);
+  shell.addEventListener('close',()=>finish('Отрывок закрыт.'),opts);
+  shell.querySelector('.rutube-close').addEventListener('click',()=>finish('Отрывок закрыт.'),opts);
+  sound.addEventListener('click',()=>{
+   muted=!muted;command(muted?'player:mute':'player:unMute');
+   sound.textContent=muted?'Включить звук':'Выключить звук';
+  },opts);
+  const observer=new MutationObserver(()=>{if(!box.isConnected)finish('Отрывок закрыт.')});
+  observer.observe(document.body,{childList:true,subtree:true});
+  session.signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
+  window.addEventListener('message',event=>{
+   if(event.origin!==rutubeOrigin||event.source!==frame.contentWindow)return;
+   let msg=event.data;
+   try{if(typeof msg==='string')msg=JSON.parse(msg)}catch{return}
+   if(!msg||typeof msg!=='object')return;
+   const type=msg.type,data=msg.data;
+   if(type==='player:ready'||type==='player:init')command('player:hideControls');
+   if(type==='player:ready'){command('player:mute');command('player:play');}
+   if(type==='player:error'){finish('Отрывок недоступен на RUTUBE.');return;}
+   if(type==='player:adStart'){ad=true;reveal(false);status.textContent='RUTUBE готовит показ отрывка…';guard(45000);}
+   if(type==='player:adEnd'){ad=false;status.textContent='Загружаем отрывок…';guard(18000);}
+   if(type==='player:changeState'&&data?.state==='playing'){
+    command('player:hideControls');
+   }
+   if(begun&&(type==='player:playComplete'||(type==='player:changeState'&&['paused','stopped'].includes(data?.state)&&last>=segment.end-1))){finish('Отрывок просмотрен.');return;}
+   if(type!=='player:currentTime'||ad||!Number.isFinite(data?.time))return;
+   const time=data.time;
+   if(time<segment.start-.15)return;
+   if(time>=segment.end){finish(begun?'Отрывок просмотрен.':'Не удалось открыть заданный таймкод.');return;}
+   if(!begun){
+    if(time>segment.start+1.25){finish('Не удалось открыть заданный таймкод.');return;}
+    begun=true;
+    expiry=setTimeout(()=>finish('Достигнут предел показа отрывка.'),18000);
+   }
+   if(!shown)reveal(true);
+   if(time>last){last=time;guard(8000)}
+  },opts);
+  frame.src=segment.url;
+  screen.append(frame);
+ }
+ document.addEventListener('click',event=>{
+  const button=event.target.closest?.('.rutube-play');if(button)playRutube(button);
+ });
  function videoMarkup(url,cls){
+  const segment=rutubeSegment(url);
+  if(segment)return '<section class="qwiz-rutube '+esc(cls)+'" data-scene="'+esc(segment.url)+'">'+
+   '<button class="rutube-play" type="button">▶ Смотреть отрывок · 10 с</button><span class="rutube-note" role="status"></span>'+
+   '<dialog class="rutube-panel" aria-label="Кинофрагмент"><div class="rutube-screen"><span role="status"></span></div>'+
+   '<div class="rutube-bar"><button class="rutube-sound" type="button">Включить звук</button><button class="rutube-close" type="button" aria-label="Закрыть отрывок">✕</button></div></dialog></section>';
+
   if(typeof url!=='string'||!/^https:\/\//i.test(url))return '';
   // The curated same-origin copies include a fallback for players without WebM.
   if(/^https:\/\/dimkazantsev\.github\.io\/ORG\/next\/media\/cinema\/clip-[0-9]{2}\.webm$/.test(url)){
@@ -540,5 +629,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{esc,fmt,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,videoMarkup,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{esc,fmt,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,rutubeSegment,videoMarkup,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();
