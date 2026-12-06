@@ -33,9 +33,9 @@ async function boot(page,width=1440){
    if(name==='qwiz_party_state')return mockState();
    window.hostCalls.push(name);
    if(name==='qwiz_host_slide_deck')return {data:{total:s.total,slides:[
-    {kind:'question',index:4,prompt:'Предыдущий не должен мешать'},
+    {kind:'question',index:4,prompt:'Предыдущий вопрос',options:['Альфа','Бета'],correct:1},
     {kind:'question',index:5,prompt:s.question.prompt,options:['Консенсус','Жребий','Чередование','Вето'],correct:0},
-    {kind:'question',index:6,prompt:'Следующий не раскрывается целиком'}
+    {kind:'question',index:6,prompt:'Следующий вопрос',options:['Дельта','Гамма'],correct:'0'}
    ]}};
    if(name==='qwiz_party_control_checked')return {data:{phase:'result'}};
    return {data:[]};
@@ -50,10 +50,15 @@ async function boot(page,width=1440){
  await page.locator('#liveConsole').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
  return {errors,liveRequests};
 }
-test('Current slide and next summary sit alongside both rankings; full display and search need no RPC',async({page})=>{
+test('Teacher preview tiles and rankings need no extra RPC',async({page})=>{
  const {liveRequests,errors}=await boot(page);
  await expect(page.locator('#moderatorSlides .moderator-slide')).toHaveCount(1);
- await expect(page.locator('#hostNextStage')).toHaveText('Далее: Вопрос №7');
+ const prev=page.locator('#hostSlidePrev'),next=page.locator('#hostSlideNext'),center=page.locator('#hostSlideContent');
+ await expect(prev).toContainText('Вопрос №5');
+ await expect(next).toContainText('Вопрос №7');
+ const [left,middle,right]=await Promise.all([prev.boundingBox(),center.boundingBox(),next.boundingBox()]);
+ expect(left.x+left.width).toBeLessThan(middle.x);
+ expect(middle.x+middle.width).toBeLessThan(right.x);
  await expect(page.locator('#hostTeamTop li')).toHaveCount(3);
  await expect(page.locator('#hostPlayerTop li')).toHaveCount(3);
  await expect(page.locator('#liveRoundStats')).toHaveText('Личный рейтинг после вопроса №6');
@@ -61,6 +66,19 @@ test('Current slide and next summary sit alongside both rankings; full display a
  expect(scene.x+scene.width).toBeLessThan(ranks.x);expect(Math.abs(scene.y-ranks.y)).toBeLessThan(1);
  await page.screenshot({path:'/tmp/qwiz-host-desktop.png',animations:'disabled'});
  const before=await page.evaluate(()=>window.hostCalls.slice());
+ await prev.click();
+ await expect(center).toContainText('Предыдущий вопрос');
+ await expect(center.locator('.is-correct')).toContainText('Бета');
+ await expect(prev).toHaveAttribute('aria-pressed','true');
+ await expect(prev).toBeFocused();
+ await next.press('Enter');
+ await expect(center).toContainText('Следующий вопрос');
+ await expect(center.locator('.is-correct')).toContainText('Дельта');
+ await expect(next).toHaveAttribute('aria-pressed','true');
+ await page.getByRole('button',{name:'К текущему этапу'}).click();
+ await expect(center).toContainText('командного решения');
+ await expect(center.getByRole('heading')).toBeFocused();
+ await expect(page.locator('#livePhase')).toHaveText('Разбор ответа');
  await page.locator('#hostShowRanks').click();
  const dialog=page.locator('#hostRanksDialog');
  await expect(dialog).toBeVisible();
@@ -76,7 +94,7 @@ test('Current slide and next summary sit alongside both rankings; full display a
  await expect(dialog).toBeHidden();
  expect(await page.evaluate(()=>window.hostCalls)).toEqual(before);
  await expect(page.locator('#liveConsole > #hostRoomSettings')).toBeVisible();
- await expect(page.locator('#teamManager')).toBeVisible();
+ await expect(page.locator('#teamManager')).toBeHidden();
  expect(liveRequests).toEqual([]);expect(errors).toEqual([]);
 });
 test('Personal scores hold the last revealed question and are not carried to another room',async({page})=>{
@@ -115,7 +133,7 @@ for(const width of [320,390,768]){
   await expect(page.locator('#hostRanksDialog')).toBeVisible();
   await page.locator('#hostRanksDialog [data-close]').click();
   await expect(page.locator('#hostRanksDialog')).toBeHidden();
-   await expect(page.locator('#teamManager')).toBeVisible();
+   await expect(page.locator('#teamManager')).toBeHidden();
   const outside=await page.evaluate(()=>Array.from(document.querySelectorAll('main *')).filter(n=>{
    const r=n.getBoundingClientRect();
    return r.width>0&&r.right>innerWidth+1&&getComputedStyle(n).position!=='fixed';
@@ -161,11 +179,13 @@ test('Lobby, directory and tools do not stack or repeat',async({page})=>{
  await expect(page.locator('#liveConsole #showRoomProjection')).toHaveCount(1);
  await expect(page.locator('#roomsPage #teamLab')).toHaveCount(0);
  await expect(page.locator('#hostRoomSettings')).toBeVisible();
- await expect(page.locator('#teamManager')).toBeVisible();
+ await expect(page.locator('#teamManager')).toBeHidden();
  await expect(page.locator('#hostRoomSettings #showRoomProjection')).toHaveCount(0);
  await expect(page.locator('#hostProjectorSound')).toBeVisible();
  await expect(page.getByRole('region',{name:'Настройки комнаты'})).toBeVisible();
  await expect(page.locator('#hostOpenSettings,dialog#hostRoomSettings,details#hostRoomSettings')).toHaveCount(0);
+ await expect(page.locator('#teamCountWheel')).toBeHidden();
+ await page.getByText('Настройки команд',{exact:true}).click();
  await expect(page.locator('#teamCountWheel')).toBeVisible();
  await page.screenshot({path:'/tmp/qwiz-min-lobby-phone.png',animations:'disabled'});
  await page.locator('#hostBackRooms').click();
@@ -188,7 +208,7 @@ test('Room settings stay aligned and only save volume once; copied link does not
  expect(sound.y+sound.height/2).toBe(music.y+music.height/2);
  expect(copy.height).toBe(sound.height);
  expect(await panel.locator('#hostProjectorSound svg').evaluate(n=>getComputedStyle(n).width)).toBe('24px');
- const teamTop=()=>panel.locator('#teamManager').evaluate(n=>n.getBoundingClientRect().top+scrollY);
+ const teamTop=()=>panel.locator('#hostTeamSettings').evaluate(n=>n.getBoundingClientRect().top+scrollY);
  const before=await teamTop();
  await panel.locator('#copyRoomUrl').click();
  await expect(panel.locator('#hostCopyStatus')).toHaveText('Скопировано');
@@ -210,6 +230,7 @@ test('Room team wheels use local navigation, align actions and hide unsupported 
   const s={...window.roomFixture,phase:'lobby',index:-1,team_mode:'random',public_stats:{},team_lobby:{mode:'random',confirmed:false}};
   state.room=s;renderLive(s);
  });
+ await page.getByText('Настройки команд',{exact:true}).click();
  const count=page.locator('#teamCountWheel'),mode=page.locator('#teamModeWheel');
  await expect(count.getByRole('option')).toHaveCount(15);
  await expect(mode.getByRole('option',{name:'Выборы',exact:true})).toHaveCount(0);
@@ -263,7 +284,7 @@ test('Inline audio recovers after a failed read without reloading the room',asyn
  const levels=page.locator('#hostProjectorVolume'),retry=page.locator('#hostRetryAudio');
  await expect(retry).toBeVisible();
  await expect(levels).toBeDisabled();
- await expect(page.locator('#teamCountWheel')).toBeVisible();
+ await expect(page.locator('#teamCountWheel')).toBeHidden();
  await page.evaluate(()=>{renderLive(state.room);window.audioError=false;});
  expect(await page.evaluate(()=>window.audioCalls.filter(x=>x.p_room==='retry-room'))).toHaveLength(1);
  await retry.click();
@@ -273,4 +294,36 @@ test('Inline audio recovers after a failed read without reloading the room',asyn
  expect(await page.evaluate(()=>window.audioCalls.filter(x=>x.p_room==='retry-room'))).toEqual([
   {p_room:'retry-room'},{p_room:'retry-room'}
  ]);
+});
+
+
+test('Team settings collapse on start and the final screen only shows one ranking',async({page})=>{
+ await boot(page,390);
+ await page.evaluate(()=>{
+  state.room={...window.roomFixture,phase:'lobby',index:-1};
+  renderLive(state.room);
+ });
+ const summary=page.locator('#hostTeamSettings summary');
+ await expect(page.locator('#teamSettings')).toBeHidden();
+ await summary.press('Enter');
+ await expect(page.locator('#teamSettings')).toBeVisible();
+ await page.evaluate(()=>renderLive(state.room));
+ await expect(page.locator('#teamSettings')).toBeVisible();
+ await page.evaluate(()=>{
+  state.room={...state.room,phase:'countdown',index:0};
+  renderLive(state.room);
+ });
+ await expect(page.locator('#teamSettings')).toBeHidden();
+ await expect(page.locator('#hostSlidePrev')).toBeVisible();
+ const [prev,next]=await Promise.all(['#hostSlidePrev','#hostSlideNext'].map(id=>page.locator(id).boundingBox()));
+ expect(prev.x+prev.width).toBeLessThan(next.x);
+ expect(prev.y).toBe(next.y);
+ await page.evaluate(()=>{
+  state.room={...state.room,phase:'finished'};
+  renderLive(state.room);
+ });
+ await expect(page.locator('.host-stage')).toBeHidden();
+ await expect(page.getByRole('heading',{name:'Рейтинг',exact:true})).toBeVisible();
+ await expect(page.locator('#hostTeamTop li')).toHaveCount(3);
+ await expect(page.locator('#teamSettings')).toBeHidden();
 });

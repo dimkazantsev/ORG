@@ -5,10 +5,10 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=manrope-woff2-20261204-v1">
-<link rel="stylesheet" href="./workspace.css?v=round-settings-visible-20261206-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
+<link rel="stylesheet" href="./workspace.css?v=host-cards-video-20261206-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<link rel="stylesheet" href="./stage.css?v=music-20261206-v1"><script defer src="./stage.js?v=music-20261206-v1"></script>
-<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=round-settings-visible-20261206-v1"></script>
+<link rel="stylesheet" href="./stage.css?v=host-cards-video-20261206-v1"><script defer src="./stage.js?v=music-20261206-v1"></script>
+<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=host-cards-video-20261206-v1"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
 <link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=room-compact-20261205-v1"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=compact-settings-20261206-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
 <link rel="stylesheet" href="./arcade.css?v=secret-instructions-20261205-v1"><script defer src="./arcade.js?v=secret-instructions-20261205-v1"></script><script defer src="./secret-code.js?v=secret-instructions-20261205-v1"></script>
@@ -236,10 +236,15 @@
   <p class="message" id="liveMessage" role="status"></p>
   <div class="host-live-grid">
    <div class="host-stage">
-    <div class="host-card-heading"><h3>Текущий экран</h3><span>Видит только преподаватель</span></div>
     <div class="live-question" id="liveQuestion">Ожидание начала игры.</div>
-    <div class="moderator-slides" id="moderatorSlides"><div class="moderator-slide">Ожидание данных слайда…</div></div>
-    <p id="hostNextStage" class="small-help" hidden></p>
+    <div class="moderator-slides" id="moderatorSlides" role="region" aria-label="Вопросы и этапы">
+     <button id="hostSlidePrev" class="host-slide-tile" type="button" aria-controls="hostSlideContent" aria-pressed="false" data-host-slide="0" hidden></button>
+     <div class="host-slide-center">
+      <button id="hostSlideCurrent" class="host-slide-return small-button" type="button" aria-controls="hostSlideContent" data-host-slide="1" hidden>К текущему этапу</button>
+      <div id="hostSlideContent" aria-live="polite"></div>
+     </div>
+     <button id="hostSlideNext" class="host-slide-tile" type="button" aria-controls="hostSlideContent" aria-pressed="false" data-host-slide="2" hidden></button>
+    </div>
     <section id="arcadeHostPanel" class="arcade-host-panel" hidden></section>
    </div>
    <aside class="host-rank" aria-labelledby="hostRankHeading">
@@ -265,9 +270,12 @@
   </div>
   <p id="hostSettingsNotice" class="message" role="status"></p>
   <button type="button" class="secondary-button" id="hostRetryAudio" hidden>Повторить загрузку звука</button>
+  <details class="host-team-settings" id="hostTeamSettings">
+   <summary>Настройки команд</summary>
   <section class="team-manager" id="teamManager" aria-labelledby="teamManagerHeading"><div class="team-manager-head"><div><h4 id="teamManagerHeading" tabindex="-1">Команды</h4><p>QR-код для входа есть на экране проектора. Здесь задаются число команд и способ распределения.</p></div></div><form id="teamSettings" class="team-controls"><div class="team-wheel-group"><span id="teamCountLabel">Число команд</span><input id="teamCount" type="number" min="1" max="15" required value="5" hidden><div class="team-wheel-field"><div class="team-wheel" id="teamCountWheel" role="listbox" tabindex="0" aria-labelledby="teamCountLabel" aria-orientation="vertical"></div><button class="team-wheel-next" type="button" data-team-wheel-next="teamCount" aria-label="Следующее число команд" title="Следующее число команд"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"></path></svg></button></div></div>
  <div class="team-wheel-group"><span id="teamModeLabel">Распределение</span><select id="teamMode" hidden><option value="random">Случайное</option><option value="captain">Капитаны</option><option value="election" hidden disabled>Выборы</option><option value="manual">Ручное</option></select><div class="team-wheel-field"><div class="team-wheel" id="teamModeWheel" role="listbox" tabindex="0" aria-labelledby="teamModeLabel" aria-describedby="teamModeHelp" aria-orientation="vertical"></div><button class="team-wheel-next" type="button" data-team-wheel-next="teamMode" aria-label="Следующий способ распределения" title="Следующий способ распределения"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"></path></svg></button></div></div>
  <div class="team-setup-actions"><button type="submit" class="secondary-button" id="applyTeamSettings">Применить</button><button type="button" class="secondary-button" id="shuffleTeams">Перемешать</button><button type="button" class="primary-button" id="confirmTeams">Подтвердить команды</button><button type="button" class="secondary-button" id="hostRestartElection" hidden>Переголосование</button></div><p class="small-help" id="teamModeHelp">Случайное распределение по командам.</p></form><div class="team-settings-feedback"><p class="small-help" id="teamEditHint"></p><p class="message" id="teamMessage" role="status"></p></div><div class="team-pool" id="teamPool" data-drop-team="" hidden></div><div class="team-grid" id="teamGrid"></div></section>
+  </details>
  </div>
 </section>
 
