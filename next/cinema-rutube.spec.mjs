@@ -130,3 +130,38 @@ test('automatically retries once in the same frame and enforces the cutoff with 
  await expect(pane.locator('iframe')).toHaveCount(0);
  expect(requests).toHaveLength(1);
 });
+
+test('ignores speculative advert states, waits through confirmed midroll and resumes the remaining scene',async({page})=>{
+ const requests=[];await mockPlayer(page,requests);
+ await page.goto(origin+'/next/question-preview.html');
+ await page.setContent('<link rel=stylesheet href="/next/stage.css"><main></main>');
+ await page.addScriptTag({url:origin+'/next/stage.js'});
+ await page.clock.install();
+ await page.evaluate(src=>{const el=document.querySelector('main');el.innerHTML=QwizStage.videoMarkup(src+'?t=28&stopTime=38','rich-media');QwizStage.hydrateRutube(el)},embed);
+ const frame=page.frames().find(f=>f.url().startsWith(embed))||await page.waitForEvent('framenavigated',f=>f.url().startsWith(embed));
+ const signal=(type,data)=>frame.evaluate(x=>movieEvent(...x),[type,data]);
+ const pane=page.locator('.qwiz-rutube');
+ await signal('player:ready',{});
+ await signal('player:changeState',{state:'playing'});
+ await signal('player:currentTime',{time:28});
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await signal('player:changeState',{state:'advert'});
+ await signal('player:currentTime',{time:34.6});
+ await page.clock.runFor(120);
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await signal('player:rollState',{state:'play'});
+ await signal('player:adStart',{});
+ await expect(pane).toHaveAttribute('data-playback','ad');
+ await page.clock.fastForward(15000);
+ await expect(pane).toHaveAttribute('data-playback','ad');
+ await expect(pane.locator('iframe')).toHaveCount(1);
+ await signal('player:rollState',{state:'complete'});
+ await signal('player:adEnd',{});
+ await signal('player:changeState',{state:'playing'});
+ await signal('player:currentTime',{time:35});
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await expect(pane.locator('iframe')).toHaveCount(1);
+ await page.clock.fastForward(3000);
+ await expect(pane).toHaveAttribute('data-playback','ended');
+ expect(requests).toHaveLength(1);
+});
