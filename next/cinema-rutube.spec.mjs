@@ -298,3 +298,35 @@ test('the classroom projector keeps one iframe through results and the next ques
  await expect(page.getByText('Следующий вопрос',{exact:true})).toBeVisible();
  expect(requests).toHaveLength(1);
 });
+
+for(const [width,height] of [[320,568],[390,844],[472,857],[680,390]])
+test(`mobile video keeps 16:9 during a RUTUBE ad at ${width}×${height}`,async({page})=>{
+ await page.setViewportSize({width,height});
+ await mockPlayer(page,[]);
+ await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',
+  body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'}));
+ await page.goto(origin+'/next/');
+ await page.evaluate(src=>{
+  showScreen('game');
+  ctx.room={phase:'question',code:'A0000001',room_id:'test',index:0,total:2,ends_at:new Date(Date.now()+30000).toISOString(),
+   teams:[],question:{kind:'video',prompt:'Из какого фильма этот отрывок?',options:['Война и мир','Сталкер','Калина красная','Человек с бульвара Капуцинов'],media_url:src+'?t=28&stopTime=38'}};
+  renderGame();
+ },embed);
+ await expect(page.locator('html')).toHaveClass(/player-compact/);
+ const iframe=page.locator('.rutube-screen iframe');
+ await expect(iframe).toBeVisible();
+ const before=await iframe.boundingBox();
+ const frame=page.frameLocator('.rutube-screen iframe');
+ await frame.locator('body').evaluate(()=>movieEvent('player:rollState',{state:'play'}));
+ await expect(page.locator('.rutube-feedback')).toBeVisible();
+ const ad=await iframe.boundingBox(),status=await page.locator('.rutube-feedback').boundingBox();
+ expect(Math.abs(ad.width/ad.height-16/9)).toBeLessThan(0.015);
+ expect(ad.height).toBeGreaterThan(125);
+ expect(ad.height).toBe(before.height);
+ expect(status.y).toBeGreaterThanOrEqual(ad.y+ad.height-1);
+ expect(ad.x+ad.width).toBeLessThanOrEqual(width);
+ await expect(page.locator('#gameContent .option')).toHaveCount(4);
+ const last=page.locator('#gameContent .option').last();
+ await last.scrollIntoViewIfNeeded();
+ await expect(last).toBeInViewport();
+});

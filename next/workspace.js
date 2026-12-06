@@ -1461,10 +1461,10 @@ async function openHostRoom(code){
   $('liveConsole').dataset.hostLoading='true';
   $('activeRoomName').textContent='Открываем комнату…';$('activeRoomCode').textContent=code;
   msg('liveMessage','');state.room=null;state.hostRoomError=null;
-  $('hostNextStage').hidden=true;
   for(const id of ['hostTeamTop','hostPlayerTop','liveRanking','liveRoster'])updateLiveMarkup(id,'');
   $('liveRoundStats').textContent='';
-  $('moderatorSlides').replaceChildren();moderatorDeckKey='';
+  resetModeratorDeck();
+  $('hostTeamSettings').open=false;
  }
  state.roomDirectory=false;state.roomCode=code;
  setHostRoomView(true);
@@ -1617,6 +1617,8 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
  const introPlaying=s.phase==='intermission'&&s.activity?.type==='card_intro';
  QwizStage.iconLabel($('liveNext'),geoPlaying?'Следующий вопрос':introPlaying?'Запустить испытание':'Далее','forward');$('liveReveal').hidden=true;$('liveFinish').hidden=false;$('liveFinish').disabled=['lobby','finished'].includes(s.phase);
  $('liveConsole').classList.toggle('is-finished',s.phase==='finished');
+ const previousHostPhase=$('liveConsole').dataset.hostPhase;
+ if(previousHostPhase!==s.phase&&(s.phase==='countdown'||previousHostPhase==='lobby'))$('hostTeamSettings').open=false;
  $('liveConsole').dataset.hostPhase=s.phase;
  $('liveControlsHint').textContent=s.phase==='finished'?
    'Начните новую сессию той же сборки. Предыдущая игра и результаты сохранятся.':
@@ -1628,7 +1630,7 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
   s.question?s.question.prompt+' · '+(s.index+1)+' / '+s.total:
   s.phase==='finished'?'Игра завершена. Итоги на экране аудитории.':'Ожидание начала игры.';
  if(s.phase!=='lobby')renderHostRanks(s);
- else{hostRanks={room:s.room_id||s.code,teams:[],players:[],stamp:''};moderatorDeckKey='';}
+ else hostRanks={room:s.room_id||s.code,teams:[],players:[],stamp:''};
  renderTeamManager(s);
  if(projectorSettingsRoom!==s.code){
   resetHostRoomSettings();
@@ -1637,9 +1639,17 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
  }
  window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db);
  if(controlRequestBusy)for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish'])disable(id,true);
- if(s.phase!=='lobby')void updateModeratorSlides(s);
+ if(['lobby','finished'].includes(s.phase))resetModeratorDeck();
+ else void updateModeratorSlides(s);
 }
-let moderatorDeckKey='',moderatorDeckBusy=false;
+let moderatorDeckKey='',moderatorDeckBusy=false,moderatorDeckPending=null,moderatorDeck=null,moderatorSlideSelected=1;
+function resetModeratorDeck(){
+ moderatorDeckPending=null;
+ moderatorDeckKey='';moderatorDeck=null;moderatorSlideSelected=1;
+ if($('hostSlideContent').hasChildNodes())$('hostSlideContent').replaceChildren();
+ for(const id of ['hostSlidePrev','hostSlideNext','hostSlideCurrent'])$(id).hidden=true;
+ $('moderatorSlides').hidden=true;
+}
 const defaultProjectorPrefs={sound_enabled:true,volume:45,music_enabled:false};
 let projectorSettingsRoom='',projectorPrefsCode='',projectorPrefs={...defaultProjectorPrefs};
 let projectorPrefsRead=null,projectorPrefsWrite=null,projectorVolumeTimer=null,projectorQueuedVolume=null;
@@ -1742,62 +1752,112 @@ async function updateModeratorLiveStats(s){
    }
  }catch(e){if(target.isConnected)target.textContent='Синхронизация раунда: '+e.message}
 }
+function moderatorSlideMarkup(slide,s,total,live){
+ if(!slide||slide.kind==='empty')return '';
+ const title=slide.kind==='question'?'Вопрос '+(Number(slide.index)+1)+' / '+total:slide.title;
+ const image=typeof slide.media_url==='string'&&/^https:\/\//i.test(slide.media_url)&&!/(rutube\.ru\/|\.(mp4|webm|mp3|ogg|wav)(?:$|[?#]))/i.test(slide.media_url)
+  ?'<div class="moderator-slide-image"><img loading="lazy" decoding="async" src="'+esc(slide.media_url)+'" alt="Иллюстрация вопроса"></div>':'';
+ const choices=Array.isArray(slide.options)&&slide.kind==='question'?slide.options.map((choice,index)=>{
+   const correct=slide.correct!=null&&slide.correct!==''&&Number(slide.correct)===index;
+   const letter=String.fromCharCode(65+index);
+   const imageUrl=choice&&typeof choice==='object'&&typeof choice.image_url==='string'&&/^https:\/\//i.test(choice.image_url)?choice.image_url:'';
+   const stripes=QwizStage.stripeOption(choice);
+   const content=imageUrl?'<img class="moderator-option-flag" src="'+esc(imageUrl)+'" alt="Флаг, вариант '+letter+'" loading="lazy" decoding="async">':
+     stripes||'<span>'+esc(typeof choice==='string'?choice:choice?.label||choice?.text||'Вариант '+letter)+'</span>';
+   return '<span class="moderator-choice '+(imageUrl?'has-flag ':'')+(stripes?'has-stripes ':'')+(correct?'is-correct':'')+'">'+
+     '<b class="moderator-option-letter">'+letter+'</b>'+content+
+     (correct?'<span class="host-correct-label">Верный ответ</span>':'')+'</span>';
+ }).join(''):'';
+ const map=live&&slide.mode==='russia_map';
+ const mode=slide.mode&&slide.mode!=='russia_map';
+ const status=live&&s.phase==='intermission'&&(map||mode)
+   ?'<div class="moderator-slide-live" role="status"><span>Загружаем показатели раунда…</span></div>':'';
+ const metrics=live&&['team_stats','player_stats'].includes(slide.type)
+   ?'<div class="moderator-slide-metrics">'+
+    (slide.type==='player_stats'?(s.public_stats?.players||[]).slice(0,5).map(x=>'<div><span>'+esc(x.nickname||x.name||'Игрок')+'</span><b>'+Number(x.score||0)+'</b></div>').join(''):
+    (s.teams||[]).slice().sort((a,b)=>Number(b.score)-Number(a.score)).slice(0,5).map(x=>'<div><span>'+esc(x.name)+'</span><b>'+Number(x.score||0)+'</b></div>').join(''))+'</div>':'';
+ const prompt=slide.prompt||'';
+ return '<article class="moderator-slide is-current'+(map?' has-map':'')+'" data-kind="'+esc(slide.kind)+'">'+
+   '<h4 tabindex="-1">'+esc(title||prompt||'Текущий этап')+'</h4>'+(prompt&&prompt!==title?'<p>'+esc(prompt)+'</p>':'')+
+   (map?'<div class="moderator-map-symbol" aria-label="Карта России">⌖ <span>89 регионов</span></div>':'')+
+   image+metrics+status+(choices?'<div class="moderator-slide-choices">'+choices+'</div>':'')+
+   '</article>';
+}
+function chooseModeratorSlide(slot){
+ const d=moderatorDeck;
+ if(!d||!d.slides[slot]||d.slides[slot].kind==='empty')return;
+ moderatorSlideSelected=slot;
+ for(const [id,index] of [['hostSlidePrev',0],['hostSlideNext',2]]){
+  $(id).setAttribute('aria-pressed',String(index===slot));
+ }
+ const back=$('hostSlideCurrent'),moveFocus=back===document.activeElement;
+ back.hidden=slot===1;
+ $('hostSlideContent').innerHTML=moderatorSlideMarkup(d.slides[slot],d.state,d.total,slot===1);
+ if(moveFocus)$('hostSlideContent').querySelector('h4')?.focus();
+ if(slot!==1)return;
+ moderatorDeckRefreshAt=0;
+ const shell=$('hostSlideContent').querySelector('.moderator-map-symbol');
+ if(shell&&window.QwizGeo?.loadMap){
+  window.QwizGeo.loadMap().then(shapes=>{
+   if(!shell.isConnected||!Array.isArray(shapes))return;
+   shell.innerHTML='<svg class="moderator-mini-map" viewBox="0 0 1120 480" role="img" aria-label="Карта России с 89 субъектами">'+
+    shapes.map(region=>'<path class="moderator-mini-region" d="'+esc(region.path)+'"/>').join('')+'</svg>';
+  }).catch(()=>{});
+ }
+ void updateModeratorLiveStats(d.state);
+}
+function renderModeratorTile(id,slide,index){
+ const tile=$(id);
+ tile.hidden=!slide||slide.kind==='empty';
+ if(tile.hidden)return;
+ const direction=index===0?'Назад':'Вперёд';
+ const label=slide.kind==='question'?'Вопрос №'+(Number(slide.index)+1):slide.title||'Этап';
+ const prompt=slide.prompt&&slide.prompt!==slide.title?slide.prompt:'';
+ tile.innerHTML='<span class="host-slide-direction">'+(index===0?'‹ ':'')+direction+(index===2?' ›':'')+'</span>'+
+  '<strong>'+esc(label)+'</strong>'+(prompt?'<span class="host-slide-prompt">'+esc(prompt)+'</span>':'');
+}
 async function updateModeratorSlides(s){
- const root=$('moderatorSlides');
- if(!root||!s?.code||moderatorDeckBusy)return;
+ if(!s?.code)return;
  const key=[s.code,s.phase,s.index,s.activity?.title,s.activity?.settings?.arcade_mode].join(':');
- if(key===moderatorDeckKey){void updateModeratorLiveStats(s);return}
+ moderatorDeckPending={key,state:s};
+ if(key===moderatorDeckKey){
+  if(moderatorDeck)moderatorDeck.state=s;
+  if(moderatorSlideSelected===1)void updateModeratorLiveStats(s);
+  return;
+ }
+ if(moderatorDeckBusy)return;
  moderatorDeckBusy=true;
+ // A card from the last phase must not masquerade as the current question.
+ $('moderatorSlides').hidden=true;
  try{
   const deck=await rpc('qwiz_host_slide_deck',{p_code:s.code});
-  if(state.roomCode!==s.code)return;
-  const slides=deck.slides||[],next=slides[2];
-  const nextName=s.phase==='finished'?'':next?.kind==='question'&&Number.isInteger(next.index)?'Вопрос №'+(next.index+1):next?.title||next?.prompt;
-  $('hostNextStage').textContent=nextName?'Далее: '+nextName:'';
-  $('hostNextStage').hidden=!nextName;
-  root.innerHTML=slides.map((slide,i)=>{
-   if(i!==1||!slide||slide.kind==='empty')return '';
-   const title=slide.kind==='question'?'Вопрос '+(slide.index+1)+' / '+deck.total:slide.title;
-   const image=typeof slide.media_url==='string'&&/^https:\/\//i.test(slide.media_url)
-    ?'<div class="moderator-slide-image"><img loading="lazy" decoding="async" src="'+esc(slide.media_url)+'" alt="Иллюстрация вопроса"></div>':'';
-   const choices=Array.isArray(slide.options)&&slide.kind==='question'?slide.options.slice(0,4).map((choice,index)=>{
-     const done=s.phase==='result'||s.phase==='finished';
-     const letter=String.fromCharCode(65+index);
-     const imageUrl=choice&&typeof choice==='object'&&typeof choice.image_url==='string'&&/^https:\/\//i.test(choice.image_url)?choice.image_url:'';
-     const stripes=QwizStage.stripeOption(choice);
-     const content=imageUrl?'<img class="moderator-option-flag" src="'+esc(imageUrl)+'" alt="Флаг, вариант '+letter+'" loading="lazy" decoding="async">':
-       stripes||'<span>'+esc(typeof choice==='string'?choice:choice?.label||choice?.text||'Вариант '+letter)+'</span>';
-     return '<span class="moderator-choice '+(imageUrl?'has-flag ':'')+(stripes?'has-stripes ':'')+(done&&Number(slide.correct)===index?'is-correct':'')+'">'+
-       '<b class="moderator-option-letter">'+letter+'</b>'+content+'</span>';
-   }).join(''):'';
-   const map=slide.mode==='russia_map';
-   const mode=slide.mode&&slide.mode!=='russia_map';
-   const status=i===1&&s.phase==='intermission'&&(map||mode)
-     ?'<div class="moderator-slide-live" role="status"><span>Загружаем показатели раунда…</span></div>':'';
-   const metrics=slide.kind!=='question'&&['team_stats','player_stats','finale'].includes(slide.type)
-     ?'<div class="moderator-slide-metrics">'+
-      (slide.type==='player_stats'?(s.public_stats?.players||[]).slice(0,5).map(x=>'<div><span>'+esc(x.nickname||x.name||'Игрок')+'</span><b>'+Number(x.score||0)+'</b></div>').join(''):
-      (s.teams||[]).slice().sort((a,b)=>Number(b.score)-Number(a.score)).slice(0,5).map(x=>'<div><span>'+esc(x.name)+'</span><b>'+Number(x.score||0)+'</b></div>').join(''))+'</div>':'';
-   const prompt=slide.prompt||'';
-   return '<article class="moderator-slide is-current'+(map?' has-map':'')+'" data-kind="'+esc(slide.kind)+'">'+
-     '<h4>'+esc(title||prompt||'Текущий этап')+'</h4>'+(prompt&&prompt!==title?'<p>'+esc(prompt)+'</p>':'')+
-     (map?'<div class="moderator-map-symbol" aria-label="Карта России">⌖ <span>89 регионов</span></div>':'')+
-     image+metrics+status+(choices?'<div class="moderator-slide-choices">'+choices+'</div>':'')+
-     '</article>';
-  }).join('');
-  moderatorDeckKey=key;moderatorDeckRefreshAt=0;
-  if(s.phase==='intermission'&&s.activity?.settings?.arcade_mode==='russia_map'&&window.QwizGeo?.loadMap){
-    window.QwizGeo.loadMap().then(shapes=>{
-      const shell=root.querySelector('.moderator-slide.is-current .moderator-map-symbol');
-      if(!shell||state.roomCode!==s.code||!Array.isArray(shapes))return;
-      shell.innerHTML='<svg class="moderator-mini-map" viewBox="0 0 1120 480" role="img" aria-label="Карта России с 89 субъектами">'+
-        shapes.map(region=>'<path class="moderator-mini-region" d="'+esc(region.path)+'"/>').join('')+
-        '</svg>';
-    }).catch(()=>{}); // Current activity and live counters remain usable offline.
+  if(state.roomCode!==s.code||moderatorDeckPending?.key!==key)return;
+  const slides=Array.isArray(deck?.slides)?deck.slides:[];
+  moderatorDeck={slides,total:deck?.total??s.total,state:moderatorDeckPending.state};
+  moderatorDeckKey=key;
+  renderModeratorTile('hostSlidePrev',slides[0],0);
+  renderModeratorTile('hostSlideNext',slides[2],2);
+  const content=$('hostSlideContent');
+  content.replaceChildren();
+  $('hostSlideCurrent').hidden=true;
+  moderatorSlideSelected=1;
+  if(slides[1]&&slides[1].kind!=='empty'){
+   $('moderatorSlides').hidden=false;
+   chooseModeratorSlide(1);
   }
-  void updateModeratorLiveStats(s);
- }catch(err){if(state.roomCode===s.code){$('hostNextStage').hidden=true;root.innerHTML='<p class="small-help">Не удалось загрузить предпросмотр: '+esc(err.message)+'</p>'}}
- finally{moderatorDeckBusy=false}
+ }catch(err){
+  if(state.roomCode===s.code&&moderatorDeckPending?.key===key){
+   const notice=document.createElement('p');
+   notice.className='small-help';notice.textContent='Предпросмотр недоступен: '+err.message;
+   $('hostSlideContent').replaceChildren(notice);
+   for(const id of ['hostSlidePrev','hostSlideNext','hostSlideCurrent'])$(id).hidden=true;
+   $('moderatorSlides').hidden=false;
+  }
+ }finally{
+  moderatorDeckBusy=false;
+  const queued=moderatorDeckPending;
+  if(queued&&queued.key!==key&&state.roomCode===queued.state.code)void updateModeratorSlides(queued.state);
+ }
 }
 // Repeat is a fresh session: never reset the completed game's answer archive.
 let repeatRoomBusy=false;
@@ -2137,6 +2197,10 @@ function wire(){
  // Team setup handlers are owned by workspace-teams.js; no duplicate listeners here.
  $('hostRoomList').onclick=e=>{if(e.target.closest('#clearFinishedArchive')){void clearFinishedArchive();return}const d=e.target.closest('[data-delete-room]');if(d){deleteRoom(d.dataset.deleteRoom);return}
   const b=e.target.closest('[data-room]');if(b)selectRoom(b.dataset.room)};
+ $('moderatorSlides').addEventListener('click',event=>{
+  const tile=event.target.closest('[data-host-slide]');
+  if(tile)chooseModeratorSlide(Number(tile.dataset.hostSlide));
+ });
  $('liveStart').onclick=()=>{if(state.room?.phase==='finished'){void repeatFinishedRoom();return;}projection();control('start')};$('liveReveal').onclick=()=>control('reveal');
  $('liveNext').onclick=()=>control('next');$('livePause').onclick=()=>control(state.room?.paused?'resume':'pause');$('liveFinish').onclick=()=>control('finish');
  $('hostProjectorSound').onclick=()=>updateProjectorPreferences({sound_enabled:!projectorPrefs.sound_enabled});

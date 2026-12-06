@@ -2256,9 +2256,7 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
  display:block;overflow:visible;-webkit-line-clamp:unset;line-clamp:unset;
  font-size:clamp(13px,1.45vw,17px);line-height:1.45;white-space:normal;overflow-wrap:anywhere;
 }
-#liveConsole .host-stage:has(.moderator-slide.is-current) .live-question{display:none}
 #liveConsole .host-stage .live-question{padding:10px 0;margin:0;background:none;border:0;font-size:14px;overflow-wrap:anywhere}
-#hostNextStage{padding:8px 0 0;margin:0;overflow-wrap:anywhere}
 #liveConsole .host-rank{background:#fff}
 #liveRoundStats{font-size:11px;color:#6d5c81;min-height:17px;margin-bottom:7px}
 .host-rank-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px}
@@ -2335,7 +2333,6 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 #liveConsole[data-host-phase="lobby"] #liveClock:empty+.live-actions{grid-column:2}
 #liveConsole[data-host-phase="lobby"] #liveStart{width:auto;flex:0 1 auto;min-width:130px}
 #liveConsole[data-host-phase="lobby"] .room-readiness{padding:10px 12px;margin:0}
-#liveConsole .host-stage:has(.moderator-slide.is-current) .host-card-heading{margin-bottom:4px}
 #liveConsole .host-stage .moderator-slide.is-current{background:transparent;border:0;padding:3px 0 0}
 #liveConsole .host-stage .moderator-slide.is-current p{margin-bottom:2px}
 #liveConsole #liveRoundStats:empty,#hostSettingsNotice:empty{display:none}
@@ -2632,4 +2629,43 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 @media(min-width:1000px){
  #buildBonusRows:has(>details){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px;align-items:start}
  #bonusRulesEditor #buildBonusRows .build-bonus-row{margin:0}
+}
+
+/* Teacher-only previews: a side tile never advances the live game. */
+#liveConsole .host-stage .moderator-slides{
+ display:grid;grid-template-columns:minmax(110px,.65fr) minmax(0,2fr) minmax(110px,.65fr);
+ grid-template-areas:"prev current next";align-items:start;gap:clamp(6px,1vw,12px);
+}
+#liveConsole .host-stage .moderator-slides[hidden],
+#liveConsole .moderator-slides [hidden]{display:none!important}
+#liveConsole[data-host-phase="finished"] .host-stage{display:none}
+#liveConsole[data-host-phase="finished"] .host-live-grid{grid-template-columns:minmax(0,1fr)}
+#liveConsole .host-stage .live-question{margin:0}
+#liveConsole .host-stage:has(.moderator-slides:not([hidden]) .moderator-slide.is-current) .live-question{display:none}
+#liveConsole .host-stage:has(.moderator-slides[hidden]) .live-question{display:block}
+.host-slide-center{grid-area:current;min-width:0}
+#hostSlidePrev{grid-area:prev}
+#hostSlideNext{grid-area:next}
+.host-slide-tile{
+ min-width:0;min-height:64px;width:100%;display:grid;gap:4px;align-content:start;text-align:start;
+ padding:clamp(7px,1vw,11px);border:1px solid #ddd0f1;border-radius:12px;background:#f1e9fc;
+ color:var(--ink);font:inherit;font-size:12px;line-height:1.3;cursor:pointer;overflow-wrap:anywhere;
+}
+.host-slide-tile:hover,.host-slide-tile[aria-pressed="true"]{border-color:#7841cf;background:#e9dcfb}
+.host-slide-tile:focus-visible,.host-team-settings>summary:focus-visible,.host-slide-return:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.host-slide-direction{font-size:11px;font-weight:750;color:#6237aa}
+.host-slide-prompt{font-size:11px;color:var(--subtle);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.host-slide-return{min-height:44px;margin:0 0 5px}
+#liveConsole .host-correct-label{margin-inline-start:auto;font-size:10px;font-weight:750;color:#136440}
+.host-team-settings{min-width:0;border-top:1px solid var(--line)}
+.host-team-settings>summary{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;font-size:14px;font-weight:750;cursor:pointer}
+.host-team-settings>summary::-webkit-details-marker{display:none}
+.host-team-settings>summary::after{content:"";width:7px;height:7px;margin-inline-end:4px;border:solid var(--accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.host-team-settings[open]>summary::after{transform:rotate(225deg)}
+.host-settings .host-team-settings #teamManager{padding-top:4px;border:0}
+.host-team-settings:not([open]) #teamManager{display:none}
+@media(max-width:850px){
+ #liveConsole .host-stage .moderator-slides{
+  grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"current current" "prev next";
+ }
 }

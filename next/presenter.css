@@ -1903,10 +1903,12 @@ body:fullscreen .projection-shell{height:100dvh}
  grid-template-rows:auto minmax(110px,43dvh) minmax(0,1fr);
 }
 #projectionMain .projection-question-only .projection-question-flow>.qwiz-rutube.projection-video{
- width:min(100%,1100px)!important;height:100%;max-height:none;min-height:0;
+ --rutube-height-limit:min(38dvh,520px);
+ width:min(100%,calc(var(--rutube-height-limit) * 16 / 9))!important;height:auto;max-height:none;min-height:0;align-self:center;margin:0 auto;
 }
 @media(max-width:650px){
  #projectionMain .projection-question-only .projection-question-flow:has(>.qwiz-rutube){
   grid-template-rows:auto minmax(95px,29dvh) minmax(0,1fr);
  }
+ #projectionMain .projection-question-only .projection-question-flow>.qwiz-rutube.projection-video{--rutube-height-limit:24dvh}
 }
