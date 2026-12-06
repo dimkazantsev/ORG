@@ -86,7 +86,7 @@ window.QwizStage=(()=>{
   const status=box.querySelector('[role="status"]'),retry=box.querySelector('.rutube-retry');
   const session=new AbortController(),opts={signal:session.signal};
   let finished=false,started=false,ad=false,last=null,error=false,ready=false;
-  let phase='',watchdog=0,nudge=0,cutoff=0,autoNudged=false;
+  let phase='',watchdog=0,nudge=0,cutoff=0,autoNudged=false,muted=null,soundRequested=false,soundRecovered=false;
   const command=(type,data={})=>frame.contentWindow?.postMessage(JSON.stringify({type,data}),rutubeOrigin);
   function show(message='',action=''){
    if(status.textContent!==message)status.textContent=message;
@@ -126,7 +126,7 @@ window.QwizStage=(()=>{
   retry.addEventListener('click',()=>{
    if(ad||finished||started)return;
    clearTimeout(nudge);nudge=0;const next=frame.cloneNode(false);frame.replaceWith(next);frame=next;
-   last=null;error=false;ready=false;autoNudged=false;phase='';
+   last=null;error=false;ready=false;autoNudged=false;phase='';muted=null;soundRequested=false;soundRecovered=false;
    mode('waiting');show();monitor();
   },opts);
   const observer=new MutationObserver(()=>{
@@ -147,6 +147,7 @@ window.QwizStage=(()=>{
     error=true;clearTimeout(watchdog);clearTimeout(nudge);mode('waiting');
     show('RUTUBE не смог воспроизвести этот отрывок.','Повторить подключение');return;
    }
+   if(type==='player:volumeChange'&&typeof data?.muted==='boolean')muted=data.muted;
    if(type==='player:changeState')phase=String(data?.state||'');
    if(type==='player:adStart'||(type==='player:rollState'&&data?.state==='play')||phase==='advert'&&type==='player:changeState'){
     if(!ad){ad=true;last=null;mode('ad');show('Реклама RUTUBE перед отрывком.');monitor();}
@@ -161,6 +162,10 @@ window.QwizStage=(()=>{
    }
    if(type==='player:changeState'&&['pause','paused','stopped'].includes(phase)&&!ad){
     if(started&&last!==null&&last>=segment.end-.45){end();return;}
+    // Some browsers pause when the provider unmutes without a user gesture.
+    if(started&&soundRequested&&!soundRecovered&&phase!=='stopped'&&last<segment.start+1.5){
+     soundRecovered=true;command('player:mute');command('player:play');
+    }
     command('player:hideControls');queueAutoplay();
    }
    if(type==='player:playComplete'&&started&&!ad){end();return;}
@@ -172,6 +177,8 @@ window.QwizStage=(()=>{
      // The provider enforces stopTime; cap playback even if its messages stop.
      cutoff=setTimeout(end,Math.min(sceneSeconds,segment.end-last)*1000);
      show();command('player:hideControls');
+     // RUTUBE may mute again while switching out of a preroll ad.
+     if(muted!==false){soundRequested=true;command('player:unMute');}
     }
    }
   },opts);
