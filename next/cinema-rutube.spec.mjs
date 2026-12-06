@@ -5,7 +5,7 @@ async function mockPlayer(page,requests){
  await page.route('https://rutube.ru/**',async route=>{
   requests.push(route.request().url());
   await route.fulfill({contentType:'text/html',body:
-   '<h1 id="spoiler">Movie title</h1><script>window.commands=[];window.addEventListener("message",e=>{const m=JSON.parse(e.data);commands.push(m.type);if(m.type==="player:hideControls")document.getElementById("spoiler").hidden=true});window.movieEvent=(type,data)=>parent.postMessage(JSON.stringify({type,data}),"*");movieEvent("player:ready");</script>'});
+   '<h1 id="spoiler">Movie title</h1><button type="button">Native play</button><script>window.commands=[];window.addEventListener("message",e=>{const m=JSON.parse(e.data);commands.push(m.type);if(m.type==="player:hideControls")document.getElementById("spoiler").hidden=true});window.movieEvent=(type,data)=>parent.postMessage(JSON.stringify({type,data}),"*");movieEvent("player:ready");</script>'});
  });
 }
 for(const [width,height] of [[390,844],[820,1180],[1440,900]])
@@ -18,14 +18,10 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
   const root=document.querySelector('main');
   root.innerHTML=QwizStage.videoMarkup(src+'?t=28&stopTime=38','rich-media');
  },embed);
- expect(requests).toEqual([]);
- await page.evaluate(()=>{const root=document.querySelector('main');QwizStage.hydrateRutube(root);QwizStage.hydrateRutube(root);});
  const iframe=page.locator('main iframe');await expect(iframe).toHaveCount(1);
  await expect(iframe).toHaveAttribute('title','Видеофрагмент задания');
- await expect(iframe).toHaveAttribute('tabindex','-1');
- await expect(iframe).not.toHaveClass(/is-playing/);
- await expect(page.locator('.rutube-screen [role="status"]')).toBeVisible();
- await expect(page.getByRole('button',{name:/Смотреть отрывок/})).toHaveCount(0);
+ await expect(iframe).toBeVisible();
+ expect(await iframe.evaluate(el=>getComputedStyle(el).pointerEvents)).not.toBe('none');
  const pane=page.locator('.qwiz-rutube');const box=await pane.boundingBox();
  expect(box.width).toBeLessThanOrEqual(width);expect(box.height).toBeGreaterThan(80);
  const frame=page.frames().find(f=>f.url().startsWith(embed))||await page.waitForEvent('framenavigated',f=>f.url().startsWith(embed));
@@ -34,25 +30,19 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  const url=new URL(requests[0]);
  expect(url.searchParams.get('t')).toBe('28');expect(url.searchParams.get('stopTime')).toBe('38');
  expect(url.searchParams.get('autoplay')).toBe('true');expect(url.searchParams.get('autostartmute')).toBe('true');
- await expect.poll(()=>frame.evaluate(()=>window.commands)).toEqual(['player:hideControls']);
+ await page.evaluate(()=>{const root=document.querySelector('main');QwizStage.hydrateRutube(root);QwizStage.hydrateRutube(root);});
  await signal('player:changeState',{state:'advert'});
  await signal('player:currentTime',{time:28.5});
- await expect(page.locator('.rutube-screen [role="status"]')).toHaveText(/готовит показ/);
+ await expect(pane.getByRole('status')).toHaveText(/Реклама RUTUBE/);
+ await expect(iframe).toBeVisible();
  await signal('player:changeState',{state:'playing'});
- await signal('player:currentTime',{time:0});
- await expect(iframe).not.toHaveClass(/is-playing/);
- await expect(page.locator('.rutube-screen [role="status"]')).toBeVisible();
- await signal('player:currentTime',{time:28});
- await expect(iframe).not.toHaveClass(/is-playing/);
- await signal('player:currentTime',{time:28.25});
- await expect(iframe).toHaveClass(/is-playing/);
- await expect(page.locator('.rutube-screen [role="status"]')).toBeHidden();
+ await signal('player:currentTime',{time:28});await signal('player:currentTime',{time:28.25});
+ await expect.poll(()=>frame.evaluate(()=>window.commands)).toEqual(['player:hideControls']);
  await expect(frame.locator('#spoiler')).not.toBeVisible();
- await signal('player:currentTime',{time:37.98});await expect(iframe).toHaveClass(/is-playing/);
+ await signal('player:currentTime',{time:37.98});await expect(iframe).toBeVisible();
  await signal('player:currentTime',{time:38});
- await expect(iframe).toHaveCount(0);
+ await expect.poll(()=>frame.evaluate(()=>window.commands)).toEqual(['player:hideControls','player:pause']);
  await expect(pane.getByRole('status')).toHaveText('Отрывок закончился.');
- await page.evaluate(()=>QwizStage.hydrateRutube(document.querySelector('main')));
  expect(requests).toHaveLength(1);
 });
 test('accepts only valid exact segments on the official embed domain',async({page})=>{
@@ -86,7 +76,7 @@ test('student question starts the iframe automatically, preserves it on answer, 
  expect(requests).toHaveLength(1);
 });
 
-test('fails explicitly and reconnects with one new player after a real error signal',async({page})=>{
+test('keeps native controls visible and reconnects only on demand after an error signal',async({page})=>{
  const requests=[];await mockPlayer(page,requests);
  await page.goto(origin+'/next/question-preview.html');
  await page.setContent('<main></main>');
@@ -94,8 +84,8 @@ test('fails explicitly and reconnects with one new player after a real error sig
  await page.evaluate(src=>{const el=document.querySelector('main');el.innerHTML=QwizStage.videoMarkup(src+'?t=28&stopTime=38','rich-media');QwizStage.hydrateRutube(el)},embed);
  const frame=page.frames().find(f=>f.url().startsWith(embed))||await page.waitForEvent('framenavigated',f=>f.url().startsWith(embed));
  await frame.evaluate(()=>movieEvent('player:error',{code:'403'}));
- await expect(page.getByRole('status').last()).toHaveText('RUTUBE не смог открыть этот отрывок.');
- await expect(page.locator('main iframe')).toHaveCount(0);
+ await expect(page.getByRole('status').last()).toHaveText('RUTUBE не смог воспроизвести этот отрывок.');
+ await expect(page.locator('main iframe')).toBeVisible();
  await page.getByRole('button',{name:'Повторить подключение'}).click();
  await expect(page.locator('main iframe')).toHaveCount(1);
  await expect.poll(()=>requests.length).toBe(2);
