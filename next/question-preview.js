@@ -24,8 +24,9 @@ window.addEventListener('message',e=>{
  if(e.origin!==location.origin||e.source!==previewHost||e.data?.type!=='qwiz-preview-data')return;
  const {question:q,index,total}=e.data;if(!q)return;
  clearInterval(memoryTimer);
- const cinema=q.solution?.cinema===true;
- $('previewMode').textContent=cinema?(QwizStage.rutubeSegment(q.solution?.media_url)?'10-секундный отрывок':'Стоп-кадр'):({country:'Страна по флагу',picker:'Флаг по названию',colors:'Цвета и полосы',symbols:'Символы и гербы',fragments:'Фрагменты и пиксели',errors:'Поиск ошибок на флагах',similar:'Похожие флаги',assemble:'Сборка флага',multiple:'Несколько правильных ответов',memory:'Задания на память',geo:'География и карты',history:'История и символика'})[q.solution?.flag_mode]||'Флаги мира';
+ const cinema=q.solution?.cinema===true,painting=q.tags?.includes('paintings:20261206');
+ $('previewEdit').hidden=!!painting;
+ $('previewMode').textContent=painting?(q.solution?.painting_scope==='world'?'Картина · Мир':'Картина · Россия'):cinema?(QwizStage.rutubeSegment(q.solution?.media_url)?'10-секундный отрывок':'Стоп-кадр'):({country:'Страна по флагу',picker:'Флаг по названию',colors:'Цвета и полосы',symbols:'Символы и гербы',fragments:'Фрагменты и пиксели',errors:'Поиск ошибок на флагах',similar:'Похожие флаги',assemble:'Сборка флага',multiple:'Несколько правильных ответов',memory:'Задания на память',geo:'География и карты',history:'История и символика'})[q.solution?.flag_mode]||'Флаги мира';
  $('previewPosition').textContent='Вопрос '+index+' из '+total;
  $('previewPrompt').textContent=q.prompt||'Без текста';
  const isVisual=['symbols','fragments'].includes(q.solution?.flag_mode);
