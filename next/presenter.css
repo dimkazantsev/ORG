@@ -1897,3 +1897,16 @@ body:fullscreen .projection-shell{height:100dvh}
   font-size:13px!important;padding:4px 6px!important;
  }
 }
+
+/* Leave room for the choices while giving a cinema question a real screen. */
+#projectionMain .projection-question-only .projection-question-flow:has(>.qwiz-rutube){
+ grid-template-rows:auto minmax(110px,43dvh) minmax(0,1fr);
+}
+#projectionMain .projection-question-only .projection-question-flow>.qwiz-rutube.projection-video{
+ width:min(100%,1100px)!important;height:100%;max-height:none;min-height:0;
+}
+@media(max-width:650px){
+ #projectionMain .projection-question-only .projection-question-flow:has(>.qwiz-rutube){
+  grid-template-rows:auto minmax(95px,29dvh) minmax(0,1fr);
+ }
+}

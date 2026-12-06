@@ -248,7 +248,7 @@ function projectionAssemblyPalette(question){
 }
 function questionScene(state){
  const q=state.question;
- const media=q.kind==='video'?(state.phase!=='question'&&QwizStage.rutubeSegment(q.media_url)?'':QwizStage.videoMarkup(q.media_url,'projection-video')):
+ const media=q.kind==='video'?(state.phase!=='question'&&QwizStage.rutubeSegment(q.media_url)?'':QwizStage.videoMarkup(q.media_url,'projection-video',q.illustration_url)):
   q.kind==='audio'&&/^https:\/\//i.test(q.media_url||'')?'<audio class="projection-audio" controls preload="metadata" src="'+escapeText(q.media_url)+'"></audio>':'';
  // Projector displays choice pictures during the question without answer markers.
  // Server reveals the correct answer only after the result phase begins.
