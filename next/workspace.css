@@ -2614,3 +2614,50 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 #bonusRulesEditor .bonus-field-grid :is(input,select){min-height:44px}
 #bonusRulesEditor #buildApplyVote{min-height:44px;justify-self:start}
 #bonusRulesEditor .shared-bonus-scope{color:var(--accent-hover)}
+
+/* Compact settings: equal control heights, short labels, help on demand. */
+.settings-a11y-text{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.settings-compact-heading,.settings-compact-actions{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
+.settings-compact-heading h3,.settings-compact-heading p,.settings-compact-actions p{margin:0}
+.settings-compact-heading button,.settings-compact-actions button{min-height:44px;max-width:100%}
+.settings-compact-actions button:last-child{margin-inline-start:auto}
+.settings-compact-help{border-top:1px solid var(--line);min-width:0}
+.settings-compact-help>summary{cursor:pointer;min-height:44px;padding:10px 0;color:var(--accent-hover);font-size:13px;font-weight:750}
+.settings-compact-help>summary:focus-visible,#buildCheck summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.settings-compact-help dl{display:grid;gap:9px;margin:0 0 8px;font-size:13px}
+.settings-compact-help dt{font-weight:750}
+.settings-compact-help dd{margin:1px 0 0;color:var(--muted)}
+#bonusRulesEditor .bonus-shared-grid{gap:7px}
+#bonusRulesEditor .build-settings-card,#generalDialog.build-check-settings{padding:clamp(10px,1.6vw,16px);gap:6px}
+#bonusRulesEditor #buildSharedBonusFields,.round-timing-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 10px}
+#bonusRulesEditor #buildSharedBonusFields label,.round-timing-grid label{display:flex;flex-direction:column;justify-content:flex-start;gap:3px;min-width:0;font-size:13px}
+#bonusRulesEditor #buildSharedBonusFields input,.round-timing-grid input{width:100%;min-width:0;max-width:none;height:44px;min-height:44px;margin:0;padding:6px 8px}
+#bonusRulesEditor .settings-field-name,.round-timing-grid label>span:first-child{min-height:2.35em;display:flex;align-items:flex-end;line-height:1.14;overflow-wrap:anywhere}
+#bonusRulesEditor #buildAdaptiveSettings{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:1px 12px}
+#bonusRulesEditor #buildAdaptiveSettings .bonus-method{grid-column:1/-1}
+#bonusRulesEditor .bonus-method summary{font-size:13px;min-height:44px}
+#bonusRulesEditor .bonus-games-head{margin:10px 0 5px}
+#bonusRulesEditor .build-bonus-row,#buildBonuses .build-bonus-guide,#buildCheck .build-check-fold,#buildCheck .build-team-simulation{margin-block:5px}
+#bonusRulesEditor .build-bonus-row>summary,#buildBonuses .build-bonus-guide>summary,#buildCheck .build-check-fold>summary,#buildCheck .build-team-simulation>summary{padding-block:8px;min-height:44px}
+#generalDialog.build-check-settings{margin-bottom:8px}
+#generalForm .dialog-body{gap:7px}
+#generalForm .settings-compact-actions{margin-top:4px}
+.round-optional-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#generalForm .round-optional-grid .bulk-optional{padding:0;border:0;gap:5px;min-width:0}
+#generalForm .round-optional-grid :is(input[type=number],select){width:100%;min-height:44px}
+@media(min-width:700px){
+ #bonusRulesEditor #buildSharedBonusFields{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .round-timing-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(min-width:1200px){
+ #bonusRulesEditor #buildSharedBonusFields{grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@media(max-width:600px){
+ #bonusRulesEditor #buildAdaptiveSettings{grid-template-columns:minmax(0,1fr)}
+ .settings-compact-heading button{padding-inline:10px}
+}
+
+@media(min-width:1000px){
+ #buildBonusRows:has(>details){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px;align-items:start}
+ #bonusRulesEditor #buildBonusRows .build-bonus-row{margin:0}
+}

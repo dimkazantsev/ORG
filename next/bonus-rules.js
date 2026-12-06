@@ -82,12 +82,12 @@ window.QwizBonusSettings=(()=>{
  }
  const $=id=>document.getElementById(id);
  let getCards=()=>[],onChange=()=>{},viewEsc,viewTitle;
- function fieldMarkup({key,label,min,max},v,id,esc,shared=false,meta=''){
+ function fieldMarkup({key,label,min,max},v,id,esc,shared=false,scope=''){
   const attr=shared?'data-shared-bonus':'data-bonus-key',timer=key==='bonus_vote_seconds';
-  return '<label for="'+id+'"><span>'+label+'</span><input id="'+id+'" type="number" inputmode="numeric" step="1" min="'+min+'" max="'+max+
+  return '<label for="'+id+'"><span class="settings-field-name">'+label+'</span><input id="'+id+'" type="number" inputmode="numeric" step="1" min="'+min+'" max="'+max+
    '" '+attr+'="'+key+'" aria-describedby="'+id+'-help" value="'+esc(v==='auto'?'':v??'')+'"'+
-   (v===undefined?' placeholder="Разные значения"':timer?' placeholder="По правилам игры"':'')+
-   '><small id="'+id+'-help">'+help[key]+'</small>'+(meta?'<small class="shared-bonus-scope">'+esc(meta)+'</small>':'')+'</label>';
+   (v===undefined?' placeholder="Разные"':timer?' placeholder="Авто"':'')+
+   '><small id="'+id+'-help"'+(shared?' class="settings-a11y-text"':'')+'>'+esc(help[key]+(scope?' '+scope+'.':'')+(v===undefined?' Сохранены разные значения.':''))+'</small></label>';
  }
  function render(cards,esc,title){
   viewEsc=esc;viewTitle=title;
@@ -99,8 +99,9 @@ window.QwizBonusSettings=(()=>{
   $('buildSharedBonusFields').innerHTML=common.map(g=>{
    const current=g.values.size===1?[...g.values][0]:undefined;
    return fieldMarkup(g,current,g.key==='bonus_vote_seconds'?'buildVoteTime':'shared-'+g.key,esc,true,
-    g.cards.length===list.length?'Все '+list.length+' мини-игры':g.cards.map(title).join(', '));
+    g.cards.length===list.length?'Для всех мини-игр':'Для игр: '+g.cards.map(title).join(', '));
   }).join('');
+  $('sharedBonusHelp').innerHTML=common.map(g=>'<div><dt>'+esc(g.label)+'</dt><dd>'+esc(help[g.key])+' '+esc(g.cards.length===list.length?'Для всех мини-игр.':'Для игр: '+g.cards.map(title).join(', ')+'.')+'</dd></div>').join('');
   el.innerHTML=list.length?list.map(c=>{
    const i=cards.indexOf(c);
    const controls=allFields(c).filter(([key])=>by.get(key).cards.length===1).map(f=>
@@ -118,7 +119,7 @@ window.QwizBonusSettings=(()=>{
   toggle.checked=n>0&&n===list.length;
   toggle.indeterminate=n>0&&n<list.length;
   $('buildAdaptiveSettings').hidden=list.length<2;
-  $('buildVoteCurrent').textContent=common.some(g=>g.values.size>1)?'Разные значения уже сохранены по играм. Изменятся только заполненные поля.':'Меняются только поля, которые вы отредактировали.';
+  $('buildVoteCurrent').textContent=common.some(g=>g.values.size>1)?'Разные значения сохранятся, если их не менять.':'Изменятся только отредактированные поля.';
   syncShared();
  }
  function syncShared(){
