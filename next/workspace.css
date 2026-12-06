@@ -803,25 +803,6 @@ body.studio-polish :is(.page,#hostRoomDirectory)>.page-head{position:relative;is
 @media(max-width:400px){.round-grid .round-card{padding:42px 10px 10px}}
 
 
-/* General-settings form: helper captions must never push the adjacent input down.
-   Preserve two perfectly aligned inputs per row at laptop and desktop widths. */
-#generalDialog .dialog-body>.two-inputs{align-items:start;grid-auto-flow:row;grid-auto-rows:auto}
-#generalDialog .dialog-body>.two-inputs>label{
- display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;
- gap:8px;align-self:start;min-width:0;min-height:0;
-}
-#generalDialog .dialog-body>.two-inputs>label :is(input,select){
- box-sizing:border-box;flex:none;width:100%;height:56px;min-height:56px;margin:0;
-}
-#generalDialog .dialog-body>.two-inputs>label>.small-help{
- display:block;align-self:stretch;margin:0;line-height:1.55;min-height:0;
-}
-@media(max-width:600px){
- #generalDialog .dialog-body>.two-inputs{grid-template-columns:minmax(0,1fr);gap:16px}
- #generalDialog .dialog-body>.two-inputs>label :is(input,select){height:52px;min-height:52px}
-}
-
-
 /* Palette geometry is defined in one final scope. No text clipping at narrow widths. */
 #cardPalette.card-main-palette button{
   box-sizing:border-box;min-width:0;min-height:64px;height:auto;
@@ -1874,24 +1855,6 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
 #cardPlayScreen .card-play-map path.is-wrong{fill:#e48496!important;stroke:#fff!important;outline:none!important}
 
 
-/* Single bonus-rules entry point inside the general timing dialog. */
-#generalDialog .general-bonus-link{
- display:flex;align-items:center;justify-content:space-between;gap:16px;
- padding:16px;margin:14px 0 18px;border:1px solid #e2d3ef;border-radius:14px;
- background:#faf7ff;
-}
-#generalDialog .general-bonus-link > div{min-width:0;flex:1}
-#generalDialog .general-bonus-link strong{display:block;font-size:13px;color:#4b336b;font-weight:800}
-#generalDialog .general-bonus-link p{font-size:12px;color:#736487;line-height:1.55;margin:6px 0 0}
-#generalDialog .general-bonus-link > button{
- flex:0 0 auto;min-height:44px;white-space:normal;text-align:center;
- align-self:center;gap:7px;
-}
-@media(max-width:640px){
- #generalDialog .general-bonus-link{flex-direction:column;align-items:stretch}
- #generalDialog .general-bonus-link > button{width:100%}
-}
-
 /* The outer bezel scales; the iframe keeps the selected device viewport. */
 .card-play-dialog{width:min(1120px,calc(100vw - 24px));max-width:1120px}
 .card-play-shell{height:min(920px,calc(100dvh - 26px))}
@@ -2590,13 +2553,36 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 #editPublishRow[hidden]{display:none!important}
 
 /* Bulk settings are inline; only supporting material is collapsible. */
-#generalDialog.build-check-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+#generalDialog.build-check-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-bottom:8px;box-shadow:none}
 #generalForm{min-width:0}
-#generalForm .dialog-body{display:grid;gap:10px;padding:0}
-#generalForm .dialog-footer{padding:10px 0 0;justify-content:space-between;flex-wrap:wrap;gap:8px}
-#generalForm .dialog-footer button{min-height:44px}
-#generalForm .bulk-optional{padding:8px 0 0}
-#generalForm .settings-intro{margin:0}
+.round-settings-heading>div{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+.round-settings-heading .ui-icon{width:14px;height:14px;color:var(--accent)}
+.round-settings-count{border-radius:var(--radius-sm);background:var(--accent-soft);color:var(--accent-hover);padding:3px 9px;font-size:12px;font-weight:700;white-space:nowrap}
+.round-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.round-settings-grid label{
+ display:flex;flex-direction:column;gap:4px;padding:7px 8px 8px;background:var(--bg);border:1px solid var(--line);
+ border-radius:var(--radius-sm);font-size:12px;font-weight:750
+}
+.round-settings-grid label>span:first-child{display:flex;align-items:flex-end;flex:1;min-height:1.15em;line-height:1.15}
+.round-settings-grid :is(input,select){
+ width:100%;min-width:0;height:44px;min-height:44px;margin:0;padding:6px 8px;background:var(--surface);font-weight:650
+}
+.round-settings-grid input::placeholder,.round-settings-grid select:has(option[value=""]:checked){color:var(--muted);font-weight:550}
+.round-settings-grid label:focus-within{border-color:var(--accent);background:var(--accent-soft)}
+.round-settings-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:9px}
+.round-settings-footer button{min-height:44px;margin-inline-start:auto}
+#generalSettingsNotice:not(:empty){margin-top:3px;color:var(--accent-hover)}
+#generalSettingsNotice:empty{margin:0}
+@media(min-width:700px){.round-settings-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1200px){
+ .round-settings-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+ .round-settings-grid label>span:first-child{min-height:1.25em}
+}
+@media(max-width:600px){
+ .round-settings-heading{display:grid;grid-template-columns:minmax(0,1fr) auto}
+ .round-settings-heading h3{font-size:16px}
+ .round-settings-footer button{width:100%}
+}
 #buildCheck .build-check-fold{border:1px solid var(--line);border-radius:14px;margin-block:9px;background:var(--surface)}
 #buildCheck .build-check-fold>summary{padding:13px;cursor:pointer;font-weight:800;min-height:44px}
 #buildCheckBadge{margin-inline-start:8px;color:var(--muted);font-size:12px}
@@ -2620,26 +2606,20 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 .settings-compact-help dt{font-weight:750}
 .settings-compact-help dd{margin:1px 0 0;color:var(--muted)}
 #bonusRulesEditor .bonus-shared-grid{gap:7px}
-#bonusRulesEditor .build-settings-card,#generalDialog.build-check-settings{padding:clamp(10px,1.6vw,16px);gap:6px}
-#bonusRulesEditor #buildSharedBonusFields,.round-timing-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 10px}
-#bonusRulesEditor #buildSharedBonusFields label,.round-timing-grid label{display:flex;flex-direction:column;justify-content:flex-start;gap:3px;min-width:0;font-size:13px}
-#bonusRulesEditor #buildSharedBonusFields input,.round-timing-grid input{width:100%;min-width:0;max-width:none;height:44px;min-height:44px;margin:0;padding:6px 8px}
-#bonusRulesEditor .settings-field-name,.round-timing-grid label>span:first-child{min-height:2.35em;display:flex;align-items:flex-end;line-height:1.14;overflow-wrap:anywhere}
+#bonusRulesEditor .build-settings-card{padding:clamp(10px,1.6vw,16px);gap:6px}
+#generalDialog.build-check-settings{padding:clamp(10px,1.6vw,16px)}
+#bonusRulesEditor #buildSharedBonusFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 10px}
+#bonusRulesEditor #buildSharedBonusFields label{display:flex;flex-direction:column;justify-content:flex-start;gap:3px;min-width:0;font-size:13px}
+#bonusRulesEditor #buildSharedBonusFields input{width:100%;min-width:0;max-width:none;height:44px;min-height:44px;margin:0;padding:6px 8px}
+#bonusRulesEditor .settings-field-name{min-height:2.35em;display:flex;align-items:flex-end;line-height:1.14;overflow-wrap:anywhere}
 #bonusRulesEditor #buildAdaptiveSettings{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:1px 12px}
 #bonusRulesEditor #buildAdaptiveSettings .bonus-method{grid-column:1/-1}
 #bonusRulesEditor .bonus-method summary{font-size:13px;min-height:44px}
 #bonusRulesEditor .bonus-games-head{margin:10px 0 5px}
 #bonusRulesEditor .build-bonus-row,#buildBonuses .build-bonus-guide,#buildCheck .build-check-fold,#buildCheck .build-team-simulation{margin-block:5px}
 #bonusRulesEditor .build-bonus-row>summary,#buildBonuses .build-bonus-guide>summary,#buildCheck .build-check-fold>summary,#buildCheck .build-team-simulation>summary{padding-block:8px;min-height:44px}
-#generalDialog.build-check-settings{margin-bottom:8px}
-#generalForm .dialog-body{gap:7px}
-#generalForm .settings-compact-actions{margin-top:4px}
-.round-optional-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-#generalForm .round-optional-grid .bulk-optional{padding:0;border:0;gap:5px;min-width:0}
-#generalForm .round-optional-grid :is(input[type=number],select){width:100%;min-height:44px}
 @media(min-width:700px){
  #bonusRulesEditor #buildSharedBonusFields{grid-template-columns:repeat(3,minmax(0,1fr))}
- .round-timing-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(min-width:1200px){
  #bonusRulesEditor #buildSharedBonusFields{grid-template-columns:repeat(6,minmax(0,1fr))}

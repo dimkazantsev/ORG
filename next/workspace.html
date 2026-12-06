@@ -5,10 +5,10 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=manrope-woff2-20261204-v1">
-<link rel="stylesheet" href="./workspace.css?v=host-inline-settings-20261206-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
+<link rel="stylesheet" href="./workspace.css?v=round-settings-visible-20261206-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="./stage.css?v=music-20261206-v1"><script defer src="./stage.js?v=music-20261206-v1"></script>
-<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=host-inline-settings-20261206-v1"></script>
+<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=round-settings-visible-20261206-v1"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
 <link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=room-compact-20261205-v1"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=compact-settings-20261206-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
 <link rel="stylesheet" href="./arcade.css?v=secret-instructions-20261205-v1"><script defer src="./arcade.js?v=secret-instructions-20261205-v1"></script><script defer src="./secret-code.js?v=secret-instructions-20261205-v1"></script>
@@ -142,25 +142,24 @@
  </section>
  <section id="buildCheck" hidden aria-label="Проверка и запуск">
   <section class="build-settings-card build-check-settings" id="generalDialog" aria-labelledby="generalSettingsHeading">
-   <header class="settings-compact-heading">
-    <div><h3 id="generalSettingsHeading">Общие настройки раундов</h3><p class="small-help">Раундов в сборке: <strong id="generalRoundCount">0</strong></p></div>
-    <button type="button" class="secondary-button" id="generalOpenBonusRules" aria-label="Открыть единые настройки бонусов и штрафов выбранной сборки">К бонусам <span aria-hidden="true">↗</span></button>
+   <header class="settings-compact-heading round-settings-heading">
+    <div><h3 id="generalSettingsHeading">Общие настройки раундов</h3><span class="round-settings-count">Раунды: <strong id="generalRoundCount">0</strong></span></div>
+    <button type="button" class="secondary-button" id="generalOpenBonusRules" aria-label="Открыть настройки бонусов и штрафов выбранной сборки">К бонусам <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6m-9 0h9v9"></path></svg></button>
    </header>
-   <form id="generalForm"><div class="dialog-body">
-    <div class="round-timing-grid">
+   <form id="generalForm" aria-describedby="generalSettingsHelp">
+    <div class="round-settings-grid">
      <label><span>Время вопроса, с</span><input id="generalSeconds" type="number" inputmode="numeric" min="10" max="120" value="30"></label>
      <label><span>Показ ответа, с</span><input id="generalAnswerSeconds" type="number" inputmode="numeric" min="5" max="30" value="10"></label>
      <label><span>Переход, с</span><input id="generalLeadSeconds" type="number" inputmode="numeric" min="1" max="5" value="5" aria-describedby="generalLeadHelp"><span class="settings-a11y-text" id="generalLeadHelp">Заставка между раундами: от 1 до 5 секунд.</span></label>
      <label><span>Показ итогов, с</span><input id="generalStatsSeconds" type="number" inputmode="numeric" min="5" max="10" value="7" aria-describedby="generalStatsHelp"><span class="settings-a11y-text" id="generalStatsHelp">Показ итогов на всех экранах: от 5 до 10 секунд.</span></label>
+     <label><span>Вопросов в раунде</span><input id="generalCount" type="number" inputmode="numeric" min="1" max="100" value="5"></label>
+     <label><span>Звук запуска</span><select id="generalSound"><option value="">Не менять</option><option value="fanfare">Фанфары</option><option value="synth">Синтезатор</option><option value="funny">Комический акцент</option><option value="victory">Триумф</option><option value="sparkle">Искры</option><option value="arcade">Аркада</option><option value="mystery">Тайна</option><option value="cosmic">Космос</option><option value="retro">Ретро-игра</option><option value="triumphant">Победный марш</option><option value="heartbeat">Пульс</option><option value="bells">Колокольчики</option><option value="sprint">Спринт</option><option value="sunrise">Рассвет</option><option value="jazz">Джаз</option><option value="suspense">Напряжение</option><option value="none">Без звука</option></select></label>
     </div>
-    <details class="settings-compact-help round-optional">
-     <summary>Число вопросов и звук запуска</summary>
-     <div class="round-optional-grid"><div class="bulk-optional"><label class="check-row"><input type="checkbox" id="generalApplyCount"> Задать число вопросов</label><label>Вопросов в раунде<input id="generalCount" type="number" min="1" max="100" value="5" disabled></label></div>
-<div class="bulk-optional"><label class="check-row"><input type="checkbox" id="generalApplySound"> Задать звук запуска</label><label>Звук раунда<select id="generalSound" disabled><option value="fanfare">Фанфары</option><option value="synth">Синтезатор</option><option value="funny">Комический акцент</option><option value="victory">Триумф</option><option value="sparkle">Искры</option><option value="arcade">Аркада</option><option value="mystery">Тайна</option><option value="cosmic">Космос</option><option value="retro">Ретро-игра</option><option value="triumphant">Победный марш</option><option value="heartbeat">Пульс</option><option value="bells">Колокольчики</option><option value="sprint">Спринт</option><option value="sunrise">Рассвет</option><option value="jazz">Джаз</option><option value="suspense">Напряжение</option><option value="none">Без звука</option></select></label></div>
-</div>
-    </details>
-   </div>
-   <div class="settings-compact-actions"><span id="generalSettingsNotice" class="small-help" role="status"></span><button type="submit" class="primary-button">Применить ко всем раундам</button></div></form>
+    <div class="round-settings-footer">
+     <div><p id="generalSettingsHelp" class="small-help">Применяются только изменённые поля. Для новых комнат сохраните сборку.</p><p id="generalSettingsNotice" class="small-help" role="status"></p></div>
+     <button type="submit" class="primary-button">Применить ко всем раундам</button>
+    </div>
+   </form>
   </section>
   <details class="build-check-fold" id="buildCheckPlan">
    <summary>План игры <span id="buildCheckBadge"></span></summary>
