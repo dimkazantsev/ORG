@@ -36,6 +36,11 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  await signal('player:ready',{});
  await expect.poll(()=>frame.evaluate(()=>window.commands.includes('player:hideControls'))).toBe(true);
  await expect(frame.locator('#spoiler')).toBeHidden();
+ await signal('player:changeState',{state:'seeking'});
+ await signal('player:currentTime',{time:0});
+ await signal('player:changeState',{state:'seeked'});
+ await signal('player:currentTime',{time:28});
+ await expect(pane).toHaveAttribute('data-playback','waiting');
  await signal('player:changeState',{state:'advert'});
  await signal('player:currentTime',{time:28.5});
  await expect(pane.getByRole('status')).toHaveText(/Реклама RUTUBE/);

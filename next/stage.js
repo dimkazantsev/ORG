@@ -141,7 +141,7 @@ window.QwizStage=(()=>{
    const type=msg.type,data=msg.data;
    if(type==='player:ready'){
     ready=true;
-    if(!ad){command('player:hideControls');queueAutoplay();}
+    if(!ad){show();monitor();command('player:hideControls');queueAutoplay();}
    }
    if(type==='player:error'){
     error=true;clearTimeout(watchdog);clearTimeout(nudge);mode('waiting');
@@ -157,7 +157,7 @@ window.QwizStage=(()=>{
     show();monitor();queueAutoplay();return;
    }
    if(type==='player:playStart'||(type==='player:changeState'&&phase==='playing')){
-    ad=false;command('player:hideControls');clearTimeout(nudge);nudge=0;
+    ad=false;phase='playing';command('player:hideControls');clearTimeout(nudge);nudge=0;
    }
    if(type==='player:changeState'&&['pause','paused','stopped'].includes(phase)&&!ad){
     if(started&&last!==null&&last>=segment.end-.45){end();return;}
@@ -165,9 +165,9 @@ window.QwizStage=(()=>{
    }
    if(type==='player:playComplete'&&started&&!ad){end();return;}
    if(type==='player:currentTime'&&!ad&&!error&&Number.isFinite(data?.time)){
-    const prev=last;last=data.time;
+    last=data.time;
     if(last>=segment.end){if(started||phase==='playing')end();return;}
-    if(!started&&last>=segment.start&&(phase==='playing'||prev!==null&&last>prev)){
+    if(!started&&last>=segment.start&&phase==='playing'){
      started=true;mode('quiz');clearTimeout(watchdog);clearTimeout(nudge);
      // The provider enforces stopTime; cap playback even if its messages stop.
      cutoff=setTimeout(end,Math.min(sceneSeconds,segment.end-last)*1000);
