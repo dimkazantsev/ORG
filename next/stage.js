@@ -74,7 +74,7 @@ window.QwizStage=(()=>{
    if(!/^\d{1,6}$/.test(raw||''))return null;
    const start=Number(raw),end=start+sceneSeconds;
    if(start<3||url.searchParams.has('stopTime')&&url.searchParams.get('stopTime')!==String(end))return null;
-   return {start,end,url:rutubeOrigin+url.pathname.replace(/\/$/,'')+'?t='+start+'&stopTime='+end+'&autoplay=true&autostartmute=true'};
+   return {start,end,url:rutubeOrigin+url.pathname.replace(/\/$/,'')+'?t='+start+'&stopTime='+end+'&autoplay=true&autostartmute=false'};
   }catch{return null}
  }
  function startRutube(box){
@@ -90,12 +90,8 @@ window.QwizStage=(()=>{
   const command=(type,data={})=>frame.contentWindow?.postMessage(JSON.stringify({type,data}),rutubeOrigin);
   function requestSound(){
    if(!started||ad||resuming||finished||error||soundRequested||muted===false)return;
-   let interacted=navigator.userActivation?.hasBeenActive;
-   try{interacted ||= window.parent!==window&&window.parent.navigator.userActivation?.hasBeenActive}catch{}
-   if(!interacted)return;
    soundRequested=true;command('player:unMute');
   }
-  document.addEventListener('click',requestSound,opts);
   function show(message='',action=''){
    if(status.textContent!==message)status.textContent=message;
    retry.hidden=!action;
@@ -121,7 +117,7 @@ window.QwizStage=(()=>{
    if(autoNudged||nudge||!ready||started||ad||finished||error)return;
    nudge=setTimeout(()=>{
     nudge=0;
-    // Prefer native muted autoplay; nudge once without reloading the player.
+    // If audible autoplay is rejected, keep the clip playable without a second iframe.
     if(autoNudged||started||ad||finished||error||['advert','buffering','seeking','playing'].includes(phase))return;
     kick();
    },5200);
@@ -191,7 +187,7 @@ window.QwizStage=(()=>{
      // Reserve only the remaining media time; advertising does not spend it.
      cutoff=setTimeout(end,Math.min(sceneSeconds,segment.end-last)*1000);
      show();command('player:hideControls');
-     // Request audio only after real playback to preserve reliable browser autoplay.
+     // Restore audio if the provider started muted or muted again during an ad.
      requestSound();
     }
    }
