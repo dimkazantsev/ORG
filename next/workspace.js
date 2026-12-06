@@ -306,7 +306,7 @@ function scheduleBankSearch(){
  clearTimeout(state.bankTimer);state.bankOffset=0;state.bankRequest++;state.bankLoaded=false;state.bankLoading=false;
  disableBankPaging();state.bankTimer=setTimeout(()=>void loadQuestions(),350);
 }
-let previewWindow=null,previewSession=null;
+let previewWindow=null,previewSession=null,editingBankRecord=null;
 function previewSend(session=previewSession){
  if(!session||session!==previewSession||!previewWindow||previewWindow.closed)return;
  const items=session.pages.get(session.offset);
@@ -317,7 +317,7 @@ function previewQuestion(id){
  const view=state.bankView,index=state.questions.findIndex(q=>q.id===id);
  if(!view||index<0)return;
  const url=new URL('./question-preview.html',location.href);
- url.searchParams.set('v','music-20261206-v1');
+ url.searchParams.set('v','bank-two-actions-20261206-v1');
  const dialog=$('cinemaBankPreview');
  if(typeof dialog?.showModal==='function'&&QwizStage.rutubeSegment(state.questions[index]?.solution?.media_url)){
   if(previewWindow&&!previewSession?.inline&&!previewWindow.closed)previewWindow.close();
@@ -374,7 +374,7 @@ function renderQuestions(){
   const displayAnswer=music?q.solution?.music_title:painting?(q.solution?.artwork_title||q.options?.[q.solution?.correct]):(portrait||landmark)?q.options?.[q.solution?.correct]:null;
   const mode=music?'Аудио · 15 с':cinema?(q.kind==='video'?(QwizStage.rutubeSegment(q.solution.media_url)?'Отрывок · 10 с':'Кинофрагмент'):q.solution?.illustration_url?(q.solution.cinema_media==='photo'?'Фото со съёмок':'Кадр из фильма'):'Киновопрос'):
    geography?geoModeNames[q.solution.geo_mode]||'География России':portrait?'Портрет':painting?(q.solution?.painting_scope==='world'?'Картина · Мир':'Картина · Россия'):landmark?(q.solution?.landmark_scope==='world'?'Фото · Мир':'Фото · Россия'):titleKind(q.solution?.flag_mode);
-  const reviewed=cinema||geography||q.tags?.includes(music?'music:published':portrait?'portraits:published':painting?'paintings:published':landmark?'landmarks:published':'fw:published');
+  const reviewed=cinema||geography||q.tags?.includes('anthem:published')||q.tags?.includes(music?'music:published':portrait?'portraits:published':painting?'paintings:published':landmark?'landmarks:published':'fw:published');
   const text=geography?'Проверен по справочнику регионов · готов к игре':
    reviewed?'Проверен · доступен для игры':'Черновик · не участвует в раундах';
   return '<article class="question-row"><div><div class="question-meta"><span class="chip">'+esc(mode)+'</span>'+
@@ -382,8 +382,7 @@ function renderQuestions(){
    '<h3>'+esc(typeof displayAnswer==='string'?displayAnswer:q.prompt)+'</h3>'+
    (typeof displayAnswer==='string'?'<p>'+esc(q.prompt)+'</p>':'')+'<p>'+text+'</p></div>'+
    '<div class="question-actions"><button type="button" class="small-button" data-preview-question="'+esc(q.id)+'">Предпросмотр</button>'+
-   ((geography||painting||music)?'':'<button type="button" class="small-button" data-edit-question="'+esc(q.id)+'">Изменить</button>'+
-   (!reviewed?'<button class="small-button" data-publish-question="'+esc(q.id)+'" title="После проверки правильного ответа и изображения">Опубликовать</button>':''))+
+   '<button type="button" class="small-button" data-edit-question="'+esc(q.id)+'">Изменить</button>'+
    '</div></article>';
  }).join(''):
  (isGeoTopic()&&!geoStoredModes.has($('bankMode').value)&&$('bankMode').value
@@ -467,27 +466,93 @@ function answerEditor(mode,question){
  (mode==='fragments'?'<label>Размер блоков, пикселей<input id="visualPixels" type="number" min="14" max="48" value="'+esc(sol.flag_visual?.pixels??24)+'"></label>':'')+'</div></div>':''):
  '<p class="small-help">На экране студент увидит изображения без названий стран. Названия нужны только для проверки и раскрытия ответа.</p>');
 }
+// Questions use one action pair, regardless of kind, theme or review tags.
+function syncQuestionPublishing(){
+ const hide=!!editingBankRecord||!isFlagTopic($('editTopic').value)||$('editKind').value==='cinema';
+ $('editPublishRow').hidden=hide;
+ $('editPublish').disabled=hide;
+}
 function editQuestion(id=null,previewed=null){
  const question=previewed?.id===id?previewed:(state.questions.find(q=>q.id===id)||null);
  if(id&&!question)return;
- if(question&&!isCinemaQuestion(question)&&!flagModes.some(x=>x[0]===question.solution?.flag_mode)){msg('bankMessage','Этот старый формат не доступен в новой библиотеке.',true);return}
- const topic=question?.topic_id||(isCinemaTopic($('bankTopic').value)?$('bankTopic').value:state.topics.find(t=>t.name==='Флаги мира')?.id)||'';
- const cinema=isCinemaQuestion(question)||isCinemaTopic(topic);
+ const flagEditor=flagModes.some(([key,,ready])=>ready&&key===question?.solution?.flag_mode);
+ const cinema=isCinemaQuestion(question)||(!question&&isCinemaTopic($('bankTopic').value));
+ editingBankRecord=question&&!cinema&&!flagEditor?question:null;
+ const topic=question?.topic_id||(cinema?$('bankTopic').value:state.topics.find(t=>t.name==='Флаги мира')?.id)||'';
  cinemaEditorMode(cinema);
  state.editingQuestion=question?.id||null;
  $('questionDialogTitle').textContent=question?'Редактирование вопроса':'Создание вопроса';
- $('editKind').value=cinema?'cinema':flagModes.some(x=>x[0]===question?.solution?.flag_mode&&x[2])?question.solution.flag_mode:'country';
+ $('editKind').value=cinema?'cinema':flagEditor?question.solution.flag_mode:'country';
+ $('editKind').disabled=!!editingBankRecord;
+ $('editMechanicLabel').hidden=!!editingBankRecord;
  $('editTopic').value=topic;
+ $('editTopic').disabled=!!editingBankRecord;
  $('editPrompt').value=question?.prompt||'';
  $('editIllustration').value=question?.solution?.illustration_url||'';
  $('editExplanation').value=question?.explanation||'';
  $('editDifficulty').value=String(question?.difficulty||2);
- answerEditor($('editKind').value,question);msg('questionSaveMessage','');$('questionDialog').showModal();
+ $('editPublish').checked=!!question?.tags?.includes('fw:published');
+ if(editingBankRecord)bankRecordEditor(question);
+ else answerEditor($('editKind').value,question);
+ syncQuestionPublishing();
+ msg('questionSaveMessage','');$('questionDialog').showModal();
+}
+function bankRecordEditor(question){
+ const options=question.options||[], solution=question.solution||{};
+ const choice=['single','image','portrait','audio','video','boolean','flag'].includes(question.kind)&&
+  !solution.geo_mode&&!solution.flag_mode&&options.length>=2&&options.length<=6&&
+  options.every(x=>typeof x==='string')&&Number.isInteger(solution.correct)&&
+  solution.correct>=0&&solution.correct<options.length;
+ const media=['image','portrait','audio','video'].includes(question.kind);
+ $('editIllustration').closest('label').hidden=!media;
+ $('answerEditor').innerHTML=(choice?'<div class="answer-fields">'+
+  options.map((option,i)=>'<label>Вариант '+String.fromCharCode(65+i)+'<input data-bank-option required maxlength="3000" value="'+esc(option)+'"></label>').join('')+
+  '<label>Правильный вариант<select id="bankCorrect">'+options.map((_,i)=>'<option value="'+i+'" '+(i===solution.correct?'selected':'')+'>'+String.fromCharCode(65+i)+'</option>').join('')+'</select></label></div>':'')+
+  (media&&typeof solution.media_url==='string'?'<label>Ссылка на медиафайл<input id="bankMedia" type="url" required value="'+esc(solution.media_url)+'"></label>':'')+
+  (!choice?'<p class="small-help">Формат задания и связанные с ним ответы сохраняются без изменений.</p>':'');
+}
+async function saveBankRecord(question,isUrl){
+ const options=$('bankCorrect')?all('[data-bank-option]',$('answerEditor')).map(x=>x.value.trim()):question.options||[];
+ const solution={...question.solution};
+ if($('bankCorrect')){
+  if(options.some(x=>!x)||new Set(options.map(x=>x.toLocaleLowerCase('ru-RU'))).size!==options.length){
+   msg('questionSaveMessage','Заполните варианты разными ответами.',true);return;
+  }
+  solution.correct=Number($('bankCorrect').value);
+ }
+ if($('bankMedia')){
+  const value=$('bankMedia').value.trim();
+  if(!isUrl(value)){msg('questionSaveMessage','Укажите HTTPS-ссылку на медиафайл.',true);return}
+  solution.media_url=value;
+ }
+ if(!$('editIllustration').closest('label').hidden){
+  const value=$('editIllustration').value.trim();
+  if(value&&!isUrl(value)){msg('questionSaveMessage','Для иллюстрации нужна защищённая ссылка.',true);return}
+  if(value)solution.illustration_url=value;
+  else delete solution.illustration_url;
+ }
+ disable('questionSubmit',true);
+ try{
+  await studio('question_save',{id:question.id,kind:question.kind,topic_id:question.topic_id||null,
+   prompt:$('editPrompt').value.trim(),options,solution,difficulty:Number($('editDifficulty').value),
+   explanation:$('editExplanation').value.trim()});
+  $('questionDialog').close();await loadQuestions();
+ }catch(error){msg('questionSaveMessage',error.message,true)}
+ finally{disable('questionSubmit',false)}
+}
+async function saveFlagQuestion(payload){
+ const saved=await studio('question_save',payload);
+ state.editingQuestion=saved?.id||payload.id||null;
+ if(!$('editPublish').disabled&&$('editPublish').checked){
+  try{await studio('flag_publish',{id:state.editingQuestion})}
+  catch(error){throw new Error('Вопрос сохранён как черновик. '+error.message)}
+ }
 }
 async function saveQuestion(event){
  event.preventDefault();
  const mode=$('editKind').value;
  const isUrl=value=>/^https:\/\/[^/?#]+\/\S+$/i.test(value);
+ if(editingBankRecord)return saveBankRecord(editingBankRecord,isUrl);
  if(mode==='cinema'){
   const topic=$('editTopic').value,clip=$('cinemaClip').value.trim(),source=$('cinemaSource').value.trim();
   const illustration=$('editIllustration').value.trim(),correct=Number($('cinemaCorrect').value);
@@ -540,7 +605,7 @@ async function saveQuestion(event){
   const illustration=$('editIllustration').value.trim();
   if(illustration&&mode!=='memory'){if(!isUrl(illustration)){msg('questionSaveMessage','Для иллюстрации нужна защищённая ссылка.',true);return}solution.illustration_url=illustration}
   disable('questionSubmit',true);
-  try{await studio('question_save',{id:state.editingQuestion||undefined,kind,topic_id:$('editTopic').value||null,prompt:$('editPrompt').value.trim(),options,solution,difficulty:Number($('editDifficulty').value),explanation:$('editExplanation').value.trim()});$('questionDialog').close();await loadQuestions()}
+  try{await saveFlagQuestion({id:state.editingQuestion||undefined,kind,topic_id:$('editTopic').value||null,prompt:$('editPrompt').value.trim(),options,solution,difficulty:Number($('editDifficulty').value),explanation:$('editExplanation').value.trim()});$('questionDialog').close();await loadQuestions()}
   catch(error){msg('questionSaveMessage',error.message,true)}finally{disable('questionSubmit',false)}return;
  }
  const options=mode==='errors'?Array.from({length:4},(_,i)=>({
@@ -580,7 +645,7 @@ async function saveQuestion(event){
  if(illustration){if(!isUrl(illustration)){msg('questionSaveMessage','Для иллюстрации нужна защищённая ссылка.',true);return}solution.illustration_url=illustration}
  disable('questionSubmit',true);
  try{
-  await studio('question_save',{id:state.editingQuestion||undefined,kind:'flag',
+  await saveFlagQuestion({id:state.editingQuestion||undefined,kind:'flag',
    topic_id:$('editTopic').value||null,prompt:$('editPrompt').value.trim(),
    options,solution,difficulty:Number($('editDifficulty').value),
    explanation:$('editExplanation').value.trim()});
@@ -1928,23 +1993,19 @@ function wire(){
  $('bankPrevious').onclick=()=>{state.bankOffset=Math.max(0,state.bankOffset-state.bankPageSize);loadQuestions()};
  $('bankNext').onclick=()=>{if(state.bankOffset+state.bankPageSize<state.questionTotal){state.bankOffset+=state.bankPageSize;loadQuestions()}};
  $('newTopic').onclick=()=>{$('topicDialog').showModal();$('topicName').focus()};$('topicForm').onsubmit=saveTopic;$('newQuestion').onclick=()=>editQuestion();
- $('bankItems').onclick=async e=>{
+ $('bankItems').onclick=e=>{
   const preview=e.target.closest('[data-preview-question]');
   if(preview){previewQuestion(preview.dataset.previewQuestion);return}
-  const publish=e.target.closest('[data-publish-question]');
-  if(publish){
-   publish.disabled=true;
-   try{await studio('flag_publish',{id:publish.dataset.publishQuestion});await loadQuestions()}
-   catch(err){msg('bankMessage',err.message,true);publish.disabled=false}
-   return;
-  }
-  const b=e.target.closest('[data-edit-question]');if(b)editQuestion(b.dataset.editQuestion)
+  const edit=e.target.closest('[data-edit-question]');
+  if(edit)editQuestion(edit.dataset.editQuestion);
  };
- $('editKind').onchange=()=>answerEditor($('editKind').value,null);
+ $('editKind').onchange=()=>{answerEditor($('editKind').value,null);syncQuestionPublishing()};
  $('editTopic').onchange=()=>{
   const cinema=isCinemaTopic($('editTopic').value);
-  if(cinema===($('editKind').value==='cinema'))return;
-  cinemaEditorMode(cinema);$('editKind').value=cinema?'cinema':'country';answerEditor($('editKind').value,null);
+  if(cinema!==($('editKind').value==='cinema')){
+   cinemaEditorMode(cinema);$('editKind').value=cinema?'cinema':'country';answerEditor($('editKind').value,null);
+  }
+  syncQuestionPublishing();
  };
  $('questionForm').onsubmit=saveQuestion;
  $('newBuild').onclick=newBuild;$('generalSettings').onclick=generalSettings;$('generalForm').onsubmit=saveGeneralSettings;$('generalOpenBonusRules').onclick=openGeneralBonusRules;
