@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru">
+<head>
+ <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+ <meta name="theme-color" content="#f6f1fc"><title>Лица истории России · QWIZ</title>
+ <style>
+ :root{color-scheme:light;--ink:#211733;--muted:#655775;--paper:#f6f1fc;--line:#e7def0;--violet:#5828a0;--white:#fff;font:16px/1.5 system-ui,sans-serif;color:var(--ink);background:var(--paper)}
+ *{box-sizing:border-box}body{margin:0}main{max-width:72rem;margin:auto;padding:clamp(1rem,4vw,3.4rem)}a{color:var(--violet);text-underline-offset:3px}button,select{font:inherit}button{cursor:pointer}button:disabled{cursor:default}
+ :focus-visible{outline:3px solid #8a55dc;outline-offset:3px}.kicker{font-size:.75rem;text-transform:uppercase;font-weight:800;letter-spacing:.15em;color:var(--violet)}h1{font-size:clamp(2.1rem,8vw,4.4rem);letter-spacing:-.055em;line-height:1;max-width:16ch;margin:.35em 0 .24em}h2{font-size:clamp(1.2rem,3vw,1.65rem);margin:0 0 .75rem}
+ .lead{max-width:62ch;color:var(--muted);margin:0 0 1rem}.periods{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin:1.3rem 0}.periods label{font-weight:700}.periods select{min-height:44px;max-width:100%;color:var(--ink);background:var(--white);border:1px solid var(--line);border-radius:.7rem;padding:.45rem .7rem}
+ .panel{margin-top:1rem;padding:clamp(.85rem,3vw,1.75rem);border:1px solid var(--line);border-radius:1.2rem;background:var(--white);box-shadow:0 10px 50px #36205d0c}.stage{display:grid;grid-template-columns:minmax(12rem,.8fr) minmax(0,1.2fr);gap:clamp(.8rem,3vw,2rem);align-items:start}
+ figure{margin:0}.portrait{display:block;width:100%;height:clamp(240px,54vh,450px);object-fit:contain;background:var(--paper);border-radius:.8rem}figcaption,.meta,footer{font-size:.87rem;color:var(--muted)}figcaption{margin-top:.45rem}.choices{display:grid;gap:.45rem}.btn,.choices button{min-height:44px;border:1px solid var(--line);border-radius:.7rem;padding:.55rem .75rem;color:var(--ink);background:var(--white)}
+ .choices button{text-align:left}.choices button:hover:not(:disabled),.btn:hover:not(:disabled){background:#f6efff}.choices button[data-result="right"]{background:#e3f8e9;border-color:#8dcba1;color:#174f31}.choices button[data-result="wrong"]{background:#fae8ec;border-color:#e7a3b5;color:#842344}.next{border:0;background:var(--violet);color:white;font-weight:700}.next:hover:not(:disabled){background:#45207e}.next:disabled{opacity:.5}.toolbar{display:flex;gap:.55rem;flex-wrap:wrap;margin-top:.85rem}.result{margin:.8rem 0 0}.credit{overflow-wrap:anywhere;color:var(--muted);font-size:.86rem;margin:.45rem 0 0}footer{margin-top:1.15rem}
+ @media(max-width:650px){.stage{grid-template-columns:1fr}.portrait{height:clamp(200px,44dvh,365px)}}
+ </style>
+</head>
+<body><main>
+ <a href="./">QWIZ-PARTY</a>
+ <header><p class="kicker">Портретный раунд</p><h1>Лица истории России</h1><p class="lead">Узнайте человека на портрете. Семь эпох, от Древней Руси до современной России. У ранних изображений указан условный характер, если портрет создан спустя века.</p></header>
+ <div class="periods"><label for="era">Эпоха</label><select id="era" aria-controls="panel"><option value="0">Все эпохи</option></select></div>
+ <section class="panel" id="panel" aria-label="Вопрос"><p id="loading" role="status">Загружаем вопросы…</p></section>
+ <footer><a href="./portrait-catalog.json" download>Скачать каталог со ссылками и лицензиями</a> · <a href="https://commons.wikimedia.org/">Wikimedia Commons</a></footer>
+</main>
+<script type="module">
+ const el=id=>document.getElementById(id), panel=el('panel'), era=el('era');
+ const node=(tag,classes,text)=>{const e=document.createElement(tag);if(classes)e.className=classes;if(text!==undefined)e.textContent=text;return e};
+ let cards=[], eras=[], selected=[], index=0;
+ function link(text,href){const a=node('a','',text);a.href=href;a.target='_blank';a.rel='noopener noreferrer';return a}
+ function reset(){selected=cards.filter(x=>!Number(era.value)||x.era===Number(era.value));index=0;render()}
+ function render(){
+  const q=selected[index],stage=node('div','stage'),figure=node('figure'),img=node('img','portrait'),right=node('div');
+  img.alt='Историческое изображение к вопросу';img.src="./assets/portraits-v1/"+q.image.split("/").pop();img.width=q.width;img.height=q.height;img.decoding='async';
+  img.addEventListener('error',()=>{img.alt='Изображение не загрузилось';});
+  figure.append(img,node('figcaption','',q.type));
+  const period=eras.find(x=>x.id===q.era);
+  const meta=node('p','meta',period.title+' · '+(index+1)+' из '+selected.length), question=node('h2','','Кто на портрете?');
+  const options=node('div','choices'), result=node('div','result');result.setAttribute('aria-live','polite');
+  const toolbar=node('div','toolbar'),next=node('button','btn next',index+1===selected.length?'Начать сначала':'Следующий портрет');next.type='button';next.disabled=true;
+  next.addEventListener('click',()=>{index=(index+1)%selected.length;render();panel.querySelector('button')?.focus()});
+  for(const [i,name] of q.options.entries()){
+   const b=node('button','',name);b.type='button';
+   b.addEventListener('click',()=>{
+    const correct=i===q.correct;
+    Array.from(options.children).forEach((option,j)=>{option.disabled=true; if(j===q.correct)option.dataset.result='right';else if(j===i)option.dataset.result='wrong'});
+    const summary=node('strong','',correct?'Верно: '+q.name:'Правильный ответ: '+q.name);
+    const note=node('p','',q.note);
+    const credit=node('p','credit');credit.append('Изображение: '+q.author+' · ',link('страница файла',q.source),' · ',q.licenseUrl?link(q.license,q.licenseUrl):q.license);
+    result.append(summary,note,credit);next.disabled=false;next.focus();
+   },{once:true});options.append(b);
+  }
+  toolbar.append(next);right.append(meta,question,options,result,toolbar);stage.append(figure,right);panel.replaceChildren(stage);
+ }
+ try{
+  const response=await fetch('./portrait-catalog.json?v=20261206-v1');
+  if(!response.ok)throw Error('network');({cards,eras}=await response.json());
+  for(const e of eras){const op=node('option','',e.title+' · '+e.years);op.value=e.id;era.append(op)}
+  reset();era.addEventListener('change',reset);
+ }catch{el('loading').textContent='Каталог не загрузился. Обновите страницу.'}
+</script></body></html>
