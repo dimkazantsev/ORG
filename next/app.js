@@ -616,7 +616,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  const hint=s.phase==='question'?(optsMarkup.match(/^<p class="muted-small">[\s\S]*?<\/p>/)?.[0]||''):'';
  if(hint)optsMarkup=optsMarkup.slice(hint.length);
  const clip=richKind==='video'?(s.phase!=='question'&&QwizStage.rutubeSegment(question.media_url)?'':QwizStage.videoMarkup(question.media_url,'rich-media',question.illustration_url)):
-  richKind==='audio'&&/^https:\/\//i.test(question.media_url||'')?'<audio class="rich-media" controls preload="metadata" src="'+esc(question.media_url)+'"></audio>':'';
+  richKind==='audio'?QwizStage.audioMarkup(question.media_url,'rich-media'):'';
  const media=clip||QwizStage.rutubeSegment(question.media_url)?'':QwizStage.illustration(question,s.answer,interactive);
  const markup='<div class="player-question-top"><span class="eyebrow">Вопрос '+(s.index+1)+' / '+s.total+'</span>'+QwizStage.clockMarkup(s,'playerTimer')+'</div><div class="player-question-layout"><div class="player-prompt">'+media+'<h1>'+esc(question.prompt)+'</h1>'+clip+hint+'</div><div class="player-responses">'+
  (s.paused&&s.phase==='question'?'<p class="notice" role="status">Игра на паузе. Отправка ответов временно недоступна.</p>':'')+
@@ -627,17 +627,18 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
      ?'<div class="result-flag-image"><img src="'+esc(s.answer.image_url)+'" alt="Правильный флаг государства" decoding="async"></div>'
      :'<h2>'+esc(s.answer?.text||gameRichResult(question).replace(/^Правильный ответ: /,''))+'</h2>')+
  (question.flag_assembly?'<p class="assembly-verdict" id="assemblyVerdict" role="status">Проверяем ваш ответ…</p>':'')+
- (question.explanation?'<p>'+esc(question.explanation)+'</p>':'')+'</section>'+(question.flag_assembly?'':personalResults(s)):optsMarkup+'<p class="notice player-answer-confirmation'+(done?' success':'')+'" role="status" aria-live="polite">'+(done?'Ответ принят.':time===0?'Приём ответов завершён.':'')+'</p>')+'</div></div>';
- // Keep the same iframe mounted when answer state changes within this question.
- const sceneKey=s.phase==='question'&&QwizStage.rutubeSegment(question.media_url)
+ ((question.explanation||s.answer?.explanation)?'<p>'+esc(question.explanation||s.answer.explanation)+'</p>':'')+'</section>'+(question.flag_assembly?'':personalResults(s)):optsMarkup+'<p class="notice player-answer-confirmation'+(done?' success':'')+'" role="status" aria-live="polite">'+(done?'Ответ принят.':time===0?'Приём ответов завершён.':'')+'</p>')+'</div></div>';
+ // Keep the same player mounted when the answer or timer state changes.
+ const rutube=QwizStage.rutubeSegment(question.media_url);
+ const sceneKey=s.phase==='question'&&(rutube||richKind==='audio'&&clip)
   ?JSON.stringify([s.room_id||s.code,s.index,question.media_url]):'';
- if(sceneKey&&sceneKey===el.dataset.cinemaKey&&el.querySelector('.player-prompt .qwiz-rutube')){
+ if(sceneKey&&sceneKey===el.dataset.cinemaKey&&el.querySelector('.player-prompt :is(.qwiz-rutube,.qwiz-question-audio)')){
   const blocks=document.createElement('template');blocks.innerHTML=markup;
   for(const sel of ['.player-question-top','.player-responses'])
    el.querySelector(sel)?.replaceWith(blocks.content.querySelector(sel));
  }else el.innerHTML=markup;
  el.dataset.cinemaKey=sceneKey;
- if(sceneKey)QwizStage.stampCinema(el,s.room_id||s.code,s.index);
+ if(sceneKey&&rutube)QwizStage.stampCinema(el,s.room_id||s.code,s.index);
  if(question.flag_memory&&s.phase==='question'){
   const controls=el.querySelector('.option-list');if(controls)controls.setAttribute('data-memory-answer','');
  }

@@ -1,0 +1,62 @@
+name: QWIZ music audio bank release
+on:
+  push:
+    branches: [main]
+    paths: ['next/migrations/20261206_music_bank.sql']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qwiz-music-bank-release
+  cancel-in-progress: false
+jobs:
+  seed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the recording files and answers
+        run: node --test next/music-catalog.test.mjs
+      - name: Confirm published pack before seeding
+        shell: bash
+        run: |
+          set -euo pipefail
+          for retry in {1..24}; do
+            if curl -fsS --max-time 4 "https://dimkazantsev.github.io/ORG/next/music-catalog.json?rev=$(git rev-parse --short HEAD)&n=$retry" -o /tmp/published-music && cmp -s /tmp/published-music next/music-catalog.json; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'The public audio assets are not yet published.' >&2
+          exit 1
+      - name: Insert music pack only into the isolated QWIZ database
+        shell: bash
+        env:
+          QWIZ_TARGET_DB_URL: ${{ secrets.QWIZ_TARGET_DB_URL }}
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import importlib.util, json, os, subprocess
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('pooler',Path('next/isolation/safe-session-pooler.py'))
+          mod=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          try:
+              user,password,host,_=mod.credentials('QWIZ_TARGET_DB_URL')
+          except ValueError as e:
+              print('QWIZ release unavailable: '+str(e))
+              raise SystemExit(2)
+          if user!='postgres.vwsoergltegncrretxnz':
+              raise SystemExit('Invalid QWIZ connection scope')
+          if len(password)>=2 and (password[0],password[-1]) in (('[',']'),('"','"'),("'", "'")):
+              password=password[1:-1]
+          env={**os.environ,'PGPASSWORD':password,'PGSSLMODE':'require','PGCONNECT_TIMEOUT':'10'}
+          env.pop('QWIZ_TARGET_DB_URL', None)
+          p=subprocess.run(['psql','-X','-w','-v','ON_ERROR_STOP=1','-h',host,'-p','5432','-U',user,'-d','postgres','-f','next/migrations/20261206_music_bank.sql'],env=env,timeout=45,capture_output=True)
+          if p.returncode:
+              raise SystemExit('The QWIZ import was not confirmed. No successful commit was reported.')
+          count=len(json.loads(Path('next/music-catalog.json').read_text())['cards'])
+          print(f'QWIZ_MUSIC_BANK_VERIFIED: {count}')
+          PY

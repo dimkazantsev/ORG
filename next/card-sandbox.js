@@ -320,7 +320,7 @@ window.QwizCardSandbox=(()=>{
    const first=q.options[q.correct];
    const answerText=typeof first==='string'?first:first?.label||first?.text;
    state.answer={text:typeof solution.answer==='string'?solution.answer:!['multi','match','order','sequence','poll','hotspot'].includes(q.kind)?answerText:undefined,correct_indices:indices,
-    image_url:solution.image_url||first?.image_url,hotspot:solution.hotspot};
+    image_url:solution.image_url||first?.image_url,hotspot:solution.hotspot,sources:solution.source_urls,explanation:raw.explanation};
   }
   const revealing=step.kind==='geo-answer';
   const geo=g?{active:!revealing,open:!revealing,finished:revealing,index:i,total:s.geoQuestions.length,

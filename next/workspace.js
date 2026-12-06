@@ -267,6 +267,7 @@ function updateBankHeading(){
    ?'178 проверенных вопросов по 89 субъектам: административные центры и федеральные округа. В игровых раундах также доступны восемь интерактивных механик карты России.'
    :topic==='Флаги мира'
     ?'Чистая библиотека: 193 государства — члена ООН и два наблюдателя. Проверенные изображения и вопросы.'
+    :topic==='Русские композиторы и музыканты'?'Узнайте автора, исполнителя или произведение по 15-секундному отрывку. Источник и сведения о записи доступны после ответа.'
     :topic==='Картины русских художников'?'300 репродукций: 200 русских и 100 зарубежных. Узнавайте картины и их авторов.'
     :topic==='Достопримечательности России'?'300 фотозаданий: 200 по России и 100 по другим странам. Узнавайте храмы, города, памятники и природные места.'
     :isCinemaName(topic)?'Узнайте фильм или мультфильм по кадру, короткому фрагменту или подсказке.':'Все темы и игровые задания в одной библиотеке. Выберите тему для фильтрации.';
@@ -316,7 +317,7 @@ function previewQuestion(id){
  const view=state.bankView,index=state.questions.findIndex(q=>q.id===id);
  if(!view||index<0)return;
  const url=new URL('./question-preview.html',location.href);
- url.searchParams.set('v','paintings-20261206-v1');
+ url.searchParams.set('v','music-20261206-v1');
  const dialog=$('cinemaBankPreview');
  if(typeof dialog?.showModal==='function'&&QwizStage.rutubeSegment(state.questions[index]?.solution?.media_url)){
   if(previewWindow&&!previewSession?.inline&&!previewWindow.closed)previewWindow.close();
@@ -369,10 +370,11 @@ function renderQuestions(){
   const geography=!!q.solution?.geo_mode,cinema=isCinemaQuestion(q),portrait=q.kind==='portrait';
   const landmark=q.kind==='image'&&q.tags?.includes('landmarks:20261206');
   const painting=q.kind==='image'&&q.tags?.includes('paintings:20261206');
-  const displayAnswer=painting?(q.solution?.artwork_title||q.options?.[q.solution?.correct]):(portrait||landmark)?q.options?.[q.solution?.correct]:null;
-  const mode=cinema?(q.kind==='video'?(QwizStage.rutubeSegment(q.solution.media_url)?'Отрывок · 10 с':'Кинофрагмент'):q.solution?.illustration_url?(q.solution.cinema_media==='photo'?'Фото со съёмок':'Кадр из фильма'):'Киновопрос'):
+  const music=q.kind==='audio'&&q.tags?.includes('music:20261206');
+  const displayAnswer=music?q.solution?.music_title:painting?(q.solution?.artwork_title||q.options?.[q.solution?.correct]):(portrait||landmark)?q.options?.[q.solution?.correct]:null;
+  const mode=music?'Аудио · 15 с':cinema?(q.kind==='video'?(QwizStage.rutubeSegment(q.solution.media_url)?'Отрывок · 10 с':'Кинофрагмент'):q.solution?.illustration_url?(q.solution.cinema_media==='photo'?'Фото со съёмок':'Кадр из фильма'):'Киновопрос'):
    geography?geoModeNames[q.solution.geo_mode]||'География России':portrait?'Портрет':painting?(q.solution?.painting_scope==='world'?'Картина · Мир':'Картина · Россия'):landmark?(q.solution?.landmark_scope==='world'?'Фото · Мир':'Фото · Россия'):titleKind(q.solution?.flag_mode);
-  const reviewed=cinema||geography||q.tags?.includes(portrait?'portraits:published':painting?'paintings:published':landmark?'landmarks:published':'fw:published');
+  const reviewed=cinema||geography||q.tags?.includes(music?'music:published':portrait?'portraits:published':painting?'paintings:published':landmark?'landmarks:published':'fw:published');
   const text=geography?'Проверен по справочнику регионов · готов к игре':
    reviewed?'Проверен · доступен для игры':'Черновик · не участвует в раундах';
   return '<article class="question-row"><div><div class="question-meta"><span class="chip">'+esc(mode)+'</span>'+
@@ -380,7 +382,7 @@ function renderQuestions(){
    '<h3>'+esc(typeof displayAnswer==='string'?displayAnswer:q.prompt)+'</h3>'+
    (typeof displayAnswer==='string'?'<p>'+esc(q.prompt)+'</p>':'')+'<p>'+text+'</p></div>'+
    '<div class="question-actions"><button type="button" class="small-button" data-preview-question="'+esc(q.id)+'">Предпросмотр</button>'+
-   ((geography||painting)?'':'<button type="button" class="small-button" data-edit-question="'+esc(q.id)+'">Изменить</button>'+
+   ((geography||painting||music)?'':'<button type="button" class="small-button" data-edit-question="'+esc(q.id)+'">Изменить</button>'+
    (!reviewed?'<button class="small-button" data-publish-question="'+esc(q.id)+'" title="После проверки правильного ответа и изображения">Опубликовать</button>':''))+
    '</div></article>';
  }).join(''):
