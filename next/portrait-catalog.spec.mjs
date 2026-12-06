@@ -8,7 +8,11 @@ test('catalog has 200 unique credits and contains playable local WebP assets per
  expect(new Set(doc.cards.map(x=>x.name)).size).toBe(200);
  expect(new Set(doc.cards.map(x=>x.source)).size).toBe(200);
  expect(new Set(doc.cards.map(x=>x.era)).size).toBe(7);
+ const names=new Map(doc.cards.map(q=>[q.name,q.answerGroup]));
+ expect(doc.cards.filter(q=>q.answerGroup==='women')).toHaveLength(33);
  for(const q of doc.cards){
+  expect(['men','women']).toContain(q.answerGroup);
+  expect(q.options.map(name=>names.get(name))).toEqual(Array(4).fill(q.answerGroup));
   expect(new Set(q.options).size).toBe(4);
   expect(q.options[q.correct]).toBe(q.name);
   expect(q.source).toMatch(/^https:\/\/commons.wikimedia.org\/wiki\/File:/);

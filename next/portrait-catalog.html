@@ -51,7 +51,7 @@
   toolbar.append(next);right.append(meta,question,options,result,toolbar);stage.append(figure,right);panel.replaceChildren(stage);
  }
  try{
-  const response=await fetch('./portrait-catalog.json?v=20261206-v3');
+  const response=await fetch('./portrait-catalog.json?v=20261206-v4');
   if(!response.ok)throw Error('network');({cards,eras}=await response.json());
   for(const e of eras){const op=node('option','',e.title+' · '+e.years);op.value=e.id;era.append(op)}
   reset();era.addEventListener('change',reset);
