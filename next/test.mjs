@@ -424,7 +424,7 @@ test('3D avatars render in team roster, profile and new optional gallery',()=>{
  assert.match(imageSources,/data:image\/webp;base64,/);
  for(const filename of pages){
    const html=readFileSync(new URL('./'+filename,import.meta.url),'utf8');
-   assert.match(html,/avatar-art\.js\?v=room-fauna-20261206-v1/);
+   assert.match(html,/avatar-art\.js\?v=fox-animation-20261206-v2/);
  }
 });
 test('Projector hides flag-picker filler art, reveals actual answers and fits the viewport',()=>{
