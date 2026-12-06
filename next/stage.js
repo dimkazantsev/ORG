@@ -83,34 +83,40 @@ window.QwizStage=(()=>{
   if(!segment)return;
   box.dataset.mounted='true';
   const screen=box.querySelector('.rutube-screen'),status=box.querySelector('[role="status"]');
-  const sound=box.querySelector('.rutube-sound');
+  const sound=box.querySelector('.rutube-sound'),retry=box.querySelector('.rutube-retry');
   const frame=document.createElement('iframe');
-  frame.title='Видеофрагмент задания';frame.allow='autoplay';
+  frame.title='Видеофрагмент задания';frame.allow='autoplay; encrypted-media';
   frame.tabIndex=-1;frame.setAttribute('aria-hidden','true');
   frame.referrerPolicy='strict-origin-when-cross-origin';
   const session=new AbortController(),opts={signal:session.signal};
-  let playing=false,begun=false,ad=false,muted=true,last=segment.start,watchdog,expiry;
+  let state='connecting',connected=false,revealed=false,ad=false,muted=true,last=null,watchdog,expiry,nudge;
   const command=(type,data={})=>frame.contentWindow?.postMessage(JSON.stringify({type,data}),rutubeOrigin);
-  function finish(message,unavailable=false){
+  function cover(message){
+   frame.classList.remove('is-playing');
+   if(status.textContent!==message)status.textContent=message;
+   if(status.hidden)status.hidden=false;
+   if(!sound.hidden)sound.hidden=true;
+  }
+  function finish(message,canRetry=false){
    if(session.signal.aborted)return;
-   session.abort();clearTimeout(watchdog);clearTimeout(expiry);
-   command('player:pause');frame.remove();sound.hidden=true;
-   status.hidden=false;status.textContent=message;
+   session.abort();[watchdog,expiry,nudge].forEach(clearTimeout);
+   command('player:pause');frame.remove();cover(message);
+   retry.hidden=!canRetry;
    const fallback=box.dataset.fallback;
-   if(unavailable&&/^https:\/\/dimkazantsev\.github\.io\/ORG\/next\/media\/cinema\/[a-z0-9-]+\.jpg$/i.test(fallback)){
+   if(canRetry&&/^https:\/\/dimkazantsev\.github\.io\/ORG\/next\/media\/cinema\/[a-z0-9-]+\.jpg$/i.test(fallback)){
     const img=new Image();
     img.alt='Стоп-кадр для этого вопроса';img.decoding='async';img.src=fallback;
-    screen.append(img);box.dataset.stillFallback='true';status.textContent='Вместо видео показан стоп-кадр';
+    screen.append(img);box.dataset.stillFallback='true';status.textContent='Видео недоступно. Показан стоп-кадр.';
    }
   }
   function guard(delay){
    clearTimeout(watchdog);
-   watchdog=setTimeout(()=>finish('Отрывок не загрузился.',true),delay);
+   watchdog=setTimeout(()=>finish(connected?'RUTUBE не запустил отрывок.':'Нет ответа от RUTUBE. Проверьте подключение.',true),delay);
   }
-  function conceal(){
-   frame.classList.remove('is-playing');status.hidden=false;sound.hidden=true;
-  }
-  guard(25000);
+  retry.hidden=true;cover('Подключаемся к RUTUBE…');guard(23000);
+  nudge=setTimeout(()=>{
+   if(!revealed&&!ad)retry.hidden=false;
+  },9000);
   sound.addEventListener('click',()=>{
    muted=!muted;command(muted?'player:mute':'player:unMute');
    sound.textContent=muted?'Включить звук':'Выключить звук';
@@ -124,42 +130,65 @@ window.QwizStage=(()=>{
    try{if(typeof msg==='string')msg=JSON.parse(msg)}catch{return}
    if(!msg||typeof msg!=='object')return;
    const type=msg.type,data=msg.data;
-   if(type==='player:ready'||type==='player:init')command('player:hideControls');
-   if(type==='player:ready'){command('player:mute');command('player:play');}
-   if(type==='player:error'){finish('Этот отрывок недоступен в RUTUBE.',true);return;}
-   if(type==='player:adStart'){ad=true;playing=false;conceal();status.textContent='Отрывок ещё не начался…';guard(45000);}
-   if(type==='player:adEnd'){ad=false;status.textContent='Загружаем отрывок…';guard(25000);}
+   if(type==='player:ready'){
+    connected=true;command('player:hideControls');
+    if(!revealed&&!ad)cover('RUTUBE подключён. Загружаем видео…');
+    // The URL already requests muted autoplay. A second play at ready can
+    // race with RUTUBE's normal preroll and interrupt the beginning.
+   }
+   if(type==='player:error'){finish('RUTUBE не смог открыть этот отрывок.',true);return;}
+   if(type==='player:adStart'||(type==='player:rollState'&&data?.state==='play')||(type==='player:changeState'&&data?.state==='advert')){
+    ad=true;state='advert';last=null;retry.hidden=true;cover('RUTUBE готовит показ отрывка…');guard(40000);return;
+   }
+   if(type==='player:adEnd'||(type==='player:rollState'&&data?.state==='complete')){
+    ad=false;state='connecting';last=null;cover('RUTUBE подключён. Загружаем видео…');guard(23000);return;
+   }
    if(type==='player:changeState'){
-    playing=data?.state==='playing';
-    if(playing)command('player:hideControls');
-    else if(begun&&last>=segment.end-1&&['paused','stopped'].includes(data?.state)){
-     finish('Отрывок закончился.');return;
-    }else conceal();
+    state=String(data?.state||'').toLowerCase();
+    if(state==='playing'){ad=false;retry.hidden=true;}
+    else if(['pause','paused','stopped'].includes(state)){
+     if(revealed&&last!==null&&last>=segment.end-.55){finish('Отрывок закончился.');return;}
+     if(!ad&&revealed){cover('RUTUBE приостановил видео…');guard(17000);}
+    }
    }
-   if(type==='player:playComplete'&&begun){finish('Отрывок закончился.');return;}
-   if(type!=='player:currentTime'||!playing||ad||!Number.isFinite(data?.time))return;
-   const time=data.time;
-   if(time<segment.start){conceal();return;}
-   if(time>=segment.end){finish(begun?'Отрывок закончился.':'Не удалось открыть заданный таймкод.',!begun);return;}
-   if(!begun){
-    if(time>segment.start+1.5){finish('Не удалось открыть заданный таймкод.',true);return;}
-    begun=true;
-    expiry=setTimeout(()=>finish('Достигнут предел показа отрывка.'),25000);
+   if(type==='player:playComplete'&&revealed){finish('Отрывок закончился.');return;}
+   if(type!=='player:currentTime'||ad||!Number.isFinite(data?.time))return;
+   const time=data.time,previous=last;
+   if(time<segment.start){last=null;return;}
+   if(time>=segment.end){finish(revealed?'Отрывок закончился.':'Не удалось открыть заданный таймкод.',!revealed);return;}
+   if(!revealed&&time>segment.start+2){finish('Не удалось открыть заданный таймкод.',true);return;}
+   last=time;
+   // Some embedded players omit the playing state. Advancing content time
+   // is sufficient, but a single seek/pause timestamp is not playback.
+   if(previous===null||time<=previous)return;
+   if(!revealed){
+    revealed=true;clearTimeout(nudge);command('player:hideControls');
+    expiry=setTimeout(()=>finish('Видео не удалось досмотреть.',true),30000);
    }
-   frame.classList.add('is-playing');status.hidden=true;sound.hidden=false;
-   if(time>last){last=time;guard(12000)}
+   if(status.hidden===false){frame.classList.add('is-playing');status.hidden=true;sound.hidden=false;retry.hidden=true;}
+   guard(17000);
   },opts);
+  box.restartRutube=()=>{
+   if(!session.signal.aborted)finish('',false);
+   screen.querySelector('img')?.remove();delete box.dataset.stillFallback;delete box.dataset.mounted;
+   sound.textContent='Включить звук';startRutube(box);
+  };
   frame.src=segment.url;
   screen.append(frame);
  }
+ document.addEventListener('click',event=>{
+  const retry=event.target.closest?.('.rutube-retry');
+  if(retry)retry.closest('.qwiz-rutube')?.restartRutube?.();
+ });
  function hydrateRutube(root){
   for(const box of root.querySelectorAll('.qwiz-rutube:not([data-mounted])'))startRutube(box);
  }
  function videoMarkup(url,cls,fallback=''){
   const segment=rutubeSegment(url);
   if(segment)return '<section class="qwiz-rutube '+esc(cls)+'" data-scene="'+esc(segment.url)+'" data-fallback="'+esc(fallback)+'" aria-label="Кинофрагмент">'+
-   '<div class="rutube-screen"><span role="status">Загружаем отрывок…</span></div>'+
-   '<button class="rutube-sound" type="button" hidden>Включить звук</button></section>';
+   '<div class="rutube-screen"><span role="status">Подключаемся к RUTUBE…</span></div>'+
+   '<button class="rutube-sound" type="button" hidden>Включить звук</button>'+
+   '<button class="rutube-retry" type="button" hidden>Повторить подключение</button></section>';
 
   if(typeof url!=='string'||!/^https:\/\//i.test(url))return '';
   // The curated same-origin copies include a fallback for players without WebM.

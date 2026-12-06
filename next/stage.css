@@ -183,3 +183,6 @@ html:fullscreen{overflow-y:auto}
 #previewMedia .qwiz-rutube{width:100%;max-height:min(48dvh,440px);margin:0 auto}
 .qwiz-rutube.rich-media{width:100%;margin:8px auto;max-height:min(35dvh,330px)}
 #projectionMain .projection-question-only .projection-question-flow>.qwiz-rutube.projection-video{width:100%;max-height:min(52dvh,520px);margin:0 auto}
+
+.rutube-retry:not([hidden]){display:block;position:absolute;z-index:2;left:50%;bottom:.4rem;transform:translateX(-50%);min-height:42px;max-width:94%;padding:.33rem .75rem;border:1px solid #aa92cc;border-radius:.65rem;background:#241638;color:#fff;font:inherit;font-size:.82rem;cursor:pointer}
+.qwiz-rutube[data-still-fallback] .rutube-retry:not([hidden]){bottom:2.05rem}
