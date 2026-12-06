@@ -26,9 +26,10 @@ window.addEventListener('message',e=>{
  $('previewPrompt').textContent=q.prompt||'Без текста';
  const isVisual=['symbols','fragments'].includes(q.solution?.flag_mode);
  const media=['country','symbols','fragments','geo'].includes(q.solution?.flag_mode)?q.solution?.media_url:q.solution?.illustration_url;
- const clip=q.kind==='video'?QwizStage.videoMarkup(q.solution?.media_url,'preview-video'):'';
+ const clip=q.kind==='video'?QwizStage.videoMarkup(q.solution?.media_url,'preview-video',q.solution?.illustration_url):'';
  $('previewMedia').innerHTML=clip||(typeof media==='string'&&/^https:\/\//.test(media)?
   (isVisual?QwizStage.flagVisualContent(media,q.solution.flag_visual,false):'<img src="'+esc(media)+'" alt="Изображение к вопросу" loading="lazy">'):'');
+ QwizStage.hydrateRutube($('previewMedia'));
  QwizStage.hydrateFlagVisuals($('previewMedia'));
  $('previewMedia').hidden=!$('previewMedia').innerHTML;
  $('previewChoices').innerHTML=(q.options||[]).map((o,i)=>'<div class="preview-choice">'+optionMarkup(o,i)+'</div>').join('');
@@ -52,6 +53,6 @@ function step(d){if(!ready)return;window.opener?.postMessage({type:'qwiz-preview
 $('previewPrev').onclick=()=>step(-1);$('previewNext').onclick=()=>step(1);
 $('previewEdit').onclick=()=>window.opener?.postMessage({type:'qwiz-preview-edit'},location.origin);
 $('previewClose').onclick=()=>window.close();
-document.addEventListener('keydown',e=>{if(document.querySelector('.rutube-panel[open]'))return;if(e.key==='ArrowLeft'){e.preventDefault();step(-1)}else if(e.key==='ArrowRight'){e.preventDefault();step(1)}else if(e.key==='Escape')window.close()});
+document.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();step(-1)}else if(e.key==='ArrowRight'){e.preventDefault();step(1)}else if(e.key==='Escape')window.close()});
 if(window.opener)window.opener.postMessage({type:'qwiz-preview-ready'},location.origin);
 else $('previewMessage').textContent='Откройте предпросмотр из кабинета преподавателя.';

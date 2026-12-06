@@ -1,6 +1,6 @@
 /* QWIZ-PARTY PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-20261206-cinema-rutube-v72';
+const VERSION='qwiz-pwa-shell-20261206-cinema-autoplay-v73';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const SDK='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';

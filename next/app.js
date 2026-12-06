@@ -610,10 +610,10 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  if(richKind==='hotspot'&&s.phase==='question'){interactive=optsMarkup.match(/<button type="button" id="richSpot"[\s\S]*?<\/button>/)?.[0]||'';optsMarkup=optsMarkup.replace(interactive,'').replace(/<p class="muted-small">[\s\S]*?<\/p>/,'')}
  const hint=s.phase==='question'?(optsMarkup.match(/^<p class="muted-small">[\s\S]*?<\/p>/)?.[0]||''):'';
  if(hint)optsMarkup=optsMarkup.slice(hint.length);
- const clip=richKind==='video'?(s.phase!=='question'&&QwizStage.rutubeSegment(question.media_url)?'':QwizStage.videoMarkup(question.media_url,'rich-media')):
+ const clip=richKind==='video'?(s.phase!=='question'&&QwizStage.rutubeSegment(question.media_url)?'':QwizStage.videoMarkup(question.media_url,'rich-media',question.illustration_url)):
   richKind==='audio'&&/^https:\/\//i.test(question.media_url||'')?'<audio class="rich-media" controls preload="metadata" src="'+esc(question.media_url)+'"></audio>':'';
  const media=clip||QwizStage.rutubeSegment(question.media_url)?'':QwizStage.illustration(question,s.answer,interactive);
- el.innerHTML='<div class="player-question-top"><span class="eyebrow">Вопрос '+(s.index+1)+' / '+s.total+'</span>'+QwizStage.clockMarkup(s,'playerTimer')+'</div><div class="player-question-layout"><div class="player-prompt">'+media+'<h1>'+esc(question.prompt)+'</h1>'+clip+hint+'</div><div class="player-responses">'+
+ const markup='<div class="player-question-top"><span class="eyebrow">Вопрос '+(s.index+1)+' / '+s.total+'</span>'+QwizStage.clockMarkup(s,'playerTimer')+'</div><div class="player-question-layout"><div class="player-prompt">'+media+'<h1>'+esc(question.prompt)+'</h1>'+clip+hint+'</div><div class="player-responses">'+
  (s.paused&&s.phase==='question'?'<p class="notice" role="status">Игра на паузе. Отправка ответов временно недоступна.</p>':'')+
  (s.phase==='result'?'<section class="player-answer answer-reveal" role="status"><span>'+(richKind==='poll'?'ИТОГ ГОЛОСОВАНИЯ':'ПРАВИЛЬНЫЙ ОТВЕТ')+'</span>'+
  (QwizStage.correctFlagMarkup(question,s.answer)
@@ -623,6 +623,15 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
      :'<h2>'+esc(s.answer?.text||gameRichResult(question).replace(/^Правильный ответ: /,''))+'</h2>')+
  (question.flag_assembly?'<p class="assembly-verdict" id="assemblyVerdict" role="status">Проверяем ваш ответ…</p>':'')+
  (question.explanation?'<p>'+esc(question.explanation)+'</p>':'')+'</section>'+(question.flag_assembly?'':personalResults(s)):optsMarkup+'<p class="notice player-answer-confirmation'+(done?' success':'')+'" role="status" aria-live="polite">'+(done?'Ответ принят.':time===0?'Приём ответов завершён.':'')+'</p>')+'</div></div>';
+ // Keep the same iframe mounted when answer state changes within this question.
+ const sceneKey=s.phase==='question'&&QwizStage.rutubeSegment(question.media_url)
+  ?JSON.stringify([s.room_id||s.code,s.index,question.media_url]):'';
+ if(sceneKey&&sceneKey===el.dataset.cinemaKey&&el.querySelector('.player-prompt .qwiz-rutube')){
+  const blocks=document.createElement('template');blocks.innerHTML=markup;
+  for(const sel of ['.player-question-top','.player-responses'])
+   el.querySelector(sel)?.replaceWith(blocks.content.querySelector(sel));
+ }else el.innerHTML=markup;
+ el.dataset.cinemaKey=sceneKey;
  if(question.flag_memory&&s.phase==='question'){
   const controls=el.querySelector('.option-list');if(controls)controls.setAttribute('data-memory-answer','');
  }
