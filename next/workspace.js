@@ -364,15 +364,17 @@ window.addEventListener('message',async e=>{
 });
 function renderQuestions(){
  $('bankItems').innerHTML=state.questions.length?state.questions.map(q=>{
-  const geography=!!q.solution?.geo_mode,cinema=isCinemaQuestion(q);
+  const geography=!!q.solution?.geo_mode,cinema=isCinemaQuestion(q),portrait=q.kind==='portrait';
+  const portraitName=portrait? q.options?.[q.solution?.correct]:null;
   const mode=cinema?(q.kind==='video'?(QwizStage.rutubeSegment(q.solution.media_url)?'Отрывок · 10 с':'Кинофрагмент'):q.solution?.illustration_url?(q.solution.cinema_media==='photo'?'Фото со съёмок':'Кадр из фильма'):'Киновопрос'):
-   geography?geoModeNames[q.solution.geo_mode]||'География России':titleKind(q.solution?.flag_mode);
-  const reviewed=cinema||geography||q.tags?.includes('fw:published');
+   geography?geoModeNames[q.solution.geo_mode]||'География России':portrait?'Портрет':titleKind(q.solution?.flag_mode);
+  const reviewed=cinema||geography||q.tags?.includes(portrait?'portraits:published':'fw:published');
   const text=geography?'Проверен по справочнику регионов · готов к игре':
    reviewed?'Проверен · доступен для игры':'Черновик · не участвует в раундах';
   return '<article class="question-row"><div><div class="question-meta"><span class="chip">'+esc(mode)+'</span>'+
    '<span class="chip lilac">'+esc(nameTopic(q.topic_id))+'</span><span class="chip">★ '+esc(q.difficulty)+'</span></div>'+
-   '<h3>'+esc(q.prompt)+'</h3><p>'+text+'</p></div>'+
+   '<h3>'+esc(typeof portraitName==='string'?portraitName:q.prompt)+'</h3>'+
+   (typeof portraitName==='string'?'<p>'+esc(q.prompt)+'</p>':'')+'<p>'+text+'</p></div>'+
    '<div class="question-actions"><button type="button" class="small-button" data-preview-question="'+esc(q.id)+'">Предпросмотр</button>'+
    (geography?'':'<button type="button" class="small-button" data-edit-question="'+esc(q.id)+'">Изменить</button>'+
    (!reviewed?'<button class="small-button" data-publish-question="'+esc(q.id)+'" title="После проверки правильного ответа и изображения">Опубликовать</button>':''))+

@@ -1,4 +1,4 @@
--- QWIZ: idempotent addition, no updates or deletes of existing bank records.
+-- QWIZ: idempotently add and publish the curated historical portrait pack only.
 BEGIN;
 SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='25s';
@@ -28,14 +28,19 @@ BEGIN
       'source_urls',jsonb_build_array(q.source),'attribution',q.author,'license',q.license),
     CASE WHEN q.era<=3 THEN 3 ELSE 2 END,
     q.name||'. '||q.note||' '||q.type||'. Изображение: '||q.author||' · '||q.license||'. Изменены размер и формат.',
-    ARRAY[tag,'portraits:historical:'||q.id]
+    ARRAY[tag,'portraits:historical:'||q.id,'portraits:published']
   FROM jsonb_to_recordset(pack) AS q(id text, name text, era integer, "eraLabel" text, note text, type text, image text,
       source text, author text, license text, options jsonb, correct integer)
   WHERE NOT EXISTS (
     SELECT 1 FROM public.qwiz_bank b WHERE b.owner_id=library_owner AND b.topic_id=topic
     AND ('portraits:historical:'||q.id=ANY(b.tags) OR b.solution->>'illustration_url'=q.image)
   );
+  UPDATE public.qwiz_bank b SET tags=b.tags||ARRAY['portraits:published']
+  WHERE b.owner_id=library_owner AND b.topic_id=topic AND b.kind='portrait'
+    AND b.tags @> ARRAY[tag] AND NOT b.tags @> ARRAY['portraits:published']
+    AND b.solution->>'illustration_url' IN (SELECT x->>'image' FROM jsonb_array_elements(pack) x);
   IF (SELECT count(*) FROM public.qwiz_bank b WHERE b.owner_id=library_owner AND b.topic_id=topic
+      AND b.kind='portrait' AND b.tags @> ARRAY[tag,'portraits:published']
       AND b.solution->>'illustration_url' IN (SELECT x->>'image' FROM jsonb_array_elements(pack) x))<>jsonb_array_length(pack) THEN
     RAISE EXCEPTION 'Incomplete portrait pack: transaction rolled back';
   END IF;
