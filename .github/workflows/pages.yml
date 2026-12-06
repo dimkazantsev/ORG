@@ -55,13 +55,15 @@ jobs:
           find next -maxdepth 1 -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' -o -name '*.json' -o -name '*.webmanifest' \) -exec cp -t _site/next/ {} +
           cp -a next/assets next/vendor _site/next/
           mkdir -p _site/next/media/cinema
+          cd next/media/cinema
           for asset in frame-01.jpg frame-02.jpg frame-{07..16}.jpg clip-03.webm clip-04.webm clip-03.mp4 clip-04.mp4 \
             altai-food-illustration.jpg altai-shukshin-house.jpg cat.jpg chess-fever.jpg city.jpg deadline.jpg \
-            earth.jpg insects-christmas.jpg orda.jpg ryazanov-set.jpg solaris-set.jpg; do
-            test -s "next/media/cinema/$asset"
-            cp "next/media/cinema/$asset" "_site/next/media/cinema/$asset"
-            cmp "next/media/cinema/$asset" "_site/next/media/cinema/$asset"
+            earth.jpg insects-christmas.jpg orda.jpg ryazanov-set.jpg solaris-set.jpg DECADES-CREDITS.md c100-*.jpg; do
+            test -s "$asset"
+            cp "$asset" "../../../_site/next/media/cinema/$asset"
+            cmp "$asset" "../../../_site/next/media/cinema/$asset"
           done
+          cd ../../..
           test ! -e _site/legacy
           test ! -e _site/app.js
           test ! -e _site/styles.css
