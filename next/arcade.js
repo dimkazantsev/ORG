@@ -95,7 +95,10 @@ window.QwizArcade=(()=>{
      if(tr.flushTimer){clearTimeout(tr.flushTimer);tr.flushTimer=null;}
    }
    tr.failures=0;tr.view=data;if(data.mode==='sequence_memory'&&data.secret_code)tr.secretState=data.secret_code;tr.offset=Date.parse(data.server_now)-Date.now();paint(tr);if(tr.kind==='player')paintWallet(data);
-  }catch(e){tr.failures=(tr.failures||0)+1;const status=tr.root?.querySelector('[data-arcade-personal]');if(status)status.textContent='Связь с серверным таймером прервана. Повторяем подключение…';showMessage(tr,e.message||'Состояние игры недоступно',true)}finally{tr.fetching=false}
+    if(tr.kind==='host')tr.observe?.();
+  }catch(e){tr.failures=(tr.failures||0)+1;const status=tr.root?.querySelector('[data-arcade-personal]');if(status)status.textContent='Связь с серверным таймером прервана. Повторяем подключение…';showMessage(tr,e.message||'Состояние игры недоступно',true);
+    if(!tr.closed&&tr.kind==='host')tr.observe?.();
+   }finally{tr.fetching=false}
  }
  function showMessage(tr,msg,bad=false){
  const el=tr.root?.querySelector('[data-arcade-alert]');if(!el)return;
@@ -529,12 +532,12 @@ window.QwizArcade=(()=>{
   }
   if(button&&sec===0)button.disabled=true;
  }
- function activate(kind,root,code,roomId,client,mode){
+ function activate(kind,root,code,roomId,client,mode,observe){
   if(!root||!client||!META[mode])return;
-  const key=code+':'+mode+':'+(kind==='player'?roomId||'':'');
-  if(ui[kind]?.key===key&&ui[kind].root===root)return;
+  const key=code+':'+mode+':'+(kind!=='screen'?roomId||'':'');
+  if(ui[kind]?.key===key&&ui[kind].root===root&&ui[kind].client===client)return;
   stop(kind);
-  const tr={kind,key,root,code,roomId,client,mode,offset:0,closed:false,fetching:false,pending:0,batch:null,sending:false,view:null,flushTimer:null,confirmedTaps:0,rejectedTaps:0,freezeTaps:false,finalStateRequested:false,finalRefreshRequested:false,finalRefreshTimer:null,qkey:'',secretAnswer:[],secretState:null,secretBusy:false};
+  const tr={kind,key,root,code,roomId,client,mode,observe,offset:0,closed:false,fetching:false,pending:0,batch:null,sending:false,view:null,flushTimer:null,confirmedTaps:0,rejectedTaps:0,freezeTaps:false,finalStateRequested:false,finalRefreshRequested:false,finalRefreshTimer:null,qkey:'',secretAnswer:[],secretState:null,secretBusy:false};
   ui[kind]=tr;root.innerHTML=rootMarkup(mode,kind);
   if(kind==='player'){
    // A dedicated browser top-layer dialog prevents bonus cards from being cut off
@@ -580,7 +583,7 @@ window.QwizArcade=(()=>{
    }
   // Spread room state reads: 40 devices no longer hit the same RPC 25 times/sec.
   // Actions still refresh immediately. Transient failures back off, preserving the last view.
-  const poll=()=>{if(tr.closed)return;const base=tr.view?.mode==='blitz'?(tr.kind==='player'?2400:3300):tr.view?.vote?.open?(tr.kind==='player'?2400:3200):tr.kind==='player'?6200:tr.kind==='screen'?4800:7000;
+  const poll=()=>{if(tr.closed)return;const base=tr.view?.mode==='blitz'?(tr.kind==='player'?2400:3300):tr.view?.vote?.open?(tr.kind==='player'?2400:3200):tr.kind==='player'?6200:tr.kind==='screen'?4800:tr.observe?5500:7000;
    const retry=Math.min(20000,base*Math.pow(1.6,Math.min(tr.failures||0,4)));
    tr.interval=setTimeout(async()=>{if(tr.closed)return;
     if(navigator.onLine&&document.visibilityState!=='hidden')await fetchState(tr);
@@ -755,7 +758,14 @@ window.QwizArcade=(()=>{
  }
  function mountPlayer(el,s,ctx){if(!isArcade(s.activity))return false;activate('player',el,s.code,s.room_id,ctx.client,s.activity.settings.arcade_mode);return true;}
  function mountProjector(el,s,client){if(!isArcade(s.activity))return false;activate('screen',el,s.code,null,client,s.activity.settings.arcade_mode);return true;}
- function mountHost(el,s,client){if(!el)return;if(s.phase==='intermission'&&isArcade(s.activity)){el.hidden=false;activate('host',el,s.code,s.room_id,client,s.activity.settings.arcade_mode)}else{el.hidden=true;stop('host')}}
+ function mountHost(el,s,client,observe){if(!el)return;if(s.phase==='intermission'&&isArcade(s.activity)){el.hidden=false;activate('host',el,s.code,s.room_id,client,s.activity.settings.arcade_mode,observe)}else{el.hidden=true;stop('host')}}
+ // The moderator's slide and arcade panel share the authenticated host transport.
+ // null means there is no matching transport; a null view is still loading.
+ function hostSnapshot(s,client){
+  const tr=ui.host;
+  return tr&&s.phase==='intermission'&&tr.code===s.code&&tr.roomId===s.room_id&&
+   tr.mode===s.activity?.settings?.arcade_mode&&tr.client===client?{view:tr.view,failed:!!tr.failures}:null;
+ }
  function paintWallet(view){
   if(view)wallet.view=view;
   const el=document.getElementById('arcadeWalletPanel');
@@ -827,5 +837,5 @@ window.QwizArcade=(()=>{
  // An interrupted mobile connection must not require a page reload.
  window.addEventListener('online',()=>{for(const tr of Object.values(ui)){if(tr&&!tr.closed){fetchState(tr);if(tr.batch&&!tr.sending)flush(tr);}}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){for(const tr of Object.values(ui)){if(tr&&!tr.closed)fetchState(tr);}}});
- return {isArcade,mountPlayer,mountProjector,mountHost,syncWallet,stop,previewArt:art};
+ return {isArcade,mountPlayer,mountProjector,mountHost,hostSnapshot,syncWallet,stop,previewArt:art};
 })();

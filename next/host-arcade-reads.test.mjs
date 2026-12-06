@@ -1,0 +1,111 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
+const arcade=read('./arcade.js'),workspace=read('./workspace.js');
+const room=(code='A1B2C3D4',mode='tug')=>({code,phase:'intermission',room_id:code+'-id',activity:{settings:{arcade_mode:mode}}});
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+function setup(a=arcade,w=workspace){
+ let now=100000, waiting=new Map(),readTimes=[],hostPolls=0,geo=0,deckReads=0,listener={};
+ let snapshotCard=2,fail=false,hold=null,roomState=room();
+ const math=Object.create(Math);math.random=()=>0;
+ const target={isConnected:true,innerHTML:''};
+ const deck={hidden:false,querySelector:()=>target};
+ const arcadePanel={hidden:false,querySelector:()=>null};
+ const document={hidden:false,get visibilityState(){return this.hidden?'hidden':'visible'},addEventListener(name,fn){listener[name]=fn}};
+ const client={rpc(method,{p_code}){
+   assert.equal(method,'qwiz_party_arcade');
+   readTimes.push(now);hostPolls++;
+   if(hold){const pending=hold;hold=null;return pending;}
+   return Promise.resolve(fail?{error:Error('Offline')}:{data:{mode:roomState.activity.settings.arcade_mode,card_position:snapshotCard,running:true,ends_at:new Date(now+90000).toISOString(),server_now:new Date(now).toISOString(),teams:[{name:p_code,points:snapshotCard}]}});
+ }};
+ const state={roomCode:roomState.code,room:roomState,db:client};
+ const env={
+  window:{addEventListener(){}},document,navigator:{onLine:true},Math:math,Date:class extends Date{static now(){return now}},
+  setTimeout(fn,delay){const id=Symbol();waiting.set(id,{fn,at:now+delay});return id},
+  clearTimeout:id=>waiting.delete(id),setInterval(){},clearInterval(){},AbortController,
+  $:()=>deck,esc:x=>x,state,moderatorDeck:{slides:[null,{card_position:2,mode:'tug'}],state:roomState},moderatorDeckKey:'initial',moderatorSlideSelected:1,
+  updateModeratorSlides:()=>{deckReads++},
+  rpc:async(method,{p_code})=>{
+    if(method==='qwiz_geo_projection'){geo++;return {answered:5,players:7,remaining:9};}
+    const {data,error}=await client.rpc(method,{p_code});hostPolls--;if(error)throw error;return data;
+  }
+ };
+ runInNewContext(a,env);
+ const body=w.slice(w.indexOf('let moderatorDeckRefreshAt=0;'),w.indexOf('function moderatorSlideMarkup'));
+ const api=runInNewContext(body+';({updateModeratorLiveStats,refresh:typeof refreshModeratorArcadeSlide==="function"?refreshModeratorArcadeSlide:undefined})',env);
+ function mount(){env.window.QwizArcade.mountHost(arcadePanel,state.room,client,api.refresh);}
+ async function step(ms){
+  const next=now+ms;
+  for(;;){
+   const item=[...waiting].sort(([,a],[,b])=>a.at-b.at)[0];
+   if(!item||item[1].at>next)break;
+   const [id,{at,fn}]=item;waiting.delete(id);now=at;fn();await settle();
+  }
+  now=next;
+ }
+ async function runMinute(){
+  mount();await settle();
+  await api.updateModeratorLiveStats(state.room);
+  for(let i=0;i<10;i++){await step(6000);await api.updateModeratorLiveStats(state.room);}
+  return readTimes.length;
+ }
+ return {env,state,step,settle,runMinute,target,deck,client,mount,update:api.updateModeratorLiveStats,
+  fail:value=>{fail=value},hold:value=>{hold=value},setCard:value=>{snapshotCard=value},
+  switchRoom(next){state.roomCode=next.code;state.room=roomState=next;},
+  show(){document.hidden=false;listener.visibilitychange();},
+  hide(){document.hidden=true;},
+  get reads(){return readTimes.length},get hostPolls(){return hostPolls},get geo(){return geo},get deckReads(){return deckReads}
+ };
+}
+test('One host transport drives live scores for one simulated minute',async()=>{
+ const f=setup();
+ assert.equal(await f.runMinute(),11);
+ assert.equal(f.hostPolls,11);
+ assert.match(f.target.innerHTML,/A1B2C3D4.*>2</);
+ if(process.env.QWIZ_ARCADE_BASELINE&&process.env.QWIZ_WORKSPACE_BASELINE){
+  const base=setup(readFileSync(process.env.QWIZ_ARCADE_BASELINE,'utf8'),readFileSync(process.env.QWIZ_WORKSPACE_BASELINE,'utf8'));
+  const before=await base.runMinute();
+  assert.equal(before,20);
+  assert.equal(base.hostPolls,9);
+  console.log('same 60 s host fixture: '+before+' → '+f.reads+' arcade RPCs');
+ }
+});
+test('Hidden tab does not poll; visibility resumes, ignores older cards and reloads a newer same-mode deck',async()=>{
+ const f=setup();f.mount();await settle();
+ assert.match(f.target.innerHTML,/>2</);
+ f.hide();await f.step(12000);assert.equal(f.reads,1);
+ f.setCard(3);f.show();await settle();
+ assert.equal(f.reads,2);assert.equal(f.deckReads,1);
+ assert.doesNotMatch(f.target.innerHTML,/>3</);
+ f.env.moderatorDeck.slides[1].card_position=3;
+ await f.update(f.state.room);assert.match(f.target.innerHTML,/>3</);
+ f.setCard(2);await f.step(6500);assert.match(f.target.innerHTML,/>3</);
+});
+test('Failed host read stays single and recovers on its next scheduled backoff',async()=>{
+ const f=setup();f.fail(true);f.mount();await settle();
+ await f.update(f.state.room);assert.equal(f.reads,1);
+ assert.match(f.target.textContent,/Подключаемся/);
+ await f.step(5500);assert.equal(f.reads,2);
+ f.fail(false);await f.step(14079);assert.equal(f.reads,2);
+ await f.step(2);assert.equal(f.reads,3);assert.match(f.target.innerHTML,/>2</);
+});
+test('A late response from another room cannot populate the moderator slide',async()=>{
+ const f=setup();let resolve;
+ f.hold(new Promise(r=>{resolve=r;}));f.mount();
+ f.switchRoom(room('BB22CC44'));f.mount();
+ f.env.moderatorDeck.state=f.state.room;
+ await settle();assert.match(f.target.innerHTML,/BB22CC44/);
+ resolve({data:{mode:'tug',card_position:2,teams:[{name:'wrong room',points:1}]}});
+ await settle();assert.doesNotMatch(f.target.innerHTML,/wrong room/);
+ assert.equal(f.env.window.QwizArcade.hostSnapshot(f.state.room,{}),null);
+});
+test('Geography keeps its own RPC; unmounted arcade keeps the old fallback',async()=>{
+ const f=setup();f.switchRoom(room('BB22CC44','russia_map'));f.mount();
+ await f.update(f.state.room);
+ assert.equal(f.geo,1);assert.equal(f.reads,0);assert.match(f.target.innerHTML,/решено заданий/);
+ f.switchRoom(room('CA99CA99','rocket'));f.mount();await f.step(5500);
+ await f.update(f.state.room);assert.equal(f.reads,1);
+});

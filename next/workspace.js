@@ -1634,7 +1634,7 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
   projectorSettingsRoom=s.code;
   void loadProjectorPreferences();
  }
- window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db);
+ window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db,refreshModeratorArcadeSlide);
  if(controlRequestBusy)for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish'])disable(id,true);
  if(['lobby','finished'].includes(s.phase))resetModeratorDeck();
  else void updateModeratorSlides(s);
@@ -1752,12 +1752,37 @@ async function updateProjectorPreferences(update){
  }
 }
 let moderatorDeckRefreshAt=0;
+function renderModeratorArcadeStats(target,d){
+ const markup=(d.teams||[]).slice(0,8).map(t=>'<div class="moderator-live-team"><span>'+esc(t.name)+'</span><strong>'+Number(t.points||0).toFixed(0)+'</strong></div>').join('')||
+   '<p>Ожидаем результаты команд…</p>';
+ if(target.innerHTML!==markup)target.innerHTML=markup;
+}
+function refreshModeratorArcadeSlide(){
+ if(moderatorSlideSelected===1&&state.room)void updateModeratorLiveStats(state.room);
+}
 async function updateModeratorLiveStats(s){
- const host=$('moderatorSlides');if(!host||document.hidden||s.phase!=='intermission')return;
+ const host=$('moderatorSlides');
+ if(!host||host.hidden||document.hidden||s.phase!=='intermission'||state.roomCode!==s.code)return;
  const target=host.querySelector('.moderator-slide.is-current .moderator-slide-live');
- if(!target||Date.now()-moderatorDeckRefreshAt<5500)return;
- moderatorDeckRefreshAt=Date.now();
+ if(!target)return;
  const mode=s.activity?.settings?.arcade_mode||'';
+ const card=moderatorDeck?.state.room_id===s.room_id?moderatorDeck.slides[1]:null;
+ const mounted=window.QwizArcade?.hostSnapshot?.(s,state.db);
+ if(mounted){
+   const d=mounted.view;
+   if(d?.mode===mode&&card?.mode===mode&&Number.isInteger(d.card_position)&&Number.isInteger(card.card_position)){
+     if(d.card_position===card.card_position)renderModeratorArcadeStats(target,d);
+     else if(d.running&&d.card_position>card.card_position&&moderatorDeckKey){
+       // Consecutive identical mini-games can share the room-state index/title.
+       moderatorDeckKey='';void updateModeratorSlides(s);
+     }
+   }else if(mounted.failed&&!d){
+     target.textContent='Подключаемся к результатам раунда…';
+   }
+   return;
+ }
+ if(Date.now()-moderatorDeckRefreshAt<5500)return;
+ moderatorDeckRefreshAt=Date.now();
  try{
    if(mode==='russia_map'){
      const d=await rpc('qwiz_geo_projection',{p_code:s.code});
@@ -1766,12 +1791,12 @@ async function updateModeratorLiveStats(s){
        '<div class="moderator-live-meter"><strong>'+Number(d.players||0)+'</strong><span>игроков</span></div>'+
        '<div class="moderator-live-meter"><strong>'+Number(d.remaining||0)+' c</strong><span>осталось</span></div>';
    }else if(['rocket','blitz','tug','captain','sequence_memory'].includes(mode)){
+     // Unsupported/unmounted arcade modes still have their original counter.
      const d=await rpc('qwiz_party_arcade',{p_code:s.code});
      if(!target.isConnected||state.roomCode!==s.code)return;
-     target.innerHTML=(d.teams||[]).slice(0,8).map(t=>'<div class="moderator-live-team"><span>'+esc(t.name)+'</span><strong>'+Number(t.points||0).toFixed(0)+'</strong></div>').join('')||
-       '<p>Ожидаем результаты команд…</p>';
+     renderModeratorArcadeStats(target,d);
    }
- }catch(e){if(target.isConnected)target.textContent='Синхронизация раунда: '+e.message}
+ }catch(e){if(target.isConnected&&state.roomCode===s.code)target.textContent='Синхронизация раунда: '+e.message}
 }
 function moderatorSlideMarkup(slide,s,total,live){
  if(!slide||slide.kind==='empty')return '';
