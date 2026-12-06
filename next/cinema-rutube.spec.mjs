@@ -59,7 +59,7 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  await expect(frame.locator('#spoiler')).not.toBeVisible();
  await expect.poll(()=>paneCover(iframe)).toBe('visible');
  const maskHeight=await iframe.evaluate(el=>parseFloat(getComputedStyle(el.parentElement,'::after').height));
- expect(maskHeight).toBeLessThanOrEqual(44);
+ expect(maskHeight).toBe(44);
  await signal('player:currentTime',{time:37.98});await expect(iframe).toBeVisible();
  await signal('player:currentTime',{time:38});
  await expect(iframe).toHaveCount(0);
