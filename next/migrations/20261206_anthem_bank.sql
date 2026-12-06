@@ -32,6 +32,25 @@ BEGIN
   IF tid IS NULL THEN
     INSERT INTO public.qwiz_topics(owner_id,name,category) VALUES(own,topic_name,'География') RETURNING id INTO tid;
   END IF;
+  -- Only withdraw generated entries explicitly listed as omitted in the catalogue.
+  -- Prior media and answer data remain recoverable from repository history.
+  DELETE FROM public.qwiz_bank b USING jsonb_array_elements(payload->'omitted') x
+  WHERE b.owner_id=own AND b.topic_id=tid AND b.kind='audio'
+    AND b.tags @> ARRAY[pack_tag,'anthem:published','anthem:iso:'||(x->>'iso')]
+    AND b.solution->>'anthem_iso'=x->>'iso';
+  UPDATE public.qwiz_bank b
+  SET options=q.options,
+      solution=b.solution||jsonb_build_object('correct',q.correct,'media_url',q.media,
+        'anthem_title',q.title,'source_urls',jsonb_build_array(q.source,q."licenseUrl",q."statusSource"),
+        'attribution',q.credit,'license',q.license),
+      explanation=q.explanation
+  FROM jsonb_to_recordset(pack) AS q(iso text,title text,options jsonb,correct integer,media text,
+      source text,"licenseUrl" text,"statusSource" text,credit text,license text,explanation text)
+  WHERE b.owner_id=own AND b.topic_id=tid AND b.kind='audio'
+    AND b.tags @> ARRAY[pack_tag,'anthem:published','anthem:iso:'||q.iso]
+    AND b.solution->>'anthem_iso'=q.iso
+    AND (b.solution->>'media_url',b.options,b.explanation,b.solution->'source_urls')
+      IS DISTINCT FROM (q.media,q.options,q.explanation,jsonb_build_array(q.source,q."licenseUrl",q."statusSource"));
   INSERT INTO public.qwiz_bank(owner_id,topic_id,kind,prompt,options,solution,difficulty,explanation,tags)
   SELECT own,tid,'audio','Гимн какого государства звучит?',q.options,
     jsonb_build_object('correct',q.correct,'media_url',q.media,'anthem_iso',q.iso,
