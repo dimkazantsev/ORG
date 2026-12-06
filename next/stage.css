@@ -169,3 +169,17 @@ html:fullscreen{overflow-y:auto}
  background:#fff;box-shadow:0 13px 26px #6f45aa44;font-size:15px;font-weight:800;color:#31254f;
 }
 .assembly-drag-ghost .assembly-swatch{width:28px;height:28px;border-radius:50%;border:1px solid #aaa}
+
+/* The modal is in the top layer, independent of presenter zoom and device mockups. */
+.qwiz-rutube{padding:.55rem;text-align:center}
+.rutube-note{display:block;font-size:.8rem}
+dialog.rutube-panel{position:fixed;inset:0;margin:0;width:100%;max-width:none;height:100%;height:100dvh;max-height:none;padding:0;border:0;background:#0d0915;color:#fff;box-sizing:border-box;overflow:hidden}
+dialog.rutube-panel[open]{display:grid;grid-template-rows:minmax(0,1fr) auto}
+.rutube-panel::backdrop{background:#0d0915}
+.rutube-screen{position:relative;display:grid;place-items:center;min-height:0;text-align:center}
+.rutube-screen iframe{position:absolute;inset:0;width:100%;height:100%;border:0;opacity:0;pointer-events:none}
+.rutube-screen iframe.is-playing{opacity:1}
+.rutube-bar{display:flex;justify-content:space-between;gap:1rem;padding:.45rem max(1rem,env(safe-area-inset-right)) max(.45rem,env(safe-area-inset-bottom)) max(1rem,env(safe-area-inset-left))}
+.rutube-bar button{min-height:44px;min-width:44px;padding:.4rem .85rem;border:1px solid #a88bd4;border-radius:12px;background:#231438;color:#fff;font:inherit;cursor:pointer}
+.rutube-bar button:disabled{opacity:.55;cursor:default}
+.rutube-play{min-height:44px;max-width:100%;padding:.45rem .85rem;border:1px solid #c6aceb;border-radius:12px;background:#24133e;color:#fff;font:inherit;font-weight:700;cursor:pointer}

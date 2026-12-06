@@ -248,7 +248,7 @@ function projectionAssemblyPalette(question){
 }
 function questionScene(state){
  const q=state.question;
- const media=q.kind==='video'?QwizStage.videoMarkup(q.media_url,'projection-video'):
+ const media=q.kind==='video'?(state.phase!=='question'&&QwizStage.rutubeSegment(q.media_url)?'':QwizStage.videoMarkup(q.media_url,'projection-video')):
   q.kind==='audio'&&/^https:\/\//i.test(q.media_url||'')?'<audio class="projection-audio" controls preload="metadata" src="'+escapeText(q.media_url)+'"></audio>':'';
  // Projector displays choice pictures during the question without answer markers.
  // Server reveals the correct answer only after the result phase begins.
@@ -258,7 +258,7 @@ function questionScene(state){
  const hideFiller=state.phase==='result'&&q.kind==='flag'&&!q.media_url&&!q.illustration_url;
  // Avoid the generic, purely decorative book drawing on audience questions.
  // Real media, assembly and masked flags retain their full question art.
- const hasVisual=Boolean(q.media_url||q.illustration_url||q.flag_visual?.type||q.flag_assembly);
+ const hasVisual=Boolean(q.media_url||q.illustration_url||q.flag_visual?.type||q.flag_assembly)&&!QwizStage.rutubeSegment(q.media_url);
  const frame=media||selectingFlag||hideFiller||q.flag_assembly||!hasVisual?'':QwizStage.illustration(q,state.phase==='result'?state.answer:null);
  const assemblyColors=''; // Swatches are the actual answer choices; no duplicate text palette.
  const top='<div class="projection-topline"><div><span class="projection-count">'+escapeText(q.round_title||q.topic||'Раунд вопросов')+

@@ -233,8 +233,10 @@ function renderTopics(){
 
 const geoModeNames={locate:'Найти субъект на карте',identify:'Угадать название на карте',capital:'Административный центр',flag:'Узнать по флагу',silhouette:'Угадать по силуэту',neighbour:'Соседние субъекты',detective:'Географический детектив',district:'Федеральный округ'};
 const geoStoredModes=new Set(['capital','district']);
-const cinemaTopic='Стоп-кадр: кино и мультфильмы';
-const isCinemaTopic=id=>!!id&&state.topics.some(t=>t.id===id&&t.name===cinemaTopic);
+const cinemaTopic='Кино и мультфильмы';
+const cinemaModes={frames:'Стоп-кадры',clips:'10-секундные отрывки'};
+const isCinemaName=name=>name===cinemaTopic||name==='Стоп-кадр: кино и мультфильмы';
+const isCinemaTopic=id=>!!id&&state.topics.some(t=>t.id===id&&isCinemaName(t.name));
 const isCinemaQuestion=q=>q?.solution?.cinema===true&&['single','video'].includes(q.kind);
 function cinemaEditorMode(enabled){
  const label=$('editMechanicLabel'),select=$('editKind');
@@ -254,18 +256,18 @@ function isGeoTopic(id=$('bankTopic')?.value){return !!id&&state.topics.some(t=>
 function isFlagTopic(id=$('bankTopic')?.value){return !!id&&state.topics.some(t=>t.id===id&&t.name==='Флаги мира')}
 function configureBankModes(){
  const choose=$('bankMode'),previous=choose.value;
- const options=isGeoTopic()?Object.entries(geoModeNames):isFlagTopic()?flagModes.map(([id,name])=>[id,name]):[];
+ const options=isGeoTopic()?Object.entries(geoModeNames):isFlagTopic()?flagModes.map(([id,name])=>[id,name]):isCinemaTopic($('bankTopic').value)?Object.entries(cinemaModes):[];
  fillSelect(choose,options,'Все механики',previous);
 }
 function updateBankHeading(){
  const topic=state.topics.find(t=>t.id===$('bankTopic').value)?.name||'Все вопросы';
  const title=$('bankHeading'),subtitle=$('bankDescription');
- if(title)title.textContent=topic;
+ if(title)title.textContent=isCinemaName(topic)?cinemaTopic:topic;
  if(subtitle)subtitle.textContent=topic==='География России'
    ?'178 проверенных вопросов по 89 субъектам: административные центры и федеральные округа. В игровых раундах также доступны восемь интерактивных механик карты России.'
    :topic==='Флаги мира'
     ?'Чистая библиотека: 193 государства — члена ООН и два наблюдателя. Проверенные изображения и вопросы.'
-    :topic===cinemaTopic?'Узнайте фильм или мультфильм по кадру, короткому фрагменту или подсказке.':'Все темы и игровые задания в одной библиотеке. Выберите тему для фильтрации.';
+    :isCinemaName(topic)?'Узнайте фильм или мультфильм по кадру, короткому фрагменту или подсказке.':'Все темы и игровые задания в одной библиотеке. Выберите тему для фильтрации.';
 }
 async function loadQuestions(){
  clearTimeout(state.bankTimer);state.bankTimer=null;
@@ -278,7 +280,7 @@ async function loadQuestions(){
  updateBankHeading();renderTopics();msg('bankMessage','');
  try{
   const args=geo?{p_search:search,p_mode:mode,p_sort:sort,p_offset:offset,p_limit:limit}
-   :{search,topic_id:topic,kind:flags?'flag':'',mode:flags?mode:'',sort,offset,limit};
+   :{search,topic_id:topic,kind:flags?'flag':'',mode:flags?mode:'',cinema_mode:isCinemaTopic(topic)?mode:undefined,sort,offset,limit};
   const data=geo?await rpc('qwiz_geo_questions',args):await studio('questions',args);
   if(request!==state.bankRequest)return;
   state.questions=data.items||[];state.questionTotal=Number(data.total)||0;
@@ -348,7 +350,7 @@ window.addEventListener('message',async e=>{
 function renderQuestions(){
  $('bankItems').innerHTML=state.questions.length?state.questions.map(q=>{
   const geography=!!q.solution?.geo_mode,cinema=isCinemaQuestion(q);
-  const mode=cinema?(q.kind==='video'?'Кинофрагмент':q.solution?.illustration_url?(q.solution.cinema_media==='photo'?'Фото со съёмок':'Кадр из фильма'):'Киновопрос'):
+  const mode=cinema?(q.kind==='video'?(QwizStage.rutubeSegment(q.solution.media_url)?'Отрывок · 10 с':'Кинофрагмент'):q.solution?.illustration_url?(q.solution.cinema_media==='photo'?'Фото со съёмок':'Кадр из фильма'):'Киновопрос'):
    geography?geoModeNames[q.solution.geo_mode]||'География России':titleKind(q.solution?.flag_mode);
   const reviewed=cinema||geography||q.tags?.includes('fw:published');
   const text=geography?'Проверен по справочнику регионов · готов к игре':
@@ -379,7 +381,7 @@ function answerEditor(mode,question){
    Array.from({length:4},(_,i)=>'<label>Вариант '+String.fromCharCode(65+i)+
     '<input data-cinema-option required maxlength="140" value="'+esc(opts[i]||'')+'"></label>').join('')+
    '<label>Правильный вариант<select id="cinemaCorrect">'+Array.from({length:4},(_,i)=>'<option value="'+i+'" '+(i===Number(sol.correct||0)?'selected':'')+'>'+String.fromCharCode(65+i)+'</option>').join('')+'</select></label>'+
-   '<label>Короткий фрагмент (MP4 или WebM)<input id="cinemaClip" type="url" value="'+esc(sol.media_url||'')+'" placeholder="https://…"></label>'+
+   '<label>Видео (RUTUBE с таймкодом, MP4 или WebM)<input id="cinemaClip" type="url" value="'+esc(sol.media_url||'')+'" placeholder="https://…"></label>'+
    '<label>Источник и права на материал<input id="cinemaSource" type="url" required value="'+esc(sol.source_urls?.[0]||'')+'" placeholder="https://…"></label></div>';
   return;
  }
@@ -467,7 +469,7 @@ async function saveQuestion(event){
   const topic=$('editTopic').value,clip=$('cinemaClip').value.trim(),source=$('cinemaSource').value.trim();
   const illustration=$('editIllustration').value.trim(),correct=Number($('cinemaCorrect').value);
   const options=all('[data-cinema-option]',$('answerEditor')).map(input=>input.value.trim());
-  const urlOk=isUrl(source)&&(!illustration||isUrl(illustration))&&(!clip||isUrl(clip)&&/\.(mp4|webm)(?:[?#]|$)/i.test(clip));
+  const urlOk=isUrl(source)&&(!illustration||isUrl(illustration))&&(!clip||(QwizStage.rutubeSegment(clip)||isUrl(clip)&&/\.(mp4|webm)(?:[?#]|$)/i.test(clip)));
   if(!isCinemaTopic(topic)||!urlOk||options.length!==4||options.some(x=>!x)||new Set(options.map(x=>x.toLocaleLowerCase('ru-RU'))).size!==4){
    msg('questionSaveMessage','Выберите кинотему, заполните четыре разных ответа и проверьте защищённые ссылки.',true);return;
   }
@@ -475,7 +477,8 @@ async function saveQuestion(event){
   const sourceUrls=previous?.source_urls?.[0]===source?previous.source_urls:[source];
   const unchangedImage=!clip&&illustration&&previous?.illustration_url===illustration;
   const media=unchangedImage&&previous.cinema_media?{cinema_media:previous.cinema_media,cinema_year:previous.cinema_year}:{};
-  const solution={correct,cinema:true,source_urls:sourceUrls,...media,...(clip?{media_url:clip}:illustration?{illustration_url:illustration}:{})};
+  const safeClip=QwizStage.rutubeSegment(clip)?.url||clip;
+  const solution={correct,cinema:true,source_urls:sourceUrls,...media,...(clip?{media_url:safeClip}:illustration?{illustration_url:illustration}:{})};
   disable('questionSubmit',true);
   try{await studio('question_save',{id:state.editingQuestion||undefined,kind:clip?'video':'single',topic_id:topic,
    prompt:$('editPrompt').value.trim(),options,solution,difficulty:Number($('editDifficulty').value),
@@ -689,12 +692,12 @@ async function loadSandboxQuestions(card,active=()=>true){
  const load=async mode=>{
   const params={search:'',sort:order,offset:Math.max(0,Number(settings.offset)||0),
    limit:Math.min(100,Math.max(5,Math.ceil(requested/Math.max(1,selected.length))+3))};
-  const key=JSON.stringify([state.accountId,card.topic_id,topic,mode,order,params.offset,params.limit]);
+  const key=JSON.stringify([state.accountId,card.topic_id,topic,mode,settings.cinema_mode,order,params.offset,params.limit]);
   let pending=sandboxQuestionReads.get(key);
   if(!pending){
    pending=(topic==='География России'
     ?rpc('qwiz_geo_questions',{p_search:'',p_mode:mode,p_sort:order,p_offset:params.offset,p_limit:params.limit})
-    :studio('questions',{...params,topic_id:card.topic_id,kind:topic==='Флаги мира'?'flag':'',mode}))
+    :studio('questions',{...params,topic_id:card.topic_id,kind:topic==='Флаги мира'?'flag':'',mode,cinema_mode:isCinemaName(topic)?settings.cinema_mode:undefined}))
     .finally(()=>sandboxQuestionReads.delete(key));
    sandboxQuestionReads.set(key,pending);
   }
@@ -762,13 +765,15 @@ function syncCardModePanels(){
  const topic=state.topics.find(t=>t.id===select.value);
  const geoQuestion=card.type==='round'&&!mapMode&&topic?.name==='География России';
  const flagQuestion=card.type==='round'&&!mapMode&&topic?.name==='Флаги мира';
- const genericQuestion=card.type==='round'&&!mapMode&&!!topic&&!geoQuestion&&!flagQuestion;
+ const cinemaQuestion=card.type==='round'&&!mapMode&&isCinemaName(topic?.name);
+ const genericQuestion=card.type==='round'&&!mapMode&&!!topic&&!geoQuestion&&!flagQuestion&&!cinemaQuestion;
+ $('cardCinemaModeWrap').hidden=!cinemaQuestion;
  $('cardFlagModes').hidden=!flagQuestion;
  $('cardGeoQuestionModes').hidden=!geoQuestion;
  $('cardGeoSettings').hidden=!mapMode;
  $('cardOtherTopicNote').hidden=!genericQuestion;
  $('cardModesDetails').querySelector('.card-modes-title').textContent=mapMode?'Механики карты России':geoQuestion?'Механики географии':flagQuestion?'Механики внутри темы':'Механики внутри темы';
- $('cardModesInfo').textContent=mapMode?'Карта России · режимы игрока':geoQuestion?'Вопросы о регионах':flagQuestion?'Флаги мира · выберите нужные':genericQuestion?'Вопросы выбранной темы':'Выберите тему';
+ $('cardModesInfo').textContent=mapMode?'Карта России · режимы игрока':geoQuestion?'Вопросы о регионах':flagQuestion?'Флаги мира · выберите нужные':cinemaQuestion?'Кино и мультфильмы':genericQuestion?'Вопросы выбранной темы':'Выберите тему';
  select.disabled=mapMode;
  select.required=card.type==='round'&&!mapMode;
 }
@@ -786,6 +791,7 @@ function editCard(i){state.editingCard=i;const c=state.cards[i],s=c.settings||{}
  $('cardArcadeHelp').textContent=arcade?.help||'';
   $('cardSecretCodeSettings').hidden=s.arcade_mode!=='sequence_memory';
   $('cardSecretChallenge').value=String(s.secret_challenge||0);
+ $('cardCinemaMode').value=Object.hasOwn(cinemaModes,s.cinema_mode)?s.cinema_mode:'';
  $('cardOrder').value=s.order||'random';$('cardOffset').value=(s.offset||0)+1;
  $('cardTeamCap').value=s.team_cap||'';$('cardPlayerCap').value=s.player_cap||'';
  $('cardSound').value=s.sound||'fanfare';
@@ -858,6 +864,7 @@ function saveCard(event){
   stats_seconds:s.stats_seconds??buildDefaults.stats_seconds,
   bonus_percent:s.bonus_percent??buildDefaults.bonus_percent,
   bonus_lead:s.bonus_lead??buildDefaults.bonus_lead,
+  cinema_mode:c.type==='round'&&isCinemaName(topic?.name)?$('cardCinemaMode').value:undefined,
   flag_modes:flagQuestion?selected:[],
   geo_modes:mapMode?mapModes:(ordinaryGeo?geoSelected:[])};
  if(s.arcade_mode==='sequence_memory')nextSettings.secret_challenge=Math.max(0,Math.min(30,Number($('cardSecretChallenge').value)||0));
@@ -1257,7 +1264,7 @@ function describeLaunchCard(c){
   const invalid=topic==='Тема не выбрана'||(needsModes&&(!Array.isArray(selected)||!selected.length));
   const modeText=needsModes?
     (Array.isArray(selected)&&selected.length?selected.map(x=>launchModeNames[x]||x).join(', '):'механики не выбраны'):
-    'Вопросы выбранной темы';
+    isCinemaName(topic)?cinemaModes[settings.cinema_mode]||'Все форматы':'Вопросы выбранной темы';
   return {title,description:'Раунд вопросов · '+topic+' · '+modeText+' · до '+QwizStage.countLabel(settings.count||5,{one:'вопрос',few:'вопроса',many:'вопросов'}),invalid};
  }
  return {title,description:({'intro':'Вступительная заставка','break':'Пауза',

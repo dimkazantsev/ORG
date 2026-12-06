@@ -10,7 +10,7 @@ function setup(){
  const calls=[];
  const state={accountId:'teacher-1',topics:[{id:'flags',name:'Флаги мира'},{id:'geo',name:'География России'}]};
  const request=(method,args)=>new Promise((resolve,reject)=>calls.push({method,args,resolve,reject}));
- const load=runInNewContext(preview+';loadSandboxQuestions',{state,studio:request,rpc:request});
+ const load=runInNewContext(preview+';loadSandboxQuestions',{state,studio:request,rpc:request,isCinemaName:n=>n==='Кино и мультфильмы'});
  return {load,state,calls};
 }
 const card=(topic_id,settings={})=>({topic_id,settings:{count:1,...settings}});
