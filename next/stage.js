@@ -74,7 +74,7 @@ window.QwizStage=(()=>{
    if(!/^\d{1,6}$/.test(raw||''))return null;
    const start=Number(raw),end=start+sceneSeconds;
    if(start<3||url.searchParams.has('stopTime')&&url.searchParams.get('stopTime')!==String(end))return null;
-   return {start,end,url:rutubeOrigin+url.pathname.replace(/\/$/,'')+'?t='+start+'&stopTime='+end+'&autoplay=true&autostartmute=false'};
+   return {start,end,url:rutubeOrigin+url.pathname.replace(/\/$/,'')+'?t='+start+'&stopTime='+end+'&autoplay=true&autostartmute=true'};
   }catch{return null}
  }
  function startRutube(box){
@@ -103,17 +103,19 @@ window.QwizStage=(()=>{
    watchdog=setTimeout(()=>{
     if(finished||started||error)return;
     if(ad)show('RUTUBE ещё показывает рекламу.');
+    else if(ready&&!autoNudged){kick();monitor();}
     else if(ready)show('RUTUBE не запустил отрывок.','Повторить подключение');
     else show('Нет ответа от RUTUBE.','Повторить подключение');
    },12000);
   }
+  function kick(){autoNudged=true;command('player:mute');command('player:play');}
   function queueAutoplay(){
    if(autoNudged||nudge||!ready||started||ad||finished||error)return;
    nudge=setTimeout(()=>{
     nudge=0;
-    // Try sound first. If the browser blocks it, retry muted in the same frame.
+    // Prefer native muted autoplay; nudge once without reloading the player.
     if(autoNudged||started||ad||finished||error||['advert','buffering','seeking','playing'].includes(phase))return;
-    autoNudged=true;command('player:mute');command('player:play');
+    kick();
    },5200);
   }
   function end(){
@@ -170,14 +172,14 @@ window.QwizStage=(()=>{
    }
    if(type==='player:playComplete'&&started&&!ad){end();return;}
    if(type==='player:currentTime'&&!ad&&!error&&Number.isFinite(data?.time)){
-    last=data.time;
+    const prev=last;last=data.time;
     if(last>=segment.end){if(started||phase==='playing')end();return;}
-    if(!started&&last>=segment.start&&phase==='playing'){
+    if(!started&&last>=segment.start&&(phase==='playing'||(prev>=segment.start&&last>prev&&last-prev<.8&&!['seeking','pause','paused','stopped'].includes(phase)))){
      started=true;mode('quiz');clearTimeout(watchdog);clearTimeout(nudge);
      // The provider enforces stopTime; cap playback even if its messages stop.
      cutoff=setTimeout(end,Math.min(sceneSeconds,segment.end-last)*1000);
      show();command('player:hideControls');
-     // RUTUBE may mute again while switching out of a preroll ad.
+     // Request audio only after real playback to preserve reliable browser autoplay.
      if(muted!==false){soundRequested=true;command('player:unMute');}
     }
    }

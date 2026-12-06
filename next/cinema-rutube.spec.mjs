@@ -31,7 +31,7 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  await expect.poll(()=>requests.length).toBe(1);
  const url=new URL(requests[0]);
  expect(url.searchParams.get('t')).toBe('28');expect(url.searchParams.get('stopTime')).toBe('38');
- expect(url.searchParams.get('autoplay')).toBe('true');expect(url.searchParams.get('autostartmute')).toBe('false');
+ expect(url.searchParams.get('autoplay')).toBe('true');expect(url.searchParams.get('autostartmute')).toBe('true');
  await page.evaluate(()=>{const root=document.querySelector('main');QwizStage.hydrateRutube(root);QwizStage.hydrateRutube(root);});
  await signal('player:ready',{});
  await expect.poll(()=>frame.evaluate(()=>window.commands.includes('player:hideControls'))).toBe(true);
@@ -121,10 +121,11 @@ test('automatically retries once in the same frame and enforces the cutoff with 
  await expect.poll(()=>frame.evaluate(()=>commands.includes('player:hideControls'))).toBe(true);
  await page.clock.fastForward(5201);
  await expect.poll(()=>frame.evaluate(()=>commands.filter(x=>x==='player:mute'||x==='player:play'))).toEqual(['player:mute','player:play']);
- await signal('player:changeState',{state:'playing'});
  await signal('player:currentTime',{time:28});
+ await expect(pane).toHaveAttribute('data-playback','waiting');
+ await signal('player:currentTime',{time:28.25});
  await expect(pane).toHaveAttribute('data-playback','quiz');
- await page.clock.fastForward(10000);
+ await page.clock.fastForward(9750);
  await expect(pane).toHaveAttribute('data-playback','ended');
  await expect(pane.locator('iframe')).toHaveCount(0);
  expect(requests).toHaveLength(1);
