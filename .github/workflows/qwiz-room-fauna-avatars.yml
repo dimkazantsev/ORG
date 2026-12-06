@@ -1,0 +1,66 @@
+name: QWIZ room animal avatars
+on:
+  push:
+    branches: [main]
+    paths: ['next/migrations/20261206_room_fauna_avatars.sql', 'next/room-fauna-avatars-postgres.test.mjs', '.github/workflows/qwiz-room-fauna-avatars.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qwiz-room-fauna-avatars-release
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check room assignment in disposable PostgreSQL
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts @electric-sql/pglite@0.3.15
+          PGLITE_MODULE="$PWD/node_modules/@electric-sql/pglite/dist/index.js" node --test next/room-fauna-avatars-postgres.test.mjs
+      - name: Install avatar assignment only in QWIZ
+        shell: bash
+        env:
+          QWIZ_TARGET_DB_URL: ${{ secrets.QWIZ_TARGET_DB_URL }}
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import importlib.util, os, subprocess
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('pooler','next/isolation/safe-session-pooler.py')
+          pooler=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(pooler)
+          user,password,host,_=pooler.credentials('QWIZ_TARGET_DB_URL')
+          if user!='postgres.vwsoergltegncrretxnz':
+              raise SystemExit('Invalid QWIZ database scope')
+          if len(password)>=2 and (password[0],password[-1]) in (('[',']'),('"','"'),("'", "'")):
+              password=password[1:-1]
+          env={**os.environ,'PGPASSWORD':password,'PGSSLMODE':'require','PGCONNECT_TIMEOUT':'10'}
+          env.pop('QWIZ_TARGET_DB_URL',None)
+          args=['psql','-X','-w','-At','-v','ON_ERROR_STOP=1','-h',host,'-p','5432','-U',user,'-d','postgres']
+          sql=Path('next/migrations/20261206_room_fauna_avatars.sql').read_text()
+          applied=subprocess.run(args+['-1'],input=sql,text=True,env=env,timeout=45,capture_output=True)
+          if applied.returncode:
+              raise SystemExit('QWIZ avatar migration failed or did not commit.')
+          # Verify the schema without creating production players or reading their details.
+          check="""
+          SELECT public.qwiz_room_avatar_key(50)='fauna-50'
+            AND public.qwiz_room_avatar_key(51)='fauna-01'
+            AND EXISTS(SELECT 1 FROM pg_trigger
+              WHERE tgrelid='public.org_next_players'::regclass
+              AND tgname='qwiz_assign_room_avatar_before_insert' AND tgenabled='O')
+            AND strpos(pg_get_functiondef('public.qwiz_team_state(uuid,boolean,uuid)'::regprocedure),
+              'qwiz_room_avatar_key(p.room_avatar_ordinal)')>0
+            AND NOT has_function_privilege('authenticated','public.qwiz_assign_room_avatar()','EXECUTE')
+          """
+          verified=subprocess.run(args,input=check,text=True,env=env,timeout=20,capture_output=True)
+          if verified.returncode or verified.stdout.strip()!='t':
+              raise SystemExit('Room avatar migration verification failed.')
+          print('QWIZ_ROOM_FAUNA_AVATARS_VERIFIED')
+          PY

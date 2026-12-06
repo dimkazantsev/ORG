@@ -1295,3 +1295,11 @@ html.player-compact #gameView{position:fixed;z-index:20;inset:var(--player-top,0
 @media(max-height:540px) and (min-width:480px){
  .player-compact #gameView .qwiz-rutube.rich-media{--rutube-height-limit:40dvh}
 }
+
+
+/* The player keeps their room mascot in view without changing answer layout. */
+.player-game-identity{display:flex;align-items:center;gap:8px;min-width:0}
+.player-game-identity-text{min-width:0}
+#playerRoomAvatar:not([hidden]){display:inline-flex;flex:none}
+#playerRoomAvatar .team-avatar{width:44px;height:44px;margin:0}
+.player-compact #playerRoomAvatar .team-avatar{width:34px;height:34px}

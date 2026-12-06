@@ -28,12 +28,13 @@ window.QwizTeams=(()=>{
  function url(code,team=null,via=null){const u=new URL('./',location.href);u.searchParams.set('room',code);
   if(team&&uuid.test(team))u.searchParams.set('team',team);if(via&&uuid.test(via))u.searchParams.set('via',via);return u.toString();}
  function avatar(key){
-  const safe=animals.has(key)?key:'fox';
+  const species=typeof key==='string'&&/^fauna-(?:0[1-9]|[1-4][0-9]|50)$/.test(key)&&window.QwizAvatarFauna?.[key];
+  const safe=animals.has(key)||species?key:'fox';
   const src=window.QwizAvatarArt?.[safe]||
    (safe==='red-panda'?window.QwizAvatarArt?.redpanda:
     safe==='bear'?window.QwizAvatarArt?.polarbear:null);
   const fallback=['fox','owl','cat','panda','otter','raccoon','capybara','penguin','koala','red-panda','rabbit','bear'].includes(safe)?safe:'fox';
-  return '<span class="team-avatar animal-portrait'+(src?' has-avatar-photo':'')+'" role="img" aria-label="Персонаж" data-animal="'+safe+'">'+
+  return '<span class="team-avatar animal-portrait'+(src?' has-avatar-photo':'')+'" role="img" aria-label="'+escape(species||'Персонаж')+'" data-animal="'+safe+'">'+
     (src?'<img class="animal-photo" src="'+escape(src)+'" alt="" loading="lazy" decoding="async">':'')+
     '<svg class="animal-fallback-svg" viewBox="0 0 100 100" aria-hidden="true"><use href="./assets/animals.svg?v=avatar-safe-20261024-2#'+fallback+'"></use></svg></span>';
  }
