@@ -623,7 +623,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  const clip=richKind==='video'?(s.phase!=='question'&&QwizStage.rutubeSegment(question.media_url)?'':QwizStage.videoMarkup(question.media_url,'rich-media',question.illustration_url)):
   richKind==='audio'?QwizStage.audioMarkup(question.media_url,'rich-media'):'';
  const media=clip||QwizStage.rutubeSegment(question.media_url)?'':QwizStage.illustration(question,s.answer,interactive);
- const markup='<div class="player-question-top"><span class="eyebrow">Вопрос '+(s.index+1)+' / '+s.total+'</span>'+QwizStage.clockMarkup(s,'playerTimer')+'</div><div class="player-question-layout"><div class="player-prompt">'+media+'<h1>'+esc(question.prompt)+'</h1>'+clip+hint+'</div><div class="player-responses">'+
+ const markup='<div class="player-question-top"><span class="eyebrow">Вопрос '+(s.index+1)+' / '+s.total+'</span>'+QwizStage.clockMarkup(s,'playerTimer')+'</div><div class="player-question-layout"><div class="player-prompt">'+media+'<h1>'+QwizStage.promptContent(question.prompt)+'</h1>'+clip+hint+'</div><div class="player-responses">'+
  (s.paused&&s.phase==='question'?'<p class="notice" role="status">Игра на паузе. Отправка ответов временно недоступна.</p>':'')+
  (s.phase==='result'?'<section class="player-answer answer-reveal" role="status"><span>'+(richKind==='poll'?'ИТОГ ГОЛОСОВАНИЯ':'ПРАВИЛЬНЫЙ ОТВЕТ')+'</span>'+
  (QwizStage.correctFlagMarkup(question,s.answer)

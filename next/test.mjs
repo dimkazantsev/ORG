@@ -440,6 +440,7 @@ test('Projector hides flag-picker filler art, reveals actual answers and fits th
   QwizStage:{
    countLabel:(n,forms)=>String(n)+' '+forms[new Intl.PluralRules('ru').select(Number(n))],
    illustration:()=>'<div class="fixture-filler-art">Not a real flag</div>',
+   promptContent:String,isLiteraturePrompt:()=>false,
    clockMarkup:()=>'<div>12 sec</div>',
    correctFlagMarkup:()=>'<div class="fixture-correct-flag">Flag</div>'
   }

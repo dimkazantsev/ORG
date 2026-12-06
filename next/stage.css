@@ -200,3 +200,26 @@ html:fullscreen{overflow-y:auto}
 .music-clip-label{display:block;margin:6px auto 4px;color:var(--stage-muted,#5d5273);font-weight:750;font-size:clamp(11px,2.7vmin,14px);text-align:center}
 .qwiz-question-audio{display:block;box-sizing:border-box;max-width:100%;min-width:0}
 .preview-audio{width:min(100%,430px);margin:5px auto}
+
+
+/* Literary text stays readable as text: preserve verse lines, no image loads. */
+.literature-excerpt{
+ display:block;box-sizing:border-box;width:100%;max-width:66ch;margin:9px auto 0;
+ padding:11px 14px;border-inline-start:3px solid #9370d9;border-radius:5px 12px 12px 5px;
+ background:#f5effe;color:#30234a;white-space:pre-line;overflow-wrap:anywhere;
+ text-align:start;text-wrap:wrap;font:500 clamp(15px,2.5vw,19px)/1.42 Georgia,"Times New Roman",serif;
+}
+#projectionMain .projection-question-only .projection-question-flow:has(>h1>.literature-excerpt){
+ grid-template-rows:auto minmax(0,1fr);
+}
+#projectionMain .projection-question-only .projection-question-flow>h1:has(>.literature-excerpt){
+ font-size:clamp(18px,4dvh,43px)!important;
+}
+#projectionMain .literature-excerpt{
+ font-size:clamp(15px,min(2.6vw,3.6dvh),29px);padding:8px 15px;
+}
+.player-compact #gameView .game-card:has(.literature-excerpt){
+ overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+}
+.player-compact #gameView .player-question-layout:has(.literature-excerpt){flex:0 0 auto}
+.player-compact #gameView .literature-excerpt{padding:7px 9px;font-size:15px;line-height:1.34}

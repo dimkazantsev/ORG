@@ -286,7 +286,7 @@ function questionScene(state){
     '<span class="projection-answer-success" aria-hidden="true">✓</span>'+
    '</div>'+
    (explanation&&!q.flag_assembly?'<p class="projection-answer-explanation">'+escapeText(explanation)+'</p>':'')+
-   (q.kind==='audio'?QwizStage.sourceLinks(answer):'')+
+   (q.kind==='audio'||QwizStage.isLiteraturePrompt(q.prompt)?QwizStage.sourceLinks(answer):'')+
   '</section>':'';
  // Public-screen answer variants are visible, but only server-authorized answer
  // reveal contains the correct indices. Do not add answer markers here.
@@ -301,7 +301,7 @@ function questionScene(state){
     'Ответьте на задание на своём устройстве.')+'</div>';
  return '<section class="projection-question projection-question-only'+(state.phase==='result'?' is-result':'')+'">'+top+
   '<div class="projection-question-viewport"><div class="projection-question-flow">'+
-   '<h1>'+escapeText(q.prompt)+'</h1>'+frame+media+assemblyColors+
+   '<h1>'+QwizStage.promptContent(q.prompt)+'</h1>'+frame+media+assemblyColors+
    '<div class="projection-question-outcome">'+(finished?reveal:publicChoices)+'</div>'+
   '</div></div>'+
   (!finished?'<div class="projection-response-count" id="teamAnswerCount">'+
