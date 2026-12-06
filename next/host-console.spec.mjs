@@ -371,3 +371,34 @@ test('Team explanations and successful actions only show by the relevant hovered
  await expect(success).toBeVisible();
  await expect(success).toHaveCSS('opacity','1');
 });
+
+test('Room settings reserve room for copy confirmation and changing hints without moving the roster',async({page})=>{
+ await boot(page,1440);
+ await page.evaluate(()=>{
+  Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{}}});
+  const s={...window.roomFixture,phase:'lobby',index:-1,team_mode:'random',team_lobby:{mode:'random',confirmed:false}};
+  window.roomFixture=s;state.room=s;renderLive(s);
+ });
+ const measure=()=>page.evaluate(()=>{
+  const rect=id=>{const {top,bottom,left,right,height}=document.getElementById(id).getBoundingClientRect();return {top:top+scrollY,bottom:bottom+scrollY,left,right,height};};
+  return {strip:rect('teamModeTip'),roster:rect('teamGrid'),confirmation:rect('hostCopyStatus'),form:rect('teamSettings'),button:rect('copyRoomUrl')};
+ });
+ for(const width of [320,390,1050,1440]){
+  await page.setViewportSize({width,height:860});
+  await page.mouse.move(2,2);
+  await expect(page.locator('#teamModeTip')).toHaveCSS('opacity','0');
+  const before=await measure();
+  await page.locator('#copyRoomUrl').click();
+  await expect(page.locator('#hostCopyStatus')).toHaveText('Скопировано');
+  const after=await measure();
+  expect(after.confirmation.top).toBeGreaterThan(after.button.bottom);
+  expect(after.roster.top-after.confirmation.bottom).toBeGreaterThan(4);
+  if(width<500)expect(after.form.top-after.confirmation.bottom).toBeGreaterThan(0);
+  await page.locator('#teamModeWheel').hover();
+  await expect(page.locator('#teamModeTip')).toHaveCSS('opacity','1');
+  const shown=await measure();
+  expect(shown.strip.top).toBeGreaterThanOrEqual(shown.form.bottom);
+  expect(shown.roster.top-shown.strip.bottom).toBeGreaterThanOrEqual(4);
+  expect(shown.roster.top).toBe(before.roster.top);
+ }
+});
