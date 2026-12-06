@@ -868,7 +868,7 @@ test('General timing settings keep summary-duration input aligned with transitio
  for(const [width,height] of [[1440,900],[980,800],[760,800],[390,844]]){
   await page.setViewportSize({width,height});
   await page.goto('http://127.0.0.1:8080/next/workspace.html',{waitUntil:'domcontentloaded'});
-  await page.evaluate(()=>{const dialog=document.getElementById('generalDialog');if(!dialog.open)dialog.showModal()});
+  await page.evaluate(()=>{document.documentElement.classList.remove('studio-starting');document.getElementById('builderPage').hidden=false;document.getElementById('composer').hidden=false;setBuildEditorTab('check')});
   const data=await page.evaluate(()=>({
    pairs:[...document.querySelectorAll('#generalDialog .dialog-body>.two-inputs')].slice(0,3)
     .map(row=>[...row.querySelectorAll(':scope>label>input')].map(x=>{

@@ -48,69 +48,75 @@ for(const w of [320,768,1440]){
   await expect(rows.first().locator('summary')).toContainText('Правильный ответ');
   await expect(rows.first().locator('input:visible')).toHaveCount(0);
   await expect(page.locator('#teamLabBonusPositive')).toBeHidden();
+  await expect(page.locator('[data-shared-bonus="arcade_score_points"]')).toBeVisible();
+  await expect(page.locator('[data-shared-bonus="arcade_seconds"]')).toBeVisible();
   await rows.last().locator('summary').click();
-  await expect(rows.last().locator('input').first()).toBeVisible();
-  const fields=rows.last().locator('.build-bonus-fields input');
-  await expect(fields).toHaveCount(5);
-  for(const field of await fields.all()){
+  await expect(rows.last().locator('[data-special-challenge]')).toBeVisible();
+  await expect(rows.last().locator('[data-bonus-key]')).toHaveCount(3);
+  await expect(rows.last().locator('[data-bonus-key="arcade_score_points"]')).toHaveCount(0);
+  await expect(rows.last().locator('[data-bonus-key="bonus_vote_seconds"]')).toHaveCount(0);
+  for(const field of await rows.last().locator('[data-bonus-key]').all()){
    const hint=await field.getAttribute('aria-describedby');
    await expect(page.locator('#'+hint)).toBeVisible();
-  }
-  const positions=await fields.evaluateAll(nodes=>nodes.map(node=>({
-   field:node.getBoundingClientRect().top,label:node.closest('label').getBoundingClientRect().top,
-   height:node.getBoundingClientRect().height
-  })));
-  for(const field of positions){
-   expect(field.height).toBe(44);
-   expect(positions.filter(n=>Math.abs(n.label-field.label)<1).every(n=>Math.abs(n.field-field.field)<1)).toBe(true);
   }
   expect(await page.locator('#composer').evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
   expect(await page.evaluate(()=>window.calls)).toEqual([]);
  });
 }
-test('Shared time only changes the same draft on Apply and saves together, retaining game limits',async({page})=>{
+test('Common edits only apply to supported games and survive saving',async({page})=>{
  await boot(page);
+ await page.evaluate(()=>{
+  state.cards.splice(-1,0,{type:'bonus',title:'Тап-баттл',settings:{arcade_mode:'tug',bonus_percent:95}});
+  state.cards.splice(-1,0,{type:'duel',title:'Мэмори капитанов',settings:{arcade_mode:'captain'}});
+ });
  await bonusTab(page).click();
- const vote=page.locator('#buildVoteTime');
+ const vote=page.locator('#buildVoteTime'),apply=page.locator('#buildApplyVote');
  await expect(vote).toHaveValue('');
- await expect(page.locator('#buildVoteCurrent')).toContainText('разное время по играм');
- await expect(page.locator('#buildApplyVote')).toBeDisabled();
+ await expect(page.locator('#buildVoteCurrent')).toContainText('Разные значения');
+ await expect(apply).toBeDisabled();
  await vote.fill('1');
  await expect(page.locator('#buildVoteError')).toBeVisible();
- await expect(page.locator('#buildApplyVote')).toBeDisabled();
+ await expect(apply).toBeDisabled();
  await vote.fill('60');
+ const duration=page.locator('[data-shared-bonus="arcade_seconds"]');
+ await expect(duration).toHaveAttribute('min','90');
+ await duration.fill('100');
+ const score=page.locator('[data-shared-bonus="arcade_score_points"]');
+ await expect(score).toHaveAttribute('max','10');
+ await score.fill('7');
+ await page.locator('[data-shared-bonus="bonus_percent"]').fill('80');
+ await page.locator('[data-shared-bonus="bonus_lead"]').fill('6');
+ await page.locator('[data-shared-bonus="bonus_min_points"]').fill('2');
  expect(await page.evaluate(()=>state.cards[1].settings.bonus_vote_seconds)).toBeUndefined();
- await page.locator('#buildApplyVote').click();
+ await apply.click();
+ await expect(page.locator('[data-shared-bonus="arcade_seconds"]')).toHaveValue('100');
  const rows=page.locator('.build-bonus-row');
- await rows.last().locator('summary').click();
- await rows.last().locator('[data-bonus-key=bonus_vote_seconds]').fill('12');
- await rows.first().locator('summary').click();
- const reward=rows.first().locator('[data-bonus-key="arcade_score_points"]');
- await expect(reward).toHaveAttribute('max','10');
- await reward.fill('11');
- await page.locator('#saveBuild').click();
- await expect(page.locator('#buildSaveNotice')).toContainText('от 0 до 10');
- expect(await page.evaluate(()=>window.calls)).toEqual([]);
- await reward.fill('7');
- await checkTab(page).click();
- await expect(page.locator('#buildGoLaunch')).toBeDisabled();
+ await expect(rows).toHaveCount(4);
+ await rows.nth(1).locator('summary').click();
+ const challenge=rows.nth(1).locator('[data-special-challenge]');
+ await expect(challenge).toBeVisible();
+ await challenge.selectOption('4');
+ await expect(rows.locator('[data-bonus-key]')).toHaveCount(0);
  await page.locator('#saveBuild').click();
  await expect(page.locator('#buildSaveToast')).toHaveText('Сборка сохранена');
- await expect(page.locator('#buildGoLaunch')).toBeEnabled();
  const calls=await page.evaluate(()=>window.calls);
  expect(calls.map(c=>c[1].p_action)).toEqual(['build_save']);
  const saved=calls[0][1].p_input;
  expect(saved.description).toBe('Не потерять');
- expect(saved.cards[1].settings).toEqual({arcade_mode:'blitz',arcade_score_points:7,bonus_min_points:1,bonus_vote_seconds:60});
- expect(saved.cards[2].settings).toMatchObject({bonus_min_points:3,bonus_percent:75,bonus_vote_seconds:12});
- await page.locator('#buildGoLaunch').click();
- await expect(page.locator('#launchBuild')).toHaveValue('saved');
- await expect(page.locator('#launchPlanCards li')).toHaveCount(4);
- expect((await page.evaluate(()=>window.calls)).some(([method])=>method==='qwiz_prepare_room')).toBe(false);
+ const [intro,blitz,secret,tug,captain,finale]=saved.cards.map(c=>c.settings);
+ expect(blitz).toMatchObject({arcade_score_points:7,bonus_vote_seconds:60,arcade_seconds:100});
+ expect(blitz.bonus_percent).toBeUndefined();
+ expect(secret).toMatchObject({bonus_percent:80,bonus_lead:6,bonus_min_points:2,arcade_seconds:91,secret_challenge:4});
+ expect(tug).toMatchObject({bonus_percent:80,bonus_lead:6,bonus_min_points:2,arcade_seconds:100});
+ expect(captain).toMatchObject({bonus_lead:6,bonus_min_points:2,arcade_seconds:100});
+ expect(captain.bonus_percent).toBeUndefined();
+ expect(intro.arcade_seconds).toBeUndefined();
+ expect(finale.arcade_seconds).toBeUndefined();
 });
 test('Student walkthrough changes cards and never creates a room',async({page})=>{
  const network=await boot(page);
  await checkTab(page).click();
+ await page.locator('#buildCheckLaunch summary').click();
  await page.locator('#buildTry').click();
  await expect(page.locator('#cardPlaySequenceCount')).toHaveText('Карточка 1 / 4');
  await expect(page.locator('#cardPlayPreviousCard')).toBeDisabled();
@@ -129,27 +135,23 @@ test('Student walkthrough changes cards and never creates a room',async({page})=
  expect(network).toEqual([]);
 });
 
-test('One round is edited on its card and shared timing lives in the launch tab',async({page})=>{
+test('Round timing is inline while the plan and launch tools start collapsed',async({page})=>{
  await boot(page,390);
- await expect(page.locator('#generalSettings')).toBeHidden();
+ await expect(page.locator('#generalForm')).toBeHidden();
  await page.locator('#appendRound').click();
- const round=page.locator('#roundCards [data-type=round]').first();
- await round.getByRole('button',{name:'Настроить раунд',exact:true}).click();
- await expect(page.locator('#cardDialog')).toBeVisible();
- await page.locator('#cardDialog [data-close]').first().click();
  await checkTab(page).click();
+ await expect(page.locator('#generalForm')).toBeVisible();
+ await expect(page.locator('#buildCheckStatus')).toBeHidden();
+ await expect(page.locator('#buildTry')).toBeHidden();
+ await expect(page.locator('#teamLab')).toBeHidden();
+ await page.locator('#generalSeconds').fill('45');
+ await page.locator('#generalForm button[type=submit]').click();
+ await expect(page.locator('#generalSettingsNotice')).toContainText('Применено');
+ expect(await page.evaluate(()=>state.cards.find(c=>c.type==='round').settings.seconds)).toBe(45);
+ await page.locator('#buildCheckPlan summary').click();
  await expect(page.locator('#buildCheckStatus')).toContainText('Проверьте отмеченные карточки');
  await page.locator('#buildCheckCards [data-fix-build-card]').first().click();
  await expect(page.locator('#cardDialog')).toBeVisible();
- await page.locator('#cardDialog [data-close]').first().click();
- await checkTab(page).click();
- await page.getByRole('button',{name:'Настроить все раунды',exact:true}).click();
- await expect(page.locator('#generalDialog')).toBeVisible();
- await page.locator('#generalSeconds').fill('45');
- await page.locator('#generalForm button[type=submit]').click();
- await expect(page.locator('#buildCheck')).toBeVisible();
- await expect(page.locator('#buildSaveNotice')).toContainText('Настройки применены в редакторе');
- expect(await page.evaluate(()=>state.cards.find(c=>c.type==='round').settings.seconds)).toBe(45);
  expect(await page.evaluate(()=>window.calls)).toEqual([]);
 });
 

@@ -2596,3 +2596,21 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 
 /* Editor fields hidden by the current question format must not remain visible through label layout rules. */
 #editPublishRow[hidden]{display:none!important}
+
+/* Bulk settings are inline; only supporting material is collapsible. */
+#generalDialog.build-check-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+#generalForm{min-width:0}
+#generalForm .dialog-body{display:grid;gap:10px;padding:0}
+#generalForm .dialog-footer{padding:10px 0 0;justify-content:space-between;flex-wrap:wrap;gap:8px}
+#generalForm .dialog-footer button{min-height:44px}
+#generalForm .bulk-optional{padding:8px 0 0}
+#generalForm .settings-intro{margin:0}
+#buildCheck .build-check-fold{border:1px solid var(--line);border-radius:14px;margin-block:9px;background:var(--surface)}
+#buildCheck .build-check-fold>summary{padding:13px;cursor:pointer;font-weight:800;min-height:44px}
+#buildCheckBadge{margin-inline-start:8px;color:var(--muted);font-size:12px}
+#buildCheck .build-check-content{padding:0 13px 13px;min-width:0}
+#bonusRulesEditor .bonus-shared-grid{grid-template-columns:minmax(0,1fr)}
+#bonusRulesEditor #buildSharedBonusFields{grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr))}
+#bonusRulesEditor .bonus-field-grid :is(input,select){min-height:44px}
+#bonusRulesEditor #buildApplyVote{min-height:44px;justify-self:start}
+#bonusRulesEditor .shared-bonus-scope{color:var(--accent-hover)}
