@@ -86,7 +86,7 @@ window.QwizStage=(()=>{
   const status=box.querySelector('[role="status"]'),retry=box.querySelector('.rutube-retry');
   const session=new AbortController(),opts={signal:session.signal};
   let finished=false,started=false,resuming=false,ad=false,last=null,error=false,ready=false;
-  let phase='',watchdog=0,nudge=0,cutoff=0,autoNudged=false,muted=null,soundRequested=false,soundRecovered=false;
+  let phase='',watchdog=0,nudge=0,autoNudged=false,muted=null,soundRequested=false,soundRecovered=false;
   const command=(type,data={})=>frame.contentWindow?.postMessage(JSON.stringify({type,data}),rutubeOrigin);
   function requestSound(){
    if(!started||ad||resuming||finished||error||soundRequested||muted===false)return;
@@ -124,19 +124,19 @@ window.QwizStage=(()=>{
   }
   function end(){
    if(finished)return;
-   finished=true;clearTimeout(watchdog);clearTimeout(nudge);clearTimeout(cutoff);
+   finished=true;clearTimeout(watchdog);clearTimeout(nudge);
    command('player:pause');frame.remove();mode('ended');
    show('Отрывок закончился.');
   }
   mode('waiting');monitor();
   retry.addEventListener('click',()=>{
    if(ad||finished||started&&!resuming)return;
-   clearTimeout(cutoff);clearTimeout(nudge);nudge=0;const next=frame.cloneNode(false);frame.replaceWith(next);frame=next;
+   clearTimeout(nudge);nudge=0;const next=frame.cloneNode(false);frame.replaceWith(next);frame=next;
    started=false;resuming=false;last=null;error=false;ready=false;autoNudged=false;phase='';muted=null;soundRequested=false;soundRecovered=false;
    mode('waiting');show();monitor();
   },opts);
   const observer=new MutationObserver(()=>{
-   if(!box.isConnected){session.abort();clearTimeout(watchdog);clearTimeout(nudge);clearTimeout(cutoff);observer.disconnect();}
+   if(!box.isConnected){session.abort();clearTimeout(watchdog);clearTimeout(nudge);observer.disconnect();}
   });
   observer.observe(document.body,{childList:true,subtree:true});
   window.addEventListener('message',event=>{
@@ -157,7 +157,7 @@ window.QwizStage=(()=>{
    if(type==='player:changeState')phase=String(data?.state||'');
    if(type==='player:adStart'||(type==='player:rollState'&&data?.state==='play')||!started&&phase==='advert'&&type==='player:changeState'){
     if(!ad){
-     ad=true;resuming=started;last=null;autoNudged=false;soundRequested=false;soundRecovered=false;clearTimeout(cutoff);
+     ad=true;resuming=started;last=null;autoNudged=false;soundRequested=false;soundRecovered=false;
      mode('ad');show(started?'RUTUBE вставил рекламу. Отрывок продолжится.':'Реклама RUTUBE перед отрывком.');monitor();
     }
     return;
@@ -171,21 +171,19 @@ window.QwizStage=(()=>{
     ad=false;phase='playing';command('player:hideControls');clearTimeout(nudge);nudge=0;
    }
    if(type==='player:changeState'&&['pause','paused','stopped'].includes(phase)&&!ad){
-    if(started&&!resuming&&last!==null&&last>=segment.end-.45){end();return;}
     // Some browsers pause when the provider unmutes without a user gesture.
     if(started&&!resuming&&soundRequested&&!soundRecovered&&phase!=='stopped'&&last!==null&&last<segment.end-.45){
-     soundRecovered=true;resuming=true;clearTimeout(cutoff);monitor();command('player:mute');command('player:play');
+     soundRecovered=true;resuming=true;monitor();command('player:mute');command('player:play');
     }
     command('player:hideControls');queueAutoplay();
    }
-   if(type==='player:playComplete'&&started&&!ad){end();return;}
+   // RUTUBE enforces stopTime natively; elapsed wall time must never shorten the scene.
+   if(type==='player:playComplete'&&started&&!ad&&!resuming){end();return;}
    if(type==='player:currentTime'&&!ad&&!error&&Number.isFinite(data?.time)){
     const prev=last;last=data.time;
     if(last>=segment.end){if(started||phase==='playing')end();return;}
     if((!started||resuming)&&last>=segment.start&&(phase==='playing'||(prev>=segment.start&&last>prev&&last-prev<.8&&!['seeking','pause','paused','stopped'].includes(phase)))){
      resuming=false;started=true;mode('quiz');clearTimeout(watchdog);clearTimeout(nudge);
-     // Reserve only the remaining media time; advertising does not spend it.
-     cutoff=setTimeout(end,Math.min(sceneSeconds,segment.end-last)*1000);
      show();command('player:hideControls');
      // Restore audio if the provider started muted or muted again during an ad.
      requestSound();

@@ -58,6 +58,8 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  await expect(pane.getByRole('button',{name:'Включить звук'})).toHaveCount(0);
  await expect(frame.locator('#spoiler')).not.toBeVisible();
  await expect.poll(()=>paneCover(iframe)).toBe('visible');
+ const maskHeight=await iframe.evaluate(el=>parseFloat(getComputedStyle(el.parentElement,'::after').height));
+ expect(maskHeight).toBe(44);
  await signal('player:currentTime',{time:37.98});await expect(iframe).toBeVisible();
  await signal('player:currentTime',{time:38});
  await expect(iframe).toHaveCount(0);
@@ -118,7 +120,7 @@ test('keeps the spoiler covered and reconnects only on demand after a provider e
  await expect.poll(()=>requests.length).toBe(2);
 });
 
-test('automatically retries once in the same frame and enforces the cutoff with no more player messages',async({page})=>{
+test('automatically retries once, then counts media time instead of network stalls',async({page})=>{
  const requests=[];await mockPlayer(page,requests);
  await page.goto(origin+'/next/question-preview.html');
  await page.setContent('<link rel=stylesheet href="/next/stage.css"><main></main>');
@@ -136,7 +138,14 @@ test('automatically retries once in the same frame and enforces the cutoff with 
  await expect(pane).toHaveAttribute('data-playback','waiting');
  await signal('player:currentTime',{time:28.25});
  await expect(pane).toHaveAttribute('data-playback','quiz');
- await page.clock.fastForward(9750);
+ await signal('player:currentTime',{time:33});
+ await signal('player:changeState',{state:'buffering'});
+ await page.clock.fastForward(12000);
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await signal('player:changeState',{state:'playing'});
+ await signal('player:currentTime',{time:37.96});
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await signal('player:currentTime',{time:38});
  await expect(pane).toHaveAttribute('data-playback','ended');
  await expect(pane.locator('iframe')).toHaveCount(0);
  expect(requests).toHaveLength(1);
@@ -172,7 +181,7 @@ test('ignores speculative advert states, waits through confirmed midroll and res
  await signal('player:currentTime',{time:35});
  await expect(pane).toHaveAttribute('data-playback','quiz');
  await expect(pane.locator('iframe')).toHaveCount(1);
- await page.clock.fastForward(3000);
+ await signal('player:currentTime',{time:38});
  await expect(pane).toHaveAttribute('data-playback','ended');
  expect(requests).toHaveLength(1);
 });
