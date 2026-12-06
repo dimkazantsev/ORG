@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
 const origin=process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8092';
+const paneCover=iframe=>iframe.evaluate(el=>getComputedStyle(el.parentElement,'::after').visibility);
 const embed='https://rutube.ru/play/embed/247f0fddd677ed87863155b513d52786';
 async function mockPlayer(page,requests){
  await page.route('https://rutube.ru/**',async route=>{
@@ -22,6 +23,7 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  await expect(iframe).toHaveAttribute('title','Видеофрагмент задания');
  await expect(iframe).toBeVisible();
  expect(await iframe.evaluate(el=>getComputedStyle(el).pointerEvents)).toBe('none');
+ expect(await paneCover(iframe)).toBe('visible');
  const pane=page.locator('.qwiz-rutube');const box=await pane.boundingBox();
  expect(box.width).toBeLessThanOrEqual(width);expect(box.height).toBeGreaterThan(80);
  const frame=page.frames().find(f=>f.url().startsWith(embed))||await page.waitForEvent('framenavigated',f=>f.url().startsWith(embed));
@@ -29,7 +31,7 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  await expect.poll(()=>requests.length).toBe(1);
  const url=new URL(requests[0]);
  expect(url.searchParams.get('t')).toBe('28');expect(url.searchParams.get('stopTime')).toBe('38');
- expect(url.searchParams.get('autoplay')).toBe('true');expect(url.searchParams.get('autostartmute')).toBe('true');
+ expect(url.searchParams.get('autoplay')).toBe('true');expect(url.searchParams.get('autostartmute')).toBe('false');
  await page.evaluate(()=>{const root=document.querySelector('main');QwizStage.hydrateRutube(root);QwizStage.hydrateRutube(root);});
  await signal('player:ready',{});
  await expect.poll(()=>frame.evaluate(()=>window.commands.includes('player:hideControls'))).toBe(true);
@@ -38,12 +40,14 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  await signal('player:currentTime',{time:28.5});
  await expect(pane.getByRole('status')).toHaveText(/Реклама RUTUBE/);
  expect(await iframe.evaluate(el=>getComputedStyle(el).pointerEvents)).not.toBe('none');
+ expect(await paneCover(iframe)).toBe('hidden');
  await expect(iframe).toBeVisible();
  await signal('player:changeState',{state:'playing'});
  await signal('player:currentTime',{time:28});await signal('player:currentTime',{time:28.25});
  await expect.poll(()=>frame.evaluate(()=>window.commands.includes('player:hideControls'))).toBe(true);
- await expect(pane.getByRole('button',{name:'Включить звук'})).toBeVisible();
+ await expect(pane.getByRole('button',{name:'Включить звук'})).toHaveCount(0);
  await expect(frame.locator('#spoiler')).not.toBeVisible();
+ await expect.poll(()=>paneCover(iframe)).toBe('visible');
  await signal('player:currentTime',{time:37.98});await expect(iframe).toBeVisible();
  await signal('player:currentTime',{time:38});
  await expect(iframe).toHaveCount(0);
@@ -81,7 +85,7 @@ test('student question starts the iframe automatically, preserves it on answer, 
  expect(requests).toHaveLength(1);
 });
 
-test('keeps native controls visible and reconnects only on demand after an error signal',async({page})=>{
+test('keeps the spoiler covered and reconnects only on demand after a provider error',async({page})=>{
  const requests=[];await mockPlayer(page,requests);
  await page.goto(origin+'/next/question-preview.html');
  await page.setContent('<main></main>');
@@ -94,4 +98,27 @@ test('keeps native controls visible and reconnects only on demand after an error
  await page.getByRole('button',{name:'Повторить подключение'}).click();
  await expect(page.locator('main iframe')).toHaveCount(1);
  await expect.poll(()=>requests.length).toBe(2);
+});
+
+test('automatically retries once in the same frame and enforces the cutoff with no more player messages',async({page})=>{
+ const requests=[];await mockPlayer(page,requests);
+ await page.goto(origin+'/next/question-preview.html');
+ await page.setContent('<link rel=stylesheet href="/next/stage.css"><main></main>');
+ await page.addScriptTag({url:origin+'/next/stage.js'});
+ await page.clock.install();
+ await page.evaluate(src=>{const el=document.querySelector('main');el.innerHTML=QwizStage.videoMarkup(src+'?t=28&stopTime=38','rich-media');QwizStage.hydrateRutube(el)},embed);
+ const frame=page.frames().find(f=>f.url().startsWith(embed))||await page.waitForEvent('framenavigated',f=>f.url().startsWith(embed));
+ const signal=(type,data)=>frame.evaluate(x=>movieEvent(...x),[type,data]);
+ const pane=page.locator('.qwiz-rutube');
+ await signal('player:ready',{});
+ await expect.poll(()=>frame.evaluate(()=>commands.includes('player:hideControls'))).toBe(true);
+ await page.clock.fastForward(5201);
+ await expect.poll(()=>frame.evaluate(()=>commands.filter(x=>x==='player:mute'||x==='player:play'))).toEqual(['player:mute','player:play']);
+ await signal('player:changeState',{state:'playing'});
+ await signal('player:currentTime',{time:28});
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await page.clock.fastForward(10000);
+ await expect(pane).toHaveAttribute('data-playback','ended');
+ await expect(pane.locator('iframe')).toHaveCount(0);
+ expect(requests).toHaveLength(1);
 });
