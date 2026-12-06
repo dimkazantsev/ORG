@@ -1435,7 +1435,8 @@ function clearHostRoomLink(code){
 function showRoomDirectory({deliberate=false}={}){
  if(deliberate)clearHostRoomLink(state.roomCode);
  state.roomDirectory=deliberate;state.roomOpen=null;
- for(const id of ['hostRoomSettings','hostRanksDialog'])if($(id).open)$(id).close();
+ if($('hostRanksDialog').open)$('hostRanksDialog').close();
+ resetHostRoomSettings();
  setHostRoomView(false);
  state.roomCode=null;state.room=null;state.hostRoomError=null;
  if(state.channel)state.db?.removeChannel?.(state.channel);
@@ -1459,7 +1460,7 @@ async function openHostRoom(code){
   state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
   if($('hostRanksDialog').open)$('hostRanksDialog').close();
   $('hostRankSearch').value='';
-  if($('hostRoomSettings').open)$('hostRoomSettings').close();
+  resetHostRoomSettings();
   $('liveConsole').dataset.hostLoading='true';
   $('activeRoomName').textContent='Открываем комнату…';$('activeRoomCode').textContent=code;
   msg('liveMessage','');state.room=null;state.hostRoomError=null;
@@ -1631,13 +1632,26 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
   s.phase==='finished'?'Игра завершена. Итоги на экране аудитории.':'Ожидание начала игры.';
  if(s.phase!=='lobby')renderHostRanks(s);
  else{hostRanks={room:s.room_id||s.code,teams:[],players:[],stamp:''};moderatorDeckKey='';}
- renderTeamManager(s);window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db);
+ renderTeamManager(s);
+ if(projectorSettingsRoom!==s.code){
+  resetHostRoomSettings();
+  projectorSettingsRoom=s.code;
+  void loadProjectorPreferences();
+ }
+ window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db);
  if(controlRequestBusy)for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish'])disable(id,true);
  if(s.phase!=='lobby')void updateModeratorSlides(s);
 }
 let moderatorDeckKey='',moderatorDeckBusy=false;
-let projectorPrefsCode='',projectorPrefs={sound_enabled:true,volume:45,music_enabled:false};
+const defaultProjectorPrefs={sound_enabled:true,volume:45,music_enabled:false};
+let projectorSettingsRoom='',projectorPrefsCode='',projectorPrefs={...defaultProjectorPrefs};
 let projectorPrefsRead=null,projectorPrefsWrite=null,projectorVolumeTimer=null,projectorQueuedVolume=null;
+function resetHostRoomSettings(){
+ projectorSettingsRoom='';projectorPrefsCode='';projectorPrefs={...defaultProjectorPrefs};
+ projectorPrefsRead=null;projectorPrefsWrite=null;projectorQueuedVolume=null;
+ clearTimeout(projectorVolumeTimer);clearTimeout(copyRoomTimer);++copyRoomSerial;
+ $('hostCopyStatus').textContent='';msg('hostSettingsNotice','');$('hostRetryAudio').hidden=true;
+}
 function showProjectorVolume(value){
  const label=value+'%';
  $('hostProjectorVolumeLabel').textContent=label;
@@ -1665,14 +1679,18 @@ async function loadProjectorPreferences(){
  if(!room||projectorPrefsCode===room.code)return;
  if(projectorPrefsRead?.code===room.code)return projectorPrefsRead.promise;
  const read={code:room.code};
- projectorPrefsRead=read;renderProjectorPreferences();
+ projectorPrefsRead=read;
+ $('hostRetryAudio').hidden=true;msg('hostSettingsNotice','');renderProjectorPreferences();
  read.promise=(async()=>{
   try{
-   const value=await rpc('qwiz_projector_settings',{p_room:room.room_id});
+   const value=await boundedRoomRpc('qwiz_projector_settings',{p_room:room.room_id},'Не удалось загрузить звук проектора.');
    if(state.room?.code!==room.code||projectorPrefsRead!==read)return;
-   if(value&&typeof value==='object'){projectorPrefsCode=room.code;projectorPrefs={...projectorPrefs,...value};}
+   if(!value||typeof value.sound_enabled!=='boolean')throw Error('Нет настроек звука проектора.');
+   projectorPrefsCode=room.code;projectorPrefs={...projectorPrefs,...value};
   }catch(err){
-   if(state.room?.code===room.code)msg('hostSettingsNotice','Не удалось загрузить звук проектора. Закройте настройки и откройте снова.',true);
+   if(state.room?.code===room.code&&projectorPrefsRead===read){
+    msg('hostSettingsNotice','Не удалось загрузить звук проектора.',true);$('hostRetryAudio').hidden=false;
+   }
   }finally{if(projectorPrefsRead===read){projectorPrefsRead=null;renderProjectorPreferences();}}
  })();
  return read.promise;
@@ -1685,6 +1703,7 @@ async function updateProjectorPreferences(update){
   return;
  }
  if(Object.entries(update).every(([key,value])=>projectorPrefs[key]===value))return;
+ msg('hostSettingsNotice','');
  const previous={...projectorPrefs},write={code:room.code};
  projectorPrefsWrite=write;projectorPrefs={...previous,...update};renderProjectorPreferences();
  try{
@@ -1866,7 +1885,7 @@ let copyRoomTimer=null,copyRoomSerial=0;
   clearTimeout(copyRoomTimer);
   try{
    await navigator.clipboard.writeText(u.toString());
-   if(serial!==copyRoomSerial||state.roomCode!==code||!$('hostRoomSettings').open)return;
+   if(serial!==copyRoomSerial||state.roomCode!==code)return;
    $('hostCopyStatus').textContent='Скопировано';
    copyRoomTimer=setTimeout(()=>{$('hostCopyStatus').textContent=''},2200);
   }catch{if(serial===copyRoomSerial&&state.roomCode===code)prompt('Ссылка для входа:',u.toString());}
@@ -2133,10 +2152,7 @@ function wire(){
   projectorVolumeTimer=setTimeout(()=>{if(code&&state.room?.code===code)void updateProjectorPreferences({volume});},180);
  };
  $('copyRoomUrl').onclick=copyRoom;$('showPublicScreen').onclick=projection;$('showRoomProjection').onclick=projection;
- $('hostOpenSettings').onclick=()=>{
-  msg('hostSettingsNotice','');$('hostCopyStatus').textContent='';++copyRoomSerial;
-  $('hostRoomSettings').showModal();refreshTeamWheels();renderProjectorPreferences();void loadProjectorPreferences();
- };
+ $('hostRetryAudio').onclick=()=>void loadProjectorPreferences();
  $('hostBackRooms').onclick=()=>{
   showRoomDirectory({deliberate:true});
   $('hostRoomDirectory').focus({preventScroll:true});window.scrollTo({top:0,behavior:'instant'});
