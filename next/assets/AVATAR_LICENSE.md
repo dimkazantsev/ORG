@@ -12,7 +12,7 @@ Other legacy avatar species remain tied to their original player IDs, with a loc
 
 ## QWIZ Fauna (fauna-01 through fauna-50)
 
-Original 3D clay-style figurines modeled and rendered for QWIZ with Blender.
-Reproducible geometry, materials, species labels and studio lighting are in
-`next/tools/render-qwiz-fauna.py`. All 50 WebP portraits are served locally;
-they do not use a third-party avatar host.
+The current 50 animated-style illustrations were created for QWIZ using its
+original fox portrait as the style reference. WebP files are served locally.
+The first edition's optional Blender source remains in `next/tools/` for
+historical reproducibility; it does not generate the current illustrations.
