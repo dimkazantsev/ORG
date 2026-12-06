@@ -23,7 +23,7 @@ BEGIN
     VALUES(library_owner,'Лица и портреты','Лица и биографии') RETURNING id INTO topic;
   END IF;
   INSERT INTO public.qwiz_bank(owner_id,topic_id,kind,prompt,options,solution,difficulty,explanation,tags)
-  SELECT library_owner,topic,'portrait','Кто изображён на портрете? · '||q."eraLabel",q.options,
+  SELECT library_owner,topic,'portrait','Кто изображён на портрете?',q.options,
     jsonb_build_object('correct',q.correct,'media_url',q.image,'illustration_url',q.image,
       'source_urls',jsonb_build_array(q.source),'attribution',q.author,'license',q.license),
     CASE WHEN q.era<=3 THEN 3 ELSE 2 END,
@@ -39,6 +39,16 @@ BEGIN
   WHERE b.owner_id=library_owner AND b.topic_id=topic AND b.kind='portrait'
     AND b.tags @> ARRAY[tag] AND NOT b.tags @> ARRAY['portraits:published']
     AND b.solution->>'illustration_url' IN (SELECT x->>'image' FROM jsonb_array_elements(pack) x);
+  UPDATE public.qwiz_bank b SET prompt='Кто изображён на портрете?'
+  WHERE b.owner_id=library_owner AND b.topic_id=topic AND b.kind='portrait'
+    AND b.tags @> ARRAY[tag]
+    AND b.prompt LIKE 'Кто изображён на портрете? · %'
+    AND b.solution->>'illustration_url' IN (SELECT x->>'image' FROM jsonb_array_elements(pack) x);
+  IF EXISTS (
+    SELECT 1 FROM public.qwiz_bank b WHERE b.owner_id=library_owner AND b.topic_id=topic
+      AND b.kind='portrait' AND b.tags @> ARRAY[tag]
+      AND b.prompt LIKE 'Кто изображён на портрете? · %'
+  ) THEN RAISE EXCEPTION 'Portrait prompt cleanup incomplete'; END IF;
   IF (SELECT count(*) FROM public.qwiz_bank b WHERE b.owner_id=library_owner AND b.topic_id=topic
       AND b.kind='portrait' AND b.tags @> ARRAY[tag,'portraits:published']
       AND b.solution->>'illustration_url' IN (SELECT x->>'image' FROM jsonb_array_elements(pack) x))<>jsonb_array_length(pack) THEN
