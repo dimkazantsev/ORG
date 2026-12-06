@@ -168,7 +168,8 @@ function renderTeamManager(s){
  }).join('');
 }
 async function teamAction(action,input={}){
- if(!state.room||teamUI.busy)return;teamUI.busy=true;msg('teamMessage','Сохраняем…');renderTeamManager(state.room);
+ if(!state.room||teamUI.busy)return;teamUI.busy=true;
+ $('teamMessage').dataset.action=action;msg('teamMessage','Сохраняем…');renderTeamManager(state.room);
  try{await rpc(['confirm','restart_election'].includes(action)?'qwiz_lobby_action':'qwiz_team_admin',{p_room:state.room.room_id,p_action:action,p_input:input});
   state.channel?.send({type:'broadcast',event:'team',payload:{changed:true}})?.catch(()=>{});
   if('BroadcastChannel' in window){const c=new BroadcastChannel('qwiz-projector-'+state.roomCode);c.postMessage({event:'team'});c.close();}
