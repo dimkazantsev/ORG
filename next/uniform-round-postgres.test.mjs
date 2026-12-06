@@ -24,7 +24,7 @@ test('Production compiler keeps all eligible questions equally likely and previe
  create table public.qwiz_build_cards(build_id uuid,topic_id uuid,position int,card_type text,title text,icon text,settings jsonb);
  create function public.qwiz_flags_question_valid(text,jsonb,jsonb) returns boolean language sql immutable as $$select coalesce($3->>'valid','true')='true'$$;
  create function public.qwiz_shuffle_question_options(jsonb,jsonb) returns jsonb language sql as $$select jsonb_build_object('options',$1,'solution',$2)$$;
- create function public.qwiz_launch_build(p_build uuid,p_title text,p_teams int) returns jsonb language plpgsql as $$
+ create function public.qwiz_prepare_room(p_build uuid,p_title text,p_teams int) returns jsonb language plpgsql as $$
  begin return public.qwiz_compile_build(p_build,p_title,false);end $$;
  create function public.qwiz_studio(p_action text,p_input jsonb) returns int language plpgsql as $$
  declare v_user uuid;
@@ -64,7 +64,7 @@ test('Production compiler keeps all eligible questions equally likely and previe
  const old=(await db.query('select public.qwiz_compile_build($1,null,true) result',[uuid(90)])).rows[0].result;
  assert.ok(old.issues.length>0,'Old offsets and global exclusion break existing draws');
  await db.exec(patch);await db.exec(patch);
- const draw=(await db.query('select public.qwiz_launch_build($1,null,4) result',[uuid(90)])).rows[0].result;
+ const draw=(await db.query('select public.qwiz_prepare_room($1,null,4) result',[uuid(90)])).rows[0].result;
  const rounds=i=>draw.questions.filter(x=>x.round_index===i).map(q=>q.prompt);
  assert.equal(rounds(0).length,2);
  assert.equal(new Set(rounds(0)).size,2);

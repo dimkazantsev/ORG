@@ -85,7 +85,7 @@ DECLARE
   end_pos integer;
   old_query text;
   needed text;
-  launcher text:=pg_get_functiondef('public.qwiz_launch_build(uuid,text,integer)'::regprocedure);
+  launcher text:=pg_get_functiondef('public.qwiz_prepare_room(uuid,text,integer)'::regprocedure);
 BEGIN
   IF strpos(launcher,'qwiz_compile_build(')=0 THEN
     RAISE EXCEPTION 'Launcher does not use the common QWIZ compiler; no changes applied';
