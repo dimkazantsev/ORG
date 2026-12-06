@@ -176,10 +176,13 @@ html:fullscreen{overflow-y:auto}
 .qwiz-rutube{box-sizing:border-box;position:relative;display:grid!important;grid-template-rows:minmax(0,1fr) auto;align-items:stretch;min-width:0;overflow:hidden;background:#100d17!important;color:#fff;border-radius:14px;border:0!important;padding:0;aspect-ratio:16/9}
 .rutube-screen{position:relative;min-height:0;isolation:isolate}
 .rutube-screen iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
+.qwiz-rutube:not([data-playback="ad"]) .rutube-screen iframe{pointer-events:none}
+.qwiz-rutube[data-playback="ended"] .rutube-feedback{grid-row:1/-1;align-content:center}
+.qwiz-rutube[data-playback="ended"] .rutube-screen{display:none}
 .rutube-feedback{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.35rem .6rem;font-size:clamp(.72rem,2vw,.9rem)}
-.rutube-feedback:has([role="status"]:empty):has(button[hidden]){display:none}
+.rutube-feedback:has([role="status"]:empty):not(:has(button:not([hidden]))){display:none}
 .rutube-feedback:not(:has([role="status"]:empty)){padding:.25rem .55rem}
-.rutube-retry:not([hidden]){min-height:34px;padding:.25rem .6rem;border:1px solid #aa92cc;border-radius:.6rem;background:#241638;color:#fff;font:inherit;cursor:pointer;margin:.24rem}
+.rutube-sound:not([hidden]),.rutube-retry:not([hidden]){min-height:34px;padding:.25rem .6rem;border:1px solid #aa92cc;border-radius:.6rem;background:#241638;color:#fff;font:inherit;cursor:pointer;margin:.24rem}
 #previewMedia .qwiz-rutube{width:100%;max-height:min(54dvh,490px);margin:0 auto}
 .qwiz-rutube.rich-media{width:100%;margin:8px auto;max-height:min(35dvh,330px)}
 #projectionMain .projection-question-only .projection-question-flow>.qwiz-rutube.projection-video{width:100%;max-height:min(52dvh,520px);margin:0 auto}

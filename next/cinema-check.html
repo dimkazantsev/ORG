@@ -1,14 +1,14 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Проверка видео · QWIZ</title>
-<link rel="stylesheet" href="./stage.css?v=cinema-native-20261206-v1">
+<link rel="stylesheet" href="./stage.css?v=cinema-clean-20261206-v1">
 <style>body{margin:1.5rem auto;padding:0 1rem;max-width:920px;font:16px system-ui,sans-serif;color:#211732}main{min-width:0}p,details{line-height:1.5}pre{overflow:auto;padding:12px;background:#f1edf6;white-space:pre-wrap}button{min-height:44px}</style>
 <h1>Проверка видео QWIZ</h1>
 <p>Здесь запускается тот же плеер, что в игре. Проверка не создаёт комнату и не требует входа.</p>
 <main id="sample"></main>
 <p><button id="rerun" type="button">Повторить проверку</button> <button id="preview" type="button">Открыть тестовый вопрос</button> · <a href="https://rutube.ru/play/embed/8e8558827af070a377363f320f94c288?t=19&amp;stopTime=29&amp;autoplay=true&amp;autostartmute=true" target="_blank" rel="noopener noreferrer">Сравнить с прямым плеером RUTUBE</a></p>
 <details open><summary>Состояние и сообщения плеера (не отправляются)</summary><pre id="status" aria-live="polite"></pre></details>
-<script src="./stage.js?v=cinema-native-20261206-v1"></script>
+<script src="./stage.js?v=cinema-clean-20261206-v1"></script>
 <script>
 'use strict';
 const media=document.querySelector('#sample'),status=document.querySelector('#status');
@@ -38,7 +38,7 @@ function run(){
 }
 let questionWindow=null;
 document.querySelector('#preview').addEventListener('click',()=>{
- questionWindow=window.open('./question-preview.html?v=cinema-native-20261206-v1','qwiz-cinema-test','popup=yes,width=1020,height=780');
+ questionWindow=window.open('./question-preview.html?v=cinema-clean-20261206-v1','qwiz-cinema-test','popup=yes,width=1020,height=780');
 });
 window.addEventListener('message',e=>{
  if(e.origin!==location.origin||e.source!==questionWindow||e.data?.type!=='qwiz-preview-ready')return;
