@@ -342,3 +342,32 @@ test('Team settings stay visible on start and the final screen only shows one ra
  await expect(page.locator('#hostTeamTop li')).toHaveCount(3);
  await expect(page.locator('#teamSettings')).toBeVisible();
 });
+
+test('Team explanations and successful actions only show by the relevant hovered or focused control',async({page})=>{
+ await boot(page,1440);
+ await page.evaluate(()=>{
+  const s={...window.roomFixture,phase:'lobby',index:-1,team_mode:'random',
+   team_lobby:{mode:'random',confirmed:false}};
+  window.roomFixture=s;state.room=s;renderLive(s);
+ });
+ const help=page.locator('#teamModeTip'), mode=page.locator('#teamModeWheel');
+ const success=page.locator('#teamMessage'),shuffle=page.locator('#shuffleTeams');
+ await expect(help).toHaveCSS('opacity','0');
+ const initial=await page.locator('#teamManager').evaluate(n=>n.offsetHeight);
+ await expect(mode).toHaveAccessibleDescription(/случайно/);
+ await mode.hover();
+ await expect(help).toHaveCSS('opacity','1');
+ expect(await page.locator('#teamManager').evaluate(n=>n.offsetHeight)).toBe(initial);
+ await page.mouse.move(0,0);
+ await expect(help).toHaveCSS('opacity','0');
+ await mode.press('Home');
+ await expect(help).toHaveCSS('opacity','1');
+ await shuffle.click();
+ await expect(success).toHaveText('Участники распределены случайно и поровну.');
+ await expect(success).toHaveCSS('opacity','1');
+ await page.locator('#copyRoomUrl').hover();
+ await expect(success).toHaveCSS('opacity','0');
+ await page.evaluate(()=>msg('teamMessage','Не удалось сохранить команды.',true));
+ await expect(success).toBeVisible();
+ await expect(success).toHaveCSS('opacity','1');
+});

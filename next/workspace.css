@@ -2498,13 +2498,6 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 #shuffleTeams{grid-area:1/2}
 #confirmTeams,#hostRestartElection{grid-area:1/3}
 .host-settings .team-setup-actions [hidden]{display:block!important;visibility:hidden}
-.host-settings #teamModeHelp{grid-column:1/-1;margin:0;block-size:2.8em;line-height:1.4}
-.team-settings-feedback{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);height:32px;margin:0 0 6px}
-.host-settings #teamEditHint,.host-settings #teamMessage{
- grid-area:1/1;margin:0;min-height:0;font-size:11px;line-height:15px;overflow:auto;scrollbar-width:thin
-}
-.host-settings #teamMessage{background:#fff}
-.host-settings #teamMessage:empty{background:none;pointer-events:none}
 #hostRoomDirectory .host-directory-heading .small-button{min-height:42px}
 #hostRoomDirectory .room-row{padding:12px 14px;border-radius:14px;min-height:0;box-shadow:none}
 #hostRoomDirectory .room-row h3{font-size:16px;margin:5px 0 2px;overflow-wrap:anywhere}
@@ -2522,10 +2515,6 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 }
 @media(max-width:520px){
  .team-setup-actions #shuffleTeams .ui-icon{display:none}
-}
-@media(min-width:520px){
- .host-settings #teamModeHelp{block-size:1.4em}
- .team-settings-feedback{height:30px}
 }
 
 .cinema-bank-preview{border:0;border-radius:18px;padding:0;width:min(1020px,calc(100vw - 20px));height:min(780px,calc(100dvh - 20px));overflow:hidden;background:#faf9fd}
@@ -2659,13 +2648,9 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 .host-settings .host-room-tools .host-audio-controls{justify-self:end;justify-content:flex-end}
 .host-settings #teamManager{margin:0;padding:0;border:0}
 .host-settings .host-room-tools #teamSettings{margin:0;min-width:0}
-.host-settings .host-room-tools #teamModeHelp{block-size:2.8em;min-block-size:2.8em}
 .host-settings .host-room-tools #copyRoomUrl{white-space:nowrap}
 .host-settings .host-room-tools .host-copy-slot{margin-bottom:5px}
 .host-settings .host-room-tools .team-setup-actions button{overflow-wrap:normal}
-@container room-tools (max-width:255px){
- .host-settings .host-room-tools #teamModeHelp{block-size:4.2em}
-}
 @container room-tools (min-width:620px){
  .host-settings .host-room-tools{grid-template-columns:auto minmax(0,1fr) auto;column-gap:12px;align-items:center}
  .host-settings .host-room-tools #teamSettings{
@@ -2677,12 +2662,40 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
  .host-settings .host-room-tools .host-copy-slot{margin-bottom:0}
 }
 @container room-tools (min-width:890px){
- .host-settings .host-room-tools{align-items:end;padding-bottom:18px}
+ .host-settings .host-room-tools{align-items:end}
  .host-settings .host-room-tools #teamSettings{
   position:relative;grid-template-columns:minmax(92px,.8fr) minmax(122px,1fr) minmax(248px,2.2fr);
   padding:0;border:0;background:none;
  }
  .host-settings .host-room-tools .team-setup-actions{grid-column:3}
  .host-settings .host-room-tools .team-setup-actions #shuffleTeams .ui-icon{display:inline-block}
- .host-settings .host-room-tools #teamModeHelp{position:absolute;inset:100% 0 auto;block-size:1.4em;min-block-size:0;font-size:10px;margin-top:2px;pointer-events:none}
+}
+
+/* Help belongs to the control, not the layout. Keep live announcements and
+   save errors available independently of pointer hover. */
+.host-settings .team-mode-hint,.host-settings .team-settings-feedback{position:relative;min-width:0}
+.host-settings .team-help-tip,.host-settings #teamMessage:not(.error):not(:empty){
+ position:absolute;z-index:8;inset-block-start:100%;margin:4px 0 0;padding:7px 10px;
+ box-sizing:border-box;border:1px solid #ded0f2;border-radius:9px;
+ background:#fbf8ff;box-shadow:0 5px 14px #30204520;
+ color:#463661;font-size:11px;font-weight:650;line-height:1.45;
+ pointer-events:none;opacity:0;
+}
+.host-settings .team-help-tip{inset-inline-end:0;inline-size:min(238px,calc(100vw - 88px))}
+.host-settings .team-help-tip p{margin:0;color:inherit}
+.host-settings .team-help-tip p:not(:empty)+p:not(:empty){margin-block-start:4px;font-weight:500}
+.host-settings #teamMessage:not(.error):not(:empty){inset-inline:0 auto;max-inline-size:100%;inset-block-start:0}
+.host-settings #teamMessage:empty{display:none}
+.host-settings #teamMessage.error{margin:0 0 8px;color:#8d2846}
+.host-settings .team-mode-hint:has(:focus-visible) .team-help-tip,
+.host-settings #teamManager:has(#applyTeamSettings:focus-visible) #teamMessage[data-action="settings"]:not(.error),
+.host-settings #teamManager:has(#shuffleTeams:focus-visible) #teamMessage[data-action="shuffle"]:not(.error),
+.host-settings #teamManager:has(#confirmTeams:focus-visible) #teamMessage[data-action="confirm"]:not(.error),
+.host-settings #teamManager:has(#hostRestartElection:focus-visible) #teamMessage[data-action="restart_election"]:not(.error){opacity:1}
+@media(hover:hover){
+ .host-settings .team-mode-hint:hover .team-help-tip,
+ .host-settings #teamManager:has(#applyTeamSettings:hover) #teamMessage[data-action="settings"]:not(.error),
+ .host-settings #teamManager:has(#shuffleTeams:hover) #teamMessage[data-action="shuffle"]:not(.error),
+ .host-settings #teamManager:has(#confirmTeams:hover) #teamMessage[data-action="confirm"]:not(.error),
+ .host-settings #teamManager:has(#hostRestartElection:hover) #teamMessage[data-action="restart_election"]:not(.error){opacity:1}
 }
