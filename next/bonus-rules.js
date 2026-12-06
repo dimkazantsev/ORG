@@ -1,19 +1,27 @@
 'use strict';
-// Edit the same local cards as the round editor. Only the normal build save writes.
+// Group only settings supported by at least two cards, intersecting their legal ranges.
 window.QwizBonusSettings=(()=>{
  const mode=c=>c?.settings?.arcade_mode;
  const low=c=>['blitz','sequence_memory'].includes(mode(c));
  const active=c=>['tug','blitz','captain','sequence_memory'].includes(mode(c))&&['round','bonus','duel'].includes(c.type);
  const timing=c=>c.settings.bonus_vote_seconds==null?'auto':String(c.settings.bonus_vote_seconds);
- const voteMin=2,voteMax=2147480000; // Two voting stages; headroom for the SQL integer deadline arithmetic.
- const fixedTime=value=>/^[0-9]+$/.test(String(value))&&Number(value)>=voteMin&&Number(value)<=voteMax;
- const allowed=value=>value==='auto'||fixedTime(value);
+ const voteMin=2,voteMax=2147480000;
+ const valid=(v,min,max)=>v!==''&&Number.isInteger(Number(v))&&Number(v)>=min&&Number(v)<=max;
+ const fixedTime=v=>/^\d+$/.test(String(v))&&valid(v,voteMin,voteMax);
+ const allowed=v=>v==='auto'||fixedTime(v);
+ const durationRules={tug:[30,120,45,0],blitz:[30,120,60,0],captain:[90,120,100,0],sequence_memory:[44,129,54,9]};
+ const duration=c=>{
+  const [min,max,def,offset]=durationRules[mode(c)];
+  const configured=Number(c.settings.arcade_seconds);
+  return c.settings.arcade_seconds==null||!Number.isFinite(configured)?def:Math.min(max,Math.max(min,configured+offset));
+ };
  const help={
-  arcade_score_points:'Столько баллов добавится к общему счёту квиза '+ 'за победу или правильный ответ в этой мини-игре.',
-  bonus_min_points:'Сколько очков нужно набрать в самой мини-игре, чтобы получить право голосовать за эффект. Это не общий счёт квиза.',
-  bonus_percent:'Какая доля команды должна сыграть. Например, при 70% в команде из 10 человек должны сыграть минимум 7.',
-  bonus_lead:'На сколько очков нужно опередить ближайшего соперника в этой игре. Например, при счёте 42:35 отрыв равен 7. Ноль снимает требование к отрыву.',
-  bonus_vote_seconds:'Общий лимит на оба голосования. Введите целое число секунд, не меньше двух. Если оставить поле пустым, действует правило игры.'
+  arcade_score_points:'Начисление в общий рейтинг за победу или правильный ответ.',
+  bonus_min_points:'Минимум очков внутри мини-игры для допуска к голосованию.',
+  bonus_percent:'Доля команды, которая должна сыграть. При 70% из десяти человек нужны семь.',
+  bonus_lead:'Насколько нужно опередить ближайшего соперника. 0 отключает порог.',
+  arcade_seconds:'Полная длительность мини-игры, включая чтение инструкции «Секретного кода».',
+  bonus_vote_seconds:'Общее время на выбор стратегии и эффекта, отдельно от времени игры.'
  };
  const fields=c=>[
   ['arcade_score_points','Баллы в рейтинг',0,low(c)?10:200,low(c)?10:15],
@@ -21,8 +29,42 @@ window.QwizBonusSettings=(()=>{
   ...(['tug','sequence_memory'].includes(mode(c))?[['bonus_percent','Участие команды, %',50,100,70]]:[]),
   ...(mode(c)==='blitz'?[]:[['bonus_lead','Минимальный отрыв в очках',0,200,15]])
  ];
- const value=(c,[key,,,,fallback])=>c.settings[key]??fallback;
- const valid=(v,min,max)=>v!==''&&Number.isInteger(Number(v))&&Number(v)>=min&&Number(v)<=max;
+ const allFields=c=>[...fields(c),['arcade_seconds','Время мини-игры, сек.',...durationRules[mode(c)].slice(0,3)],['bonus_vote_seconds','Время голосования, сек.',voteMin,voteMax,'auto']];
+ const value=(c,[key,,,,fallback])=>key==='arcade_seconds'?duration(c):key==='bonus_vote_seconds'?timing(c):c.settings[key]??fallback;
+ function setValue(c,key,v){
+  if(key==='bonus_vote_seconds'&&v==='auto')delete c.settings[key];
+  else c.settings[key]=key==='arcade_seconds'?Number(v)-durationRules[mode(c)][3]:Number(v);
+ }
+ function groups(cards){
+  const buckets=new Map();
+  for(const c of cards.filter(active))for(const f of allFields(c)){
+   const [key,label,min,max]=f;
+   if(!buckets.has(key))buckets.set(key,{key,label,min,max,cards:[],values:new Set()});
+   const g=buckets.get(key);
+   g.min=Math.max(g.min,min);g.max=Math.min(g.max,max);g.cards.push(c);g.values.add(String(value(c,f)));
+  }
+  return buckets;
+ }
+ function applyShared(cards,changes){
+  const by=groups(cards), entries=Object.entries(changes);
+  if(!entries.length||entries.some(([k,v])=>{
+   const g=by.get(k);
+   return !g||g.cards.length<2||!(k==='bonus_vote_seconds'&&v==='auto'||valid(v,g.min,g.max));
+  }))return false;
+  for(const [k,v] of entries)for(const c of by.get(k).cards)setValue(c,k,v);
+  return true;
+ }
+ function inherit(cards,c){
+  if(!active(c))return;
+  for(const f of allFields(c)){
+   const [key,,min,max]=f,g=groups(cards).get(key);
+   if(g?.cards.length<2||g?.values.size!==1)continue;
+   const v=[...g.values][0];
+   if(key==='bonus_vote_seconds'&&v==='auto'||valid(v,min,max))setValue(c,key,v);
+  }
+  const others=cards.filter(active);
+  if(others.length>=2&&others.every(game=>game.settings.adaptive_team_size===true))c.settings.adaptive_team_size=true;
+ }
  function issues(c){
   if(!active(c))return [];
   const invalid=fields(c).filter(f=>!valid(value(c,f),f[2],f[3])).map(([,label,min,max])=>label+': от '+min+' до '+max);
@@ -32,90 +74,94 @@ window.QwizBonusSettings=(()=>{
  const summary=c=>fields(c).map((f,i)=>{
   const v=value(c,f);
   return i===0?'В рейтинг: +'+v:f[0]==='bonus_min_points'?'От '+v+' игровых очков':f[0]==='bonus_percent'?'Участие от '+v+'%':'Отрыв от '+v;
- }).concat((mode(c)==='blitz'?['Правильный ответ']:[]).concat(c.settings.adaptive_team_size===true?['Учёт размера команд']:[])).join(' · ');
- function applyTime(cards,value){
-  if(!allowed(value))return false;
-  for(const c of cards.filter(active)){
-   if(value==='auto')delete c.settings.bonus_vote_seconds;
-   else c.settings.bonus_vote_seconds=Number(value);
-  }
+ }).concat([duration(c)+' с игры'],mode(c)==='blitz'?['Правильный ответ']:[],c.settings.adaptive_team_size===true?['Учёт размера команд']:[]).join(' · ');
+ function applyTime(cards,v){
+  if(!allowed(v))return false;
+  for(const c of cards.filter(active))setValue(c,'bonus_vote_seconds',v);
   return true;
  }
- let getCards=()=>[], onChange=()=>{};
- function syncTime(reset=false){
-  const input=document.getElementById('buildVoteTime'), times=new Set(getCards().filter(active).map(timing));
-  const common=times.size===1?[...times][0]:'';
-  if(reset)input.value=fixedTime(common)?common:'';
-  const invalid=input.validity.badInput||(input.value!==''&&!fixedTime(input.value));
-  document.getElementById('buildVoteError').hidden=!invalid;
-  input.setAttribute('aria-invalid',String(invalid));
-  document.getElementById('buildApplyVote').disabled=invalid||!fixedTime(input.value)||times.size===0||common===input.value;
-  document.getElementById('buildVoteCurrent').textContent=times.size>1?'Сейчас: разное время по играм.':
-    fixedTime(common)?'Сейчас: '+common+' сек. во всех мини-играх.':
-    times.has('auto')?'Общее время пока не задано. Действуют правила мини-игр.':'';
- }
- function fieldMarkup(f,v,i,esc){
-  const [key,label,min,max]=f,id='buildBonus-'+i+'-'+key,timer=key==='bonus_vote_seconds';
-  return '<label for="'+id+'"><span>'+label+'</span><input id="'+id+'" type="number" inputmode="numeric" step="1"'+
-   (timer?' placeholder="Не задано"':' required')+' min="'+min+'" max="'+max+'" data-bonus-key="'+key+
-   '" aria-describedby="'+id+'-help" value="'+esc(v)+'"><small id="'+id+'-help">'+help[key]+'</small></label>';
+ const $=id=>document.getElementById(id);
+ let getCards=()=>[],onChange=()=>{},viewEsc,viewTitle;
+ function fieldMarkup({key,label,min,max},v,id,esc,shared=false,meta=''){
+  const attr=shared?'data-shared-bonus':'data-bonus-key',timer=key==='bonus_vote_seconds';
+  return '<label for="'+id+'"><span>'+label+'</span><input id="'+id+'" type="number" inputmode="numeric" step="1" min="'+min+'" max="'+max+
+   '" '+attr+'="'+key+'" aria-describedby="'+id+'-help" value="'+esc(v==='auto'?'':v??'')+'"'+
+   (v===undefined?' placeholder="Разные значения"':timer?' placeholder="По правилам игры"':'')+
+   '><small id="'+id+'-help">'+help[key]+'</small>'+(meta?'<small class="shared-bonus-scope">'+esc(meta)+'</small>':'')+'</label>';
  }
  function render(cards,esc,title){
-  const el=document.getElementById('buildBonusRows'),list=cards.filter(active);
-  for(const id of ['bonusShared','bonusGamesHead','buildBonusTime'])document.getElementById(id).hidden=list.length===0;
+  viewEsc=esc;viewTitle=title;
+  const el=$('buildBonusRows'),open=new Set([...el.querySelectorAll('details[open]')].map(e=>e.dataset.bonusCard));
+  const list=cards.filter(active),by=groups(cards),common=[...by.values()].filter(g=>g.cards.length>=2);
+  $('bonusShared').hidden=!common.length;
+  $('bonusGamesHead').hidden=!list.length;
+  $('buildBonusTime').hidden=!common.length;
+  $('buildSharedBonusFields').innerHTML=common.map(g=>{
+   const current=g.values.size===1?[...g.values][0]:undefined;
+   return fieldMarkup(g,current,g.key==='bonus_vote_seconds'?'buildVoteTime':'shared-'+g.key,esc,true,
+    g.cards.length===list.length?'Все '+list.length+' мини-игры':g.cards.map(title).join(', '));
+  }).join('');
   el.innerHTML=list.length?list.map(c=>{
    const i=cards.indexOf(c);
-   const [score,...limits]=fields(c);
-   const group=(label,controls)=>'<fieldset><legend>'+label+'</legend><div class="bonus-field-grid">'+controls+'</div></fieldset>';
-   return '<details class="build-bonus-row" data-bonus-card="'+i+'"><summary><strong>'+esc((i+1)+'. '+title(c))+'</strong><span data-bonus-summary>'+esc(summary(c))+'</span></summary><div class="build-bonus-fields">'+
-    group('Начисление баллов',fieldMarkup(score,value(c,score),i,esc))+
-    (limits.length?group('Допуск к голосованию',limits.map(f=>fieldMarkup(f,value(c,f),i,esc)).join('')):'')+
-    group('Таймер',fieldMarkup(['bonus_vote_seconds','Время для этой игры, сек.',voteMin,voteMax],timing(c)==='auto'?'':timing(c),i,esc))+'</div></details>';
+   const controls=allFields(c).filter(([key])=>by.get(key).cards.length===1).map(f=>
+    fieldMarkup({key:f[0],label:f[1],min:f[2],max:f[3]},value(c,f),'buildBonus-'+i+'-'+f[0],esc)).join('');
+   const challenge=mode(c)==='sequence_memory'?
+    '<label>Испытание «Секретного кода»<select data-special-challenge>'+[...$('cardSecretChallenge').options].map(o=>
+     '<option value="'+esc(o.value)+'"'+(String(c.settings.secret_challenge||0)===o.value?' selected':'')+'>'+esc(o.textContent)+'</option>').join('')+'</select></label>':'';
+   const adaptive=list.length===1?'<label class="build-adaptive-toggle"><input type="checkbox" data-local-adaptive'+(c.settings.adaptive_team_size===true?' checked':'')+'> Подстраивать под размер команд</label>':'';
+   return '<details class="build-bonus-row" data-bonus-card="'+i+'"'+(open.has(String(i))?' open':'')+'><summary><strong>'+esc((i+1)+'. '+title(c))+
+    '</strong><span data-bonus-summary>'+esc(summary(c))+'</span></summary><div class="build-bonus-fields"><div class="bonus-field-grid">'+controls+challenge+adaptive+
+    '</div>'+(!controls&&!challenge&&!adaptive?'<p class="small-help">У этой карточки все параметры заданы выше.</p>':'')+'</div></details>';
   }).join(''):'<p class="empty">В этой сборке нет мини-игр с бонусным голосованием. Их можно добавить во вкладке «Раунды».</p>';
-  const toggle=document.getElementById('buildAdaptiveTeamSize');
-  toggle.disabled=!list.length;
-  const selected=list.filter(c=>c.settings.adaptive_team_size===true).length;
-  toggle.checked=selected>0&&selected===list.length;
-  toggle.indeterminate=selected>0&&selected<list.length;
-  document.getElementById('buildAdaptiveSettings').hidden=!list.length;
-  syncTime(true);
+  const toggle=$('buildAdaptiveTeamSize'),n=list.filter(c=>c.settings.adaptive_team_size===true).length;
+  toggle.disabled=list.length<2;
+  toggle.checked=n>0&&n===list.length;
+  toggle.indeterminate=n>0&&n<list.length;
+  $('buildAdaptiveSettings').hidden=list.length<2;
+  $('buildVoteCurrent').textContent=common.some(g=>g.values.size>1)?'Разные значения уже сохранены по играм. Изменятся только заполненные поля.':'Меняются только поля, которые вы отредактировали.';
+  syncShared();
+ }
+ function syncShared(){
+  const pending=[...$('buildSharedBonusFields').querySelectorAll('[data-touched]')];
+  const bad=pending.find(input=>input.validity.badInput||input.value!==''&&!input.validity.valid);
+  $('buildVoteError').hidden=!bad;
+  $('buildVoteError').textContent=bad?'Допустимое значение: целое число от '+bad.min+' до '+bad.max+'.':'';
+  $('buildApplyVote').disabled=!!bad||!pending.some(input=>input.value!=='');
  }
  function bind(cards,changed){
   getCards=cards;onChange=changed;
-  document.getElementById('buildAdaptiveTeamSize').addEventListener('change',e=>{
-   const enabled=e.target.checked, list=getCards();
-   list.forEach((c,i)=>{
-    if(!active(c))return;
-    if(enabled)c.settings.adaptive_team_size=true;
+  $('buildAdaptiveTeamSize').addEventListener('change',e=>{
+   for(const c of getCards().filter(active)){
+    if(e.target.checked)c.settings.adaptive_team_size=true;
     else delete c.settings.adaptive_team_size;
-    const row=document.querySelector('[data-bonus-card="'+i+'"] [data-bonus-summary]');
-    if(row)row.textContent=summary(c);
+   }
+   getCards().forEach((c,i)=>{
+    const label=document.querySelector('[data-bonus-card="'+i+'"] [data-bonus-summary]');
+    if(label&&active(c))label.textContent=summary(c);
    });
    onChange();
   });
-  document.getElementById('buildVoteTime').addEventListener('input',()=>syncTime());
-  document.getElementById('buildApplyVote').addEventListener('click',()=>{
-   const input=document.getElementById('buildVoteTime');
-   if(!input.validity.valid||!fixedTime(input.value)||!applyTime(getCards(),input.value))return;
-   for(const field of document.querySelectorAll('#buildBonusRows [data-bonus-key=bonus_vote_seconds]'))field.value=input.value;
-   syncTime(true);onChange();
+  $('buildSharedBonusFields').addEventListener('input',e=>{e.target.dataset.touched='true';syncShared()});
+  $('buildApplyVote').addEventListener('click',()=>{
+   const changes=Object.fromEntries([...$('buildSharedBonusFields').querySelectorAll('[data-touched]')].filter(x=>x.value!=='').map(x=>[x.dataset.sharedBonus,x.value]));
+   if(!applyShared(getCards(),changes))return;
+   render(getCards(),viewEsc,viewTitle);onChange();
   });
-  document.getElementById('buildBonusRows').addEventListener('input',e=>{
+  $('buildBonusRows').addEventListener('input',e=>{
    const field=e.target,key=field.dataset.bonusKey,row=field.closest('[data-bonus-card]');
-   if(!key||!row)return;
+   if(!row)return;
    const c=getCards()[Number(row.dataset.bonusCard)];
    if(!active(c))return;
-   if(key==='bonus_vote_seconds'){
-    if(field.value===''&&!field.validity.badInput)delete c.settings.bonus_vote_seconds;
-    else c.settings.bonus_vote_seconds=field.value===''?'':Number(field.value);
-    syncTime();
-   }else{
-    if(!fields(c).some(f=>f[0]===key))return;
-    c.settings[key]=field.value===''?'':Number(field.value);
-    row.querySelector('[data-bonus-summary]').textContent=summary(c);
-   }
+   if(field.matches('[data-special-challenge]'))c.settings.secret_challenge=Number(field.value);
+   else if(field.matches('[data-local-adaptive]')){
+    if(field.checked)c.settings.adaptive_team_size=true;
+    else delete c.settings.adaptive_team_size;
+   }else if(key==='bonus_vote_seconds'&&!field.value&&!field.validity.badInput)setValue(c,key,'auto');
+   else if(key&&field.validity.valid&&field.value!=='')setValue(c,key,field.value);
+   else return;
+   row.querySelector('[data-bonus-summary]').textContent=summary(c);
    onChange();
   });
  }
- return Object.freeze({render,bind,issues,applyTime,timing,fields});
+ return Object.freeze({render,bind,issues,applyTime,timing,fields,groups,applyShared,inherit,duration});
 })();

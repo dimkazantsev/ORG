@@ -47,3 +47,23 @@ test('Teacher can choose a positive whole-second window outside 18–24',()=>{
   assert.equal(api.timing(tap),'3600');
  }
 });
+
+test('Common fields are applied only to participating game types and use intersected limits',()=>{
+ const tap=card('tug',{bonus_percent:90}),blitz=card('blitz'),captain=card('captain'),secret=card('sequence_memory');
+ const settings=api.groups([tap,blitz,captain,secret]);
+ assert.deepEqual([settings.get('arcade_seconds').min,settings.get('arcade_seconds').max],[90,120]);
+ assert.equal(settings.get('bonus_percent').cards.length,2);
+ assert.equal(api.applyShared([tap,blitz,captain,secret],{arcade_seconds:89,arcade_score_points:0}),false);
+ assert.equal(tap.settings.arcade_score_points,undefined);
+ assert.equal(api.applyShared([tap,blitz,captain,secret],{arcade_seconds:100,arcade_score_points:7,bonus_percent:80}),true);
+ assert.equal(blitz.settings.arcade_seconds,100);
+ assert.equal(secret.settings.arcade_seconds,91);
+ assert.equal(api.duration(secret),100);
+ assert.equal(tap.settings.bonus_percent,80);
+ assert.equal(blitz.settings.bonus_percent,undefined);
+ assert.equal(api.applyShared([tap,blitz],{bonus_percent:70}),false);
+ const another=card('sequence_memory');
+ api.inherit([tap,blitz,captain,secret],another);
+ assert.equal(another.settings.arcade_score_points,7);
+ assert.equal(api.duration(another),100);
+});

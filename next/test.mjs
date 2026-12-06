@@ -519,7 +519,7 @@ test('2026 quiz round flow: editor, countdown, score displays and two-stage vote
  const map=readFileSync(new URL('./russia-geo.js',import.meta.url),'utf8');
  const dbGate=readFileSync(new URL('./migrations/20261025_bonus_gate_host_next.sql',import.meta.url),'utf8');
  for(const id of ['openGamesPalette','generalLeadSeconds','generalStatsSeconds','generalOpenBonusRules','hostProjectorMusic',
-   'buildBonuses','buildVoteTime','buildApplyVote','buildBonusRows','buildCheck','buildTry'])assert.match(studio,new RegExp('id="'+id+'"'));
+   'buildBonuses','buildSharedBonusFields','buildApplyVote','buildBonusRows','buildCheck','buildTry'])assert.match(studio,new RegExp('id="'+id+'"'));
  // Bonus thresholds must have exactly one editor: General Settings no longer owns them.
  for(const obsolete of ['generalBonusPercent','generalBonusLead'])assert.doesNotMatch(studio,new RegExp('id="'+obsolete+'"'));
  assert.doesNotMatch(studio,/Порог 70% участия; дополнительно нужны не менее 25 игровых очков/);

@@ -732,6 +732,7 @@ function appendCard(type='round',arcadeMode=null){
  if(state.cards.length>=60){msg('buildMessage','Не больше 60 карточек.',true);return null}
  const added=card(type);
  if(arcadeMode&&arcadeGames[arcadeMode]){const meta=arcadeGames[arcadeMode];added.title=meta.title;added.icon=meta.icon;added.settings.arcade_mode=arcadeMode;added.settings.arcade_seconds=meta.seconds;if(arcadeMode==='sequence_memory'){added.settings.secret_challenge=0;added.settings.bonus_lead=0;added.settings.bonus_min_points=3;added.settings.arcade_score_points=10;}}
+ window.QwizBonusSettings.inherit(state.cards,added);
  state.cards.splice(cardInsertIndex(),0,added);
  state.selectedCard=added;
  renderCards();
@@ -740,7 +741,7 @@ function appendCard(type='round',arcadeMode=null){
 function cardDesc(c){const settings=c.settings||{};
  if(settings.arcade_mode==='russia_map')return 'География России · карта · '+(settings.geo_count||15)+' случайных субъектов каждому игроку · '+((settings.geo_count||15)*((settings.seconds||30)+(settings.answer_seconds||10)))+' сек. · '+(settings.seconds||30)+' сек. на вопрос · '+(settings.answer_seconds||10)+' сек. на ответ';
   if(settings.arcade_mode==='sequence_memory')return 'Последовательность символов · '+(settings.secret_challenge?'испытание №'+settings.secret_challenge:'случайное из 30')+' · все игроки · средний балл команды';
-  if(arcadeGames[settings.arcade_mode])return 'Командная мини-игра · '+Math.max(30,Math.min(120,Number(settings.arcade_seconds)||arcadeGames[settings.arcade_mode].seconds))+' секунд · командное голосование за усиления';
+  if(arcadeGames[settings.arcade_mode])return 'Командная мини-игра · '+window.QwizBonusSettings.duration(c)+' секунд · командное голосование за усиления';
  if(c.type==='round'){const geography=state.topics.some(t=>t.id===c.topic_id&&t.name==='География России');const selected=geography?(settings.geo_modes||[]).map(m=>({capital:'Административный центр',district:'Федеральный округ'}[m]||m)):(settings.flag_modes||[]).map(titleKind);return (c.topic_id?nameTopic(c.topic_id):'Тема не выбрана')+' · '+(selected.length?selected.join(', '):'Выберите механики перед запуском')+' · '+(settings.count||5)+' вопр. · '+(settings.seconds||30)+' сек. · ответ '+(settings.answer_seconds||10)+' сек.';}
  if(c.type==='intro')return 'Анимированная заставка перед первым раундом';
  if(c.type==='break')return 'Музыкальная пауза между раундами';
@@ -755,7 +756,7 @@ function renderCards(){state.cards=state.cards.filter(c=>c.settings?.arcade_mode
   esc((c.settings.geo_count||15)+' субъектов · '+(c.settings.seconds||30)+' с на выбор · '+(c.settings.answer_seconds||10)+' с на ответ'):
   mode==='sequence_memory'?esc(c.settings.secret_challenge?'Задание №'+c.settings.secret_challenge+' · средний балл команды':'Случайное задание · средний балл команды'):
   mode&&arcadeGames[mode]?
-  esc(Math.max(30,Math.min(120,Number(c.settings.arcade_seconds)||arcadeGames[mode].seconds))+' с · голосование за эффект'):desc;
+  esc(window.QwizBonusSettings.duration(c)+' с · голосование за эффект'):desc;
  const editLabel=final?'Настроить финал':c.type==='intro'?'Настроить вступление':mode||c.type==='bonus'||c.type==='duel'?'Настроить игру':c.type==='round'?'Настроить раунд':'Настроить карточку';
  return '<article class="round-card'+(c===state.selectedCard?' is-selected':'')+'" data-index="'+i+'" data-type="'+esc(c.type)+'" data-mechanic="'+esc(c.settings?.arcade_mode||'')+'" tabindex="0" role="group" aria-current="'+(c===state.selectedCard?'true':'false')+'" aria-label="'+title+'. Выбрать позицию вставки; двойное нажатие — настройки" draggable="'+!final+'">'+
  '<div class="round-card-heading"><span class="round-icon" aria-hidden="true">'+emblem+'</span><h3 title="'+title+'">'+title+'</h3><span class="small-help" aria-label="Карточка '+(i+1)+'">'+(i+1).toString().padStart(2,'0')+'</span></div>'+
@@ -861,7 +862,6 @@ function editCard(i){state.editingCard=i;const c=state.cards[i],s=c.settings||{}
   if(geo){$('cardTopic').value=topicIdByName('География России')||'';
    $('cardGeoCount').value=s.geo_count||15;$('cardGeoSeconds').value=s.seconds||30;
    for(const item of all('#cardGeoModes input:not(:disabled)'))item.checked=Array.isArray(s.geo_modes)&&s.geo_modes.includes(item.value);}
- $('cardArcadeSeconds').value=Math.max(30,Math.min(120,Number(s.arcade_seconds)||arcade?.seconds||45));
  $('cardArcadeHelp').textContent=arcade?.help||'';
   $('cardSecretCodeSettings').hidden=s.arcade_mode!=='sequence_memory';
   $('cardSecretChallenge').value=String(s.secret_challenge||0);
@@ -940,8 +940,6 @@ function saveCard(event){
   flag_modes:flagQuestion?selected:[],
   geo_modes:mapMode?mapModes:(ordinaryGeo?geoSelected:[])};
  if(s.arcade_mode==='sequence_memory')nextSettings.secret_challenge=Math.max(0,Math.min(30,Number($('cardSecretChallenge').value)||0));
- if(arcadeGames[s.arcade_mode])
-  nextSettings.arcade_seconds=Math.max(30,Math.min(120,Number($('cardArcadeSeconds').value)||arcadeGames[s.arcade_mode].seconds));
  if(mapMode){
   nextSettings.geo_count=Math.max(1,Math.min(89,Number($('cardGeoCount').value)||15));
   nextSettings.seconds=Math.max(1,Math.min(120,Number($('cardSeconds').value)||30));
@@ -955,30 +953,55 @@ function saveCard(event){
  $('cardTopic').setCustomValidity('');
  $('cardDialog').close();renderCards();
 }
+const generalTimingFields=[
+ ['generalSeconds','seconds',10,120],['generalAnswerSeconds','answer_seconds',5,30],
+ ['generalLeadSeconds','lead_seconds',1,5],['generalStatsSeconds','stats_seconds',5,10]
+];
 function generalSettings(){
- const first=state.cards.find(c=>c.type==='round')?.settings||buildDefaults;
- $('generalLeadSeconds').value=first.lead_seconds??5;$('generalStatsSeconds').value=first.stats_seconds??7;
- $('generalSeconds').value=first.seconds||30;$('generalAnswerSeconds').value=first.answer_seconds||10;$('generalCount').value=first.count||5;$('generalSound').value=first.sound||'fanfare';
+ const rounds=state.cards.filter(c=>c.type==='round');
+ const games=state.cards.filter(c=>arcadeGames[c.settings?.arcade_mode]);
+ const fill=(id,key,cards=rounds)=>{
+  const control=$(id),values=new Set(cards.map(c=>String(c.settings?.[key]??buildDefaults[key])));
+  control.value=values.size>1?'':values.size===1?[...values][0]:buildDefaults[key];
+  control.placeholder=values.size>1?'Разные значения':'';
+  control.dataset.initial=control.value;
+ };
+ for(const [id,key] of generalTimingFields)fill(id,key,['lead_seconds','stats_seconds'].includes(key)?rounds.concat(games):rounds);
+ fill('generalCount','count');fill('generalSound','sound');
  $('generalApplyCount').checked=false;$('generalApplySound').checked=false;$('generalCount').disabled=true;$('generalSound').disabled=true;
- $('generalRoundCount').textContent=state.cards.filter(c=>c.type==='round').length;$('generalDialog').showModal();
+ $('generalRoundCount').textContent=rounds.length;
+ $('generalSettingsNotice').textContent='';
 }
 function saveGeneralSettings(event){
- event.preventDefault();const timing={seconds:Number($('generalSeconds').value),answer_seconds:Number($('generalAnswerSeconds').value),
- lead_seconds:Number($('generalLeadSeconds').value),stats_seconds:Number($('generalStatsSeconds').value)};
- if(timing.seconds<10||timing.seconds>120||timing.answer_seconds<5||timing.answer_seconds>30||
- timing.lead_seconds<1||timing.lead_seconds>5||timing.stats_seconds<5||timing.stats_seconds>10)return;
- if($('generalApplyCount').checked)timing.count=Number($('generalCount').value);
- if($('generalApplySound').checked)timing.sound=$('generalSound').value;
+ event.preventDefault();
+ const timing={};
+ for(const [id,key,min,max] of generalTimingFields){
+  const input=$(id),n=Number(input.value);
+  if(input.validity.badInput||input.value!==''&&(!Number.isInteger(n)||n<min||n>max)){input.reportValidity();return}
+  if(input.value!==''&&input.value!==input.dataset.initial)timing[key]=n;
+ }
+ if($('generalApplyCount').checked){
+  const n=Number($('generalCount').value);
+  if(!Number.isInteger(n)||n<1||n>100){$('generalSettingsNotice').textContent='Укажите число вопросов от 1 до 100.';return}
+  timing.count=n;
+ }
+ if($('generalApplySound').checked&&$('generalSound').value)timing.sound=$('generalSound').value;
+ if(!Object.keys(timing).length){$('generalSettingsNotice').textContent='Нет изменений для применения.';return}
  Object.assign(buildDefaults,timing);
  for(const c of state.cards){
-  if(c.type==='round')c.settings={...buildDefaults,...c.settings,...timing};
-  else if(['blitz','tug','captain'].includes(c.settings?.arcade_mode))
-   c.settings={...c.settings,stats_seconds:timing.stats_seconds,lead_seconds:timing.lead_seconds};
+  if(c.type==='round'){
+   c.settings={...c.settings,...timing};
+   if(c.settings.arcade_mode==='russia_map'&&(Object.hasOwn(timing,'seconds')||Object.hasOwn(timing,'answer_seconds')))
+    c.settings.geo_seconds=(c.settings.geo_count||15)*((c.settings.seconds||30)+(c.settings.answer_seconds||10));
+  }else if(arcadeGames[c.settings?.arcade_mode]){
+   if(timing.stats_seconds!==undefined)c.settings.stats_seconds=timing.stats_seconds;
+   if(timing.lead_seconds!==undefined)c.settings.lead_seconds=timing.lead_seconds;
+  }
  }
- $('generalDialog').close();renderCards();buildSaveNotice('Настройки применены в редакторе. Сохраните сборку, чтобы использовать их в игре.');QwizStage.audio.play('accept');
+ renderCards();$('generalSettingsNotice').textContent='Применено. Для новых комнат сохраните сборку.';
+ buildSaveNotice('Настройки применены в редакторе. Сохраните сборку, чтобы использовать их в игре.');QwizStage.audio.play('accept');
 }
 function openGeneralBonusRules(){
- $('generalDialog').close();
  setBuildEditorTab('bonuses');
  $('buildBonuses').scrollIntoView({block:'nearest'});
 }
@@ -994,7 +1017,7 @@ function setBuildEditorTab(tab){
   $(button.getAttribute('aria-controls')).hidden=!active;
  }
  if(tab==='bonuses')window.QwizBonusSettings.render(state.cards,esc,gameTitle);
- if(tab==='check')renderBuildCheck();
+ if(tab==='check'){generalSettings();renderBuildCheck()}
 }
 function buildSignature(){
  return JSON.stringify([$('buildTitle').value.trim(),state.cards.map(({type,title,icon,topic_id,settings})=>({type,title,icon,topic_id:topic_id||null,settings}))]);
@@ -1017,6 +1040,7 @@ function renderBuildCheck(){
  const status=$('buildCheckStatus');
  status.textContent=notes.join(' ')||'Сборка сохранена. Можно создать комнату.';
  status.dataset.ready=String(!notes.length);
+ $('buildCheckBadge').textContent=invalid?'Нужно проверить: '+invalid:saved&&playable?'Готово':'';
  $('buildCheckCards').innerHTML=launchPlanMarkup(plan,true);
  $('buildTry').disabled=!plan.length;
  $('buildGoLaunch').disabled=!saved||!playable||!!invalid||!named;
@@ -2008,7 +2032,7 @@ function wire(){
   syncQuestionPublishing();
  };
  $('questionForm').onsubmit=saveQuestion;
- $('newBuild').onclick=newBuild;$('generalSettings').onclick=generalSettings;$('generalForm').onsubmit=saveGeneralSettings;$('generalOpenBonusRules').onclick=openGeneralBonusRules;
+ $('newBuild').onclick=newBuild;$('generalForm').onsubmit=saveGeneralSettings;$('generalOpenBonusRules').onclick=openGeneralBonusRules;
  $('generalApplyCount').onchange=e=>{$('generalCount').disabled=!e.target.checked};$('generalApplySound').onchange=e=>{$('generalSound').disabled=!e.target.checked};
  QwizStage.decorateControls();
  QwizStage.iconLabel($('studioSound'),QwizStage.audio.enabled?'Звук включён':'Звук выключен',QwizStage.audio.enabled?'volume':'muted');
@@ -2083,7 +2107,7 @@ function wire(){
   if(target.hasAttribute('data-fix-bonus')){
    setBuildEditorTab('bonuses');
    const row=$('buildBonusRows').querySelector('[data-bonus-card="'+i+'"]');
-   if(row){row.open=true;row.querySelector('input:invalid, input')?.focus()}
+   if(row){row.open=true;(row.querySelector('input:invalid, input')||$('buildSharedBonusFields').querySelector('input'))?.focus()}
   }else{setBuildEditorTab('rounds');editCard(i)}
  };
  $('buildTry').onclick=startBuildPreview;
