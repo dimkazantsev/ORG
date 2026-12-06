@@ -2,7 +2,7 @@ name: QWIZ / deploy and verify stage transitions
 on:
   push:
     branches: [main]
-    paths: ['next/migrations/20261206_manual_next_bypasses_bonus_wait.sql', 'next/manual-next-postgres.test.mjs', '.github/workflows/qwiz-manual-next-20261206.yml']
+    paths: ['next/migrations/20261206_manual_next_bypasses_bonus_wait.sql', 'next/migrations/20261206_blitz_vote_early_cutoff.sql', 'next/manual-next-postgres.test.mjs', '.github/workflows/qwiz-manual-next-20261206.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,21 +50,25 @@ jobs:
              AND strpos(pg_get_functiondef('public.qwiz_tick(text)'::regprocedure), 'qwiz_stage_everyone_done')>0
              AND strpos(pg_get_functiondef('public.qwiz_boost_view(text)'::regprocedure), 'ballot.player_id=member.id')>0
              AND strpos(pg_get_functiondef('public.qwiz_vote_boost(uuid,text)'::regprocedure), 'ballot.player_id=member.id')>0
-             AND strpos(pg_get_functiondef('public.qwiz_party_control_checked(uuid,text,text)'::regprocedure), 'qwiz_control_revision')>0;
+             AND strpos(pg_get_functiondef('public.qwiz_party_control_checked(uuid,text,text)'::regprocedure), 'qwiz_control_revision')>0
+             AND strpos(pg_get_functiondef('public.qwiz_consensus_state(uuid,integer)'::regprocedure), 'qwiz_consensus_vote_cutoff(')>0
+             AND strpos(pg_get_functiondef('public.qwiz_consensus_vote(uuid,integer,text)'::regprocedure), 'qwiz_consensus_vote_cutoff(')>0;
           """
           args=['psql','-X','-w','-At','-v','ON_ERROR_STOP=1','-h',host,'-p','5432','-U',user,'-d','postgres']
-          migration=Path('next/migrations/20261206_manual_next_bypasses_bonus_wait.sql').read_text()
-          apply=subprocess.run(args,input=migration,text=True,env=env,timeout=30,capture_output=True)
-          if apply.returncode or 'COMMIT' not in apply.stdout:
-              for allowed in ('Manual Next expects the current pause, countdown and geography control',
-                              'Unexpected moderator vote gate; no functions changed',
-                              'Automatic Next expects completion-aware room ticks',
-                              'Unexpected two automatic vote wait points; no functions changed',
-                              'Incomplete automatic vote guard; no functions changed',
-                              'Unexpected strategy stage; no functions changed'):
-                  if allowed in apply.stderr:
-                      raise SystemExit(allowed)
-              raise SystemExit('QWIZ manual control migration was not committed')
+          for name in ('20261206_manual_next_bypasses_bonus_wait.sql','20261206_blitz_vote_early_cutoff.sql'):
+              migration=Path('next/migrations',name).read_text()
+              apply=subprocess.run(args,input=migration,text=True,env=env,timeout=30,capture_output=True)
+              if apply.returncode or 'COMMIT' not in apply.stdout:
+                  for allowed in ('Manual Next expects the current pause, countdown and geography control',
+                                  'Unexpected moderator vote gate; no functions changed',
+                                  'Automatic Next expects completion-aware room ticks',
+                                  'Unexpected two automatic vote wait points; no functions changed',
+                                  'Incomplete automatic vote guard; no functions changed',
+                                  'Unexpected strategy stage; no functions changed',
+                                  'Unexpected Blitz vote cutoff; no functions changed'):
+                      if allowed in apply.stderr:
+                          raise SystemExit(allowed)
+                  raise SystemExit('QWIZ stage migration was not committed: '+name)
           result=subprocess.run(args,input=sql,text=True,env=env,timeout=25,capture_output=True)
           if result.returncode or result.stdout.strip()!='t':
               raise SystemExit('Live control verification failed')
