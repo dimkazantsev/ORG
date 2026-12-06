@@ -701,38 +701,24 @@ function renderCards(){state.cards=state.cards.filter(c=>c.settings?.arcade_mode
  '<button type="button" class="card-trash round-trash" data-delete-card="'+i+'" title="Удалить" aria-label="Удалить карточку '+title+'">'+trashSvg+'</button>')+
  '</div></article>'; }).join('');updateCardSelection();setBuildEditorTab(state.editorTab||'rounds');}
 
-// This preview never creates a room or modifies a score. Question reads happen once per open.
+// This preview never creates a room or modifies a score. Draw one server sample per open.
 const sandboxQuestionReads=new Map();
 async function loadSandboxQuestions(card,active=()=>true){
- const settings=card.settings||{},topic=state.topics.find(t=>t.id===card.topic_id)?.name||'';
  if(!card.topic_id)throw Error('Сначала выберите тему в настройках карточки.');
- const requested=Math.min(100,Math.max(1,Number(settings.count)||5));
- const modes=topic==='Флаги мира'?(settings.flag_modes||[]):topic==='География России'?(settings.geo_modes||[]):[];
- const selected=[...new Set(modes.filter(Boolean))];
- const order=settings.order==='reverse'?'newest':'oldest';
- const load=async mode=>{
-  const params={search:'',sort:order,offset:Math.max(0,Number(settings.offset)||0),
-   limit:Math.min(100,Math.max(5,Math.ceil(requested/Math.max(1,selected.length))+3))};
-  const key=JSON.stringify([state.accountId,card.topic_id,topic,mode,settings.cinema_mode,order,params.offset,params.limit]);
-  let pending=sandboxQuestionReads.get(key);
-  if(!pending){
-   pending=(topic==='География России'
-    ?rpc('qwiz_geo_questions',{p_search:'',p_mode:mode,p_sort:order,p_offset:params.offset,p_limit:params.limit})
-    :studio('questions',{...params,topic_id:card.topic_id,kind:topic==='Флаги мира'?'flag':'',mode,cinema_mode:isCinemaName(topic)?settings.cinema_mode:undefined}))
-    .finally(()=>sandboxQuestionReads.delete(key));
-   sandboxQuestionReads.set(key,pending);
-  }
-  const response=await pending;
-  return (response?.items||[]).filter(q=>topic!=='Флаги мира'||q.tags?.includes('fw:published'));
- };
- const chunks=[];
- for(const mode of selected.length?selected:['']){if(!active())break;chunks.push(await load(mode));}
- const seen=new Set(),mixed=[],length=Math.max(0,...chunks.map(c=>c.length));
- for(let i=0;i<length;i++)for(const group of chunks){
-  const q=group[i];if(q&&q.id&&!seen.has(q.id)){seen.add(q.id);mixed.push(q)}
+ if(!active())return [];
+ const settings=card.settings||{},topic=state.topics.find(t=>t.id===card.topic_id)?.name||'';
+ const modes=topic==='Флаги мира'?settings.flag_modes:topic==='География России'?settings.geo_modes:[];
+ const params={p_topic:card.topic_id,p_modes:Array.isArray(modes)?[...new Set(modes.filter(Boolean))].sort():[],
+  p_cinema:isCinemaName(topic)?settings.cinema_mode||'':'',
+  p_count:Math.min(100,Math.max(1,Math.trunc(Number(settings.count)||5)))};
+ const key=JSON.stringify([state.accountId,params]);
+ let pending=sandboxQuestionReads.get(key);
+ if(!pending){
+  pending=rpc('qwiz_preview_round_sample',params).finally(()=>sandboxQuestionReads.delete(key));
+  sandboxQuestionReads.set(key,pending);
  }
- if(settings.order==='random')for(let i=mixed.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[mixed[i],mixed[j]]=[mixed[j],mixed[i]]}
- return mixed.slice(0,requested);
+ const result=await pending;
+ return active()?(result?.items||[]):[];
 }
 function previewEntry(c){
  const topic=state.topics.find(t=>t.id===c.topic_id)?.name||'';
@@ -813,7 +799,6 @@ function editCard(i){state.editingCard=i;const c=state.cards[i],s=c.settings||{}
   $('cardSecretCodeSettings').hidden=s.arcade_mode!=='sequence_memory';
   $('cardSecretChallenge').value=String(s.secret_challenge||0);
  $('cardCinemaMode').value=Object.hasOwn(cinemaModes,s.cinema_mode)?s.cinema_mode:'';
- $('cardOrder').value=s.order||'random';$('cardOffset').value=(s.offset||0)+1;
  $('cardTeamCap').value=s.team_cap||'';$('cardPlayerCap').value=s.player_cap||'';
  $('cardSound').value=s.sound||'fanfare';
  const selected=Array.isArray(s.flag_modes)?s.flag_modes:[];
@@ -877,8 +862,7 @@ function saveCard(event){
  // Only currently relevant selections reach the server. Hidden, leftover
  // checkboxes must never activate a mechanic from another topic.
  const nextSettings={...s,count:Number($('cardCount').value),seconds:Number($('cardSeconds').value),
-  answer_seconds:Number($('cardAnswerSeconds').value),order:$('cardOrder').value,
-  offset:Math.max(0,Number($('cardOffset').value)-1),
+  answer_seconds:Number($('cardAnswerSeconds').value),order:'random',offset:0,
   team_cap:$('cardTeamCap').value?Number($('cardTeamCap').value):null,
   player_cap:$('cardPlayerCap').value?Number($('cardPlayerCap').value):null,
   sound:$('cardSound').value,lead_seconds:s.lead_seconds??buildDefaults.lead_seconds,

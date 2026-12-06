@@ -561,3 +561,31 @@ test('Secret Code keypad and result badge fit the preview at phone, tablet and d
  await expect(screen).toContainText('В тесте:');
  expect(backend).toEqual([]);
 });
+
+test('Round preview requests a fresh server draw, and editor has no legacy order or offset controls',async({page})=>{
+ await page.evaluate(()=>{
+  state.accountId='teacher';
+  state.topics=[{id:'art',name:'Картины русских художников'}];
+  state.cards[1].topic_id='art';Object.assign(state.cards[1].settings,{count:1,order:'sequential',offset:197});
+  window.roundSampleCalls=[];
+  state.db={rpc:async(name,args)=>{
+   if(name!=='qwiz_preview_round_sample')return {data:{},error:null};
+   const n=window.roundSampleCalls.push(args);
+   return {data:{items:[{id:'art-'+n,kind:'image',prompt:'Выборка '+n,options:['А','Б','В','Г'],solution:{correct:0}}]},error:null};
+  }};
+  renderCards();
+ });
+ await page.locator('[data-edit-card="1"]').click();
+ await expect(page.locator('#cardDialog')).toBeVisible();
+ await expect(page.locator('.card-order-explainer')).toContainText('из всей темы');
+ await expect(page.locator('#cardOrder,#cardOffset')).toHaveCount(0);
+ await page.locator('#cardDialog [data-close="cardDialog"]').first().click();
+ for(let i=1;i<=2;i++){
+  await page.locator('[data-play-card="1"]').click();
+  await expect(page.locator('#cardPlaySteps option')).toHaveCount(4);
+  await page.locator('#cardPlaySteps').selectOption('1');
+  await expect(page.frameLocator('#cardStudentFrame').locator('.player-prompt h1')).toHaveText('Выборка '+i);
+  await page.locator('[data-card-close]').click();
+ }
+ expect(await page.evaluate(()=>window.roundSampleCalls)).toEqual(Array(2).fill({p_topic:'art',p_modes:[],p_cinema:'',p_count:1}));
+});
