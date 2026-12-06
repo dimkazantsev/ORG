@@ -27,9 +27,9 @@ window.addEventListener('message',e=>{
  const cinema=q.solution?.cinema===true,painting=q.tags?.includes('paintings:20261206');
  const music=q.kind==='audio'&&q.tags?.includes('music:20261206');
 
- $('previewMode').textContent=music?'Музыка · 15 с':painting?(q.solution?.painting_scope==='world'?'Картина · Мир':'Картина · Россия'):cinema?(QwizStage.rutubeSegment(q.solution?.media_url)?'10-секундный отрывок':'Стоп-кадр'):({country:'Страна по флагу',picker:'Флаг по названию',colors:'Цвета и полосы',symbols:'Символы и гербы',fragments:'Фрагменты и пиксели',errors:'Поиск ошибок на флагах',similar:'Похожие флаги',assemble:'Сборка флага',multiple:'Несколько правильных ответов',memory:'Задания на память',geo:'География и карты',history:'История и символика'})[q.solution?.flag_mode]||'Флаги мира';
+ $('previewMode').textContent=QwizStage.isLiteraturePrompt(q.prompt)?'Литература · Автор отрывка':music?'Музыка · 15 с':painting?(q.solution?.painting_scope==='world'?'Картина · Мир':'Картина · Россия'):cinema?(QwizStage.rutubeSegment(q.solution?.media_url)?'10-секундный отрывок':'Стоп-кадр'):({country:'Страна по флагу',picker:'Флаг по названию',colors:'Цвета и полосы',symbols:'Символы и гербы',fragments:'Фрагменты и пиксели',errors:'Поиск ошибок на флагах',similar:'Похожие флаги',assemble:'Сборка флага',multiple:'Несколько правильных ответов',memory:'Задания на память',geo:'География и карты',history:'История и символика'})[q.solution?.flag_mode]||'Флаги мира';
  $('previewPosition').textContent='Вопрос '+index+' из '+total;
- $('previewPrompt').textContent=q.prompt||'Без текста';
+ $('previewPrompt').innerHTML=QwizStage.promptContent(q.prompt||'Без текста');
  const isVisual=['symbols','fragments'].includes(q.solution?.flag_mode);
  const media=['country','symbols','fragments','geo'].includes(q.solution?.flag_mode)?q.solution?.media_url:q.solution?.illustration_url;
  const clip=q.kind==='video'?QwizStage.videoMarkup(q.solution?.media_url,'preview-video',q.solution?.illustration_url):q.kind==='audio'?QwizStage.audioMarkup(q.solution?.media_url,'preview-audio'):'';

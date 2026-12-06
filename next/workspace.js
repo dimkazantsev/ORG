@@ -1799,7 +1799,7 @@ function moderatorSlideMarkup(slide,s,total,live){
     (s.teams||[]).slice().sort((a,b)=>Number(b.score)-Number(a.score)).slice(0,5).map(x=>'<div><span>'+esc(x.name)+'</span><b>'+Number(x.score||0)+'</b></div>').join(''))+'</div>':'';
  const prompt=slide.prompt||'';
  return '<article class="moderator-slide is-current'+(map?' has-map':'')+'" data-kind="'+esc(slide.kind)+'">'+
-   '<h4 tabindex="-1">'+esc(title||prompt||'Текущий этап')+'</h4>'+(prompt&&prompt!==title?'<p>'+esc(prompt)+'</p>':'')+
+   '<h4 tabindex="-1">'+esc(title||prompt||'Текущий этап')+'</h4>'+(prompt&&prompt!==title?'<p>'+QwizStage.promptContent(prompt)+'</p>':'')+
    (map?'<div class="moderator-map-symbol" aria-label="Карта России">⌖ <span>89 регионов</span></div>':'')+
    image+metrics+status+(choices?'<div class="moderator-slide-choices">'+choices+'</div>':'')+
    '</article>';
