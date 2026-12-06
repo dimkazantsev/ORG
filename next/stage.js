@@ -25,11 +25,20 @@ window.QwizStage=(()=>{
  }
  function teams(rows,options={}){return '<ol class="habitat-grid'+(options.ranked?' ranked':'')+'" style="--team-count:'+Math.max(1,Math.min(15,rows?.length||0))+'">'+(rows||[]).map(t=>teamTile(t,options)).join('')+'</ol>'}
  function patchTeams(root,rows){
-  for(const t of rows||[]){
-   const el=Array.from(root.querySelectorAll('[data-team]')).find(x=>x.dataset.team===String(t.id||t.position));if(!el)continue;
-   const fill=el.querySelector('.habitat-color');if(fill)fill.style.clipPath='inset('+fillCut(t)+'% 0 0)';
-   const count=el.querySelector('.team-answered');if(count)count.textContent=Number(t.answered||0);
-   el.querySelector('svg')?.setAttribute('aria-label',habitats[(Math.max(1,Number(t.position)||1)-1)%15][1]+': '+Number(t.answered||0)+' из '+Number(t.members??t.players??0)+' ответили');
+  if(!rows?.length)return;
+  // Index the existing grid once. Keep unchanged rows and their DOM properties
+  // untouched, even when a fallback snapshot repeats the same state.
+  const nodes=new Map();
+  for(const el of root.querySelectorAll('[data-team]'))if(!nodes.has(el.dataset.team))nodes.set(el.dataset.team,el);
+  for(const t of rows){
+   const el=nodes.get(String(t.id||t.position));if(!el)continue;
+   const fill=el.querySelector('.habitat-color'),clip='inset('+fillCut(t)+'% 0 0)';
+   if(fill&&fill.style.clipPath.replace(/\b0px\b/g,'0')!==clip)fill.style.clipPath=clip;
+   const count=el.querySelector('.team-answered'),answer=String(Number(t.answered||0));
+   if(count&&count.textContent!==answer)count.textContent=answer;
+   const label=habitats[(Math.max(1,Number(t.position)||1)-1)%15][1]+': '+answer+' из '+Number(t.members??t.players??0)+' ответили';
+   const icon=el.querySelector('svg');
+   if(icon&&icon.getAttribute('aria-label')!==label)icon.setAttribute('aria-label',label);
   }
  }
  function progress(root,rows){

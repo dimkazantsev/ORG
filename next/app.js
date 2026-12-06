@@ -246,7 +246,8 @@ async function refreshRoom(showError=true,{queueIfChecking=true}={}){
       showScreen('game');
       notice('joinNotice','');
     }
-     ctx.lastRefresh=Date.now();dataState(data);updateConnectionHealth(true);latest=data;
+     ctx.lastRefresh=Date.now();ctx.lastRefreshCode=code;ctx.lastRefreshEpoch=connectionEpoch;
+     dataState(data);updateConnectionHealth(true);latest=data;
     if(showError)notice('hostNotice','');
    }catch(error){
     if(code!==ctx.roomCode){ctx.refreshQueued=Boolean(ctx.roomCode);continue;}
@@ -753,6 +754,15 @@ async function submitRichAnswer(){
 function exportResults(){const s=ctx.room;if(!s)return;const rows=[['Место','Команда','Игроков','Очков'],...s.teams.slice().sort((a,b)=>b.score-a.score).map((x,i)=>[i+1,x.name,x.players,x.score])];const csv='\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';')).join('\r\n');
  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='org-party-'+s.code+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 async function copyInvite(){if(!ctx.roomCode)return;const invite=joinUrl(ctx.roomCode);try{await navigator.clipboard.writeText(invite);notice('hostNotice','Ссылка скопирована.','success')}catch{notice('hostNotice','Ссылка для приглашения: '+invite)}}
+// Regular polls are only a fallback. If an event just confirmed a fresh
+// snapshot for this room on this connection, keep the normal interval *from it*.
+// Never use this delay for realtime, reconnect, deadline checks or answer reads.
+function recentRoomReadDelay(state,now,cadence){
+ if(state.mode!=='game'||state.roomCode!==state.lastRefreshCode||
+    state.connectionEpoch!==state.lastRefreshEpoch||state.reconnectRequiresState||state.snapshotFailures)return 0;
+ const age=now-state.lastRefresh;
+ return age>=0&&age<1600?Math.max(0,cadence-age):0;
+}
 function roomPollOffset(random=Math.random){return Math.floor(Math.max(0,Math.min(0.999999,Number(random())||0))*20000)}
 // A deadline can trigger at most one eager read per phase/client.
 // The normal staggered poll remains the fallback if Realtime disconnects.
@@ -912,10 +922,15 @@ function attach(){q('#logoHome').addEventListener('click',home);
   const room=ctx.room;
   const active=ctx.mode==='game'&&room&&['question','result','countdown','intermission'].includes(room.phase);
   const delay=(active?5400:13000)+Math.floor(Math.random()*(active?1800:3500));
-  setTimeout(()=>{
-   if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer)refreshRoom(false,{queueIfChecking:false});
+  const tick=()=>{
+   if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer){
+    const defer=recentRoomReadDelay(ctx,Date.now(),delay);
+    if(defer){setTimeout(tick,defer);return;}
+    refreshRoom(false,{queueIfChecking:false});
+   }
    periodicPoll();
-  },delay);
+  };
+  setTimeout(tick,delay);
  };
  if(!cardPreview)setTimeout(()=>{
   if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer&&Date.now()-ctx.lastRefresh>=5000)

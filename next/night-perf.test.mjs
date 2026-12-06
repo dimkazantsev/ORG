@@ -1,0 +1,76 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
+const stage=readFileSync(new URL('./stage.js',import.meta.url),'utf8');
+const pollCode=src=>src.slice(src.indexOf('const periodicPoll='),src.indexOf('if(!cardPreview)setTimeout',src.indexOf('const periodicPoll=')));
+const helper=app.slice(app.indexOf('function recentRoomReadDelay'),app.indexOf('function roomPollOffset'));
+function phone(src,{events=true,oldRoom=false}={}){
+ let now=0,reads=0,eventReads=0,sequence=0;
+ const timers=[];
+ const ctx={mode:'game',room:{phase:'question'},roomCode:'ABCD0123',connectionEpoch:1,lastRefresh:0};
+ const snapshot=()=>{ctx.lastRefresh=now;ctx.lastRefreshCode=ctx.roomCode;ctx.lastRefreshEpoch=ctx.connectionEpoch};
+ const setTimeout=(fn,delay)=>timers.push({fn,t:now+delay,sequence:sequence++});
+ const DateMock={now:()=>now};const math=Object.create(Math);math.random=()=>1/3;
+ runInNewContext(helper+pollCode(src)+'periodicPoll();',{
+  Date:DateMock,Math:math,ctx,navigator:{onLine:true},document:{hidden:false},setTimeout,
+  refreshRoom:(show,{queueIfChecking})=>{assert.equal(queueIfChecking,false);reads++;snapshot();}
+ });
+ if(events)setTimeout(()=>{eventReads++;snapshot();if(oldRoom)ctx.connectionEpoch=2;},5500);
+ function advance(to){
+  while(true){
+   timers.sort((a,b)=>a.t-b.t||a.sequence-b.sequence);
+   if(!timers.length||timers[0].t>to)break;
+   const event=timers.shift();now=event.t;event.fn();
+  }
+  now=to;return reads+eventReads;
+ }
+ return {advance};
+}
+// The baseline can use a real checkout of the preceding release, not a proxy
+// for load. CI need not depend on git history because new invariants run alone.
+const baseline=process.env.QWIZ_APP_BASELINE?readFileSync(process.env.QWIZ_APP_BASELINE,'utf8'):null;
+test('A recent same-room event snapshot avoids 40 duplicate fallback reads without extending the watchdog',()=>{
+ const users=Array.from({length:40},()=>phone(app));
+ assert.equal(users.reduce((n,u)=>n+u.advance(10000),0),40);
+ assert.equal(users.reduce((n,u)=>n+u.advance(11501),0),80,'each phone still polls one regular interval after its authoritative snapshot');
+ if(baseline)assert.equal(Array.from({length:40},()=>phone(baseline).advance(10000)).reduce((a,b)=>a+b,0),80);
+});
+test('Quiet rooms still poll normally and pre-reconnect snapshots never postpone the next read',()=>{
+ assert.equal(phone(app,{events:false}).advance(5999),0);
+ assert.equal(phone(app,{events:false}).advance(6000),1);
+ assert.equal(phone(app,{oldRoom:true}).advance(6000),2);
+});
+test('Team progress indexes one grid and skips writes for repeated snapshots',()=>{
+ const env={window:{},document:{addEventListener(){}},localStorage:{getItem(){return null}}};
+ runInNewContext(stage,env);
+ const stageApi=env.window.QwizStage;
+ const rows=Array.from({length:15},(_,i)=>({id:'t'+i,position:i+1,answered:1,members:4}));
+ let writes=0,query=0;
+ const nodes=rows.map((t,i)=>{
+  let clip='inset(72% 0px 0px)',count='1',aria=stageApi.habitats[i][1]+': 1 из 4 ответили';
+  const fill={style:{set clipPath(x){writes++;clip=x},get clipPath(){return clip}}};
+  const text={set textContent(x){writes++;count=String(x)},get textContent(){return count}};
+  const art={getAttribute:()=>aria,setAttribute:(name,x)=>{writes++;aria=x}};
+  return {dataset:{team:t.id},querySelector:s=>s==='svg'?art:s==='.team-answered'?text:fill};
+ });
+ const root={querySelectorAll:()=>{query++;return nodes}};
+ for(let i=0;i<40;i++)stageApi.patchTeams(root,rows);
+ assert.equal(query,40);
+ assert.equal(writes,0);
+ rows[5].answered=2;
+ stageApi.patchTeams(root,rows);
+ assert.equal(writes,3);
+ stageApi.patchTeams(root,rows);
+ assert.equal(writes,3);
+ if(process.env.QWIZ_STAGE_BASELINE){
+  const e={window:{},document:{addEventListener(){}},localStorage:{getItem(){return null}}};
+  runInNewContext(readFileSync(process.env.QWIZ_STAGE_BASELINE,'utf8'),e);
+  writes=0;query=0;
+  for(let i=0;i<40;i++)e.window.QwizStage.patchTeams(root,rows);
+  assert.equal(query,600);
+  assert.equal(writes,1800);
+ }
+});
