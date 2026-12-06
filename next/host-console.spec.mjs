@@ -20,11 +20,16 @@ async function boot(page,width=1440){
  await page.goto(base+'workspace.html',{waitUntil:'load'});
  await expect(page.locator('#workspaceLoading')).toBeHidden();
  await page.evaluate(s=>{
-  window.roomFixture=s;window.hostCalls=[];
+  window.roomFixture=s;window.hostCalls=[];window.audioCalls=[];
   const mockState=()=>{
    window.hostCalls.push('state');return {data:window.roomFixture};
   };
-  state.db={rpc:async(name)=>{
+  state.db={rpc:async(name,args)=>{
+   if(name==='qwiz_projector_settings'){
+    window.audioCalls.push(args);
+    if(window.audioError)return {error:{message:'Аудио временно недоступно'}};
+    return {data:{sound_enabled:args.p_enabled??true,music_enabled:false,volume:args.p_volume??45}};
+   }
    if(name==='qwiz_party_state')return mockState();
    window.hostCalls.push(name);
    if(name==='qwiz_host_slide_deck')return {data:{total:s.total,slides:[
@@ -70,8 +75,7 @@ test('Current slide and next summary sit alongside both rankings; full display a
  await dialog.getByRole('button',{name:'Закрыть'}).click();
  await expect(dialog).toBeHidden();
  expect(await page.evaluate(()=>window.hostCalls)).toEqual(before);
- await page.locator('#hostOpenSettings').click();
- await expect(page.locator('#hostRoomSettings')).toHaveJSProperty('open',true);
+ await expect(page.locator('#liveConsole > #hostRoomSettings')).toBeVisible();
  await expect(page.locator('#teamManager')).toBeVisible();
  expect(liveRequests).toEqual([]);expect(errors).toEqual([]);
 });
@@ -98,7 +102,7 @@ for(const width of [320,390,768]){
   await expect(page.locator('#livePause')).toBeEnabled();
   await expect(page.locator('#liveStart')).toBeHidden();
   await expect(page.locator('#hostRankHeading')).toBeVisible();
-  await expect(page.locator('#hostRoomSettings')).toHaveJSProperty('open',false);
+  await expect(page.locator('#liveConsole > #hostRoomSettings')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
   const y=(await actions.boundingBox()).y;
   if(width<650){
@@ -111,8 +115,7 @@ for(const width of [320,390,768]){
   await expect(page.locator('#hostRanksDialog')).toBeVisible();
   await page.locator('#hostRanksDialog [data-close]').click();
   await expect(page.locator('#hostRanksDialog')).toBeHidden();
-  await page.locator('#hostOpenSettings').click();
-  await expect(page.locator('#teamManager')).toBeVisible();
+   await expect(page.locator('#teamManager')).toBeVisible();
   const outside=await page.evaluate(()=>Array.from(document.querySelectorAll('main *')).filter(n=>{
    const r=n.getBoundingClientRect();
    return r.width>0&&r.right>innerWidth+1&&getComputedStyle(n).position!=='fixed';
@@ -133,9 +136,12 @@ test('Opening a different room hides the previous ranking and controls until a f
   void selectRoom('1234ABCD');
  });
  await expect(page.locator('.host-live-grid')).toBeHidden();
+ await expect(page.locator('#hostRoomSettings')).toBeHidden();
  await expect(page.locator('#liveNext')).toBeHidden();
  await page.evaluate(()=>window.resolveRoom());
  await expect(page.locator('#activeRoomName')).toHaveText('Другая игра');
+ await expect(page.locator('#hostRoomSettings')).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>window.audioCalls.map(x=>x.p_room))).toEqual(['sample-room','new-room']);
  await expect(page.locator('#hostPlayerTop')).not.toContainText('Анна Михайлова');
  await expect(page.locator('#liveStart')).toBeDisabled();
 });
@@ -154,12 +160,13 @@ test('Lobby, directory and tools do not stack or repeat',async({page})=>{
  await expect(page.locator('#liveStart')).toBeDisabled();
  await expect(page.locator('#liveConsole #showRoomProjection')).toHaveCount(1);
  await expect(page.locator('#roomsPage #teamLab')).toHaveCount(0);
- await page.locator('#hostOpenSettings').click();
  await expect(page.locator('#hostRoomSettings')).toBeVisible();
  await expect(page.locator('#teamManager')).toBeVisible();
  await expect(page.locator('#hostRoomSettings #showRoomProjection')).toHaveCount(0);
  await expect(page.locator('#hostProjectorSound')).toBeVisible();
- await page.locator('#hostRoomSettings [data-close]').click();
+ await expect(page.getByRole('region',{name:'Настройки комнаты'})).toBeVisible();
+ await expect(page.locator('#hostOpenSettings,dialog#hostRoomSettings,details#hostRoomSettings')).toHaveCount(0);
+ await expect(page.locator('#teamCountWheel')).toBeVisible();
  await page.screenshot({path:'/tmp/qwiz-min-lobby-phone.png',animations:'disabled'});
  await page.locator('#hostBackRooms').click();
  await expect(page.locator('#liveConsole')).toBeHidden();
@@ -172,29 +179,20 @@ test('Room settings stay aligned and only save volume once; copied link does not
  await boot(page,390);
  await page.evaluate(()=>{
   Object.defineProperty(navigator,'clipboard',{value:{writeText:async url=>{window.copiedRoomURL=url}}});
-  window.audioCalls=[];
-  const old=state.db.rpc;
-  state.db.rpc=async(name,args)=>{
-   if(name==='qwiz_projector_settings'){
-    window.audioCalls.push(args);
-    return {data:{sound_enabled:args.p_enabled??true,music_enabled:false,volume:args.p_volume??45}};
-   }
-   return old(name,args);
-  };
+
  });
- await page.locator('#hostOpenSettings').click();
- const modal=page.locator('#hostRoomSettings'), range=page.locator('#hostProjectorVolume');
+ const panel=page.locator('#hostRoomSettings'), range=page.locator('#hostProjectorVolume');
  await expect(range).toBeEnabled();
- const [close,sound,music,copy]=await Promise.all(
-  ['[data-close=hostRoomSettings]','#hostProjectorSound','#hostProjectorMusic','#copyRoomUrl'].map(x=>modal.locator(x).boundingBox()));
- expect(close.width).toBe(close.height);
+ const [sound,music,copy]=await Promise.all(
+  ['#hostProjectorSound','#hostProjectorMusic','#copyRoomUrl'].map(x=>panel.locator(x).boundingBox()));
  expect(sound.y+sound.height/2).toBe(music.y+music.height/2);
  expect(copy.height).toBe(sound.height);
- expect(await modal.locator('#hostProjectorSound svg').evaluate(n=>getComputedStyle(n).width)).toBe('24px');
- const before=await modal.locator('#teamManager').boundingBox();
- await modal.locator('#copyRoomUrl').click();
- await expect(modal.locator('#hostCopyStatus')).toHaveText('Скопировано');
- expect((await modal.locator('#teamManager').boundingBox()).y).toBe(before.y);
+ expect(await panel.locator('#hostProjectorSound svg').evaluate(n=>getComputedStyle(n).width)).toBe('24px');
+ const teamTop=()=>panel.locator('#teamManager').evaluate(n=>n.getBoundingClientRect().top+scrollY);
+ const before=await teamTop();
+ await panel.locator('#copyRoomUrl').click();
+ await expect(panel.locator('#hostCopyStatus')).toHaveText('Скопировано');
+ expect(await teamTop()).toBe(before);
  expect(await page.evaluate(()=>window.copiedRoomURL)).toContain('room=AABBCCDD');
  // Multiple keyboard-generated changes coalesce. No write during drag/input.
  await range.evaluate(n=>{for(const v of [53,54,55]){n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));}});
@@ -212,7 +210,6 @@ test('Room team wheels use local navigation, align actions and hide unsupported 
   const s={...window.roomFixture,phase:'lobby',index:-1,team_mode:'random',public_stats:{},team_lobby:{mode:'random',confirmed:false}};
   state.room=s;renderLive(s);
  });
- await page.locator('#hostOpenSettings').click();
  const count=page.locator('#teamCountWheel'),mode=page.locator('#teamModeWheel');
  await expect(count.getByRole('option')).toHaveCount(15);
  await expect(mode.getByRole('option',{name:'Выборы',exact:true})).toHaveCount(0);
@@ -236,7 +233,7 @@ test('Room team wheels use local navigation, align actions and hide unsupported 
  for(const width of [320,390,768,1050]){
   await page.setViewportSize({width,height:850});
   const boxes=()=>page.evaluate(()=>['#teamSettings','#teamCountWheel','#teamModeWheel','#applyTeamSettings','#shuffleTeams','#confirmTeams','#teamGrid'].map(id=>{
-   const r=document.querySelector(id).getBoundingClientRect();return [r.x,r.y,r.width,r.height];
+   const r=document.querySelector(id).getBoundingClientRect();return [r.x+scrollX,r.y+scrollY,r.width,r.height];
   }));
   await mode.press('Home');
   const random=await boxes();
@@ -254,4 +251,26 @@ test('Room team wheels use local navigation, align actions and hide unsupported 
   if(width===390)await page.screenshot({path:'/tmp/qwiz-compact-teams-phone.png',animations:'disabled'});
  }
  expect(await page.evaluate(()=>window.hostCalls.length)).toBe(before);
+});
+
+test('Inline audio recovers after a failed read without reloading the room',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>{
+  window.audioError=true;
+  const s={...window.roomFixture,room_id:'retry-room',code:'1234ABCD',phase:'lobby',players:[]};
+  state.room=s;state.roomCode=s.code;renderLive(s);
+ });
+ const levels=page.locator('#hostProjectorVolume'),retry=page.locator('#hostRetryAudio');
+ await expect(retry).toBeVisible();
+ await expect(levels).toBeDisabled();
+ await expect(page.locator('#teamCountWheel')).toBeVisible();
+ await page.evaluate(()=>{renderLive(state.room);window.audioError=false;});
+ expect(await page.evaluate(()=>window.audioCalls.filter(x=>x.p_room==='retry-room'))).toHaveLength(1);
+ await retry.click();
+ await expect(levels).toBeEnabled();
+ await expect(retry).toBeHidden();
+ await expect(page.locator('#hostSettingsNotice')).toBeEmpty();
+ expect(await page.evaluate(()=>window.audioCalls.filter(x=>x.p_room==='retry-room'))).toEqual([
+  {p_room:'retry-room'},{p_room:'retry-room'}
+ ]);
 });

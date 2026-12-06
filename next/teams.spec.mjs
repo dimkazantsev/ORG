@@ -49,7 +49,7 @@ async function mock(page,room,{host=true,registered=false}={}){
 }
 async function host(page,room=fixture()){
  await mock(page,room);await page.goto(base+'workspace.html');await expect(page.locator('#connText')).toHaveAttribute('data-state','ready');
- await page.locator('[data-section="rooms"]').click();await page.locator('#hostRoomList [data-room]').click();await expect(page.locator('#teamGrid .team-card')).toHaveCount(room.teams.length);await page.locator('#hostOpenSettings').click();
+ await page.locator('[data-section="rooms"]').click();await page.locator('#hostRoomList [data-room]').click();await expect(page.locator('#teamGrid .team-card')).toHaveCount(room.teams.length);
 }
 test('Empty question bank still creates a room and clearly gates question start',async({page})=>{
  await mock(page,fixture());await page.goto(base+'workspace.html');await expect(page.locator('#connText')).toHaveAttribute('data-state','ready');await page.locator('[data-section="rooms"]').click();
