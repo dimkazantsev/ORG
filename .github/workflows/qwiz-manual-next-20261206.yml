@@ -1,0 +1,72 @@
+name: QWIZ / deploy and verify stage transitions
+on:
+  push:
+    branches: [main]
+    paths: ['next/migrations/20261206_manual_next_bypasses_bonus_wait.sql', 'next/manual-next-postgres.test.mjs', '.github/workflows/qwiz-manual-next-20261206.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qwiz-manual-next-20261206
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reproduce and verify stage transitions in isolated PostgreSQL
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts @electric-sql/pglite@0.3.15
+          PGLITE_MODULE="$PWD/node_modules/@electric-sql/pglite/dist/index.js" node --test next/manual-next-postgres.test.mjs
+      - name: Apply and verify only on the independent QWIZ database
+        env:
+          QWIZ_TARGET_DB_URL: ${{ secrets.QWIZ_TARGET_DB_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import importlib.util, os, subprocess
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('pooler','next/isolation/safe-session-pooler.py')
+          pooler=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(pooler)
+          user,password,host,_=pooler.credentials('QWIZ_TARGET_DB_URL')
+          if user!='postgres.vwsoergltegncrretxnz':
+              raise SystemExit('Invalid QWIZ database scope')
+          if len(password)>=2 and (password[0],password[-1]) in (('[',']'),('"','"'),("'", "'")):
+              password=password[1:-1]
+          env={**os.environ,'PGPASSWORD':password,'PGSSLMODE':'require','PGCONNECT_TIMEOUT':'10'}
+          env.pop('QWIZ_TARGET_DB_URL',None)
+          sql="""
+          SELECT strpos(pg_get_functiondef('public.qwiz_party_control(uuid,text)'::regprocedure), '''bonus_voting''')=0
+             AND strpos(pg_get_functiondef('public.qwiz_party_control(uuid,text)'::regprocedure), 'qwiz_boost_lock')>0
+             AND strpos(pg_get_functiondef('public.qwiz_tick(text)'::regprocedure), 'qwiz_bonus_vote_complete')>0
+             AND strpos(pg_get_functiondef('public.qwiz_tick(text)'::regprocedure), 'qwiz_stage_everyone_done')>0
+             AND strpos(pg_get_functiondef('public.qwiz_boost_view(text)'::regprocedure), 'ballot.player_id=member.id')>0
+             AND strpos(pg_get_functiondef('public.qwiz_vote_boost(uuid,text)'::regprocedure), 'ballot.player_id=member.id')>0
+             AND strpos(pg_get_functiondef('public.qwiz_party_control_checked(uuid,text,text)'::regprocedure), 'qwiz_control_revision')>0;
+          """
+          args=['psql','-X','-w','-At','-v','ON_ERROR_STOP=1','-h',host,'-p','5432','-U',user,'-d','postgres']
+          migration=Path('next/migrations/20261206_manual_next_bypasses_bonus_wait.sql').read_text()
+          apply=subprocess.run(args,input=migration,text=True,env=env,timeout=30,capture_output=True)
+          if apply.returncode or 'COMMIT' not in apply.stdout:
+              for allowed in ('Manual Next expects the current pause, countdown and geography control',
+                              'Unexpected moderator vote gate; no functions changed',
+                              'Automatic Next expects completion-aware room ticks',
+                              'Unexpected two automatic vote wait points; no functions changed',
+                              'Incomplete automatic vote guard; no functions changed',
+                              'Unexpected strategy stage; no functions changed'):
+                  if allowed in apply.stderr:
+                      raise SystemExit(allowed)
+              raise SystemExit('QWIZ manual control migration was not committed')
+          result=subprocess.run(args,input=sql,text=True,env=env,timeout=25,capture_output=True)
+          if result.returncode or result.stdout.strip()!='t':
+              raise SystemExit('Live control verification failed')
+          print('QWIZ_MANUAL_NEXT_VERIFIED: true')
+          PY
