@@ -645,8 +645,7 @@ test('Arcade-only lobby enables Start without a standard question, after captain
  });
  const start=page.locator('#liveStart');
  await expect(start).toBeEnabled();
- await expect(page.locator('#roomReadinessTitle')).toContainText('Мини-игры готовы');
- await expect(page.locator('#roomReadinessTitle')).not.toContainText('вопросы ещё не готовы');
+ await expect(page.locator('#roomReadiness')).toBeHidden();
  await expect(page.locator('#addRoomQuestions')).toBeHidden();
  await start.click();
  await expect.poll(()=>page.evaluate(()=>window.__controlCalls
@@ -666,15 +665,15 @@ test('Arcade-only host Start explains when teams or participants are not ready',
   window.__arcadeNoPlayers=s;state.room=s;state.roomCode=s.code;renderLive(s);
  });
  await expect(page.locator('#liveStart')).toBeDisabled();
- await expect(page.locator('#roomReadinessTitle')).toContainText('Мини-игры готовы');
- await expect(page.locator('#roomReadinessText')).toContainText('хотя бы один подключённый участник');
+ await expect(page.locator('#roomReadiness')).toBeHidden();
+ await expect(page.locator('#liveStart')).toHaveAccessibleDescription(/хотя бы один подключённый участник/);
  await page.evaluate(()=>{
   const s=window.__arcadeNoPlayers;
   s.players=[{id:'student-one',name:'Игрок',team_id:'team-one'}];
   renderLive(s);
  });
  await expect(page.locator('#liveStart')).toBeDisabled();
- await expect(page.locator('#roomReadinessText')).toContainText('Подтвердите составы команд');
+ await expect(page.locator('#liveStart')).toHaveAccessibleDescription(/Подтвердите составы команд/);
  await page.evaluate(()=>{
   window.__arcadeNoPlayers.team_lobby.confirmed=true;
   renderLive(window.__arcadeNoPlayers);

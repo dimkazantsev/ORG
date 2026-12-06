@@ -59,7 +59,7 @@ test('Empty question bank still creates a room and clearly gates question start'
  await page.screenshot({path:'visual-artifacts/teams-setup-1440.png',fullPage:true,animations:'disabled'});
 });
 test('Refresh room questions enables start without recreating the room',async({page})=>{
- await host(page);await page.locator('#refreshRoomContent').click();await expect(page.locator('#liveStart')).toBeEnabled();await expect(page.locator('#roomReadinessTitle')).toContainText('10');await expect(page.locator('#activeRoomCode')).toHaveText('AABBCCDD');
+ await host(page);await page.locator('#refreshRoomContent').click();await expect(page.locator('#liveStart')).toBeEnabled();await expect(page.locator('#roomReadiness')).toBeHidden();await expect(page.locator('#activeRoomCode')).toHaveText('AABBCCDD');
 });
 test('Shuffle uses the server action and redraws balanced memberships',async({page})=>{
  const s=fixture();s.players.forEach(p=>p.team_id=s.teams[0].id);await host(page,s);await page.locator('#shuffleTeams').click();
