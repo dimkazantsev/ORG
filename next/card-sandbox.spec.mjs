@@ -521,3 +521,43 @@ test('Wheel in the left sidebar steps through stages and opens adjacent cards at
  await expect(picker).toHaveValue('2');
  expect(await page.evaluate(()=>window.wheelReads)).toBe(2);
 });
+
+test('Secret Code keypad and result badge fit the preview at phone, tablet and desktop widths',async({page})=>{
+ const backend=[];
+ await page.route('https://*.supabase.co/**',route=>{backend.push(route.request().url());return route.abort()});
+ await page.evaluate(()=>QwizCardSandbox.open({card:{title:'Секретный код',type:'round',
+  settings:{arcade_mode:'sequence_memory',secret_challenge:7}}}));
+ const picker=page.locator('#cardPlaySteps');
+ const screen=page.locator('#cardPlayScreen');
+ const choice=screen.locator('[data-card-secret-choice]');
+ const badge=screen.locator('[data-secret-state="result"] .arcade-secret-symbol');
+ for(const [width,device] of [[320,'iPhone'],[768,'iPad'],[1440,'Компьютер'],[1440,'iPhone']]){
+  await page.setViewportSize({width,height:850});
+  await page.getByRole('button',{name:device,exact:true}).click();
+  await picker.selectOption('2');
+  await expect(screen).toContainText('Европейская комбинация');
+  await expect(choice).toHaveCount(7);
+  const fits=await screen.evaluate(el=>{
+   const actions=[...el.querySelectorAll('.arcade-secret-actions button')];
+   const keys=[...el.querySelectorAll('.arcade-secret-choices button')];
+   return el.scrollWidth<=el.clientWidth+1&&actions.length===2&&actions.every(b=>{
+    const range=document.createRange();range.selectNodeContents(b);
+    return range.getClientRects().length===1&&range.getBoundingClientRect().width<=b.clientWidth-6&&b.offsetHeight>=44;
+   })&&keys.every(b=>b.offsetHeight===keys[0].offsetHeight&&b.offsetHeight>=44&&b.offsetWidth===keys[0].offsetWidth);
+  });
+  expect(fits,device+' at '+width).toBe(true);
+  await picker.selectOption('3');
+  await expect(screen).toContainText('Ожидает подтверждения');
+  await expect(badge.locator('svg')).toBeVisible();
+  expect((await badge.boundingBox()).height).toBeLessThanOrEqual(60);
+ }
+ await picker.selectOption('2');
+ for(let n=0;n<5;n++)await choice.first().click();
+ await screen.locator('[data-card-secret-undo]').click();
+ await expect(screen.locator('[data-card-secret-submit]')).toBeDisabled();
+ await choice.first().click();
+ await screen.locator('[data-card-secret-submit]').click();
+ await expect(screen.locator('[data-secret-confirmed] .arcade-secret-symbol svg path')).toHaveAttribute('d','m5 12 4 4 10-10');
+ await expect(screen).toContainText('В тесте:');
+ expect(backend).toEqual([]);
+});
