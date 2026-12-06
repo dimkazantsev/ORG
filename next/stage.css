@@ -196,3 +196,8 @@ html:fullscreen{overflow-y:auto}
 #previewMedia .qwiz-rutube{width:100%;max-height:min(54dvh,490px);margin:0 auto}
 .qwiz-rutube.rich-media{width:100%;margin:8px auto;max-height:min(35dvh,330px)}
 #projectionMain .projection-question-only .projection-question-flow>.qwiz-rutube.projection-video{width:100%;max-height:min(52dvh,520px);margin:0 auto}
+
+/* One on-demand, accessible audio control; neutral label does not reveal the recording. */
+.music-clip-label{display:block;margin:6px auto 4px;color:var(--stage-muted,#5d5273);font-weight:750;font-size:clamp(11px,2.7vmin,14px);text-align:center}
+.qwiz-question-audio{display:block;box-sizing:border-box;max-width:100%;min-width:0}
+.preview-audio{width:min(100%,430px);margin:5px auto}

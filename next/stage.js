@@ -239,6 +239,12 @@ window.QwizStage=(()=>{
  function hydrateRutube(root){
   for(const box of root.querySelectorAll('.qwiz-rutube:not([data-mounted])'))startRutube(box);
  }
+ function audioMarkup(url,cls){
+  if(typeof url!=='string'||!/^https:\/\//i.test(url))return '';
+  const clip=/\/assets\/music-v1\/m[0-9a-f]{16}\.mp3(?:$|[?#])/.test(url);
+  return (clip&&cls!=='projection-audio'?'<span class="music-clip-label">Музыкальный отрывок · 15 с</span>':'')+
+   '<audio class="qwiz-question-audio '+esc(cls)+'" controls preload="none" controlslist="nodownload" aria-label="'+(clip?'Прослушать отрывок, 15 секунд':'Прослушать отрывок')+'" src="'+esc(url)+'"></audio>';
+ }
  function videoMarkup(url,cls){
   const segment=rutubeSegment(url);
   if(segment)return '<section class="qwiz-rutube '+esc(cls)+'" data-scene="'+esc(segment.url)+'" data-playback="waiting" aria-label="Кинофрагмент">'+
@@ -724,5 +730,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{esc,fmt,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{esc,fmt,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();

@@ -249,7 +249,7 @@ function projectionAssemblyPalette(question){
 function questionScene(state){
  const q=state.question;
  const media=q.kind==='video'?(state.phase!=='question'&&QwizStage.rutubeSegment(q.media_url)?'':QwizStage.videoMarkup(q.media_url,'projection-video',q.illustration_url)):
-  q.kind==='audio'&&/^https:\/\//i.test(q.media_url||'')?'<audio class="projection-audio" controls preload="metadata" src="'+escapeText(q.media_url)+'"></audio>':'';
+  q.kind==='audio'?QwizStage.audioMarkup(q.media_url,'projection-audio'):'';
  // Projector displays choice pictures during the question without answer markers.
  // Server reveals the correct answer only after the result phase begins.
  const selectingFlag=/^(?:выберите|найдите)\s+(?:государственный\s+)?флаг(?=\s|$)/iu.test(q.prompt||'')&&!q.media_url&&!q.illustration_url;
@@ -286,6 +286,7 @@ function questionScene(state){
     '<span class="projection-answer-success" aria-hidden="true">✓</span>'+
    '</div>'+
    (explanation&&!q.flag_assembly?'<p class="projection-answer-explanation">'+escapeText(explanation)+'</p>':'')+
+   (q.kind==='audio'?QwizStage.sourceLinks(answer):'')+
   '</section>':'';
  // Public-screen answer variants are visible, but only server-authorized answer
  // reveal contains the correct indices. Do not add answer markers here.
