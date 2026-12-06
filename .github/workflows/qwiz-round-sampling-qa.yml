@@ -1,0 +1,20 @@
+name: QWIZ / Uniform question sampling QA
+on:
+  push:
+    paths: ['next/migrations/**','next/workspace.js','next/workspace.html','next/*round*test.mjs','next/sandbox-question-load.test.mjs','.github/workflows/qwiz-round-sampling-qa.yml']
+  pull_request:
+    paths: ['next/migrations/**','next/workspace.js','next/workspace.html','next/*round*test.mjs','next/sandbox-question-load.test.mjs','.github/workflows/qwiz-round-sampling-qa.yml']
+permissions:
+  contents: read
+jobs:
+  sampler:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test the compiler and fresh question draws in an isolated PostgreSQL 17
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts @electric-sql/pglite@0.3.15
+          QWIZ_PGLITE_IMPORT="$PWD/node_modules/@electric-sql/pglite/dist/index.js" node --test next/uniform-round-postgres.test.mjs next/sandbox-question-load.test.mjs
