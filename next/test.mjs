@@ -406,7 +406,7 @@ test('Replay remains enabled in finished state after the team readiness check',(
  assert.match(host,/QwizStage\.iconLabel\(\$\('liveStart'\)/);
  assert.match(host,/qwiz_repeat_finished_room/);
  assert.match(page,/id="liveControlsHint"/);
- assert.match(page,/workspace-teams\.js\?v=room-compact-20261205-v1/);
+ assert.match(page,/workspace-teams\.js\?v=clean-lobby-20261206-v1/);
 });
 test('3D avatars render in team roster, profile and new optional gallery',()=>{
  const src=readFileSync(new URL('./teams.js',import.meta.url),'utf8');
@@ -1236,7 +1236,8 @@ test('Arcade-only room readiness aligns with server authorization and does not r
  assert.match(js,/hasArcade=s\.has_arcade_round===true/);
  assert.match(js,/const ready=issues\.length===0&&\(hasQuestions\|\|hasGeography\|\|hasArcade\)/);
  assert.match(js,/const canStart=s\.phase==='lobby'&&ready&&hasPlayers&&waiting===0&&formed&&!teamUI\.busy/);
- assert.match(js,/Mini-игры|Мини-игры готовы/);
+ assert.match(js,/const showSetupIssue=s\.phase==='lobby'&&!ready/);
+ assert.match(js,/\$\('roomReadiness'\)\.hidden=!showSetupIssue/);
  assert.match(html,/id="liveStart"/);
 });
 
