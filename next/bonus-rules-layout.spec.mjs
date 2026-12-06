@@ -241,3 +241,31 @@ test('A slow save shows progress only in the floating notification',async({page}
  await expect(page.locator('#buildSaveToast')).toHaveText('Сборка сохранена');
  await expect(page.locator('#saveBuild')).toBeEnabled();
 });
+
+test('Mobile settings remain compact and extra controls are one click away',async({page})=>{
+ await boot(page,390);
+ await page.evaluate(()=>{
+  state.cards.splice(-1,0,{type:'round',title:'Раунд',settings:{seconds:30,count:5}});
+  state.cards.splice(-1,0,{type:'duel',title:'Мэмори капитанов',settings:{arcade_mode:'captain'}});
+  state.cards.splice(-1,0,{type:'bonus',title:'Тап-баттл',settings:{arcade_mode:'tug'}});
+ });
+ await bonusTab(page).click();
+ await expect(page.locator('#buildSharedBonusFields input')).toHaveCount(6);
+ const rect=await page.locator('#buildSharedBonusFields input').evaluateAll(inputs=>inputs.map(e=>e.getBoundingClientRect().toJSON()));
+ expect(rect.every(r=>r.height>=44&&r.left>=0&&r.right<=390)).toBe(true);
+ expect(Math.abs(rect[0].top-rect[1].top)).toBeLessThanOrEqual(1);
+ await expect(page.locator('#sharedBonusHelp')).toBeHidden();
+ await page.getByText('Что меняет каждый параметр',{exact:true}).click();
+ await expect(page.locator('#sharedBonusHelp')).toContainText('Для игр:');
+ await checkTab(page).click();
+ const panel=page.locator('#generalDialog');
+ await expect(panel).toBeVisible();await expect(page.locator('#generalLeadSeconds')).toBeVisible();
+ expect((await panel.boundingBox()).height).toBeLessThan(470);
+ await expect(page.locator('#generalCount')).toBeHidden();
+ await page.getByText('Число вопросов и звук запуска',{exact:true}).click();
+ await page.locator('#generalApplyCount').check();await page.locator('#generalCount').fill('9');
+ await page.locator('#generalForm button[type=submit]').click();
+ expect(await page.evaluate(()=>state.cards.find(c=>c.type==='round').settings.count)).toBe(9);
+ await page.locator('#generalOpenBonusRules').click();
+ await expect(page.locator('#buildSharedBonusFields')).toBeVisible();
+});

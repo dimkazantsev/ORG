@@ -5,12 +5,12 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=manrope-woff2-20261204-v1">
-<link rel="stylesheet" href="./workspace.css?v=shared-games-20261206-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
+<link rel="stylesheet" href="./workspace.css?v=compact-settings-20261206-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="./stage.css?v=music-20261206-v1"><script defer src="./stage.js?v=music-20261206-v1"></script>
 <script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=shared-games-20261206-v1"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
-<link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=room-compact-20261205-v1"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=shared-games-20261206-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
+<link rel="stylesheet" href="./teams.css?v=shared-intro-bonus-20261031-v1"><script defer src="./avatar-art.js?v=avatar-3d-20261024-16"></script><script defer src="./teams.js?v=captain-team-20261026-3"></script><script defer src="./workspace-teams.js?v=room-compact-20261205-v1"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=compact-settings-20261206-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
 <link rel="stylesheet" href="./arcade.css?v=secret-instructions-20261205-v1"><script defer src="./arcade.js?v=secret-instructions-20261205-v1"></script><script defer src="./secret-code.js?v=secret-instructions-20261205-v1"></script>
 <link rel="stylesheet" href="./russia-geo.css?v=geo-tap-20261205-v1"><script defer src="./russia-geo.js?v=student-preview-20261205-v1"></script>
 <script defer src="./card-geo-preview.js?v=student-preview-20261205-v1"></script><script defer src="./card-sandbox.js?v=music-20261206-v1"></script><!-- qwiz-release --><script defer src="./pwa.js?v=student-preview-20261205-v1"></script><link rel="stylesheet" href="./qa-polish.css?v=welcome-stars-20261205-v1">
@@ -94,13 +94,19 @@
  <section id="buildBonuses" hidden aria-label="Бонусы и штрафы">
   <div id="bonusRulesEditor">
    <div id="bonusShared" class="bonus-shared" hidden>
-    <h2>Общие настройки</h2>
+    <h2>Общие настройки мини-игр</h2>
     <div class="bonus-shared-grid">
    <div id="buildBonusTime" class="build-settings-card" hidden>
     <div class="bonus-field-grid" id="buildSharedBonusFields"></div>
-    <p class="small-help" id="buildVoteCurrent" role="status"></p>
     <p id="buildVoteError" class="message error" role="alert" hidden></p>
-    <button type="button" class="secondary-button" id="buildApplyVote" disabled>Применить общие настройки</button>
+    <div class="settings-compact-actions">
+     <p class="small-help" id="buildVoteCurrent" role="status"></p>
+     <button type="button" class="primary-button" id="buildApplyVote" disabled>Применить</button>
+    </div>
+    <details class="settings-compact-help">
+     <summary>Что меняет каждый параметр</summary>
+     <dl id="sharedBonusHelp"></dl>
+    </details>
    </div>
    <div class="build-settings-card build-adaptive-card" id="buildAdaptiveSettings" hidden>
     <div><h3>Размер команд</h3><p class="small-help" id="buildAdaptiveHelp">Сравнивает результаты с учётом состава на старте мини-игры.</p></div>
@@ -136,15 +142,25 @@
  </section>
  <section id="buildCheck" hidden aria-label="Проверка и запуск">
   <section class="build-settings-card build-check-settings" id="generalDialog" aria-labelledby="generalSettingsHeading">
-   <div><span class="eyebrow">ВСЕ РАУНДЫ</span><h3 id="generalSettingsHeading">Общие настройки раундов</h3></div>
-   <form id="generalForm"><div class="dialog-body"><p class="settings-intro">Одно изменение для <strong id="generalRoundCount">0</strong> раундов. Настройки новых карточек будут такими же.</p>
-<div class="two-inputs"><label>Время вопроса (сек.)<input id="generalSeconds" type="number" min="10" max="120" value="30"></label><label>Время ответа (сек.)<input id="generalAnswerSeconds" type="number" min="5" max="30" value="10"></label></div><p class="small-help">Ответ показывается 5–30 секунд, затем игра продолжится. Преподаватель может перейти дальше раньше.</p>
-<div class="two-inputs"><label>Переход между раундами (сек.)<input type="number" id="generalLeadSeconds" min="1" max="5" value="5"><span class="small-help">Анимированная заставка с темой или механикой, не более пяти секунд.</span></label>
-<label>Показ итогов раунда (сек.)<input type="number" id="generalStatsSeconds" min="5" max="10" value="7"><span class="small-help">На всех экранах автоматически после раунда.</span></label></div>
-<div class="general-bonus-link"><div><strong>Условия бонусов и штрафов</strong><p>Таймер голосования и условия отдельных мини-игр находятся во вкладке «Бонусы и штрафы».</p></div><button type="button" class="secondary-button" id="generalOpenBonusRules" aria-label="Открыть единые настройки бонусов и штрафов выбранной сборки">Открыть настройки <span aria-hidden="true">↗</span></button></div>
-<div class="bulk-optional"><label class="check-row"><input type="checkbox" id="generalApplyCount"> Изменить число вопросов во всех раундах</label><label>Вопросов в раунде<input id="generalCount" type="number" min="1" max="100" value="5" disabled></label></div>
-<div class="bulk-optional"><label class="check-row"><input type="checkbox" id="generalApplySound"> Изменить звук запуска всех раундов</label><label>Звук раунда<select id="generalSound" disabled><option value="fanfare">Фанфары</option><option value="synth">Синтезатор</option><option value="funny">Комический акцент</option><option value="victory">Триумф</option><option value="sparkle">Искры</option><option value="arcade">Аркада</option><option value="mystery">Тайна</option><option value="cosmic">Космос</option><option value="retro">Ретро-игра</option><option value="triumphant">Победный марш</option><option value="heartbeat">Пульс</option><option value="bells">Колокольчики</option><option value="sprint">Спринт</option><option value="sunrise">Рассвет</option><option value="jazz">Джаз</option><option value="suspense">Напряжение</option><option value="none">Без звука</option></select></label></div>
-</div><div class="dialog-footer"><span id="generalSettingsNotice" class="small-help" role="status"></span><button type="submit" class="primary-button">Применить ко всем раундам</button></div></form>
+   <header class="settings-compact-heading">
+    <div><h3 id="generalSettingsHeading">Общие настройки раундов</h3><p class="small-help">Раундов в сборке: <strong id="generalRoundCount">0</strong></p></div>
+    <button type="button" class="secondary-button" id="generalOpenBonusRules" aria-label="Открыть единые настройки бонусов и штрафов выбранной сборки">К бонусам <span aria-hidden="true">↗</span></button>
+   </header>
+   <form id="generalForm"><div class="dialog-body">
+    <div class="round-timing-grid">
+     <label><span>Время вопроса, с</span><input id="generalSeconds" type="number" inputmode="numeric" min="10" max="120" value="30"></label>
+     <label><span>Показ ответа, с</span><input id="generalAnswerSeconds" type="number" inputmode="numeric" min="5" max="30" value="10"></label>
+     <label><span>Переход, с</span><input id="generalLeadSeconds" type="number" inputmode="numeric" min="1" max="5" value="5" aria-describedby="generalLeadHelp"><span class="settings-a11y-text" id="generalLeadHelp">Заставка между раундами: от 1 до 5 секунд.</span></label>
+     <label><span>Показ итогов, с</span><input id="generalStatsSeconds" type="number" inputmode="numeric" min="5" max="10" value="7" aria-describedby="generalStatsHelp"><span class="settings-a11y-text" id="generalStatsHelp">Показ итогов на всех экранах: от 5 до 10 секунд.</span></label>
+    </div>
+    <details class="settings-compact-help round-optional">
+     <summary>Число вопросов и звук запуска</summary>
+     <div class="round-optional-grid"><div class="bulk-optional"><label class="check-row"><input type="checkbox" id="generalApplyCount"> Задать число вопросов</label><label>Вопросов в раунде<input id="generalCount" type="number" min="1" max="100" value="5" disabled></label></div>
+<div class="bulk-optional"><label class="check-row"><input type="checkbox" id="generalApplySound"> Задать звук запуска</label><label>Звук раунда<select id="generalSound" disabled><option value="fanfare">Фанфары</option><option value="synth">Синтезатор</option><option value="funny">Комический акцент</option><option value="victory">Триумф</option><option value="sparkle">Искры</option><option value="arcade">Аркада</option><option value="mystery">Тайна</option><option value="cosmic">Космос</option><option value="retro">Ретро-игра</option><option value="triumphant">Победный марш</option><option value="heartbeat">Пульс</option><option value="bells">Колокольчики</option><option value="sprint">Спринт</option><option value="sunrise">Рассвет</option><option value="jazz">Джаз</option><option value="suspense">Напряжение</option><option value="none">Без звука</option></select></label></div>
+</div>
+    </details>
+   </div>
+   <div class="settings-compact-actions"><span id="generalSettingsNotice" class="small-help" role="status"></span><button type="submit" class="primary-button">Применить ко всем раундам</button></div></form>
   </section>
   <details class="build-check-fold" id="buildCheckPlan">
    <summary>План игры <span id="buildCheckBadge"></span></summary>
