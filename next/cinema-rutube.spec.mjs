@@ -11,7 +11,7 @@ async function mockPlayer(page,requests){
 }
 for(const [width,height] of [[390,844],[820,1180],[1440,900]])
 test('inline autoplay, neutral title, exactly one player, cleanup and viewport '+width,async({page})=>{
- await page.setViewportSize({width,height});const requests=[];await mockPlayer(page,requests);
+ await page.setViewportSize({width,height});const requests=[];await mockPlayer(page,requests);await page.clock.install();
  await page.goto(origin+'/next/question-preview.html');
  await page.setContent('<link rel=stylesheet href="/next/stage.css"><main></main>');
  await page.addScriptTag({url:origin+'/next/stage.js'});
@@ -60,8 +60,8 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  await expect.poll(()=>paneCover(iframe)).toBe('visible');
  const maskHeight=await iframe.evaluate(el=>parseFloat(getComputedStyle(el.parentElement,'::after').height));
  expect(maskHeight).toBe(44);
- await signal('player:currentTime',{time:37.98});await expect(iframe).toBeVisible();
- await signal('player:currentTime',{time:38});
+ await page.clock.runFor(9980);await signal('player:currentTime',{time:37.98});await expect(iframe).toBeVisible();
+ await page.clock.runFor(20);await signal('player:currentTime',{time:38});
  await expect(iframe).toHaveCount(0);
  await expect(pane.getByRole('status')).toHaveText('Отрывок закончился.');
  expect(requests).toHaveLength(1);
@@ -74,13 +74,14 @@ test('accepts only valid exact segments on the official embed domain',async({pag
  expect(valid).toEqual([false,false,true,true]);
  expect(await page.evaluate(src=>QwizStage.rutubeSegment(src.replace('rutube.ru','rutube.ru.example.com')+'?t=20'),embed)).toBeNull();
 });
-test('student question starts the iframe automatically, preserves it on answer, and removes it for results',async({page})=>{
+test('student keeps the clip when the room timer reveals results during a RUTUBE ad',async({page})=>{
  const requests=[];await mockPlayer(page,requests);
  await page.addInitScript(()=>{Object.defineProperty(navigator,'userActivation',{get:()=>({hasBeenActive:false})});});
  await page.context().route('https://cdn.jsdelivr.net/**',route=>route.fulfill({
   contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'
  }));
  await page.goto(origin+'/next/');
+ await page.clock.install();
  await page.evaluate(src=>{
   ctx.mode='game';
   ctx.room={phase:'question',code:'A0000001',room_id:'test',index:0,total:2,ends_at:new Date(Date.now()+30000).toISOString(),
@@ -100,8 +101,28 @@ test('student question starts the iframe automatically, preserves it on answer, 
  await expect(page.locator('.qwiz-rutube iframe')).toHaveCount(1);
  await expect(page.locator('.player-answer-confirmation')).toHaveText('Ответ принят.');
  expect(requests).toHaveLength(1);
+ const signal=(type,data)=>frame.evaluate(x=>movieEvent(...x),[type,data]);
+ await signal('player:rollState',{state:'play'});
+ await expect(page.locator('.qwiz-rutube')).toHaveAttribute('data-playback','ad');
  await page.evaluate(()=>{ctx.room.phase='result';ctx.room.answer={text:'А'};renderGame()});
+ await expect(page.locator('.qwiz-rutube iframe')).toHaveCount(1);
+ await expect(page.locator('.player-answer')).toHaveCount(0);
+ await page.clock.fastForward(15000);
+ await signal('player:rollState',{state:'complete'});
+ await signal('player:playStart',{});
+ await signal('player:currentTime',{time:28.1});
+ const count=page.locator('.rutube-countdown');
+ await expect(count).toHaveText('10');
+ for(let i=1;i<=9;i++){
+  await page.clock.runFor(1000);
+  await signal('player:currentTime',{time:28.1+i});
+  await expect(count).toHaveText(String(10-i));
+ }
+ await expect(page.locator('.player-answer')).toHaveCount(0);
+ await page.clock.runFor(1000);
+ await signal('player:currentTime',{time:38.1});
  await expect(page.locator('.qwiz-rutube iframe')).toHaveCount(0);
+ await expect(page.locator('.player-answer')).toContainText('А');
  expect(requests).toHaveLength(1);
 });
 
@@ -138,15 +159,16 @@ test('automatically retries once, then counts media time instead of network stal
  await expect(pane).toHaveAttribute('data-playback','waiting');
  await signal('player:currentTime',{time:28.25});
  await expect(pane).toHaveAttribute('data-playback','quiz');
+ await page.clock.runFor(4750);
  await signal('player:currentTime',{time:33});
  await signal('player:changeState',{state:'buffering'});
  await page.clock.fastForward(12000);
  await expect(pane).toHaveAttribute('data-playback','quiz');
  await signal('player:changeState',{state:'playing'});
  await signal('player:currentTime',{time:33});
- await signal('player:currentTime',{time:38.24});
+ await page.clock.runFor(5240);await signal('player:currentTime',{time:38.24});
  await expect(pane).toHaveAttribute('data-playback','quiz');
- await signal('player:currentTime',{time:38.25});
+ await page.clock.runFor(10);await signal('player:currentTime',{time:38.25});
  await expect(pane).toHaveAttribute('data-playback','ended');
  await expect(pane.locator('iframe')).toHaveCount(0);
  expect(requests).toHaveLength(1);
@@ -167,7 +189,7 @@ test('ignores speculative advert states, waits through confirmed midroll and res
  await signal('player:currentTime',{time:28});
  await expect(pane).toHaveAttribute('data-playback','quiz');
  await signal('player:changeState',{state:'advert'});
- await signal('player:currentTime',{time:34.5});
+ await page.clock.runFor(6500);await signal('player:currentTime',{time:34.5});
  await page.clock.runFor(120);
  await expect(pane).toHaveAttribute('data-playback','quiz');
  await signal('player:rollState',{state:'play'});
@@ -184,7 +206,7 @@ test('ignores speculative advert states, waits through confirmed midroll and res
  await expect(pane.locator('iframe')).toHaveCount(1);
  await signal('player:currentTime',{time:38});
  await expect(pane).toHaveAttribute('data-playback','quiz');
- await signal('player:currentTime',{time:38.5});
+ await page.clock.runFor(3500);await signal('player:currentTime',{time:38.5});
  await expect(pane).toHaveAttribute('data-playback','ended');
  expect(requests).toHaveLength(1);
 });
@@ -240,7 +262,39 @@ test('gives ten seconds from the first displayed scene frame, never from preroll
  await expect(pane).toHaveAttribute('data-playback','quiz');
  await signal('player:currentTime',{time:42.49});
  await expect(pane).toHaveAttribute('data-playback','quiz');
+ // A media timestamp alone must not end a clip that was visible for under ten seconds.
  await signal('player:currentTime',{time:42.5});
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await page.clock.runFor(10000);
+ await signal('player:currentTime',{time:42.51});
  await expect(pane).toHaveAttribute('data-playback','ended');
+ expect(requests).toHaveLength(1);
+});
+
+test('the classroom projector keeps one iframe through results and the next question during playback',async({page})=>{
+ const requests=[];await mockPlayer(page,requests);
+ await page.goto(origin+'/next/presenter.html');
+ await page.clock.install();
+ await page.evaluate(src=>{
+  window.testRoom={phase:'question',code:'AB000001',index:0,total:2,ends_at:new Date(Date.now()+15000).toISOString(),teams:[],
+    question:{kind:'video',prompt:'Первый вопрос',options:['А','Б','В','Г'],media_url:src+'?t=28&stopTime=38'}};
+  render(window.testRoom);
+ },embed);
+ const frame=page.frames().find(f=>f.url().startsWith(embed))||await page.waitForEvent('framenavigated',f=>f.url().startsWith(embed));
+ const signal=(type,data)=>frame.evaluate(x=>movieEvent(...x),[type,data]);
+ await signal('player:playStart',{});
+ await signal('player:currentTime',{time:28});
+ const pane=page.locator('#projectionMain .qwiz-rutube');
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await page.evaluate(()=>{
+  render({...window.testRoom,phase:'result',answer:{text:'Спойлер'}});
+  render({...window.testRoom,index:1,question:{kind:'single',prompt:'Следующий вопрос',options:['А','Б']}});
+ });
+ await expect(pane.locator('iframe')).toHaveCount(1);
+ await expect(page.getByText('Следующий вопрос',{exact:true})).toHaveCount(0);
+ await page.clock.runFor(10000);
+ await signal('player:currentTime',{time:38});
+ await expect(pane.locator('iframe')).toHaveCount(0);
+ await expect(page.getByText('Следующий вопрос',{exact:true})).toBeVisible();
  expect(requests).toHaveLength(1);
 });

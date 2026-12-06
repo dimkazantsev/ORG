@@ -314,7 +314,7 @@ function previewQuestion(id){
  const view=state.bankView,index=state.questions.findIndex(q=>q.id===id);
  if(!view||index<0)return;
  const url=new URL('./question-preview.html',location.href);
- url.searchParams.set('v','cinema-real-start-20261206-v10');
+ url.searchParams.set('v','cinema-visible-20261206-v11');
  const dialog=$('cinemaBankPreview');
  if(typeof dialog?.showModal==='function'&&QwizStage.rutubeSegment(state.questions[index]?.solution?.media_url)){
   if(previewWindow&&!previewSession?.inline&&!previewWindow.closed)previewWindow.close();
