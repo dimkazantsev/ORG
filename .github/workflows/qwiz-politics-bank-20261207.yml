@@ -1,0 +1,65 @@
+name: QWIZ politics bank release
+on:
+  push:
+    branches: [main]
+    paths: ['next/migrations/20261207_politics_bank.sql','next/migrations/data/politics-*.json','.github/workflows/qwiz-politics-bank-20261207.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qwiz-politics-bank-release
+  cancel-in-progress: false
+jobs:
+  seed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate the 300 cards and test atomic import in disposable PostgreSQL
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts @electric-sql/pglite@0.3.15
+          PGLITE_MODULE="$PWD/node_modules/@electric-sql/pglite/dist/index.js" node --test next/politics-bank.test.mjs
+      - name: Insert and verify politics only in isolated QWIZ
+        shell: bash
+        env:
+          QWIZ_TARGET_DB_URL: ${{ secrets.QWIZ_TARGET_DB_URL }}
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import importlib.util, json, os, subprocess
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('pooler','next/isolation/safe-session-pooler.py')
+          pooler=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(pooler)
+          user,password,host,_=pooler.credentials('QWIZ_TARGET_DB_URL')
+          if user!='postgres.vwsoergltegncrretxnz':
+              raise SystemExit('Invalid QWIZ connection scope')
+          if len(password)>=2 and (password[0],password[-1]) in (('[',']'),('"','"'),("'", "'")):
+              password=password[1:-1]
+          env={**os.environ,'PGPASSWORD':password,'PGSSLMODE':'require','PGCONNECT_TIMEOUT':'10'}
+          env.pop('QWIZ_TARGET_DB_URL',None)
+          files=sorted(Path('next/migrations/data').glob('politics-*.json'))
+          assert len(files)==3
+          cards=[card for f in files for card in json.loads(f.read_text())]
+          payload=json.dumps(cards,ensure_ascii=False,separators=(',',':'))
+          assert '$catalog$' not in payload
+          sql=Path('next/migrations/20261207_politics_bank.sql').read_text().replace('__QWIZ_POLITICS_DATA__',payload)
+          args=['psql','-X','-w','-v','ON_ERROR_STOP=1','-h',host,'-p','5432','-U',user,'-d','postgres']
+          seed=subprocess.run(args,input=sql,env=env,timeout=50,capture_output=True,text=True)
+          if seed.returncode or 'COMMIT' not in seed.stdout.splitlines():
+              raise SystemExit('QWIZ politics import was not confirmed.')
+          query="""select count(*)||'|'||
+             count(*) filter(where b.tags @> array['politics:true'])||'|'||
+             count(*) filter(where b.tags @> array['politics:false'])
+             from public.qwiz_bank b join public.qwiz_topics t on t.id=b.topic_id and t.owner_id=b.owner_id
+             where t.name='Политическое устройство России' and b.tags @> array['politics:20261207','politics:published']"""
+          check=subprocess.run(args+['-Atc',query],env=env,timeout=20,capture_output=True,text=True)
+          if check.returncode or check.stdout.strip()!='300|150|150':
+              raise SystemExit('QWIZ politics import count did not verify.')
+          print('QWIZ_POLITICS_VERIFIED: 300 total, 150 true, 150 false')
+          PY
