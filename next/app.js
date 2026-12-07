@@ -405,10 +405,13 @@ function roundScorePanel(view,title,final=false,endsAt=null){
  const rows=view?.teams||[],players=view?.players||[],reward=view?.reward||null;
  const arcade=['tug','rocket','captain','blitz','sequence_memory'].includes(view?.mode);
  const metricUnit=String(view?.metric_unit||'результат');
+ const modeTitle=QwizStage.miniGameRules[view?.mode]?.title;
+ const modeSubtitle=view?.mode==='blitz'?'Русская рулетка · продолжение игры':view?.mode==='captain'?'Дуэль капитанов · найденные пары':view?.mode==='tug'?'Тап-баттл · нажатия команды':modeTitle;
+ const unitFor=isTeam=>String((isTeam?view?.team_unit:view?.player_unit)||'баллов');
  const fmtScore=x=>Number(x||0).toLocaleString('ru-RU',{maximumFractionDigits:0});
  const fmtMetric=x=>Number(x||0).toLocaleString('ru-RU',{notation:'compact',maximumFractionDigits:1});
  const value=(x,isTeam)=>arcade&&view.mode!=='blitz'?'<span class="round-performance">'+fmtMetric(x.metric)+' <small>'+esc(metricUnit)+'</small></span>':
-  '<span class="round-question-points">'+fmtScore(x.score)+' <small>баллов</small></span>';
+  '<span class="round-question-points">'+fmtScore(x.score)+' <small>'+esc(unitFor(isTeam))+'</small></span>';
  const rowset=(a,isTeam)=>{
   if(!a.length)return '<p class="small-help">Результаты обрабатываются сервером</p>';
   const myRef=isTeam?ctx.room?.me?.team_id:ctx.room?.me?.id;
@@ -418,28 +421,27 @@ function roundScorePanel(view,title,final=false,endsAt=null){
   if(mobile&&ownIndex>=3)indices.push(ownIndex);
   return '<ol class="round-score-list">'+indices.map(i=>{
     const x=a[i],self=x.id===myRef;
-    return '<li class="'+(self?'is-mine':'')+'"><span class="round-rank">'+(i+1)+
-      '</span><strong>'+esc(x.nickname||x.name||'Участник')+'</strong><b>'+
+    return '<li class="'+(self?'is-mine':'')+(i===0?' is-leader':'')+'"><span class="round-rank">'+(i+1)+
+      '</span><strong>'+esc(x.nickname||x.name||'Участник')+(self?'<small class="round-own-label">'+(isTeam?'Ваша команда':'Вы')+'</small>':'')+'</strong><b>'+
       value(x,isTeam)+'</b></li>';
    }).join('')+'</ol>'+
-   (mobile&&a.length>indices.length?'<p class="round-more-count">Ещё участников: '+(a.length-indices.length)+'</p>':'');
+   (mobile&&a.length>indices.length?'<p class="round-more-count">Ещё в рейтинге: '+(a.length-indices.length)+'</p>':'');
  };
  const myId=ctx.room?.me?.id,myTeamId=ctx.room?.me?.team_id;
  const myIndex=players.findIndex(x=>x.id===myId),teamIndex=rows.findIndex(x=>x.id===myTeamId);
  const team=teamIndex>=0?rows[teamIndex]:null,individual=myIndex>=0?players[myIndex]:null;
  const highlight=individual||team?'<div class="round-self-summary" aria-label="Ваши результаты">'+
-  (team?'<div><span>ВАША КОМАНДА · '+(teamIndex+1)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(team.metric):fmtScore(team.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:'баллов за вопросы')+'</small></div>':'')+
-  (individual?'<div><span>ВАШ РЕЗУЛЬТАТ · '+(myIndex+1)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(individual.metric):fmtScore(individual.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:'баллов за вопросы')+'</small></div>':'')+
+  (team?'<div><span>ВАША КОМАНДА · '+(teamIndex+1)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(team.metric):fmtScore(team.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:unitFor(true))+'</small></div>':'')+
+  (individual?'<div><span>ВАШ РЕЗУЛЬТАТ · '+(myIndex+1)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(individual.metric):fmtScore(individual.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:unitFor(false))+'</small></div>':'')+
   '</div>':'';
- const rewardBanner=reward?'<div class="round-reward-banner"><strong>Выбран командный бонус · '+esc(reward.title)+'</strong>'+
+ const rewardBanner=reward?'<div class="round-reward-banner is-'+(reward.tone==='harm'?'harm':'boost')+'"><strong>'+(reward.tone==='harm'?'Командный штраф':'Командный бонус')+' · '+esc(reward.title)+'</strong>'+
   '<p>Команда: '+esc(reward.target)+'. Эффект действует в следующем раунде.</p></div>':'';
  return '<section class="round-results-page'+(arcade?' is-arcade':'')+(final?' is-final':'')+'">'+
-  '<div class="round-results-orbit" aria-hidden="true">✦</div>'+
-  (final||arcade?'<span class="eyebrow">'+(final?'ИГРА ЗАВЕРШЕНА':'РАУНД ЗАВЕРШЁН')+'</span>':'')+
-  '<h1>'+esc(title||'Результаты')+'</h1>'+highlight+
-  (view?.mode==='blitz'?'<p class="round-results-note">Русская рулетка · продолжение игры</p>':view?.mode==='captain'?'<p class="round-results-note">Дуэль капитанов · найденные пары</p>':view?.mode==='tug'?'<p class="round-results-note">Тап-баттл · нажатия команды</p>':'')+
-  rewardBanner+'<div class="round-results-grid"><section><h2>Команды</h2>'+rowset(rows,true)+'</section>'+
-  '<section><h2>Участники</h2>'+rowset(players,false)+'</section></div>'+
+  '<span class="eyebrow">'+(final?'ИГРА ЗАВЕРШЕНА':modeTitle?'МИНИ-ИГРА ЗАВЕРШЕНА':'РАУНД ЗАВЕРШЁН')+'</span>'+
+  '<h1>'+esc(modeTitle?'Итоги мини-игры':title||'Результаты')+'</h1>'+
+  (modeSubtitle?'<p class="round-results-note">'+esc(modeSubtitle)+'</p>':'')+highlight+
+  rewardBanner+'<div class="round-results-grid"><section><h2>Команды <small>'+rows.length+'</small></h2>'+rowset(rows,true)+'</section>'+
+  '<section><h2>Участники <small>'+players.length+'</small></h2>'+rowset(players,false)+'</section></div>'+
   (!final?'<p class="round-results-next" id="playerNextStatus" role="status">'+
     (endsAt&&remaining(endsAt)>0?'Следующая карточка через <strong id="playerResultCountdown">'+remaining(endsAt)+'</strong> сек.':'Ожидаем перехода от сервера…')+'</p>':'')+'</section>';
 }

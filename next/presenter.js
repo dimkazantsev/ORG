@@ -151,16 +151,19 @@ function automaticRoundStandings(state){
  '<span>'+(reward.tone==='harm'?'Против команды ':'Для команды ')+escapeText(reward.target)+'</span></div>':'';
  // On a short 720p projector display the leading rows at a readable scale.
  // All participants retain their complete individual scoreboard on their own device.
- const displayLimit=window.innerHeight<900?5:8;
+ const displayLimit=window.innerWidth<=800?3:window.innerHeight<600?3:window.innerHeight<900?5:8;
+ const modeTitle=QwizStage.miniGameRules[d.mode]?.title;
+ const modeSubtitle=d.mode==='blitz'?'Русская рулетка · продолжение игры':d.mode==='captain'?'Дуэль капитанов · найденные пары':d.mode==='tug'?'Тап-баттл · нажатия команды':modeTitle;
  const teamNames=new Map((state.teams||[]).map(t=>[String(t.id),String(t.name||'')])); 
- const list=(rows,unit)=>'<ol class="projection-round-leaders">'+rows.slice(0,displayLimit).map((r,i)=>
- '<li><span>'+(i+1)+'</span><strong>'+escapeText(r.nickname||r.name||'Участник')+
+ const list=(rows,unit)=>!rows.length?'<p class="round-empty">Результаты пока недоступны</p>':'<ol class="projection-round-leaders">'+rows.slice(0,displayLimit).map((r,i)=>
+ '<li class="'+(i===0?'is-leader':'')+'"><span>'+(i+1)+'</span><strong>'+escapeText(r.nickname||r.name||'Участник')+
  (unit==='players'&&(r.team_name||teamNames.get(String(r.team_id||'')))?'<small class="projection-player-team">Команда: '+escapeText(r.team_name||teamNames.get(String(r.team_id)))+'</small>':'')+
  '</strong><b>'+
  Math.round(Number(r.score||0)).toLocaleString('ru-RU',{maximumFractionDigits:0})+'</b></li>').join('')+'</ol>'+
- (rows.length>displayLimit?'<p class="projection-rank-more">Ещё '+(rows.length-displayLimit)+' · полный список доступен участникам</p>':'');
+ (rows.length>displayLimit?'<p class="projection-rank-more">Ещё '+(rows.length-displayLimit)+' · в рейтинге</p>':'');
  $('projectionMain').innerHTML='<section class="projection-round-results" aria-label="Результаты завершённого раунда">'+
- (d.mode?'<span class="projection-eyebrow">РАУНД ЗАВЕРШЁН · РЕЗУЛЬТАТЫ</span>':'')+'<h1>Итоги раунда</h1>'+rewardBanner+
+ '<span class="projection-eyebrow">'+(modeTitle?'МИНИ-ИГРА ЗАВЕРШЕНА':'РАУНД ЗАВЕРШЁН')+'</span><h1>'+(modeTitle?'Итоги мини-игры':'Итоги раунда')+'</h1>'+
+ (modeSubtitle?'<p class="round-results-note">'+escapeText(modeSubtitle)+'</p>':'')+rewardBanner+
  '<div class="projection-round-columns"><section aria-label="Результаты команд"><h2>Команды <small>· '+escapeText(d.team_unit||'очки')+'</small></h2>'+list(teams,'teams')+'</section>'+
  '<section aria-label="Результаты участников"><h2>Участники <small>· '+escapeText(d.player_unit||'баллы')+'</small></h2>'+list(players,'players')+'</section></div>'+
  '<p>Следующий этап через <strong id="projectorResultCountdown">'+(state.ends_at?seconds(state.ends_at):'—')+'</strong> сек.</p></section>';
@@ -360,6 +363,9 @@ function questionScene(state){
   const main=$('projectionMain'),scene=main?.firstElementChild;
   if(!main||!scene||main.clientHeight<100||main.clientWidth<100)return;
   if(scene.matches('.lobby-cinematic')){scene.style.zoom='1';return;}
+  if(scene.matches('.projection-round-results')&&window.innerWidth<=800){
+   scene.style.zoom='1';scene.style.flexShrink='0';scene.dataset.fittedZoom='1';return;
+  }
   if(scene.matches('.projection-lobby.has-team-entry')){
    fitTeamLobby(main,scene);
    return;
@@ -412,7 +418,11 @@ function questionScene(state){
   scene.style.flexShrink='0';
   scene.style.maxHeight='none';
   scene.style.marginTop='0';scene.style.marginBottom='0';
-  const availW=Math.max(100,main.clientWidth-12),availH=Math.max(90,main.clientHeight-12);
+  const isRoundResults=scene.matches('.projection-round-results');
+  const mainStyle=isRoundResults?getComputedStyle(main):null;
+  const padding=(a,b)=>mainStyle?(parseFloat(mainStyle[a])||0)+(parseFloat(mainStyle[b])||0):0;
+  const availW=Math.max(100,main.clientWidth-12-padding('paddingLeft','paddingRight')),
+        availH=Math.max(90,main.clientHeight-12-padding('paddingTop','paddingBottom'));
   const measure=()=>({w:Math.max(scene.scrollWidth,scene.getBoundingClientRect().width),
                        h:Math.max(scene.scrollHeight,scene.getBoundingClientRect().height)});
   const m=measure();
