@@ -159,7 +159,7 @@ window.QwizArcade=(()=>{
     ((!canVote&&!canFinalize||tr.consensusBusy)?'disabled':'')+
     ' aria-pressed="'+chosen+'"><b class="consensus-letter">'+String.fromCharCode(65+i)+'</b>'+
     image+(showCounts?'<strong class="consensus-votes">'+(tally.get(i)||0)+' гол.</strong>':'')+
-    (chosen?'<span class="consensus-selected">✓</span>':'')+'</button>';
+    '<span class="consensus-selected" aria-hidden="true">✓</span></button>';
   }).join('');
   const caption=stage==='reading'?'Читайте вопрос. Голосование скоро откроется.':
    stage==='voting'?(isPlayer?'Выберите ответ. До конца этапа можно изменить голос.':'Все участники выбирают ответ одновременно.'):
