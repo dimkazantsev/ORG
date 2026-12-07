@@ -9,7 +9,7 @@ window.QwizCardSandbox=(()=>{
  const names={locate:'Найти субъект',identify:'Угадать название',capital:'Административный центр',flag:'Флаг субъекта',silhouette:'Угадать по контуру',neighbour:'Соседи',detective:'Географический детектив',district:'Федеральный округ'};
  const secretGlyphs={red:'🔴',blue:'🔵',yellow:'🟡',green:'🟢',ru:'🇷🇺',cn:'🇨🇳',br:'🇧🇷',jp:'🇯🇵',fr:'🇫🇷',de:'🇩🇪',it:'🇮🇹',star:'⭐',shield:'🛡️',crown:'👑',eagle:'🦅',globe:'🌐',torch:'🔥',letter:'📜',dove:'🕊️',key:'🔑',seal:'📩'};
  const secretGlyph=value=>secretGlyphs[value]||'◆';
- const SECRET_READY_MS=10000,SECRET_SHOW_MS=1100;
+ const SECRET_READY_MS=10000,SECRET_DISPLAY_MS=9000;
  let session=null,seq=0,dataQueue=Promise.resolve();
  const devices={player:[390,844,'iPhone'],tablet:[820,1180,'iPad'],desktop:[1280,800,'Компьютер'],audience:[1280,720,'ТВ в аудитории']};
  function fitDevice(){
@@ -199,9 +199,10 @@ window.QwizCardSandbox=(()=>{
   if(showing){
    if(!s.secretShowStart)s.secretShowStart=Date.now();
    const elapsed=Date.now()-s.secretShowStart;
-   if(elapsed>=SECRET_READY_MS)index=Math.floor((elapsed-SECRET_READY_MS)/SECRET_SHOW_MS);
+   const symbolMs=SECRET_DISPLAY_MS/code.length;
+   if(elapsed>=SECRET_READY_MS)index=Math.floor((elapsed-SECRET_READY_MS)/symbolMs);
    readySeconds=Math.max(1,Math.ceil((SECRET_READY_MS-elapsed)/1000));
-   const remaining=index<0?Math.min(1000,SECRET_READY_MS-elapsed):SECRET_SHOW_MS-((elapsed-SECRET_READY_MS)%SECRET_SHOW_MS);
+   const remaining=index<0?Math.min(1000,SECRET_READY_MS-elapsed):symbolMs-((elapsed-SECRET_READY_MS)%symbolMs);
    clearTimeout(s.secretTimer);
    s.secretTimer=setTimeout(()=>{if(session===s&&s.step===1)paint()},Math.max(20,remaining+12));
   }
@@ -367,7 +368,7 @@ window.QwizCardSandbox=(()=>{
   const dialog=el('cardPlayDialog');if(!dialog?.open)return;
   const steps=stages(s);s.step=cap(s.step,0,steps.length-1);
   if(s.step===1&&steps[1]?.kind==='secret-show'&&s.secretShowStart&&s.secretCode?.length&&
-     Date.now()-s.secretShowStart>=SECRET_READY_MS+s.secretCode.length*SECRET_SHOW_MS){s.step=2;}
+     Date.now()-s.secretShowStart>=SECRET_READY_MS+SECRET_DISPLAY_MS){s.step=2;}
   clearTimeout(s.secretTimer);s.secretTimer=null;
   const current=steps[s.step];
   const visibleStep=s.step+':'+s.view;

@@ -78,7 +78,7 @@ window.QwizBonusSettings=(()=>{
  const summary=c=>fields(c).map((f,i)=>{
   const v=value(c,f);
   return i===0?'В рейтинг: +'+v:f[0]==='bonus_min_points'?'От '+v+' игровых очков':f[0]==='bonus_percent'?'Участие от '+v+'%':'Отрыв от '+v;
- }).concat([duration(c)+(mode(c)==='blitz'?' с ставок':mode(c)==='sequence_memory'?' с ответа + 9 с показа':' с игры'),'10 с правил'],mode(c)==='blitz'?['Пропуск одного раунда']:[],c.settings.adaptive_team_size===true?['Учёт размера команд']:[]).join(' · ');
+ }).concat([duration(c)+(mode(c)==='blitz'?' с ставок':mode(c)==='sequence_memory'?' с ответа + 9 с показа':' с игры'),'10 с правил'],mode(c)==='blitz'?['Пропуск одного раунда']:[],hasBonus(c)&&c.settings.adaptive_team_size===true?['Учёт размера команд']:[]).join(' · ');
  function applyTime(cards,v){
   if(!allowed(v))return false;
   for(const c of cards.filter(c=>active(c)&&hasBonus(c)))setValue(c,'bonus_vote_seconds',v);

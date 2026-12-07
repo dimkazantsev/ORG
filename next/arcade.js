@@ -251,6 +251,7 @@ window.QwizArcade=(()=>{
   const spectator=m.captain===false;
   shell?.classList.toggle('is-captain-spectator',spectator);
   board.hidden=spectator;
+  if(spectator)board.style.setProperty('display','none','important');else board.style.removeProperty('display');
   if(spectator||serverTiles.length!==12){memoryStatus(tr,m);return;}
   const mem=tr.memory||(tr.memory={processing:false,requests:[],next:[],visible:[],localMoves:0,holdUntil:0,runId:0});
   const enabled=valid&&!!m.captain&&m.completed_ms==null;
@@ -619,7 +620,7 @@ window.QwizArcade=(()=>{
     tr.freezeTaps=true;
     tr.root.querySelector('.arcade-player')?.classList.add('is-tap-finalizing');
     if(button)button.disabled=true;
-    // The final five seconds are for reliable submission, not new clicks.
+    // Reserve up to five seconds (20% on short rounds) for reliable submission.
     if((tr.batch||tr.pending)&&!tr.sending&&!tr.flushTimer)void flush(tr);
     if(!tr.finalRefreshRequested){
      tr.finalRefreshRequested=true;

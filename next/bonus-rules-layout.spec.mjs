@@ -167,12 +167,12 @@ test('One roster setting applies to all four mini-games without changing other c
  const control=page.getByRole('checkbox',{name:/Подстраивать под размер команд/});
  await expect(control).not.toBeChecked();
  await control.check();
- await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(4);
+ await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(3);
  expect(await page.evaluate(()=>window.calls)).toEqual([]);
  await page.locator('#saveBuild').click();
  await expect(page.locator('#buildSaveToast')).toHaveText('Сборка сохранена');
  const cards=await page.evaluate(()=>window.calls.find(([,args])=>args.p_action==='build_save')[1].p_input.cards);
- expect(cards.filter(c=>c.settings.adaptive_team_size).map(c=>c.settings.arcade_mode)).toEqual(['blitz','sequence_memory','tug','captain']);
+ expect(cards.filter(c=>c.settings.adaptive_team_size).map(c=>c.settings.arcade_mode)).toEqual(['sequence_memory','tug','captain']);
  expect(cards[0].settings.adaptive_team_size).toBeUndefined();
  await control.uncheck();
  await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(0);
