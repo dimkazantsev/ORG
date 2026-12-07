@@ -262,3 +262,7 @@ BEGIN
  IF strpos(src,old)=0 OR strpos(src,'FROM info;')=0 THEN RAISE EXCEPTION 'statistics anchor';END IF;
  EXECUTE replace(replace(src,old,new),'FROM info;','FROM info) END;');
 END $stats$;
+
+-- Rename only editable source cards. Historical room snapshots remain intact.
+UPDATE public.qwiz_build_cards SET title='Русская рулетка'
+ WHERE settings->>'arcade_mode'='blitz' AND title IN ('Блиц-вопрос','Блиц-консенсус','Блиц');

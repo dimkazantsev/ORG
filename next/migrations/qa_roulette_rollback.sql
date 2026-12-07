@@ -39,6 +39,8 @@ BEGIN
  advanced:=public.qwiz_tick(code);
  IF NOT advanced THEN RAISE EXCEPTION 'tick returned false: %', (SELECT row_to_json(a) FROM public.qwiz_room_activity a WHERE a.room_id=room);END IF;
  IF NOT EXISTS(SELECT 1 FROM public.qwiz_room_activity WHERE room_id=room AND kind='round_stats') THEN RAISE EXCEPTION 'advance activity mismatch: %',(SELECT row_to_json(a) FROM public.qwiz_room_activity a WHERE a.room_id=room);END IF;
+ snap:=public.qwiz_round_results(room,0);
+ IF snap->>'mode'<>'roulette' OR (snap#>>'{teams,0,score}')::int<>25 OR jsonb_array_length(snap->'players')<>40 THEN RAISE EXCEPTION 'round statistics failed: %',snap;END IF;
  IF has_table_privilege('authenticated','public.qwiz_roulette_rounds','SELECT') OR has_function_privilege('authenticated','public.qwiz_roulette_ensure(uuid)','EXECUTE') THEN RAISE EXCEPTION 'private state exposed';END IF;
 END $qa$;
 SELECT '40 server submissions, 15 skipped, 25 survived, visibility, deadlines, eligibility, transition, ACL all passed' AS qa;

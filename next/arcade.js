@@ -464,8 +464,8 @@ window.QwizArcade=(()=>{
     tr.rouletteAck={card:v.card_position,slot,until:Date.now()+6000};tr.view.roulette.my_pick=slot;
     window.QwizStage?.audio?.play('accept');
    }
-  }catch(e){showMessage(tr,e?.message||'Не удалось сохранить ставку',true);}
-  finally{tr.rouletteBusy=false;if(!tr.closed&&tr.view?.roulette){paintRoulette(tr);void fetchState(tr)}}
+  }catch(e){tr.rouletteError=e?.message||'Не удалось сохранить ставку';}
+  finally{tr.rouletteBusy=false;if(!tr.closed&&tr.view?.roulette){paintRoulette(tr);if(tr.rouletteError){showMessage(tr,tr.rouletteError,true);tr.rouletteError=null;}void fetchState(tr)}}
  }
 
  function paint(tr){const v=tr.view;if(!v?.mode||tr.closed)return;if(v.roulette){paintRoulette(tr);return;}if(tr.mode==='blitz'&&!tr.root.querySelector('[data-arcade-root]'))tr.root.innerHTML=rootMarkup(tr.mode,tr.kind);const now=currentTime(tr),capture=Date.parse(v.capture_until||'')||0,end=Date.parse(v.ends_at||'')||0;
@@ -910,6 +910,7 @@ window.QwizArcade=(()=>{
   wallet.phase=s.phase;wallet.code=s.code;wallet.roomId=s.room_id;wallet.client=ctx.client;
   wallet.teamId=s.me?.team_id;wallet.isHost=Boolean(s.host);
   wallet.effects=Array.isArray(s.team_effects)?s.team_effects:[];
+  if(s.roulette_skip){wallet.view=null;paintWallet(null);return;}
   if(s.phase==='intermission'&&isArcade(s.activity)){
    if(ui.player?.view){wallet.clockOffset=ui.player.offset;paintWallet(ui.player.view)}
    return;

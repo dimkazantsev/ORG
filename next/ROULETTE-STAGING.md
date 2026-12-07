@@ -1,7 +1,10 @@
-# Roulette core — staging only
+# Русская рулетка — QWIZ-PARTY
 
-Pure rules for the new virtual elimination mini-game. Run `node --test next/roulette-rules.test.mjs`.
+Compatibility: the persisted internal mode remains `blitz`. New room/card runs use private roulette tables rather than the old consensus mechanics. Completed historical consensus data is not rewritten.
 
-Not connected to the public game or production database. The authoritative server must persist one randomly generated round under a room/card lock, use a cryptographically secure random source, validate authenticated player and phase on every submission, and publish only the red/green position results after the selection deadline. Never serialize private positions during intro or voting. The next playable round ID must come from the compiled timeline, not a question index. This module is a reference for the SQL integration and regression suite; it must not be used to resolve live multiplayer rounds on the client.
-
-Remaining: verify production schema, implement and test RPCs, enforce skip on every server-side game action, wire mobile/projector and editor, run browser/load tests, deploy. Production is unchanged.
+- Authoritative migration: `next/migrations/20261207_roulette_authoritative.sql`.
+- Rollback-only server fixture: `next/migrations/qa_roulette_rollback.sql`. Uses 40 distinct authenticated test identities in an ephemeral room and rolls everything back.
+- Runtime UI: arcade.js, arcade.css, app.js, presenter.js, workspace.js and card-sandbox.js.
+- 10-second rules, configured choice time, 6-second results, no old consensus ranking or bonus awards. The next playable timeline card is skipped, not every subsequent question or a non-playable break. No selection means no penalty; a moderator who skips an unfinished roulette cancels it without penalty.
+- Digital sound is played on the audience screen once per reveal, subject to the existing volume/mute and browser autoplay policy.
+- Run `node --test next/roulette-rules.test.mjs` for isolated logic and the roulette Playwright suite for mocked browser interaction.
