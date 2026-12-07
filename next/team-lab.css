@@ -268,3 +268,13 @@
 .bonus-rules-fields input[readonly]{background:#f5f1fa;color:#624a7d;cursor:default;border-color:#d8c8e8;box-shadow:none}
 .bonus-rules-validation{margin:10px 0 12px;border:1px solid #e7bac8;background:#fff6f8;color:#9f315b;border-radius:11px;padding:11px 14px;font-size:12px;line-height:1.6;font-weight:700}
 .bonus-rules-validation[hidden]{display:none!important}
+/* Shared launcher for full-build and quick-effect testing. */
+#teamLab .team-lab-controls{display:grid;grid-template-columns:minmax(145px,.75fr) minmax(0,1.6fr) auto;gap:10px;align-items:end}
+#teamLab .team-lab-controls label{min-width:0}
+#teamLab .team-lab-controls select{font-weight:650}
+#teamLab .team-lab-controls button{min-height:44px}
+#teamLabQuickVote{min-width:0;margin-top:10px}
+#teamLabQuickVote .team-lab-demo{margin-top:0}
+#teamLabQuickVote .team-lab-demo-help:empty{display:none}
+@media(max-width:760px){#teamLab .team-lab-controls{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#teamLabStart{grid-column:1/-1;width:100%}}
+@media(max-width:440px){#teamLab .team-lab-controls{grid-template-columns:minmax(0,1fr)}}
