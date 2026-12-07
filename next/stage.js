@@ -143,7 +143,7 @@ window.QwizStage=(()=>{
   let finished=false,started=false,resuming=false,ad=false,confirmedAd=false,last=null,anchor=null,elapsed=0,error=false,ready=false;
   let shownSince=null,shownTotal=0;
   function freeze(){if(shownSince!==null){shownTotal+=Math.max(0,performance.now()-shownSince)/1000;shownSince=null;}}
-  let phase='',watchdog=0,nudge=0,stallTimer=0,autoNudged=false,muted=null,soundRequested=false,soundRecovered=false;
+  let phase='',watchdog=0,nudge=0,stallTimer=0,autoNudged=false,muted=null,soundRequested=false,soundRecovered=false,stallRecovered=false,interruptedTime=null;
   const command=(type,data={})=>frame.contentWindow?.postMessage(JSON.stringify({type,data}),rutubeOrigin);
   function requestSound(){
    if(appleTouchMedia||!started||ad||resuming||finished||error||soundRequested||muted===false)return;
@@ -166,7 +166,7 @@ window.QwizStage=(()=>{
     if(ad)show('RUTUBE ещё показывает рекламу.');
     else if(ready&&!autoNudged){kick();monitor();}
     else if(ready){box.dataset.manualMedia='true';command('player:showControls');show('Нажмите ▶ непосредственно в плеере.','Повторить подключение');}
-    else show('Нет ответа от RUTUBE.','Повторить подключение');
+    else {box.dataset.manualMedia='true';command('player:showControls');if(!autoNudged)kick();show('Нет ответа от RUTUBE. Нажмите ▶ в плеере.','Повторить подключение');}
    },12000);
   }
   function kick(){autoNudged=true;command('player:mute');command('player:play');}
@@ -185,25 +185,33 @@ window.QwizStage=(()=>{
    clearTimeout(stallTimer);
    stallTimer=setTimeout(()=>{
     if(finished||ad||error||!started)return;
-    freeze();error=true;anchor=null;last=null;mode('waiting');
+    freeze();anchor=null;last=null;interruptedTime=null;
+    if(!stallRecovered){
+     // One in-place recovery preserves the existing iframe and avoids replaying preroll.
+     stallRecovered=true;resuming=true;phase='';soundRecovered=true;mode('waiting');
+     box.dataset.manualMedia='true';command('player:showControls');
+     command('player:mute');command('player:play');
+     show('Восстанавливаем воспроизведение…','Повторить подключение');
+     monitorFrames();return;
+    }
+    error=true;mode('waiting');
     box.dataset.manualMedia='true';box.dataset.cinemaError='true';
     command('player:showControls');
     show('Воспроизведение остановилось. Попробуйте подключиться снова.','Повторить подключение');
     settled();
-   },16000);
+   },stallRecovered&&resuming?6000:16000);
   }
   function end(){
    if(finished)return;clearTimeout(stallTimer);
    finished=true;clearTimeout(watchdog);clearTimeout(nudge);
    command('player:pause');frame.remove();mode('ended');
-   show('Отрывок закончился.');settled();
+   show('Отрывок закончился.');settled();session.abort();observer.disconnect();
   }
   mode('waiting');monitor();
   retry.addEventListener('click',()=>{
    if(ad||finished||started&&!resuming&&!error)return;
-   if(ready&&!error&&!started){command('player:showControls');command('player:mute');command('player:play');monitor();return;}
    clearTimeout(nudge);clearTimeout(stallTimer);nudge=0;const next=frame.cloneNode(false);frame.replaceWith(next);frame=next;
-   started=false;resuming=false;last=null;anchor=null;elapsed=0;shownSince=null;shownTotal=0;error=false;delete box.dataset.cinemaError;ready=false;autoNudged=false;phase='';muted=null;soundRequested=false;soundRecovered=false;
+   started=false;resuming=false;last=null;anchor=null;elapsed=0;shownSince=null;shownTotal=0;error=false;delete box.dataset.cinemaError;ready=false;autoNudged=false;phase='';muted=null;soundRequested=false;soundRecovered=false;stallRecovered=false;interruptedTime=null;ad=false;confirmedAd=false;
    delete box.dataset.manualMedia;mode('waiting');show();monitor();
   },opts);
   const observer=new MutationObserver(()=>{
@@ -216,7 +224,7 @@ window.QwizStage=(()=>{
    try{if(typeof msg==='string')msg=JSON.parse(msg)}catch{return}
    if(!msg||typeof msg!=='object')return;
    const type=msg.type,data=msg.data;
-   if(type==='player:ready'){
+   if(type==='player:ready'||type==='player:init'&&!ready){
     ready=true;
     if(!ad){
      if(appleTouchMedia){show('Нажмите ▶ в плеере, если отрывок не запустился.','Повторить подключение');command('player:showControls');kick();}
@@ -250,7 +258,7 @@ window.QwizStage=(()=>{
     ad=false;phase='playing';if(!appleTouchMedia)command('player:hideControls');clearTimeout(nudge);nudge=0;
    }
    const interrupted=['buffering','seeking','pause','paused','stopped'].includes(phase);
-   if(interrupted){anchor=null;last=null;freeze();}
+   if(interrupted&&state){anchor=null;last=null;interruptedTime=null;freeze();}
    if(['pause','paused','stopped'].includes(state)&&!ad){
     // Some browsers pause when the provider unmutes without a user gesture.
     if(started&&!resuming&&soundRequested&&!soundRecovered&&state!=='stopped'){
@@ -261,10 +269,17 @@ window.QwizStage=(()=>{
    if(type==='player:playComplete'&&started&&!ad&&!resuming){
     error=true;mode('waiting');show('RUTUBE закончил ролик раньше, чем отыграли 10 секунд.','Повторить подключение');box.dataset.cinemaError='true';settled();return;
    }
-   if(type==='player:currentTime'&&!ad&&!error&&!interrupted&&Number.isFinite(data?.time)){
+   if(type==='player:currentTime'&&!ad&&!error&&Number.isFinite(data?.time)){
+    // Safari may resume without delivering a new changeState event. Require two
+    // advancing timestamps after a pause/buffer; never accept a single seek jump.
+    if(interrupted){
+     const prior=interruptedTime;interruptedTime=data.time;
+     if(phase==='seeking'||prior===null||data.time<=prior||data.time-prior>2.5)return;
+     phase='playing';anchor=null;last=null;interruptedTime=null;
+    }
     const prev=last;last=data.time;
     if(last<segment.start)return;
-    if(phase!=='playing'&&!(prev>=segment.start&&last>prev&&last-prev<.8))return;
+    if(phase!=='playing'&&!(prev>=segment.start&&last>prev&&last-prev<=2.5))return;
     phase='playing';
     if(!started||resuming){
      resuming=false;started=true;mode('quiz');clearTimeout(watchdog);clearTimeout(nudge);
@@ -305,10 +320,10 @@ window.QwizStage=(()=>{
   if(typeof url!=='string'||!/^https:\/\//i.test(url))return '';
   // The curated same-origin copies include a fallback for players without WebM.
   if(/^https:\/\/dimkazantsev\.github\.io\/ORG\/next\/media\/cinema\/clip-[0-9]{2}\.webm$/.test(url)){
-   return '<video class="'+esc(cls)+'" controls playsinline webkit-playsinline preload="auto" aria-label="Кинофрагмент">'+
+   return '<video class="'+esc(cls)+'" controls autoplay muted playsinline webkit-playsinline preload="auto" data-qwiz-cinema-video aria-label="Кинофрагмент">'+
     '<source src="'+esc(url.replace(/\.webm$/,'.mp4'))+'" type="video/mp4"><source src="'+esc(url)+'" type="video/webm"></video>';
   }
-  return '<video class="'+esc(cls)+'" controls playsinline webkit-playsinline preload="auto" src="'+esc(url)+'" aria-label="Фрагмент к вопросу"></video>';
+  return '<video class="'+esc(cls)+'" controls autoplay muted playsinline webkit-playsinline preload="auto" data-qwiz-cinema-video src="'+esc(url)+'" aria-label="Фрагмент к вопросу"></video>';
  }
  function illustration(q,answer,content=''){
   // Memory mechanic: show the source flag first, then hide it at the shared
@@ -338,10 +353,17 @@ window.QwizStage=(()=>{
   for(const video of root.querySelectorAll('video:not([data-qwiz-hydrated])')){
    video.dataset.qwizHydrated='true';
    video.playsInline=true;
-   if(video.classList.contains('projection-video')){
-    // Muted playback is allowed by Safari/Chromium without a gesture.
+   if(video.hasAttribute('data-qwiz-cinema-video')){
+    // Set the attributes before attaching the video; leave native controls available
+    // if iOS low-power mode or browser preferences deny autoplay.
     video.muted=true;video.defaultMuted=true;
-    const start=()=>video.play().catch(()=>{});
+    let started=false,attempting=false;
+    const start=()=>{
+     if(started||attempting||!video.isConnected||document.hidden)return;
+     attempting=true;
+     Promise.resolve(video.play()).catch(()=>{}).finally(()=>{attempting=false;});
+    };
+    video.addEventListener('playing',()=>{started=true;},{once:true});
     video.addEventListener('canplay',start,{once:true});start();
    }
   }
