@@ -250,7 +250,7 @@ function projectionAssemblyPalette(question){
 }
 function questionScene(state){
  const q=state.question;
- const media=q.kind==='video'?(state.phase!=='question'&&QwizStage.rutubeSegment(q.media_url)?'':QwizStage.videoMarkup(q.media_url,'projection-video',q.illustration_url)):
+ const media=q.kind==='video'?(state.phase!=='question'?'':QwizStage.videoMarkup(q.media_url,'projection-video',q.illustration_url)):
   q.kind==='audio'?QwizStage.audioMarkup(q.media_url,'projection-audio'):'';
  // Projector displays choice pictures during the question without answer markers.
  // Server reveals the correct answer only after the result phase begins.
@@ -456,9 +456,11 @@ function applyProjectionSettings(settings){
    QwizStage.audio.enabled=sound;
  }
 }
+let latestCinemaProjectionState=null;
 function render(state){
+ latestCinemaProjectionState=state;
  const main=$('projectionMain');
- if(!cardPreview&&QwizStage.holdCinema(main,state.code,state.index,state.phase,()=>render(state)))return;
+ if(!cardPreview&&QwizStage.holdCinema(main,state.code,state.index,state.phase,()=>render(latestCinemaProjectionState)))return;
  delete main.dataset.cinemaHold;
  if(state?.activity)state={...state,activity:screenArcadeActivity(state.activity)};
  applyProjectionSettings(state.screen_settings);
