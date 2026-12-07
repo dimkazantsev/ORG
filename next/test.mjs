@@ -931,6 +931,12 @@ test('Mini-game buttons keep complete labels and the disclosure uses a separate 
  assert.match(html,/workspace\.css\?v=[a-z0-9-]+/);
 });
 
+test('Compact mini-game palette scales the glyph with its badge and keeps light strokes',()=>{
+ const styles=readFileSync(new URL('./workspace.css',import.meta.url),'utf8');
+ assert.match(styles,/#buildRounds #arcadePalette \.arcade-palette-icon\{[^}]*width:30px;height:30px;flex:0 0 30px/);
+ assert.match(styles,/#buildRounds #arcadePalette \.arcade-palette-icon svg\{[^}]*width:18px;height:18px;flex:0 0 18px;[^}]*stroke-width:1\.5/);
+});
+ 
 test('Participant entry omits public projector links and old copy-all-codes actions',()=>{
  const entry=readFileSync(new URL('./index.html',import.meta.url),'utf8');
  const projector=readFileSync(new URL('./presenter.html',import.meta.url),'utf8');
