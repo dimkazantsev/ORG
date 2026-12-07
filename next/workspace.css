@@ -2910,3 +2910,10 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
  #liveConsole #arcadeHostPanel .arcade-rank:not(.captain-team-row) .arcade-rank-track{grid-row:2;grid-column:1/-1}
  #roomsPage:has(#liveConsole:not([hidden]):not([data-host-loading])){padding-bottom:16px}
 }
+
+/* Loading must override every phase-specific layout; lobby start remains centered. */
+#liveConsole[data-host-loading] .host-live-grid{display:none!important}
+#liveConsole[data-host-phase="lobby"] .host-command .live-actions,
+#liveConsole[data-host-phase="finished"] .host-command .live-actions{display:flex;justify-content:center;grid-column:1/-1}
+#liveConsole[data-host-phase="lobby"] .host-command .live-actions #liveStart,
+#liveConsole[data-host-phase="finished"] .host-command .live-actions #liveStart{flex:0 1 360px}

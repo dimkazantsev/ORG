@@ -1758,7 +1758,7 @@ async function updateProjectorPreferences(update){
 let moderatorDeckRefreshAt=0;
 function renderModeratorArcadeStats(target,d){
  if(d.roulette){const r=d.roulette;const html='<div class="moderator-live-team"><span>Ставки</span><strong>'+Number(r.accepted||0)+' / '+Number(r.eligible_count||0)+'</strong></div>'+(r.stage==='result'?'<div class="moderator-live-team"><span>Выжили / пропускают</span><strong>'+Number(r.survived||0)+' / '+Number(r.eliminated||0)+'</strong></div>':'');if(target.innerHTML!==html)target.innerHTML=html;return;}
- const markup=(d.teams||[]).slice(0,15).map(t=>{const m=(d.extra?.players||[]).find(p=>p.team_id===t.id);const value=d.mode==='captain'?(Number(m?.pairs||0)+'/6 пар'):d.mode==='tug'?(Number(t.taps||0)+' тапов'):d.mode==='sequence_memory'?(Number(t.points||0)+' баллов'):Number(t.points||0).toFixed(0);return '<div class="moderator-live-team"><span>'+esc(t.name)+'</span><strong>'+esc(value)+'</strong></div>';}).join('')||
+ const markup=(d.teams||[]).slice(0,15).map(t=>{const m=(d.extra?.players||[]).find(p=>p.team_id===t.id);const value=d.mode==='captain'?(Number(m?.pairs||0)+'/6 пар'):d.mode==='tug'?(t.taps==null?Number(t.points||0).toFixed(0):Number(t.taps)+' тапов'):d.mode==='sequence_memory'?(Number(t.points||0)+' баллов'):Number(t.points||0).toFixed(0);return '<div class="moderator-live-team"><span>'+esc(t.name)+'</span><strong>'+esc(value)+'</strong></div>';}).join('')||
    '<p>Ожидаем результаты команд…</p>';
  if(target.innerHTML!==markup)target.innerHTML=markup;
 }
