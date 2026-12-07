@@ -446,7 +446,7 @@ window.QwizArcade=(()=>{
  async function rouletteSound(){
   // A brief digital sound effect, respecting the existing volume and mute settings.
   const audio=window.QwizStage?.audio;if(!audio?.enabled||document.hidden||!audio.volume)return;
-  if(!(await audio.unlock()))return;
+  if(typeof audio.unlock==='function'&&!(await audio.unlock()))return;
   const c=audio.context;if(!c||c.state!=='running')return;
   try{const length=Math.floor(c.sampleRate*.36),b=c.createBuffer(1,length,c.sampleRate),d=b.getChannelData(0);
    for(let i=0;i<length;i++)d[i]=((Math.random()*2-1)*.8+Math.sin(2*Math.PI*95*i/c.sampleRate)*.2)*Math.exp(-i/(length*.12));
@@ -481,7 +481,7 @@ window.QwizArcade=(()=>{
  }
  async function roulettePick(tr,slot){
   const v=tr.view;if(tr.closed||tr.rouletteBusy||!v?.roulette?.can_pick||v.roulette.stage!=='betting'||left(v.ends_at,tr)<=0||!Number.isInteger(slot)||slot<1||slot>8)return;
-  void window.QwizStage?.audio?.unlock();
+  void window.QwizStage?.audio?.unlock?.();
   tr.rouletteBusy=true;paintRoulette(tr);
   try{
    const {data,error}=await tr.client.rpc('qwiz_roulette_pick',{p_room:tr.roomId,p_card:v.card_position,p_slot:slot});
@@ -733,7 +733,7 @@ window.QwizArcade=(()=>{
   if(tr.freezeTaps||((Date.parse(tr.view?.ends_at)||0)-currentTime(tr))<=tapReserve(tr.view))
    return waiting?'Приём нажатий завершён. Подтверждено: '+confirmed+' · отправляется: '+waiting:
     'Приём нажатий завершён. Подтверждено сервером: '+confirmed+'. Ожидаем итоги команд.';
-  return 'Подтверждено сервером: '+confirmed+(waiting?' · отправляется: '+waiting:' · нажимайте!');
+  return 'Нажатия: '+(confirmed+waiting)+(waiting?' · подтверждено: '+confirmed:' · нажимайте!');
  }
  function updateTapStatus(tr){
   if(tr.mode!=='tug')return;

@@ -54,3 +54,19 @@ jobs:
         run: |
           python3 -m http.server 8092 --bind 127.0.0.1 >/tmp/qwiz-cinema.log 2>&1 &
           npx playwright test next/cinema-rutube.spec.mjs --workers=1 --reporter=line
+
+  cinema-webkit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install WebKit
+        run: |
+          npm install --no-save --no-package-lock @playwright/test@1.56.1
+          npx playwright install webkit --with-deps
+      - name: Verify inline iOS controls in WebKit
+        run: |
+          python3 -m http.server 8092 --bind 127.0.0.1 >/tmp/qwiz-webkit.log 2>&1 &
+          npx playwright test next/cinema-rutube.spec.mjs --browser=webkit --grep "iOS allows" --workers=1 --reporter=line
