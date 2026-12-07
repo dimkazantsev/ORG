@@ -234,3 +234,31 @@ BEGIN
  IF snapshot IS NOT NULL THEN RETURN snapshot; END IF;
  RETURN public.qwiz_arcade_state(p_code)||jsonb_build_object('vote',public.qwiz_boost_view(p_code))||jsonb_build_object('extra',public.qwiz_arcade_extras(p_code));
 END $$;
+
+-- Use survivor counts on the subsequent standard statistics screen, without
+-- awarding old Blitz points or exposing unrevealed positions.
+CREATE OR REPLACE FUNCTION public.qwiz_roulette_round_results(p_room uuid,p_card integer) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ WITH settled AS (SELECT * FROM public.qwiz_roulette_rounds WHERE room_id=p_room AND card_position=p_card AND settled_at IS NOT NULL),
+ choices AS (
+ SELECT p.id,p.name,p.team_id,x.slot,CASE WHEN s.cancelled OR x.slot IS NULL THEN NULL ELSE NOT(x.slot=ANY(s.blocked_slots)) END AS survived
+ FROM public.org_next_players p CROSS JOIN settled s
+ LEFT JOIN public.qwiz_roulette_picks x ON x.room_id=p_room AND x.card_position=p_card AND x.player_id=p.id
+ WHERE p.room_id=p_room),
+ teams AS (SELECT t.id,t.name,t.score,count(c.id) FILTER(WHERE c.survived)::integer AS survivors,
+ count(c.slot)::integer AS picks FROM public.org_next_teams t LEFT JOIN choices c ON c.team_id=t.id WHERE t.room_id=p_room GROUP BY t.id,t.name,t.score)
+ SELECT jsonb_build_object('mode','roulette','team_unit','продолжают игру','player_unit','продолжение игры',
+ 'metric_unit','ставок','teams',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'score',survivors,'metric',picks,'total_score',score) ORDER BY survivors DESC,name) FROM teams),'[]'::jsonb),
+ 'players',coalesce((SELECT jsonb_agg(jsonb_build_object('id',c.id,'nickname',c.name,'team_id',c.team_id,'team_name',t.name,'score',CASE WHEN c.survived THEN 1 ELSE 0 END,'status',CASE WHEN c.survived IS NULL THEN 'no_pick' WHEN c.survived THEN 'survived' ELSE 'eliminated' END) ORDER BY c.survived DESC NULLS LAST,c.name) FROM choices c LEFT JOIN public.org_next_teams t ON t.id=c.team_id),'[]'::jsonb),
+ 'reward',NULL)
+$$;
+REVOKE ALL ON FUNCTION public.qwiz_roulette_round_results(uuid,integer) FROM PUBLIC,anon,authenticated;
+DO $stats$
+DECLARE src text; old text; new text;
+BEGIN
+ src:=pg_get_functiondef('public.qwiz_round_results(uuid,integer)'::regprocedure);
+ old:='WITH card AS (';
+ new:='SELECT CASE WHEN EXISTS(SELECT 1 FROM public.qwiz_roulette_rounds WHERE room_id=p_room AND card_position=p_card) THEN public.qwiz_roulette_round_results(p_room,p_card) ELSE (WITH card AS (';
+ IF strpos(src,old)=0 OR strpos(src,'FROM info;')=0 THEN RAISE EXCEPTION 'statistics anchor';END IF;
+ EXECUTE replace(replace(src,old,new),'FROM info;','FROM info) END;');
+END $stats$;
