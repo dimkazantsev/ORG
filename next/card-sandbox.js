@@ -25,6 +25,11 @@ window.QwizCardSandbox=(()=>{
   const frame=el(session.view==='audience'?'cardAudienceFrame':'cardStudentFrame');
   frame.style.width=width+'px';frame.style.height=height+'px';
   frame.style.transform='scale('+scale+')';
+  // Local roulette scenes use the same logical viewport and scale as the iframes.
+  const screen=el('cardPlayScreen');
+  screen.style.setProperty('--roulette-preview-width',width+'px');
+  screen.style.setProperty('--roulette-preview-height',height+'px');
+  screen.style.setProperty('--roulette-preview-scale',String(scale));
  }
  const safeImage=url=>typeof url==='string'&&(/^https:\/\//i.test(url)||/^\.\/assets\//.test(url))?url:'';
  const cap=(x,min,max)=>Math.min(max,Math.max(min,Number(x)||min));
@@ -277,7 +282,7 @@ window.QwizCardSandbox=(()=>{
    ['team_stats','player_stats'].includes(s.card.type)?'Устаревший тип статистики, отдельный раунд больше не используется.':'Элемент игровой программы')+'</p></div>';
  }
  function scene(s,step){
-  if(step.kind.startsWith('roulette-')){const stage=step.kind.slice(9),done=stage==='result';return window.QwizArcade.rouletteMarkup({stage,blocked_count:s.rouletteBlocked.length,blocked_slots:done?s.rouletteBlocked:null,accepted:s.roulettePick?1:0,eligible_count:1,can_pick:s.view!=='audience',my_pick:s.roulettePick,my_result:!s.roulettePick?'no_pick':s.rouletteBlocked.includes(s.roulettePick)?'eliminated':'survived'},s.view==='audience'?'screen':'player',stage==='intro'?10:stage==='betting'?Number(s.card.settings.arcade_seconds||60):6);}
+  if(step.kind.startsWith('roulette-')){const stage=step.kind.slice(9),done=stage==='result';return window.QwizArcade.rouletteMarkup({stage,blocked_count:s.rouletteBlocked.length,blocked_slots:done?s.rouletteBlocked:null,accepted:s.roulettePick?1:0,eligible_count:1,survived:done&&s.roulettePick&&!s.rouletteBlocked.includes(s.roulettePick)?1:0,eliminated:done&&s.roulettePick&&s.rouletteBlocked.includes(s.roulettePick)?1:0,can_pick:s.view!=='audience',my_pick:s.roulettePick,my_result:!s.roulettePick?'no_pick':s.rouletteBlocked.includes(s.roulettePick)?'eliminated':'survived'},s.view==='audience'?'screen':'player',stage==='intro'?10:stage==='betting'?Number(s.card.settings.arcade_seconds||60):6);}
   switch(step.kind){
    case 'question':return questionHtml(s,step,false);
    case 'answer':return questionHtml(s,step,true);

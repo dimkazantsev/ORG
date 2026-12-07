@@ -2706,3 +2706,92 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 @container room-tools (min-width:890px){
  .host-settings .team-settings-feedback{min-block-size:40px;padding-inline-start:182px}
 }
+
+/* Roulette preview: render at the emulated device's native CSS dimensions,
+   then scale the whole scene just like the existing student/projector iframes.
+   Only this local preview is affected; real gameplay and other cards are untouched. */
+#cardPlayScreen[data-step^="roulette-"]{
+ position:absolute;inset:0 auto auto 0;box-sizing:border-box;
+ width:var(--roulette-preview-width);height:var(--roulette-preview-height);
+ max-width:none;max-height:none;min-width:0;min-height:0;
+ transform:scale(var(--roulette-preview-scale,1));transform-origin:top left;
+ padding:0;overflow:hidden;background:#faf7ff;
+}
+#cardPlayScreen[data-step^="roulette-"] .roulette-game{
+ display:flex;flex-direction:column;justify-content:center!important;align-items:stretch;
+ width:100%;height:100%;max-height:none;min-height:0;box-sizing:border-box;
+ padding:22px!important;gap:14px!important;border-radius:0;border:0;overflow:hidden;
+}
+#cardPlayScreen .roulette-game .roulette-head{flex:none;align-items:center;gap:12px}
+#cardPlayScreen .roulette-game .roulette-head>div:first-child{flex:1 1 auto;min-width:0}
+#cardPlayScreen .roulette-game .roulette-head h1{
+ font-size:30px;line-height:1.13;letter-spacing:-.035em;word-break:normal;
+ overflow-wrap:normal;hyphens:none;text-wrap:balance;margin:6px 0 0;
+}
+#cardPlayScreen .roulette-game .roulette-head span{font-size:10px;line-height:1.35;letter-spacing:.075em}
+#cardPlayScreen .roulette-game .roulette-clock{flex:0 0 76px;min-width:0;box-sizing:border-box;padding:8px!important;border-radius:15px}
+#cardPlayScreen .roulette-game .roulette-clock small{font-size:10px;letter-spacing:.055em}
+#cardPlayScreen .roulette-game .roulette-clock strong{font-size:35px;line-height:1.08}
+#cardPlayScreen .roulette-game .roulette-board{
+ display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);
+ gap:10px;align-items:center;justify-items:center;flex:0 1 auto;
+ height:250px;min-height:0;width:100%;
+}
+#cardPlayScreen .roulette-game .roulette-count{
+ position:static;display:flex;flex-direction:row;gap:7px;padding:7px 14px;
+ border-radius:100px;white-space:nowrap;box-shadow:0 4px 14px #4a326314;
+}
+#cardPlayScreen .roulette-game .roulette-count>span{font-size:10px;letter-spacing:.08em}
+#cardPlayScreen .roulette-game .roulette-count b{font-size:27px;line-height:1}
+#cardPlayScreen .roulette-game .roulette-count small{font-size:10px}
+#cardPlayScreen .roulette-game .roulette-art{width:100%;height:100%;max-height:100%;min-height:0;max-width:100%;overflow:visible;filter:drop-shadow(0 8px 12px #47306226)}
+#cardPlayScreen .roulette-game .roulette-desc{font-size:15px;line-height:1.42;max-width:100%;margin:0 auto}
+#cardPlayScreen .roulette-game .roulette-note{font-size:13px;padding:10px}
+#cardPlayScreen .roulette-game .roulette-choices{grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+#cardPlayScreen .roulette-game .roulette-choice{min-width:0;min-height:52px;height:52px;padding:0;box-sizing:border-box;border-radius:12px}
+#cardPlayScreen .roulette-game .roulette-choice strong{font-size:25px}
+#cardPlayScreen .roulette-game .roulette-choice span{font-size:11px}
+#cardPlayScreen .roulette-game .roulette-progress,#cardPlayScreen .roulette-game .roulette-legend,#cardPlayScreen .roulette-game .roulette-totals{font-size:13px;gap:7px 12px;line-height:1.3}
+#cardPlayScreen .roulette-game .roulette-totals span{padding:8px 10px}
+#cardPlayScreen .roulette-game .roulette-verdict{padding:10px;gap:4px}
+#cardPlayScreen .roulette-game .roulette-verdict strong{font-size:32px}
+#cardPlayScreen .roulette-game .roulette-verdict span{font-size:13px;line-height:1.35}
+#cardPlayScreen .roulette-game[data-roulette-stage="result"] .roulette-board{height:220px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game{padding:44px!important;gap:24px!important}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-head h1{font-size:44px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-head span{font-size:15px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-clock{flex-basis:106px;padding:12px!important}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-clock strong{font-size:49px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-board{height:410px;gap:16px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-count{padding:10px 22px;gap:10px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-count b{font-size:38px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-desc{font-size:22px;max-width:650px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-choice{height:78px;min-height:78px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-choice strong{font-size:35px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-progress,
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-legend,
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-totals{font-size:19px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-verdict strong{font-size:44px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-verdict span{font-size:19px}
+/* Landscape: art and controls side by side, with the title across the full width. */
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game{
+ display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);
+ grid-template-rows:auto repeat(4,auto);align-content:center;align-items:center;
+ column-gap:38px!important;row-gap:20px!important;padding:38px 48px!important;
+}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-head{grid-column:1/-1}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-head h1{font-size:48px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-head span{font-size:14px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-clock{flex-basis:112px;padding:12px!important}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-clock strong{font-size:52px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-board{grid-column:1;grid-row:2/6;height:420px;gap:14px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-board .roulette-count{padding:10px 20px;gap:10px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-count b{font-size:38px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game :is(.roulette-desc,.roulette-note,.roulette-choices,.roulette-progress,.roulette-verdict,.roulette-legend,.roulette-totals){grid-column:2}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-desc{font-size:23px;text-align:left;margin:0}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-note{font-size:18px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-choice{height:74px;min-height:74px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-choice strong{font-size:32px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game :is(.roulette-progress,.roulette-legend,.roulette-totals){font-size:18px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-verdict strong{font-size:42px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-verdict span{font-size:17px}

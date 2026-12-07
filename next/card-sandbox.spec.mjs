@@ -353,7 +353,7 @@ test('Preview controls have centered SVGs in equally sized buttons at phone and 
  }
 });
 
-for(const width of [390,768,1440]){
+for(const width of [320,390,768,1440]){
  test('Compact demo stages scale to each device from '+width+'px',async({page})=>{
   await page.setViewportSize({width,height:820});
   await page.emulateMedia({reducedMotion:'reduce'});
@@ -361,22 +361,33 @@ for(const width of [390,768,1440]){
   await page.locator('[data-play-card="'+i+'"]').click();
   const picker=page.locator('#cardPlaySteps'),screen=page.locator('#cardPlayScreen');
   await expect(picker.locator('option')).toHaveCount(3);
-  for(const device of ['iPhone','iPad','Компьютер','ТВ в аудитории']){
+  for(const [device,w,h] of [['iPhone',390,844],['iPad',820,1180],['Компьютер',1280,800],['ТВ в аудитории',1280,720]]){
    await page.getByRole('button',{name:device,exact:true}).click();
-   for(const step of ['1','2']){
+   for(const step of ['0','1','2']){
     await picker.selectOption(step);
     await expect(screen).toBeVisible();
     const fit=await screen.evaluate(n=>{
-     const title=n.querySelector('.roulette-head h1'),btn=n.querySelector('.roulette-choice');
-     return {inner:n.clientWidth,scroll:n.scrollWidth,title:parseFloat(getComputedStyle(title).fontSize),
-      tap:btn?.getBoundingClientRect().height??44};
+     const g=n.querySelector('.roulette-game'),title=n.querySelector('.roulette-head h1'),btn=n.querySelector('.roulette-choice');
+     const box=g.getBoundingClientRect(),art=g.querySelector('.roulette-art').getBoundingClientRect(),count=g.querySelector('.roulette-count').getBoundingClientRect();
+     const text=title.firstChild,words=text.textContent.split(' ');let offset=0;
+     const intact=words.every(word=>{const r=document.createRange();r.setStart(text,offset);r.setEnd(text,offset+word.length);offset+=word.length+1;return r.getClientRects().length===1;});
+     const inside=Array.from(g.children).filter(e=>getComputedStyle(e).display!=='none').every(e=>{const r=e.getBoundingClientRect();return r.top>=box.top-1&&r.bottom<=box.bottom+1&&r.left>=box.left-1&&r.right<=box.right+1;});
+     return {w:n.clientWidth,h:n.clientHeight,scrollX:n.scrollWidth-n.clientWidth,scrollY:n.scrollHeight-n.clientHeight,
+      gameX:g.scrollWidth-g.clientWidth,gameY:g.scrollHeight-g.clientHeight,intact,inside,
+      separated:count.bottom<=art.top+1||count.right<=art.left+1||art.right<=count.left+1||art.bottom<=count.top+1,
+      tap:btn?.offsetHeight??52};
     });
-    expect(fit.scroll).toBeLessThanOrEqual(fit.inner+1);
-    expect(fit.title).toBeLessThanOrEqual(34);
-    expect(fit.title).toBeGreaterThanOrEqual(16);
+    expect([fit.w,fit.h]).toEqual([w,h]);
+    expect(fit.scrollX).toBeLessThanOrEqual(1);expect(fit.scrollY).toBeLessThanOrEqual(1);
+    expect(fit.gameX).toBeLessThanOrEqual(1);expect(fit.gameY).toBeLessThanOrEqual(1);
+    expect(fit.intact).toBe(true);expect(fit.inside).toBe(true);expect(fit.separated).toBe(true);
     expect(fit.tap).toBeGreaterThanOrEqual(44);
-    if(step==='1'&&device==='iPhone'&&width===1440)
-     await page.screenshot({path:'/tmp/qwiz-min-blitz-phone.png',animations:'disabled'});
+    if(step==='1'&&device!=='ТВ в аудитории'){
+     await expect(screen.locator('[data-roulette-pick]')).toHaveCount(8);
+     await screen.locator('[data-roulette-pick="4"]').click();
+     await expect(screen.locator('[data-roulette-pick="4"]')).toHaveAttribute('aria-pressed','true');
+    }
+    if(width===1440)await screen.screenshot({path:'visual-artifacts/roulette-preview-'+w+'x'+h+'-'+step+'.png',animations:'disabled'});
    }
   }
  });
