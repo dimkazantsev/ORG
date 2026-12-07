@@ -7,7 +7,7 @@ const q=(selector,root=document)=>root.querySelector(selector);
 const qa=(selector,root=document)=>[...root.querySelectorAll(selector)];
 const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 // Canonical names for legacy saved arcade cards and all player intro screens.
-const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
+const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Дуэль капитанов',sequence_memory:'Секретный код'};
 const playerArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_roulette':a.icon}:a};
 const cardPreview=window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1';
 const storage={get(k){if(cardPreview)return null;try{return sessionStorage.getItem('org2:'+k)}catch{return null}},set(k,v){if(cardPreview)return;try{sessionStorage.setItem('org2:'+k,v)}catch{}},del(k){if(cardPreview)return;try{sessionStorage.removeItem('org2:'+k)}catch{}}};
@@ -436,7 +436,7 @@ function roundScorePanel(view,title,final=false,endsAt=null){
   '<div class="round-results-orbit" aria-hidden="true">✦</div>'+
   (final||arcade?'<span class="eyebrow">'+(final?'ИГРА ЗАВЕРШЕНА':'РАУНД ЗАВЕРШЁН')+'</span>':'')+
   '<h1>'+esc(title||'Результаты')+'</h1>'+highlight+
-  (view?.mode==='blitz'?'<p class="round-results-note">Блиц · правильный ответ: 10 баллов</p>':view?.mode==='captain'?'<p class="round-results-note">Мэмори · найденные пары</p>':view?.mode==='tug'?'<p class="round-results-note">Тап-баттл · нажатия команды</p>':'')+
+  (view?.mode==='blitz'?'<p class="round-results-note">Русская рулетка · продолжение игры</p>':view?.mode==='captain'?'<p class="round-results-note">Дуэль капитанов · найденные пары</p>':view?.mode==='tug'?'<p class="round-results-note">Тап-баттл · нажатия команды</p>':'')+
   rewardBanner+'<div class="round-results-grid"><section><h2>Команды</h2>'+rowset(rows,true)+'</section>'+
   '<section><h2>Участники</h2>'+rowset(players,false)+'</section></div>'+
   (!final?'<p class="round-results-next" id="playerNextStatus" role="status">'+
@@ -444,6 +444,7 @@ function roundScorePanel(view,title,final=false,endsAt=null){
 }
 function roundIntroMarkup(s){
  const mode=s.activity?.settings?.arcade_mode||s.activity?.settings?.queued_settings?.arcade_mode;
+ if(QwizStage.miniGameRules[mode])return QwizStage.miniRulesMarkup(mode,remaining(s.ends_at),'playerCountdown');
  const title=ARCADE_VISIBLE_NAMES[mode]||s.activity?.title||'Следующий раунд';
  const icon=mode==='blitz'?'arcade_roulette':(s.activity?.icon||s.activity?.settings?.queued_icon);
  const drawing=QwizStage.roundIconSvg(icon||'flag');

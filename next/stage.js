@@ -2,6 +2,19 @@
 // Shared question visuals and audio; scoring and phase transitions stay on the server.
 window.QwizStage=(()=>{
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const miniGameRules={
+ tug:{title:'Тап-баттл',who:'Все участники каждой команды.',how:'После отсчёта быстро нажимайте кнопку «ТАП!» на своём телефоне.',goal:'Наберите как можно больше нажатий. Если включён учёт размера команд, применяется поправка на состав.'},
+ captain:{title:'Дуэль капитанов',who:'Играют капитаны. Остальные участники наблюдают за прогрессом.',how:'Открывайте по две плитки и находите одинаковые символы. Всего 12 плиток и 6 пар.',goal:'Найдите все пары быстрее соперников. При равном времени учитывается число ходов.'},
+ sequence_memory:{title:'Секретный код',who:'Каждый участник играет за свою команду.',how:'Запомните порядок символов, затем воспроизведите его и нажмите «Подтвердить».',goal:'За точное восстановление кода начисляются очки. Команды сравниваются по результату.'},
+ russia_map:{title:'Карта России',who:'Каждый участник выполняет свои задания.',how:'Читайте вопрос, выбирайте регион на карте или вариант ответа и подтверждайте выбор.',goal:'Правильно решите как можно больше заданий за время раунда.'},
+ rocket:{title:'Дино-забег',who:'Участники выбранных команд.',how:'Следите за препятствиями и нажимайте кнопку прыжка вовремя.',goal:'Преодолейте как можно больше препятствий.'},
+ blitz:{title:'Русская рулетка',who:'Все допущенные к раунду участники.',how:'После отсчёта выберите один номер от 1 до 8. Выбор можно изменить до конца ставок.',goal:'Зелёная позиция — продолжаете игру. Красная — пропускаете следующий раунд.'}
+ };
+ function miniRulesList(mode){const r=miniGameRules[mode];if(!r)return '';return '<dl class="mini-rules-list">'+[['Кто играет',r.who],['Что делать',r.how],['Каков результат',r.goal]].map(([label,value],i)=>'<div><span aria-hidden="true">0'+(i+1)+'</span><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>';}
+ function miniRulesMarkup(mode,seconds=10,clockId=''){
+  const r=miniGameRules[mode];if(!r)return '';
+  return '<section class="mini-rules" data-mini-rules="'+esc(mode)+'" aria-label="Правила игры"><div class="mini-rules-timer" data-round-intro-count><span>ДО НАЧАЛА</span><strong'+(clockId?' id="'+esc(clockId)+'"':'')+'>'+Math.max(0,Number(seconds)||0)+'</strong><small>секунд</small></div><div class="mini-rules-title"><span>QWIZ-PARTY · ПРАВИЛА ИГРЫ</span><h1>'+esc(r.title)+'</h1></div>'+miniRulesList(mode)+'<p class="mini-rules-foot">Игра начнётся автоматически после отсчёта.</p></section>';
+ }
  const literaturePrefix='Кто написал этот отрывок?\n\n';
  const isLiteraturePrompt=p=>typeof p==='string'&&p.startsWith(literaturePrefix)&&p.length>literaturePrefix.length;
  const promptContent=p=>isLiteraturePrompt(p)
@@ -745,5 +758,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{miniGameRules,miniRulesMarkup,miniRulesList,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();

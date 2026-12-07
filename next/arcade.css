@@ -1685,3 +1685,12 @@
  #gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .arcade-memory-board:not([hidden]){max-width:min(100%,320px,calc((100dvh - 220px)*1.25))}
  #gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .arcade-memory-info{padding:7px 10px;gap:4px}
 }
+
+[data-arcade-root="sequence_memory"].is-reading-rules .arcade-head .arcade-countdown,[data-arcade-root="sequence_memory"].is-reading-rules .arcade-lead,[data-arcade-root="sequence_memory"].is-reading-rules .arcade-ranks{display:none!important}
+[data-arcade-root="sequence_memory"].is-reading-rules .arcade-secret-scene{display:flex;flex-direction:column;justify-content:center;gap:8px;text-align:center}
+[data-arcade-root="sequence_memory"].is-reading-rules .arcade-secret-progress{display:none}
+[data-arcade-root="sequence_memory"].is-reading-rules .arcade-scene{height:auto;min-height:0;flex:none}
+.roulette-game[data-roulette-stage="intro"] .roulette-head{flex-direction:column-reverse;text-align:center}
+.roulette-game[data-roulette-stage="intro"] .roulette-clock{align-self:center}
+.roulette-game[data-roulette-stage="intro"] .roulette-board{height:clamp(75px,17dvh,150px)}
+.roulette-game[data-roulette-stage="intro"] .roulette-progress,.roulette-game[data-roulette-stage="intro"] .roulette-note{display:none}

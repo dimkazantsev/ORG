@@ -4,7 +4,7 @@ window.QwizArcade=(()=>{
  const META={
   blitz:{title:'Блиц-консенсус',desc:'Сначала голосует каждый участник. Затем капитан видит мнения команды и выбирает окончательный ответ.',cta:'ГОЛОСОВАТЬ'},
   tug:{title:'Тап-баттл',desc:'Все участники нажимают кнопку одновременно. На табло видны реальные тапы. Если преподаватель включил учёт размера команд, результат сравнивается с поправкой на состав.',cta:'ТАП!'},
-  captain:{title:'Мэмори капитанов',desc:'Открывайте по две плитки и собирайте пары. Быстрее всех!',cta:'ОТКРЫТЬ ПЛИТКУ'},
+  captain:{title:'Дуэль капитанов',desc:'Открывайте по две плитки и собирайте пары. Быстрее всех!',cta:'ОТКРЫТЬ ПЛИТКУ'},
    sequence_memory:{title:'Секретный код',desc:'Запомните последовательность символов и воспроизведите весь порядок. Каждый участник играет за свою команду.',cta:'ПОДТВЕРДИТЬ'}
  };
  const COLORS=['#9470e2','#b58add','#e6a95d','#76ad83','#ea7f9b','#a78be5','#bb86c8'];
@@ -76,7 +76,7 @@ window.QwizArcade=(()=>{
  function rootMarkup(mode,kind='player'){const m=META[mode];return '<div class="arcade-shell arcade-'+kind+(kind==='screen'?' arcade-projection':'')+'" data-arcade-root="'+mode+'">'+
   '<div class="arcade-head"><div><span class="arcade-kicker">QWIZ-PARTY · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>'+escape(m.title)+'</h2></div><span class="arcade-countdown" data-arcade-clock>—</span></div>'+
   '<p class="arcade-lead">'+escape(m.desc)+'</p><div class="arcade-scene">'+art(mode)+(kind==='screen'&&mode==='tug'?'<div class="arcade-projection-tap-button" aria-label="ЖМИ! — нажимайте кнопку на телефонах" role="img"><strong>ЖМИ!</strong><small>Нажимайте на телефонах</small></div>':'')+(kind==='player'&&['tug','rocket'].includes(mode)?'<button type="button" class="arcade-tap-btn '+(mode==='tug'?'arcade-tap-center':'arcade-runner-jump-btn')+'" data-arcade-tap disabled>'+escape(m.cta)+'</button>':'')+'</div>'+
-  '<div data-arcade-question hidden></div>'+(mode==='sequence_memory'?'<section class="arcade-secret-panel" data-secret-panel role="region" aria-label="Восстановление секретного кода"></section>':'')+(mode==='captain'&&kind==='player'?'<div class="arcade-memory-info" data-memory-info role="status"></div><div class="arcade-memory-board" data-arcade-memory role="group" aria-label="Поле Мэмори"></div>':'')+'<section class="arcade-vote-transition" data-arcade-vote-transition role="status" hidden><span class="arcade-kicker">РЕЗУЛЬТАТЫ КОМАНД</span><strong>Подводим итоги</strong><p>Ожидаем следующего этапа голосования.</p></section><div class="arcade-ranks" data-arcade-ranks></div>'+
+  '<div data-arcade-question hidden></div>'+(mode==='sequence_memory'?'<section class="arcade-secret-panel" data-secret-panel role="region" aria-label="Восстановление секретного кода"></section>':'')+(mode==='captain'&&kind==='player'?'<div class="arcade-memory-info" data-memory-info role="status"></div><div class="arcade-memory-board" data-arcade-memory role="group" aria-label="Поле поиска пар"></div>':'')+'<section class="arcade-vote-transition" data-arcade-vote-transition role="status" hidden><span class="arcade-kicker">РЕЗУЛЬТАТЫ КОМАНД</span><strong>Подводим итоги</strong><p>Ожидаем следующего этапа голосования.</p></section><div class="arcade-ranks" data-arcade-ranks></div>'+
   (kind==='player'?(['tug','rocket'].includes(mode)?'':(['captain','blitz','sequence_memory'].includes(mode)?'':'<button type="button" class="arcade-tap-btn" data-arcade-tap disabled>'+escape(m.cta)+'</button>'))+(['captain','blitz','sequence_memory'].includes(mode)?'':'<span class="arcade-tap-caption" data-arcade-personal>Синхронизация с игровым сервером…</span>'):'')+
   '<div class="arcade-alert" role="status" aria-live="polite" data-arcade-alert>Подключаем результаты…</div><div class="arcade-badges" data-arcade-badges></div><section class="arcade-vote" data-arcade-vote hidden></section></div>'+
   (kind==='screen'?'<section class="arcade-vote-projection" data-arcade-vote-screen hidden role="region" aria-label="Голосование за бонус или штраф"></section>':'');
@@ -323,7 +323,7 @@ window.QwizArcade=(()=>{
       mem.visible=[];mem.holdUntil=Date.now()+850;
       memoryStage(tr);
       memoryStatus(tr,tr.view?.extra||{});
-      if(answer.completed){showMessage(tr,'Мэмори пройдена. Все пары найдены.');break;}
+      if(answer.completed){showMessage(tr,'Дуэль завершена. Все пары найдены.');break;}
      }else{
       mem.localMoves+=1;memoryStatus(tr,tr.view?.extra||{});
       // The server holds a mismatched pair for just 640ms (was 1900ms).
@@ -437,7 +437,7 @@ window.QwizArcade=(()=>{
   return '<section class="roulette-game '+(player?'roulette-player':'roulette-audience')+' '+(result?'roulette-reveal':'')+'" data-roulette-stage="'+r.stage+'">'+
     '<header class="roulette-head"><div><span>QWIZ-PARTY · ИГРОВАЯ МЕХАНИКА</span><h1>Русская рулетка</h1></div><div class="roulette-clock"><small>'+(intro?'ПРАВИЛА':betting?'СТАВКИ':'ИТОГИ')+'</small><strong data-roulette-clock>'+seconds+'</strong><small>сек.</small></div></header>'+
     '<div class="roulette-board"><div class="roulette-count"><span>ЗАРЯЖЕНО</span><b>'+Number(r.blocked_count)+'</b><small>ИЗ 8</small></div>'+rouletteArt(blocked,!result)+'</div>'+
-    personal+'<p class="roulette-desc">'+desc+'</p>'+
+    personal+(intro&&window.QwizStage?.miniRulesList?window.QwizStage.miniRulesList('blitz'):'<p class="roulette-desc">'+desc+'</p>')+
     (betting&&player&&r.can_pick?'<div class="roulette-choices">'+choices+'</div>':intro?'<div class="roulette-note">Ставки откроются после отсчёта</div>':betting&&player?'<div class="roulette-note">Вы наблюдаете за этим раундом</div>':'')+
     (result?'<div class="roulette-legend"><span><i class="is-red"></i>Убит · пропуск раунда</span><span><i class="is-green"></i>Выжил · продолжает игру</span></div><div class="roulette-totals"><span><b>'+Number(r.survived||0)+'</b> выжили</span><span><b>'+Number(r.eliminated||0)+'</b> пропускают ход</span></div>':'<div class="roulette-progress"><span data-roulette-progress>Ставки: '+Number(r.accepted||0)+' / '+Number(r.eligible_count||0)+'</span>'+(selected&&player?'<strong>Ваша ставка: № '+selected+'</strong>':'')+'</div>')+
     '<p class="roulette-status" data-arcade-alert role="status"></p></section>';
@@ -820,7 +820,7 @@ window.QwizArcade=(()=>{
   try{const {data,error}=await tr.client.rpc('qwiz_arcade_play',{p_room:tr.roomId,p_action:action,p_tile:tile});if(error)throw error;
    if(data?.early){tr.lastJumpTarget=null;showMessage(tr,'Рано! Прыгните ближе к препятствию.');}
    else if(data?.eliminated)showMessage(tr,'Столкновение. Попытка завершена.',true);
-   else if(data?.completed)showMessage(tr,'Мэмори пройдена. Результат зафиксирован.');
+   else if(data?.completed)showMessage(tr,'Дуэль завершена. Результат зафиксирован.');
    await fetchState(tr);
   }catch(e){showMessage(tr,e.message||'Действие не принято',true);tr.alertOverride=Date.now()+2600}
   finally{tr.gameBusy=false}

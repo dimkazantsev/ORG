@@ -49,13 +49,13 @@ window.QwizCardSandbox=(()=>{
  function stages(s){
   const c=s.card,settings=c.settings||{},mode=settings.arcade_mode;
   if(mode==='russia_map'){
-   const steps=[{kind:'intro',label:'Заставка'}];
+   const steps=[{kind:'intro',label:'Правила'}];
    s.geoQuestions.forEach((q,i)=>{steps.push({kind:'geo-question',i,label:'Вопрос '+(i+1)});steps.push({kind:'geo-answer',i,label:'Ответ '+(i+1)})});
    if(s.geoQuestions.length)steps.push({kind:'summary',i:s.geoQuestions.length-1,label:'Итоги'});
    return steps;
   }
   if(mode==='sequence_memory')return [
-   {kind:'intro',label:'Заставка'},
+   {kind:'intro',label:'Правила'},
    {kind:'secret-show',label:'Показ кода'},
    {kind:'secret-answer',label:'Ввод кода'},
    {kind:'secret-result',label:'Результат'},
@@ -63,10 +63,10 @@ window.QwizCardSandbox=(()=>{
   if(mode==='blitz')return [{kind:'roulette-intro',label:'Правила'},{kind:'roulette-betting',label:'Ставки'},{kind:'roulette-result',label:'Итоги'}];
   if(isArcade(s)){
    const types=mode==='blitz'?['intro','vote','captain-vote','arcade-result','bonus']:['intro','arcade','arcade-result','bonus'];
-   return types.map((kind,i)=>({kind,label:['Заставка',mode==='blitz'?'Голосование':'Игра',mode==='blitz'?'Капитан':'Результат',mode==='blitz'?'Результат':'Бонус', 'Бонус'][i]}));
+   return types.map((kind,i)=>({kind,label:['Правила',mode==='blitz'?'Голосование':'Игра',mode==='blitz'?'Капитан':'Результат',mode==='blitz'?'Результат':'Бонус', 'Бонус'][i]}));
   }
   if(c.type==='round'){
-   const steps=[{kind:'intro',label:'Заставка'}];
+   const steps=[{kind:'intro',label:'Правила'}];
    s.questions.forEach((q,i)=>{steps.push({kind:'question',i,label:'Вопрос '+(i+1)});steps.push({kind:'answer',i,label:'Ответ '+(i+1)})});
    if(s.questions.length)steps.push({kind:'summary',i:s.questions.length-1,label:'Итоги'});
    return steps;
@@ -250,7 +250,7 @@ window.QwizCardSandbox=(()=>{
     '<button class="arcade-tap-btn arcade-tap-center" type="button" data-card-tap '+(s.view==='audience'?'disabled':'')+'>ТАП!</button></div></div>'+
     '<div class="card-play-tap-art"><span>✦</span><strong>'+s.taps+'</strong><small>нажатий в тесте</small></div>'+
     '<p>Нажимайте сколько угодно раз. Это локальный счетчик одного игрока, не командный результат.</p></div>';
-  if(mode==='captain')return '<section class="arcade-shell captain-preview '+(s.view==='audience'?'arcade-projection':'arcade-player')+'" data-arcade-root="captain"><header class="arcade-head"><div><span class="arcade-kicker">QWIZ-PARTY · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>Мэмори капитанов</h2></div><span class="arcade-countdown">'+Number(s.card.settings?.arcade_seconds||100)+' сек.</span></header><p class="arcade-lead">Открывайте по две плитки. Найдите 6 пар быстрее соперников.</p><div class="arcade-scene">'+originalArt+'</div>'+memoryHtml(s)+'</section>';
+  if(mode==='captain')return '<section class="arcade-shell captain-preview '+(s.view==='audience'?'arcade-projection':'arcade-player')+'" data-arcade-root="captain"><header class="arcade-head"><div><span class="arcade-kicker">QWIZ-PARTY · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>Дуэль капитанов</h2></div><span class="arcade-countdown">'+Number(s.card.settings?.arcade_seconds||100)+' сек.</span></header><p class="arcade-lead">Открывайте по две плитки. Найдите 6 пар быстрее соперников.</p><div class="arcade-scene">'+originalArt+'</div>'+memoryHtml(s)+'</section>';
   const options=['A','B','C','D'];
   const captain=kind==='captain-vote',chosen=captain?s.captainVote:s.blitzVote;
   return '<div class="card-play-question"><div class="card-play-arcade-blitz-hero arcade-shell" data-arcade-root="blitz"><div class="arcade-scene">'+originalArt+'</div></div>'+
@@ -260,7 +260,7 @@ window.QwizCardSandbox=(()=>{
     '<div class="card-play-answers">'+options.map((v,i)=>'<button type="button" data-card-vote="'+(captain?'captain':'player')+':'+i+'" class="card-play-answer'+(chosen===i?' is-picked':'')+'" aria-label="Выбрать '+v+'" aria-pressed="'+(chosen===i)+'" '+(s.view==='audience'?'disabled':'')+'><span class="card-play-letter">'+v+'</span></button>').join('')+'</div></div>';
  }
  function introHtml(s){
-  const mode=s.card.settings?.arcade_mode,meta={russia_map:'Карта России',tug:'Тап-баттл',blitz:'Блиц-консенсус',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
+  const mode=s.card.settings?.arcade_mode,meta={russia_map:'Карта России',tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Дуэль капитанов',sequence_memory:'Секретный код'};
   const title=s.card.title||'Новый этап';
   return '<div class="card-play-intro"><div class="card-play-orb" aria-hidden="true">'+icon(mode==='russia_map'?'flag':mode?'play':'sparkles')+'</div>'+
     '<span class="card-play-overline">QWIZ-PARTY · '+esc(mode&&meta[mode]||s.topic||'КВИЗ')+'</span><h3>'+esc(title)+'</h3>'+
@@ -322,7 +322,7 @@ window.QwizCardSandbox=(()=>{
    total:Math.max(1,s.questions.length,s.geoQuestions.length),activity,question:q,
    eligible:true,has_answer:false,me:{id:players[0].id,team_id:teams[0].id},teams,
    public_stats:{teams,players},round_results:!final&&step.kind==='summary'?{teams,players}:null,
-   ends_at:new Date(Date.now()+1000*(step.kind==='intro'?Math.max(4,Number(c.seconds)||8):Math.max(10,Number(c.settings?.question_seconds)||30))).toISOString()};
+   ends_at:new Date(Date.now()+1000*(step.kind==='intro'?(c.settings?.arcade_mode?10:Math.max(4,Number(c.seconds)||8)):Math.max(10,Number(c.settings?.question_seconds)||30))).toISOString()};
   if(phase==='result'&&q){
    const first=q.options[q.correct];
    const answerText=typeof first==='string'?first:first?.label||first?.text;

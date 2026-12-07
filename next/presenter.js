@@ -9,7 +9,7 @@ let room=cardPreview?'':query.get('room')?.trim().toUpperCase()||'';
 const $=id=>document.getElementById(id);
 const escapeText=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Saved-room labels can be legacy; projector must display the same name as phones.
-const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
+const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Дуэль капитанов',sequence_memory:'Секретный код'};
 const screenArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_roulette':a.icon}:a};
 const ctx={client:null,last:null,channel:null,local:null,checking:false,timer:null,previousQuestion:-2,finalStep:0,finalTimer:null,sound:false,audio:null,lastReleaseAttempt:0,verifiedAt:null,offset:0,renderKey:''};
 const seconds=t=>Math.max(0,Math.ceil((Date.parse(t)-Date.now()-ctx.offset)/1000))||0;
@@ -166,6 +166,8 @@ function automaticRoundStandings(state){
  '<p>Следующий этап через <strong id="projectorResultCountdown">'+(state.ends_at?seconds(state.ends_at):'—')+'</strong> сек.</p></section>';
 }
 function roundIntroScene(state){
+ const mode=state.activity?.settings?.arcade_mode||state.activity?.settings?.queued_settings?.arcade_mode;
+ if(QwizStage.miniGameRules[mode]){$('projectionMain').innerHTML=QwizStage.miniRulesMarkup(mode,seconds(state.ends_at),'countdownNumber');return;}
  const title=state.activity?.title||'Новый раунд',icon=state.activity?.icon||'flag';
  const art=QwizStage.roundIconSvg(icon);
  $('projectionMain').innerHTML='<section class="projection-intro-card" aria-label="Представление следующего раунда">'+
