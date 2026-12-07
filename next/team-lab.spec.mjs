@@ -126,8 +126,8 @@ test('Teacher chooses two steps by 3/3 majority and sees formula before applying
  await start(page);
  // The reference and demo now live under a disclosure in the builder.
  await page.evaluate(()=>{section('builder');setBuildEditorTab('check');$('buildTeamSimulation').open=true;});
- await page.locator('.build-bonus-guide > summary').click();
- await page.locator('#teamLabBonusExplorer [data-bonus-start]').first().click();
+ await page.locator('#teamLabMode').selectOption('bonus');
+ await page.locator('#teamLabStart').click();
  await expect(page.locator('#teamLabBonusDemo')).toContainText('ШАГ 1/3');
  await page.locator('[data-demo-strategy="support"]').click();
  await expect(page.locator('#teamLabBonusDemo')).toContainText('ШАГ 2/3');
@@ -146,8 +146,8 @@ test('Penalty preview never goes below zero and actual score changes only after 
  await start(page);
  // The reference and demo now live under a disclosure in the builder.
  await page.evaluate(()=>{section('builder');setBuildEditorTab('check');$('buildTeamSimulation').open=true;});
- await page.locator('.build-bonus-guide > summary').click();
- await page.locator('#teamLabBonusExplorer [data-bonus-start]').first().click();
+ await page.locator('#teamLabMode').selectOption('bonus');
+ await page.locator('#teamLabStart').click();
  await page.locator('[data-demo-strategy="sabotage"]').click();
  await page.locator('[data-demo-option="drain"]').click();
  await expect(page.locator('.team-lab-demo-timeline')).toContainText('0');
@@ -165,8 +165,8 @@ test('Bonus laboratory remains available after every game step is completed',asy
  await expect(page.locator('#teamLabStatus')).toHaveText('Финиш');
  // The reference and demo now live under a disclosure in the builder.
  await page.evaluate(()=>{section('builder');setBuildEditorTab('check');$('buildTeamSimulation').open=true;});
- await page.locator('.build-bonus-guide > summary').click();
- await page.locator('#teamLabBonusExplorer [data-bonus-start]').first().click();
+ await page.locator('#teamLabMode').selectOption('bonus');
+ await page.locator('#teamLabStart').click();
  await page.locator('[data-demo-strategy="support"]').click();
  await page.locator('[data-demo-option="teamwork"]').click();
  await page.locator('[data-demo-apply]').click();
@@ -290,3 +290,21 @@ for(const width of [320,390,768,1440]){
   await page.screenshot({path:'visual-artifacts/team-lab-'+width+'.png',fullPage:true});
  });
 }
+
+test('Quick effects use the single launcher without a saved build or a network read',async({page})=>{
+ await page.evaluate(()=>{state.builds=[];state.buildsReady=true;studio=async()=>{throw Error('No network needed')};QwizTeamLab.refreshBuilds()});
+ await page.locator('#teamLabMode').selectOption('bonus');
+ await expect(page.locator('#teamLabBuildField')).toBeHidden();
+ await expect(page.locator('#teamLabWinnerField')).toBeVisible();
+ await expect(page.locator('#teamLabStart')).toBeEnabled();
+ await expect(page.locator('[data-bonus-start]')).toHaveCount(0);
+ await page.locator('#teamLabStart').click();
+ await page.locator('[data-demo-strategy="support"]').click();
+ await page.locator('[data-demo-option="headstart"]').click();
+ await page.locator('[data-demo-apply]').click();
+ await expect(page.locator('#teamLabBonusFeedback')).toContainText('преподаватель 12');
+ await expect(page.locator('#teamLabStage')).toBeHidden();
+ await page.locator('#teamLabMode').selectOption('full');
+ await expect(page.locator('#teamLabQuickVote')).toBeHidden();
+ await expect(page.locator('#teamLabStart')).toBeDisabled();
+});
