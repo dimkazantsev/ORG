@@ -6,14 +6,14 @@ const mockSdk=async(page)=>page.route('https://cdn.jsdelivr.net/**',route=>route
 }));
 
 for(const [width,height] of [[390,844],[1280,720]]){
- test('Projector shows static ЖМИ! and separated team rankings at '+width+'x'+height,async({page})=>{
+ test('Projector shows static ЖМИ and separated team rankings at '+width+'x'+height,async({page})=>{
   await page.setViewportSize({width,height});
   await page.goto(ORIGIN+'arcade-qa-fixture.html');
   await page.evaluate(()=>window.mountProjectorGame('tug',false));
   const scene=page.locator('#projectionMain .arcade-projection[data-arcade-root="tug"]');
   const button=scene.locator('.arcade-projection-tap-button');
   await expect(button).toBeVisible();
-  await expect(button).toContainText('ЖМИ!');
+  await expect(button).toHaveText('ЖМИ');
   await expect(scene.locator('.arcade-rank')).toHaveCount(2);
   await expect(scene).toContainText('Команда победителей');
   await expect(scene).toContainText('Команда соперников');

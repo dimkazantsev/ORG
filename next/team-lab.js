@@ -185,7 +185,7 @@ window.QwizTeamLab=(()=>{
   const botVal=isTug?c[1]:isCaptain?c[1]+'/6':c[1]===null?'—':String.fromCharCode(65+c[1]);
   return '<div class="team-lab-prompt"><span class="team-lab-eyebrow">КОМАНДНАЯ МЕХАНИКА</span><h4>'+esc(label)+'</h4><p>Облегчённая модель действий: без таймера, сетевого соревнования и реальных результатов.</p></div>'+
    '<div class="team-lab-arcade-scores"><div><b>'+esc(teacherVal)+'</b><small>'+esc(metric)+'</small></div><div><b>'+esc(botVal)+'</b><small>'+esc(metric)+'</small></div></div>'+
-   (isTug?'<button type="button" class="team-lab-big-tap" data-lab-tap'+(run.arcadeResult?' disabled':'')+'>НАЖАТЬ × 3</button><p class="team-lab-help">Одно нажатие преподавателя = по нажатию от каждого из трёх игроков. Команда соперника нажимает случайно.</p>':
+   (isTug?'<button type="button" class="team-lab-big-tap" data-lab-tap'+(run.arcadeResult?' disabled':'')+'>ЖМИ</button><p class="team-lab-help">Одно нажатие преподавателя = по нажатию от каждого из трёх игроков. Команда соперника нажимает случайно.</p>':
    isCaptain?'<button type="button" class="team-lab-primary" data-lab-pair '+(c[0]>=6||run.arcadeResult?'disabled':'')+'>Найти следующую пару</button><p class="team-lab-help">Считаются найденные пары, а не скорость реального 3D-поля. Соперник продвигается случайно.</p>':
    '<div class="team-lab-blitz">'+['A','B','C','D'].map((c,i)=>'<button type="button" data-lab-blitz="'+i+'" '+(run.arcadeResult?'disabled':'')+' class="'+(run.blitzChoices[0]===i?' is-picked':'')+'">Ответ '+c+'</button>').join('')+'</div>'+
    '<p class="team-lab-help">Условный блиц: голос всей левой команды одинаков. Это проверка голосования, не конкретного вопроса банка.</p>')+
