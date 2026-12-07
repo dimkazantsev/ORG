@@ -24,6 +24,18 @@ window.QwizTeamLab=(()=>{
   $('teamLabNext').disabled=true;$('teamLabPrev').disabled=true;$('teamLabStatus').textContent='Модуль остановлен';
   setMessage('Тест остановлен. Настоящая комната не изменена.');
  }
+ function quickMode(){return $('teamLabMode')?.value==='bonus'}
+ function syncMode(){
+  const quick=quickMode(),start=$('teamLabStart'),pick=$('teamLabBuild');
+  $('teamLabBuildField').hidden=quick;
+  $('teamLabWinnerField').hidden=!quick;
+  $('teamLabQuickVote').hidden=!quick;
+  if(!quick&&!run)$('teamLabIdle').hidden=false;
+  if(quick)$('teamLabIdle').hidden=true;
+  $('teamLabRetry').hidden=quick||(!loadErrorText&&pick.options.length>1);
+  if(!busy){start.textContent=quick?'▶ Проверить бонусы':'▶ Запустить тест';start.disabled=quick?!window.QwizBonusExplorer?.start:!pick.value;}
+  if(!busy&&!run&&quick)setMessage('Два виртуальных состава по три игрока. Голосование и расчёт эффекта — локально, без загрузки сборки.');
+ }
  function refreshBuilds(){
   const select=$('teamLabBuild');if(!select||!adapter)return;
   const start=$('teamLabStart'),retry=$('teamLabRetry'),previous=select.value;
@@ -34,6 +46,7 @@ window.QwizTeamLab=(()=>{
    select.add(new Option(loadErrorText?'Не удалось загрузить сборки':'Загрузка сохранённых сборок…',''));
    select.disabled=true;start.disabled=true;retry.hidden=!loadErrorText;
    if(loadErrorText)setMessage('Ошибка загрузки сборок: '+loadErrorText+' Нажмите «Обновить список».',true);
+   if(quickMode())syncMode();
    return;
   }
   loadErrorText='';
@@ -48,6 +61,7 @@ window.QwizTeamLab=(()=>{
    if(builds.length)setMessage('Сборка доступна. Запустите тест: 3 игрока против 3 виртуальных соперников.');
    else setMessage('Сохранённых сборок пока нет. Создайте и сохраните игру в конструкторе, затем нажмите «Обновить список».');
   }
+  if(quickMode())syncMode();
  }
  function loadError(error){
   loadErrorText=String(error?.message||error||'Сервер не ответил').slice(0,260);
@@ -372,8 +386,15 @@ window.QwizTeamLab=(()=>{
  }
  async function start(){
   if(busy)return;
+  if(quickMode()){
+   window.QwizBonusExplorer?.start?.();
+   $('teamLabQuickVote').hidden=false;
+   setMessage(run?'Проверка эффектов на текущем тестовом счёте.':'Быстрая проверка эффектов на отдельном локальном счёте.');
+   return;
+  }
   const id=$('teamLabBuild').value;
   if(!id){setMessage('Выберите сохранённую сборку для тестирования.',true);return}
+  window.QwizBonusExplorer?.reset?.();
   busy=true;const token=++serial;
   const btn=$('teamLabStart');btn.disabled=true;btn.textContent='Загрузка вопросов…';
   setMessage('Читаем сохранённую сборку и вопросы один раз. Комната не затрагивается.');
@@ -399,10 +420,12 @@ window.QwizTeamLab=(()=>{
   if(initialized){refreshBuilds();return}
   initialized=true;
   $('teamLabStart').addEventListener('click',start);
+  $('teamLabMode').addEventListener('change',()=>{if(quickMode())syncMode();else{syncMode();refreshBuilds()}});
+  $('teamLabBuild').addEventListener('change',()=>{if(!quickMode()&&!busy)$('teamLabStart').disabled=!$('teamLabBuild').value});
   $('teamLabRetry').addEventListener('click',retryBuilds);
   $('teamLabNext').addEventListener('click',next);
   $('teamLabPrev').addEventListener('click',previous);
-  $('teamLabStop').addEventListener('click',()=>{serial++;close();refreshBuilds()});
+  $('teamLabStop').addEventListener('click',()=>{serial++;window.QwizBonusExplorer?.reset?.();close();refreshBuilds()});
   $('teamLabStageBody').addEventListener('click',handle);
   window.QwizBonusExplorer?.init();
   refreshBuilds();
