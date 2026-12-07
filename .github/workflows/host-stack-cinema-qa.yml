@@ -1,0 +1,56 @@
+name: QWIZ-PARTY / Teacher workspace and cinema QA
+on:
+  push:
+    paths:
+      - 'next/workspace.html'
+      - 'next/workspace.css'
+      - 'next/workspace.js'
+      - 'next/stage.css'
+      - 'next/host-console.spec.mjs'
+      - 'next/host-arcade-reads.spec.mjs'
+      - 'next/cinema-rutube.spec.mjs'
+      - '.github/workflows/host-stack-cinema-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  teacher:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chromium
+        run: |
+          npm install --no-save --no-package-lock @playwright/test@1.56.1
+          npx playwright install chromium --with-deps
+      - name: Test teacher geometry and shared snapshot
+        run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 >/tmp/qwiz-host.log 2>&1 &
+          npx playwright test next/host-console.spec.mjs next/host-arcade-reads.spec.mjs next/moderator-mobile.spec.mjs --workers=1 --reporter=line
+      - name: Keep teacher screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: teacher-layout
+          path: |
+            /tmp/qwiz-host-desktop.png
+            /tmp/qwiz-host-phone.png
+            visual-artifacts/moderator-mobile-*.png
+          if-no-files-found: ignore
+  cinema:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chromium
+        run: |
+          npm install --no-save --no-package-lock @playwright/test@1.56.1
+          npx playwright install chromium --with-deps
+      - name: Test responsive film mask and playback
+        run: |
+          python3 -m http.server 8092 --bind 127.0.0.1 >/tmp/qwiz-cinema.log 2>&1 &
+          npx playwright test next/cinema-rutube.spec.mjs --workers=1 --reporter=line
