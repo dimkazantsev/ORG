@@ -50,7 +50,7 @@
 .player-compact #gameView .round-results-page .round-score-list li strong{font-size:clamp(13px,3.5vw,16px)!important;display:block!important;overflow:visible!important}
 .player-compact #gameView .round-results-page .round-score-list li b{display:block!important;max-width:36vw;font-size:clamp(14px,3.8vw,19px)!important}
 .player-compact #gameView .round-results-page .round-results-next{margin:0!important;position:static!important}
-@media(max-width:620px){
+@media(max-width:800px){
  #projectionMain:has(>.projection-round-results){justify-content:flex-start!important;overflow-y:auto!important;overflow-x:hidden!important;min-height:0!important}
  #projectionMain>.projection-round-results{width:100%;max-width:100%;padding:10px!important;flex-shrink:0;box-sizing:border-box}
  #projectionMain>.projection-round-results .projection-round-columns{grid-template-columns:minmax(0,1fr)!important}
@@ -64,3 +64,7 @@
 .roulette-game.roulette-reveal .roulette-totals span{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere;background:#fff;border-color:#e8e3f0;border-radius:14px}
 .roulette-game.roulette-reveal .roulette-totals b{margin:0;font-variant-numeric:tabular-nums;line-height:1.1}
 .roulette-game.roulette-reveal .roulette-verdict{overflow-wrap:anywhere;min-width:0}
+
+@media(min-width:621px) and (max-width:800px){
+ #projectionMain>.projection-round-results .projection-round-columns{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+}

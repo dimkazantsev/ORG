@@ -151,7 +151,7 @@ function automaticRoundStandings(state){
  '<span>'+(reward.tone==='harm'?'Против команды ':'Для команды ')+escapeText(reward.target)+'</span></div>':'';
  // On a short 720p projector display the leading rows at a readable scale.
  // All participants retain their complete individual scoreboard on their own device.
- const displayLimit=window.innerWidth<=620?3:window.innerHeight<600?3:window.innerHeight<900?5:8;
+ const displayLimit=window.innerWidth<=800?3:window.innerHeight<600?3:window.innerHeight<900?5:8;
  const modeTitle=QwizStage.miniGameRules[d.mode]?.title;
  const teamNames=new Map((state.teams||[]).map(t=>[String(t.id),String(t.name||'')])); 
  const list=(rows,unit)=>!rows.length?'<p class="round-empty">Результаты пока недоступны</p>':'<ol class="projection-round-leaders">'+rows.slice(0,displayLimit).map((r,i)=>
@@ -362,7 +362,7 @@ function questionScene(state){
   const main=$('projectionMain'),scene=main?.firstElementChild;
   if(!main||!scene||main.clientHeight<100||main.clientWidth<100)return;
   if(scene.matches('.lobby-cinematic')){scene.style.zoom='1';return;}
-  if(scene.matches('.projection-round-results')&&window.innerWidth<=620){
+  if(scene.matches('.projection-round-results')&&window.innerWidth<=800){
    scene.style.zoom='1';scene.style.flexShrink='0';scene.dataset.fittedZoom='1';return;
   }
   if(scene.matches('.projection-lobby.has-team-entry')){
@@ -417,7 +417,11 @@ function questionScene(state){
   scene.style.flexShrink='0';
   scene.style.maxHeight='none';
   scene.style.marginTop='0';scene.style.marginBottom='0';
-  const availW=Math.max(100,main.clientWidth-12),availH=Math.max(90,main.clientHeight-12);
+  const isRoundResults=scene.matches('.projection-round-results');
+  const mainStyle=isRoundResults?getComputedStyle(main):null;
+  const padding=(a,b)=>mainStyle?(parseFloat(mainStyle[a])||0)+(parseFloat(mainStyle[b])||0):0;
+  const availW=Math.max(100,main.clientWidth-12-padding('paddingLeft','paddingRight')),
+        availH=Math.max(90,main.clientHeight-12-padding('paddingTop','paddingBottom'));
   const measure=()=>({w:Math.max(scene.scrollWidth,scene.getBoundingClientRect().width),
                        h:Math.max(scene.scrollHeight,scene.getBoundingClientRect().height)});
   const m=measure();
