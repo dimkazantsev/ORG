@@ -2123,7 +2123,14 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
 #buildRounds #gamesPalette{margin:0 0 9px;padding:8px}
 #buildRounds #arcadePalette{margin:0;gap:7px}
 #buildRounds #arcadePalette button{min-height:48px;padding:6px 9px;gap:8px}
-#buildRounds #arcadePalette .arcade-palette-icon{width:30px;height:30px;flex-basis:30px}
+/* Scale badge and line art together: 30px badge, 18px glyph, light outline. */
+#buildRounds #arcadePalette .arcade-palette-icon{
+ width:30px;height:30px;flex:0 0 30px;border-radius:9px;
+}
+#buildRounds #arcadePalette .arcade-palette-icon svg{
+ display:block;width:18px;height:18px;flex:0 0 18px;
+ stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;
+}
 #roundCards.round-grid{align-items:stretch}
 #roundCards .round-card{grid-template-rows:auto 1fr auto}
 @media(min-width:601px){#roundCards.round-grid{grid-auto-rows:1fr}}
