@@ -1805,6 +1805,10 @@ async function updateModeratorLiveStats(s){
 }
 function moderatorSlideMarkup(slide,s,total,live){
  if(!slide||slide.kind==='empty')return '';
+ if(live&&s.phase==='intermission'&&s.activity?.type==='card_intro'&&QwizStage.miniGameRules[slide.mode]){
+  const sec=Math.max(0,Math.ceil((Date.parse(s.ends_at)-Date.now()-state.clockOffset)/1000))||0;
+  return '<article class="moderator-slide is-current host-rules-slide" data-kind="activity">'+QwizStage.miniRulesMarkup(slide.mode,sec,'hostRulesClock')+'</article>';
+ }
  const title=slide.kind==='question'?'Вопрос '+(Number(slide.index)+1)+' / '+total:slide.title;
  const image=typeof slide.media_url==='string'&&/^https:\/\//i.test(slide.media_url)&&!/(rutube\.ru\/|\.(mp4|webm|mp3|ogg|wav)(?:$|[?#]))/i.test(slide.media_url)
   ?'<div class="moderator-slide-image"><img loading="lazy" decoding="async" src="'+esc(slide.media_url)+'" alt="Иллюстрация вопроса"></div>':'';
@@ -1870,7 +1874,7 @@ function renderModeratorTile(id,slide,index){
 }
 async function updateModeratorSlides(s){
  if(!s?.code)return;
- const key=[s.code,s.phase,s.index,s.activity?.title,s.activity?.settings?.arcade_mode].join(':');
+ const key=[s.code,s.phase,s.index,s.activity?.title,s.activity?.type,s.activity?.settings?.arcade_mode].join(':');
  moderatorDeckPending={key,state:s};
  if(key===moderatorDeckKey){
   if(moderatorDeck)moderatorDeck.state=s;
@@ -2359,7 +2363,7 @@ async function init(){
   }else await loadQuestions();
   restoringView=false;savePosition();
   state.roomTimer=setInterval(()=>{if(state.roomCode&&!document.hidden&&navigator.onLine)refreshLive()},4500);
-  setInterval(()=>{if(!state.room||document.hidden)return;const s=state.room;if(['question','result'].includes(s.phase)&&!s.paused){const left=QwizStage.updateClock(s,state.clockOffset,document,'liveTimer');if(left===0&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}}else if(s.phase==='countdown'&&!s.paused&&Date.parse(s.ends_at)<=Date.now()+state.clockOffset&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}},250);
+  setInterval(()=>{if(!state.room||document.hidden)return;const s=state.room;if(s.phase==='intermission'&&s.activity?.type==='card_intro'&&!s.paused){const left=Math.max(0,Math.ceil((Date.parse(s.ends_at)-Date.now()-state.clockOffset)/1000))||0;const clock=$('hostRulesClock');if(clock)clock.textContent=left;if(left===0&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}}if(['question','result'].includes(s.phase)&&!s.paused){const left=QwizStage.updateClock(s,state.clockOffset,document,'liveTimer');if(left===0&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}}else if(s.phase==='countdown'&&!s.paused&&Date.parse(s.ends_at)<=Date.now()+state.clockOffset&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}},250);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.roomCode)refreshLive()});
   window.addEventListener('online',()=>{if(state.roomCode)refreshLive()});
   }catch(e){

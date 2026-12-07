@@ -2929,3 +2929,8 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 #cardPlayScreen .roulette-game[data-roulette-stage="intro"] .mini-rules-list dd{font-size:13px}
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game[data-roulette-stage="intro"] .mini-rules-list{grid-template-columns:repeat(3,minmax(0,1fr))}
 .card-preview-stage:is([data-device="tablet"],[data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game[data-roulette-stage="intro"] .mini-rules-list dd{font-size:19px}
+
+#liveConsole .host-rules-slide .mini-rules{padding:12px;gap:10px;max-width:none;overflow:visible}
+#liveConsole .host-rules-slide .mini-rules-timer strong{font-size:42px}
+#liveConsole .host-rules-slide .mini-rules-title h1{font-size:24px}
+#liveConsole .host-rules-slide .mini-rules-list dd{font-size:13px}
