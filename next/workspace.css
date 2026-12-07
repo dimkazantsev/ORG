@@ -2994,3 +2994,15 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 #buildTeamSimulation>.build-bonus-guide[open]>summary::after{transform:rotate(225deg);top:20px}
 #buildTeamSimulation>.build-bonus-guide>.team-lab-bonuses{margin:8px;min-width:0;max-width:calc(100% - 16px);box-sizing:border-box}
 @media(max-width:600px){#buildTeamSimulation>.build-bonus-guide{margin:0 8px 8px}}
+
+/* Teacher rankings: stable compact rows and readable names/values. */
+#liveConsole .host-rank-pair h4{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#liveConsole .host-rank-count{font-size:11px;font-weight:500;color:var(--subtle);font-variant-numeric:tabular-nums;white-space:nowrap}
+#liveConsole .host-rank-count:empty{display:none}
+:is(#liveConsole,#hostRanksDialog) .host-rank-row{grid-template-columns:22px minmax(0,1fr) minmax(0,auto);gap:8px;align-items:start}
+:is(#liveConsole,#hostRanksDialog) .host-rank-pos{width:22px;min-height:21px;height:auto;background:#eeeaf5;color:#5b5369;font-size:11px;border-radius:6px;padding:2px 0}
+:is(#liveConsole,#hostRanksDialog) .host-rank-row:first-child .host-rank-pos{background:#e7dcf8;color:#563085}
+:is(#liveConsole,#hostRanksDialog) .host-rank-row strong{text-align:right;max-width:100%;overflow-wrap:anywhere}
+:is(#liveConsole,#hostRanksDialog) .host-rank-name{overflow-wrap:anywhere;line-height:1.4}
+#hostRanksDialog .host-rank-pair>section{min-width:0}
+@media(max-width:650px){:is(#liveConsole,#hostRanksDialog) .host-rank-row{gap:6px;font-size:13px}}
