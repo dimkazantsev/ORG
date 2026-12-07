@@ -894,7 +894,7 @@ test('Studio game selector keeps full names, uses consistent icons and an access
  const host=readFileSync(new URL('./workspace.js',import.meta.url),'utf8');
  const names=[
   ['data-geo="russia_map"','Карта регионов России'],
-  ['data-arcade="blitz"','Блиц-консенсус'],
+  ['data-arcade="blitz"','Русская рулетка'],
   ['data-arcade="tug"','Тап-баттл'],
   ['data-arcade="captain"','Дуэль капитанов'],
   ['data-arcade="sequence_memory"','Секретный код']
@@ -921,7 +921,7 @@ test('Mini-game buttons keep complete labels and the disclosure uses a separate 
  const html=readFileSync(new URL('./workspace.html',import.meta.url),'utf8');
  const styles=readFileSync(new URL('./workspace.css',import.meta.url),'utf8');
  const host=readFileSync(new URL('./workspace.js',import.meta.url),'utf8');
- const games=['Карта регионов России','Блиц-консенсус','Тап-баттл','Дуэль капитанов','Секретный код'];
+ const games=['Карта регионов России','Русская рулетка','Тап-баттл','Дуэль капитанов','Секретный код'];
  for(const label of games)assert.ok(html.includes('>'+label+'</button>'),'Missing game '+label);
  assert.match(host,/const label=b\.textContent\.replace\(\/\\s\+\/g,' '\)\.trim\(\)/);
  assert.match(html,/class="games-chevron-box" aria-hidden="true"/);
@@ -1260,8 +1260,8 @@ test('Legacy blitz intros are canonical and stats never reuse previous round car
  assert.match(intro,/game='blitz' THEN RETURN 'Блиц-консенсус'/);
  assert.match(app,/queued_settings\?\.arcade_mode/);
  assert.match(app,/const title=ARCADE_VISIBLE_NAMES\[mode\]/);
- assert.match(app,/const icon=mode==='blitz'\?'arcade_consensus'/);
- assert.match(stage,/key==='arcade_consensus'/);
+ assert.match(app,/const icon=mode==='blitz'\?'arcade_roulette'/);
+ assert.match(stage,/key==='arcade_roulette'/);
  assert.match(app,/s\.activity\?\.settings\?\.round_card/);
  assert.match(app,/s\.round_results\?\.mode/);
  assert.match(app,/view\?\.mode==='blitz'\?/);

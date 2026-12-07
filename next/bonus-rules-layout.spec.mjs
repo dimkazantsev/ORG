@@ -45,16 +45,16 @@ for(const w of [320,768,1440]){
   await expect(page.locator('#roundCards')).toBeHidden();
   const rows=page.locator('.build-bonus-row');
   await expect(rows).toHaveCount(2);
-  await expect(rows.first().locator('summary')).toContainText('Правильный ответ');
+  await expect(rows.first().locator('summary')).toContainText('пропуск раунда');
   await expect(rows.first().locator('input:visible')).toHaveCount(0);
   await expect(page.locator('#teamLabBonusPositive')).toBeHidden();
-  await expect(page.locator('[data-shared-bonus="arcade_score_points"]')).toBeVisible();
+  await expect(page.locator('[data-shared-bonus="arcade_score_points"]')).toHaveCount(0);
   await expect(page.locator('[data-shared-bonus="arcade_seconds"]')).toBeVisible();
   await rows.last().locator('summary').click();
   await expect(rows.last().locator('[data-special-challenge]')).toBeVisible();
-  await expect(rows.last().locator('[data-bonus-key]')).toHaveCount(3);
-  await expect(rows.last().locator('[data-bonus-key="arcade_score_points"]')).toHaveCount(0);
-  await expect(rows.last().locator('[data-bonus-key="bonus_vote_seconds"]')).toHaveCount(0);
+  await expect(rows.last().locator('[data-bonus-key]')).toHaveCount(5);
+  await expect(rows.last().locator('[data-bonus-key="arcade_score_points"]')).toHaveCount(1);
+  await expect(rows.last().locator('[data-bonus-key="bonus_vote_seconds"]')).toHaveCount(1);
   for(const field of await rows.last().locator('[data-bonus-key]').all()){
    const hint=await field.getAttribute('aria-describedby');
    await expect(page.locator('#'+hint)).toBeVisible();
@@ -104,7 +104,8 @@ test('Common edits only apply to supported games and survive saving',async({page
  const saved=calls[0][1].p_input;
  expect(saved.description).toBe('Не потерять');
  const [intro,blitz,secret,tug,captain,finale]=saved.cards.map(c=>c.settings);
- expect(blitz).toMatchObject({arcade_score_points:7,bonus_vote_seconds:60,arcade_seconds:100});
+ expect(blitz).toMatchObject({arcade_score_points:9,arcade_seconds:100});
+ expect(blitz.bonus_vote_seconds).toBeUndefined();
  expect(blitz.bonus_percent).toBeUndefined();
  expect(secret).toMatchObject({bonus_percent:80,bonus_lead:6,bonus_min_points:2,arcade_seconds:91,secret_challenge:4});
  expect(tug).toMatchObject({bonus_percent:80,bonus_lead:6,bonus_min_points:2,arcade_seconds:100});
@@ -122,7 +123,7 @@ test('Student walkthrough changes cards and never creates a room',async({page})=
  await expect(page.locator('#cardPlayPreviousCard')).toBeDisabled();
  await expect(page.locator('#cardStudentFrame')).toBeVisible();
  await page.locator('#cardPlayNextCard').click();
- await expect(page.locator('#cardPlayTitle')).toHaveText('Блиц-консенсус');
+ await expect(page.locator('#cardPlayTitle')).toHaveText('Русская рулетка');
  await page.locator('#cardPlayNextCard').click();
  await expect(page.locator('#cardPlayTitle')).toHaveText('Секретный код');
  await page.locator('#cardPlayNextCard').click();

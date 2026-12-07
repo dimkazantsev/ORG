@@ -164,19 +164,19 @@ test('Captain memory simulator lets the teacher flip a tile without network call
 });
 
 
-test('Blitz card renders the actual 3D consensus graphic and allows both local voting phases',async({page})=>{
+test('Roulette preview shows three stages and allows a local number selection',async({page})=>{
  await page.evaluate(()=>appendCard('bonus','blitz'));
  const i=await page.evaluate(()=>state.cards.findIndex(x=>x.settings?.arcade_mode==='blitz'));
  await page.locator('[data-play-card="'+i+'"]').click();
+ await expect(page.locator('#cardPlayScreen [data-roulette-stage="intro"]')).toBeVisible();
  await page.locator('#cardPlayNext').click();
- await expect(page.locator('#cardPlayScreen .consensus-hero')).toHaveCount(1);
- await page.locator('[data-card-vote="player:2"]').click();
- await expect(page.locator('[data-card-vote="player:2"]')).toHaveClass(/is-picked/);
+ await expect(page.locator('#cardPlayScreen .roulette-art')).toHaveCount(1);
+ await expect(page.locator('[data-roulette-pick]')).toHaveCount(8);
+ await page.locator('[data-roulette-pick="3"]').click();
+ await expect(page.locator('[data-roulette-pick="3"]')).toHaveClass(/is-picked/);
  await page.locator('#cardPlayNext').click();
- await page.locator('[data-card-vote="captain:1"]').click();
- await expect(page.locator('[data-card-vote="captain:1"]')).toHaveClass(/is-picked/);
- await page.locator('#cardPlayNext').click();
- await expect(page.locator('#cardPlayScreen')).toContainText('Голос участника: C. Капитан: B.');
+ await expect(page.locator('#cardPlayScreen [data-roulette-stage="result"]')).toBeVisible();
+ await expect(page.locator('#cardPlayScreen .roulette-verdict')).toContainText(/ВЫЖИЛ|УБИТ/);
 });
 
 test('All eight geography mechanics display actual catalog-sourced interactive questions with answer reveal',async({page})=>{
@@ -360,19 +360,19 @@ for(const width of [390,768,1440]){
   const i=await page.evaluate(()=>{appendCard('bonus','blitz');return state.cards.findIndex(c=>c.settings?.arcade_mode==='blitz')});
   await page.locator('[data-play-card="'+i+'"]').click();
   const picker=page.locator('#cardPlaySteps'),screen=page.locator('#cardPlayScreen');
-  await expect(picker.locator('option')).toHaveCount(5);
+  await expect(picker.locator('option')).toHaveCount(3);
   for(const device of ['iPhone','iPad','Компьютер','ТВ в аудитории']){
    await page.getByRole('button',{name:device,exact:true}).click();
-   for(const step of ['1','2','3','4']){
+   for(const step of ['1','2']){
     await picker.selectOption(step);
     await expect(screen).toBeVisible();
     const fit=await screen.evaluate(n=>{
-     const title=n.querySelector('h3'),btn=n.querySelector('.card-play-answer');
+     const title=n.querySelector('.roulette-head h1'),btn=n.querySelector('.roulette-choice');
      return {inner:n.clientWidth,scroll:n.scrollWidth,title:parseFloat(getComputedStyle(title).fontSize),
       tap:btn?.getBoundingClientRect().height??44};
     });
     expect(fit.scroll).toBeLessThanOrEqual(fit.inner+1);
-    expect(fit.title).toBeLessThanOrEqual(25);
+    expect(fit.title).toBeLessThanOrEqual(34);
     expect(fit.title).toBeGreaterThanOrEqual(16);
     expect(fit.tap).toBeGreaterThanOrEqual(44);
     if(step==='1'&&device==='iPhone'&&width===1440)
