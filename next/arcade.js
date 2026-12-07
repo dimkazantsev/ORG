@@ -42,7 +42,7 @@ window.QwizArcade=(()=>{
     '<div class="arcade-runner-obstacle" data-runner-obstacle><svg viewBox="0 0 52 86" class="dino-cactus" shape-rendering="crispEdges" aria-hidden="true"><path d="M20 6H31V78H20Z M9 25H18V51H9Z M9 45H26V54H9Z M33 34H43V60H33Z M26 51H43V61H26Z M16 77H36V84H16Z" fill="#4c806c"/></svg></div><div class="arcade-runner-floor"></div><span class="arcade-runner-score" aria-hidden="true">ДИНО · ЗАБЕГ</span></div>';
   if(mode==='tug')return '<div class="arcade-tap-stage" aria-hidden="true"><div class="arcade-tap-glow"></div><span class="arcade-tap-sparks">✧　✦　✧</span></div>';
   if(mode==='sequence_memory')return '<div class="arcade-secret-scene" data-secret-stage role="status" aria-live="off"><span class="arcade-secret-eyebrow" data-secret-phase>ПОДГОТОВКА КОДА</span><span class="arcade-secret-symbol" data-secret-symbol>✦</span><span class="arcade-secret-progress" data-secret-progress>Синхронизация времени</span></div>';
-  if(mode==='captain')return '<div class="arcade-memory-hero" aria-hidden="true"><div class="memory-stage"><span class="memory-stage-halo"></span><span class="memory-stage-card memory-stage-card-a"><i>◈</i></span><span class="memory-stage-card memory-stage-card-b"><i>✦</i></span><span class="memory-stage-card memory-stage-card-c"><i>◈</i></span><span class="memory-stage-card memory-stage-card-d"><i>✦</i></span></div></div>';
+  if(mode==='captain')return '<div class="arcade-memory-hero captain-hero" aria-hidden="true"><div class="captain-hero-grid"><span class="captain-hero-card"><i>◇</i></span><span class="captain-hero-card is-pair"><i>✦</i></span><span class="captain-hero-card is-pair"><i>✦</i></span><span class="captain-hero-card"><i>○</i></span></div><span class="captain-hero-label">12 ПЛИТОК · 6 ПАР</span></div>';
   return '<div class="consensus-hero" role="img" aria-label="Участники команды голосуют, капитан принимает решение">'+
     '<span class="consensus-hero-aura"></span>'+
     '<span class="consensus-hero-card consensus-hero-card-left"><b>A</b><i></i><i></i></span>'+
@@ -59,6 +59,13 @@ window.QwizArcade=(()=>{
       '<div class="consensus-progress-track"><span style="width:'+Math.min(100,100*Number(t.votes||0)/Math.max(1,Number(t.members||1)))+'%"></span></div>'+
       '<span>'+Number(t.votes||0)+'/'+Number(t.members||0)+'</span>'+
       (t.submitted?'<em>Ответ капитана принят</em>':'')+'</div>').join('')+'</div>';
+  }
+  if(v?.mode==='captain'){
+   const teams=v.teams||[],players=v.extra?.players||[];
+   const rows=teams.map(t=>{const d=players.find(p=>p.team_id===t.id)||{},pairs=Math.min(6,Math.max(0,Number(d.pairs)||0)),moves=Math.max(0,Number(d.moves)||0),done=d.completed_ms!=null;
+    return '<article class="arcade-rank captain-team-row"><div class="captain-team-name"><span class="captain-team-dot" aria-hidden="true"></span><strong class="arcade-rank-name">'+escape(t.name)+'</strong><small>'+ (done?'Все пары найдены':moves+' ходов')+'</small></div><div class="captain-team-progress" aria-label="'+pairs+' из 6 пар">'+Array.from({length:6},(_,i)=>'<span class="'+(i<pairs?'is-found':'')+'"></span>').join('')+'</div><div class="captain-team-value"><strong class="arcade-rank-score">'+pairs+'<small>/6</small></strong><span>'+ (done?Math.ceil(Number(d.completed_ms)/1000)+' сек.':'пар')+'</span></div></article>';
+   }).join('');
+   return '<div class="captain-team-list" aria-label="Прогресс команд">'+(rows||'<p class="captain-empty">Ожидаем данные команд</p>')+'</div>';
   }
   const teams=v?.teams||[],max=Math.max(1,...teams.map(t=>Number(t.points)||0));
   return teams.map((t,i)=>{const d=(v.extra?.players||[]).find(p=>p.team_id===t.id);
@@ -207,7 +214,7 @@ window.QwizArcade=(()=>{
   el.querySelector('.arcade-memory-front').textContent=icon||'·';
   el.dataset.icon=icon||'';
   el.disabled=true;
-  el.setAttribute('aria-label','Открытая плитка '+(index+1));
+  el.setAttribute('aria-label',(matched?'Найденная пара, плитка ':'Открытая плитка ')+(index+1));
   el.removeAttribute('aria-busy');
  }
  function memoryClosed(tr,index){
@@ -219,25 +226,36 @@ window.QwizArcade=(()=>{
   el.disabled=false;el.removeAttribute('aria-busy');
   el.setAttribute('aria-label','Закрытая плитка '+(index+1));
  }
+ function captainProgressMarkup(pairs=0,moves=0,label='Найдите все пары'){
+  pairs=Math.min(6,Math.max(0,Number(pairs)||0));moves=Math.max(0,Number(moves)||0);
+  return '<div class="captain-progress-top"><span class="captain-progress-label">'+escape(label)+'</span><strong>'+pairs+'<small>/6 пар</small></strong></div><div class="captain-progress-track" aria-hidden="true">'+Array.from({length:6},(_,i)=>'<i class="'+(i<pairs?'is-found':'')+'"></i>').join('')+'</div><div class="captain-progress-meta"><span>Ходов: '+moves+'</span><span>'+Math.round(pairs/6*100)+'%</span></div>';
+ }
+ function captainTileMarkup(index,icon='',matched=false,opened=false,preview=false,disabled=false){
+  return '<button type="button" class="arcade-memory-tile'+(matched?' is-open is-matched':opened?' is-open':'')+'" '+(preview?'data-card-flip':'data-arcade-tile')+'="'+index+'" aria-label="'+(matched?'Найденная пара, плитка ':opened?'Открытая плитка ':'Закрытая плитка ')+(index+1)+'" '+(disabled||matched||opened?'disabled':'')+'><span class="arcade-memory-tile-inner"><span class="arcade-memory-back"><i aria-hidden="true">✦</i><small aria-hidden="true">'+String(index+1).padStart(2,'0')+'</small></span><span class="arcade-memory-front">'+escape(icon)+'</span></span></button>';
+ }
  function memoryStatus(tr,m){
   const el=tr.root.querySelector('[data-memory-info]');if(!el)return;
   const cards=tr.root.querySelectorAll('[data-arcade-memory] .is-matched').length;
   const pairs=Math.max(Number(m?.pairs)||0,Math.floor(cards/2));
   const moves=Math.max(Number(m?.moves)||0,Number(tr.memory?.localMoves)||0);
-  el.textContent=m?.captain===false?'Играет капитан вашей команды':
-   m?.completed_ms!=null?'Все 6 пар найдены · '+moves+' ходов':
-    'Найдено '+pairs+'/6 пар · '+moves+' ходов';
+  const own=(m?.players||[]).find(p=>p.team_id===tr.view?.mine?.team_id);
+  const spectator=m?.captain===false;
+  const label=spectator?'Играет капитан вашей команды':m?.completed_ms!=null?'Все пары найдены':'Найдите все пары';
+  const html=captainProgressMarkup(spectator?own?.pairs??pairs:pairs,spectator?own?.moves??moves:moves,label);
+  if(el.innerHTML!==html)el.innerHTML=html;
  }
  function paintMemory(tr,m,valid){
   const board=tr.root.querySelector('[data-arcade-memory]');if(!board)return;
   const serverTiles=Array.isArray(m.tiles)?m.tiles:[];
-  if(serverTiles.length!==12)return;
+  const shell=board.closest('[data-arcade-root="captain"]');
+  const spectator=m.captain===false;
+  shell?.classList.toggle('is-captain-spectator',spectator);
+  board.hidden=spectator;
+  if(spectator||serverTiles.length!==12){memoryStatus(tr,m);return;}
   const mem=tr.memory||(tr.memory={processing:false,requests:[],next:[],visible:[],localMoves:0,holdUntil:0,runId:0});
   const enabled=valid&&!!m.captain&&m.completed_ms==null;
   if(board.children.length!==12){
-   board.innerHTML=serverTiles.map(tile=>'<button type="button" class="arcade-memory-tile" data-arcade-tile="'+tile.index+
-    '" aria-label="Закрытая плитка '+(tile.index+1)+'"><span class="arcade-memory-tile-inner">'+
-    '<span class="arcade-memory-back">✦</span><span class="arcade-memory-front"></span></span></button>').join('');
+   board.innerHTML=serverTiles.map(tile=>captainTileMarkup(tile.index)).join('');
   }
   // A background snapshot may predate acknowledged flips; do not rewind local animation.
   const syncing=mem.processing||mem.requests.length>0||mem.visible.length>0||
@@ -924,5 +942,5 @@ window.QwizArcade=(()=>{
  // An interrupted mobile connection must not require a page reload.
  window.addEventListener('online',()=>{for(const tr of Object.values(ui)){if(tr&&!tr.closed){fetchState(tr);if(tr.batch&&!tr.sending)flush(tr);}}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){for(const tr of Object.values(ui)){if(tr&&!tr.closed)fetchState(tr);}}});
- return {isArcade,mountPlayer,mountProjector,mountHost,hostSnapshot,syncWallet,stop,previewArt:mode=>mode==='blitz'?rouletteArt(null,false):art(mode),rouletteMarkup};
+ return {isArcade,mountPlayer,mountProjector,mountHost,hostSnapshot,syncWallet,stop,previewArt:mode=>mode==='blitz'?rouletteArt(null,false):art(mode),rouletteMarkup,captainProgressMarkup,captainTileMarkup};
 })();

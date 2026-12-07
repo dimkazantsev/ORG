@@ -236,9 +236,10 @@ window.QwizCardSandbox=(()=>{
  }
 
  function memoryHtml(s){
-  return '<div class="card-play-memory">'+s.faces.map((symbol,i)=>'<button type="button" data-card-flip="'+i+'" class="'+(s.matched.includes(i)?' is-matched':s.faceUp.includes(i)?' is-open':'')+'" aria-label="Плитка '+(i+1)+'" '+(s.view==='audience'?'disabled':'')+'>'+
-    (s.matched.includes(i)||s.faceUp.includes(i)?esc(symbol):'✦')+'</button>').join('')+'</div>'+
-    '<p class="card-play-note">'+s.matched.length/2+' из 6 пар · '+s.moves+' попыток. Найдите все пары, не обращаясь к серверу.</p>';
+  const api=window.QwizArcade;
+  const pairs=s.matched.length/2;
+  return '<div class="arcade-memory-info">'+api.captainProgressMarkup(pairs,s.moves,pairs===6?'Все пары найдены':'Найдите все пары')+'</div>'+
+   (s.view==='audience'?'<div class="captain-preview-audience-note">Локальный тест · прогресс капитана</div>':'<div class="card-play-memory arcade-memory-board">'+s.faces.map((symbol,i)=>api.captainTileMarkup(i,s.matched.includes(i)||s.faceUp.includes(i)?symbol:'',s.matched.includes(i),s.faceUp.includes(i),true)).join('')+'</div>');
  }
 
  function arcadeHtml(s,kind){
@@ -249,8 +250,7 @@ window.QwizCardSandbox=(()=>{
     '<button class="arcade-tap-btn arcade-tap-center" type="button" data-card-tap '+(s.view==='audience'?'disabled':'')+'>ТАП!</button></div></div>'+
     '<div class="card-play-tap-art"><span>✦</span><strong>'+s.taps+'</strong><small>нажатий в тесте</small></div>'+
     '<p>Нажимайте сколько угодно раз. Это локальный счетчик одного игрока, не командный результат.</p></div>';
-  if(mode==='captain')return '<div class="card-play-arcade"><div class="arcade-shell arcade-player card-play-arcade-shell" data-arcade-root="captain"><div class="arcade-scene">'+originalArt+
-    '</div></div><p>Откройте по две плитки и соберите 6 пар.</p>'+memoryHtml(s)+'</div>';
+  if(mode==='captain')return '<section class="arcade-shell captain-preview '+(s.view==='audience'?'arcade-projection':'arcade-player')+'" data-arcade-root="captain"><header class="arcade-head"><div><span class="arcade-kicker">QWIZ-PARTY · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>Мэмори капитанов</h2></div><span class="arcade-countdown">'+Number(s.card.settings?.arcade_seconds||100)+' сек.</span></header><p class="arcade-lead">Открывайте по две плитки. Найдите 6 пар быстрее соперников.</p><div class="arcade-scene">'+originalArt+'</div>'+memoryHtml(s)+'</section>';
   const options=['A','B','C','D'];
   const captain=kind==='captain-vote',chosen=captain?s.captainVote:s.blitzVote;
   return '<div class="card-play-question"><div class="card-play-arcade-blitz-hero arcade-shell" data-arcade-root="blitz"><div class="arcade-scene">'+originalArt+'</div></div>'+
@@ -407,6 +407,7 @@ window.QwizCardSandbox=(()=>{
   el('cardPlayScreen').classList.toggle('is-audience',s.view==='audience');
   el('cardPlayScreen').classList.toggle('is-player',s.view!=='audience');
   el('cardPlayScreen').dataset.step=current.kind;
+  el('cardPlayScreen').dataset.mechanic=s.card.settings?.arcade_mode||'';
   const [w,h,label]=devices[s.view]||devices.player;
   el('cardPreviewFit').parentElement.dataset.device=s.view;
   el('cardPreviewCaption').textContent=label+' · '+w+' × '+h;

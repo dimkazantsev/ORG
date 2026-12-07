@@ -2795,3 +2795,37 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game :is(.roulette-progress,.roulette-legend,.roulette-totals){font-size:18px}
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-verdict strong{font-size:42px}
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-verdict span{font-size:17px}
+
+/* Native device canvas for the local Captain Memory demonstration. */
+#cardPlayScreen[data-mechanic="captain"][data-step="arcade"]{position:absolute;inset:0 auto auto 0;width:var(--roulette-preview-width);height:var(--roulette-preview-height);max-width:none;max-height:none;min-width:0;min-height:0;transform:scale(var(--roulette-preview-scale,1));transform-origin:top left;padding:0;overflow:hidden;background:#fff}
+#cardPlayScreen .captain-preview{box-sizing:border-box;width:100%;height:100%;display:flex;flex-direction:column;justify-content:center;gap:13px;padding:24px;border:0;border-radius:0;background:linear-gradient(155deg,#faf7ff,#fff 70%);color:#332944;overflow:hidden}
+#cardPlayScreen .captain-preview .arcade-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:0}
+#cardPlayScreen .captain-preview .arcade-kicker{font-size:10px;letter-spacing:.08em;color:#8268a7}
+#cardPlayScreen .captain-preview .arcade-head h2{font-size:27px;line-height:1.14;word-break:normal;overflow-wrap:normal;margin:4px 0 0}
+#cardPlayScreen .captain-preview .arcade-countdown{flex:none;min-width:0;background:#eee5fb;color:#6c48a6;padding:8px 12px;border-radius:12px;font-size:17px;white-space:nowrap}
+#cardPlayScreen .captain-preview .arcade-lead{font-size:14px;line-height:1.4;margin:0;color:#726581}
+#cardPlayScreen .captain-preview .arcade-scene{height:100px;min-height:0;flex:none;border-radius:14px;overflow:hidden;margin:0}
+#cardPlayScreen .captain-preview .captain-hero-card{width:43px}
+#cardPlayScreen .captain-preview .captain-hero-card i{font-size:27px}
+#cardPlayScreen .captain-preview .card-play-memory{box-sizing:border-box;width:100%;max-width:360px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 auto;padding:0 0 4px}
+#cardPlayScreen .captain-preview .arcade-memory-tile{position:relative;width:100%;height:auto;min-height:0;aspect-ratio:1;padding:0;border:0;background:none;box-shadow:none;border-radius:13px;overflow:visible}
+#cardPlayScreen .captain-preview .arcade-memory-tile-inner{display:block;width:100%;height:100%;position:absolute;inset:0}
+#cardPlayScreen .captain-preview .arcade-memory-back,#cardPlayScreen .captain-preview .arcade-memory-front{font-size:28px;border-radius:inherit}
+#cardPlayScreen .captain-preview .arcade-memory-back i{font-size:30px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .captain-preview{padding:48px;gap:22px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .captain-preview .arcade-head h2{font-size:42px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .captain-preview .arcade-lead{font-size:22px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .captain-preview .arcade-scene{height:160px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .captain-preview .card-play-memory{max-width:550px;gap:14px}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-content:center;gap:20px 48px;padding:48px}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .arcade-head{grid-column:1/-1}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .arcade-head h2{font-size:44px}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .arcade-lead{grid-column:1;font-size:20px}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .arcade-scene{grid-column:1;height:185px}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .arcade-memory-info{grid-column:1}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .card-play-memory{grid-column:2;grid-row:2/5;max-width:480px;gap:14px}
+.card-preview-stage[data-device="audience"] #cardPlayScreen .captain-preview{padding:50px 90px;gap:22px}
+.card-preview-stage[data-device="audience"] #cardPlayScreen .captain-preview .arcade-head h2{font-size:48px}
+.card-preview-stage[data-device="audience"] #cardPlayScreen .captain-preview .arcade-lead{font-size:22px}
+.card-preview-stage[data-device="audience"] #cardPlayScreen .captain-preview .arcade-scene{height:220px}
+.card-preview-stage[data-device="audience"] #cardPlayScreen .captain-preview .arcade-memory-info{max-width:720px;margin-inline:auto!important}

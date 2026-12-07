@@ -160,7 +160,7 @@ test('Captain memory simulator lets the teacher flip a tile without network call
  await page.locator('[data-card-flip="0"]').click();
  await expect(page.locator('[data-card-flip="0"]')).toHaveClass(/is-open/);
  await page.locator('[data-card-flip="1"]').click();
- await expect(page.locator('#cardPlayScreen')).toContainText('1 попыток');
+ await expect(page.locator('#cardPlayScreen')).toContainText('Ходов: 1');
 });
 
 
@@ -599,4 +599,23 @@ test('Round preview requests a fresh server draw, and editor has no legacy order
   await page.locator('[data-card-close]').click();
  }
  expect(await page.evaluate(()=>window.roundSampleCalls)).toEqual(Array(2).fill({p_topic:'art',p_modes:[],p_cinema:'',p_count:1}));
+});
+
+test('Captain preview fits all device canvases and preserves progress when switching devices',async({page})=>{
+ await page.setViewportSize({width:1440,height:900});
+ await page.evaluate(()=>appendCard('duel','captain'));
+ const i=await page.evaluate(()=>state.cards.findIndex(x=>x.settings?.arcade_mode==='captain'));
+ await page.locator('[data-play-card="'+i+'"]').click();
+ await page.locator('#cardPlayNext').click();
+ const screen=page.locator('#cardPlayScreen');
+ for(const [device,w,h] of [['iPhone',390,844],['iPad',820,1180],['Компьютер',1280,800],['ТВ в аудитории',1280,720]]){
+  await page.getByRole('button',{name:device,exact:true}).click();
+  await expect(screen.locator('.captain-progress-track i')).toHaveCount(6);
+  const fit=await screen.evaluate(n=>{const g=n.querySelector('.captain-preview');return [n.clientWidth,n.clientHeight,n.scrollWidth-n.clientWidth,n.scrollHeight-n.clientHeight,g.scrollWidth-g.clientWidth,g.scrollHeight-g.clientHeight]});
+  expect(fit.slice(0,2)).toEqual([w,h]);for(const overflow of fit.slice(2))expect(overflow).toBeLessThanOrEqual(2);
+  if(device==='ТВ в аудитории')await expect(screen.locator('[data-card-flip]')).toHaveCount(0);
+  else await expect(screen.locator('[data-card-flip]')).toHaveCount(12);
+  if(device==='iPhone')await screen.locator('[data-card-flip="0"]').click();
+  if(device==='iPad')await expect(screen.locator('[data-card-flip="0"]')).toHaveClass(/is-open/);
+ }
 });
