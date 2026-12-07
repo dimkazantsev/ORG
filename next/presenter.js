@@ -162,7 +162,7 @@ function automaticRoundStandings(state){
  Math.round(Number(r.score||0)).toLocaleString('ru-RU',{maximumFractionDigits:0})+'</b></li>').join('')+'</ol>'+
  (rows.length>displayLimit?'<p class="projection-rank-more">Ещё '+(rows.length-displayLimit)+' · в рейтинге</p>':'');
  $('projectionMain').innerHTML='<section class="projection-round-results" aria-label="Результаты завершённого раунда">'+
- '<span class="projection-eyebrow">'+(modeTitle?'МИНИ-ИГРА ЗАВЕРШЕНА':'РАУНД ЗАВЕРШЁН')+'</span><h1>'+(modeTitle?'Итоги мини-игры':'Итоги раунда')+'</h1>'+
+ '<span class="projection-eyebrow">'+(modeTitle?'МИНИ-ИГРА ЗАВЕРШЕНА':'КОМАНДНЫЙ И ЛИЧНЫЙ РЕЙТИНГ')+'</span><h1>'+(modeTitle?'Итоги мини-игры':'Итоги раунда')+'</h1>'+
  (modeSubtitle?'<p class="round-results-note">'+escapeText(modeSubtitle)+'</p>':'')+rewardBanner+
  '<div class="projection-round-columns"><section aria-label="Результаты команд"><h2>Команды <small>· '+escapeText(d.team_unit||'очки')+'</small></h2>'+list(teams,'teams')+'</section>'+
  '<section aria-label="Результаты участников"><h2>Участники <small>· '+escapeText(d.player_unit||'баллы')+'</small></h2>'+list(players,'players')+'</section></div>'+

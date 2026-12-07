@@ -95,7 +95,8 @@ for(const [tapWidth,tapHeight] of [[375,812],[1280,800]]){
    return {
     pointerBefore:before.pointerEvents,pointerAfter:after.pointerEvents,
     border:parseFloat(style.borderTopWidth),
-    layers:style.backgroundImage.split('radial-gradient').length-1,
+    gradient:style.backgroundImage.includes('linear-gradient'),
+    ratio:br.width/br.height, radiusPx:parseFloat(style.borderTopLeftRadius), height:br.height,
     centered:Math.abs((br.left+br.width/2)-(sr.left+sr.width/2))<2,
     within:br.left>=sr.left&&br.right<=sr.right&&br.top>=sr.top&&br.bottom<=sr.bottom,
     radius:style.borderRadius
@@ -104,10 +105,13 @@ for(const [tapWidth,tapHeight] of [[375,812],[1280,800]]){
   expect(visual.pointerBefore).toBe('none');
   expect(visual.pointerAfter).toBe('none');
   expect(visual.border).toBeGreaterThanOrEqual(5);
-  expect(visual.layers).toBeGreaterThanOrEqual(2);
+  expect(visual.gradient).toBe(true);
+  expect(visual.ratio).toBeGreaterThan(1.25);
+  expect(visual.radiusPx).toBeGreaterThanOrEqual(12);
+  expect(visual.radiusPx).toBeLessThan(visual.height/2);
   expect(visual.centered).toBe(true);
   expect(visual.within).toBe(true);
-  expect(visual.radius).toContain('%');
+  expect(visual.radius).not.toContain('%');
   await btn.click();
   await expect.poll(()=>page.evaluate(()=>window.accepted.filter(x=>x.action==='tap').length)).toBeGreaterThan(0);
  });

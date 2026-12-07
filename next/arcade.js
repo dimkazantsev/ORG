@@ -443,18 +443,7 @@ window.QwizArcade=(()=>{
     (result?'<div class="roulette-legend"><span><i class="is-red"></i>Убит · пропуск раунда</span><span><i class="is-green"></i>Выжил · продолжает игру</span></div><div class="roulette-totals"><span><b>'+Number(r.survived||0)+'</b> выжили</span><span><b>'+Number(r.eliminated||0)+'</b> пропускают ход</span></div>':'<div class="roulette-progress"><span data-roulette-progress>Ставки: '+Number(r.accepted||0)+' / '+Number(r.eligible_count||0)+'</span>'+(selected&&player?'<strong>Ваша ставка: № '+selected+'</strong>':'')+'</div>')+
     '<p class="roulette-status" data-arcade-alert role="status"></p></section>';
  }
- async function rouletteSound(){
-  // A brief digital sound effect, respecting the existing volume and mute settings.
-  const audio=window.QwizStage?.audio;if(!audio?.enabled||document.hidden||!audio.volume)return;
-  if(typeof audio.unlock==='function'&&!(await audio.unlock()))return;
-  const c=audio.context;if(!c||c.state!=='running')return;
-  try{const length=Math.floor(c.sampleRate*.36),b=c.createBuffer(1,length,c.sampleRate),d=b.getChannelData(0);
-   for(let i=0;i<length;i++)d[i]=((Math.random()*2-1)*.8+Math.sin(2*Math.PI*95*i/c.sampleRate)*.2)*Math.exp(-i/(length*.12));
-   const src=c.createBufferSource(),gain=c.createGain(),filter=c.createBiquadFilter();
-   src.buffer=b;filter.type='lowpass';filter.frequency.value=3100;gain.gain.value=Math.min(.85,Math.max(0,audio.volume)*1.25);
-   src.connect(filter);filter.connect(gain);gain.connect(c.destination);src.start();src.onended=()=>{src.disconnect();filter.disconnect();gain.disconnect()};
-  }catch{}
- }
+ function rouletteSound(){window.QwizStage?.audio?.play('shot');}
  function paintRoulette(tr){
   const v=tr.view,r=v.roulette,sec=left(v.ends_at,tr);
   if(tr.rouletteAck&&tr.rouletteAck.card===v.card_position){

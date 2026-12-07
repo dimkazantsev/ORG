@@ -1700,3 +1700,24 @@
 .card-play-secret [data-secret-state="show"] .arcade-secret-symbol{animation:qwiz-secret-arrive 240ms ease-out both}
 @keyframes qwiz-secret-arrive{from{opacity:.15;transform:scale(.86)}to{opacity:1;transform:scale(1)}}
 @media(prefers-reduced-motion:reduce){.card-play-secret .arcade-secret-symbol{animation:none!important}}
+
+/* Wide rectangular Tap target shared by live play and the card sandbox. */
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center,
+#cardPlayScreen .card-play-arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center,
+.player-compact #gameContent .arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center{
+ width:calc(100% - 32px);max-width:480px;height:64%;max-height:160px;min-height:64px;aspect-ratio:auto;
+ border-radius:20px;border:5px solid #f4edff;background:linear-gradient(155deg,#8055e5 0%,#6636ca 52%,#5426b7 100%);
+ box-shadow:0 6px 0 #472097,0 12px 22px #6031bc35,inset 0 1px 0 #ffffff65;
+ color:#fff;font-size:clamp(27px,6vw,44px);font-weight:900;letter-spacing:.025em;text-shadow:none;
+ touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
+ transform:translate(-50%,-50%);transition:transform 65ms ease-out,box-shadow 65ms ease-out;
+}
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center::before{inset:5px;border-radius:15px;border:1px solid #ffffff39;box-shadow:none;pointer-events:none}
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center::after{content:none}
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:not(:disabled):active,
+#cardPlayScreen .card-play-arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:not(:disabled):active,
+.player-compact #gameContent .arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:not(:disabled):active{
+ transform:translate(-50%,calc(-50% + 4px)) scale(.99);box-shadow:0 2px 0 #472097,0 5px 9px #6031bc35;
+}
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:focus-visible{outline:3px solid #6231c6;outline-offset:4px}
+@media(prefers-reduced-motion:reduce){.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center{transition:none!important}}
