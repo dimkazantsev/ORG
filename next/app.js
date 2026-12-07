@@ -7,8 +7,8 @@ const q=(selector,root=document)=>root.querySelector(selector);
 const qa=(selector,root=document)=>[...root.querySelectorAll(selector)];
 const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 // Canonical names for legacy saved arcade cards and all player intro screens.
-const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Блиц-консенсус',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
-const playerArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_consensus':a.icon}:a};
+const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
+const playerArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_roulette':a.icon}:a};
 const cardPreview=window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1';
 const storage={get(k){if(cardPreview)return null;try{return sessionStorage.getItem('org2:'+k)}catch{return null}},set(k,v){if(cardPreview)return;try{sessionStorage.setItem('org2:'+k,v)}catch{}},del(k){if(cardPreview)return;try{sessionStorage.removeItem('org2:'+k)}catch{}}};
 const ctx={client:null,role:'player',roomCode:null,room:null,quizzes:[],channel:null,refreshing:false,lastRefresh:0,releaseAttemptAt:0,refreshTimer:null,clock:null,mode:'home',visibleTab:'library',clockOffset:0,gameCue:''};
@@ -445,7 +445,7 @@ function roundScorePanel(view,title,final=false,endsAt=null){
 function roundIntroMarkup(s){
  const mode=s.activity?.settings?.arcade_mode||s.activity?.settings?.queued_settings?.arcade_mode;
  const title=ARCADE_VISIBLE_NAMES[mode]||s.activity?.title||'Следующий раунд';
- const icon=mode==='blitz'?'arcade_consensus':(s.activity?.icon||s.activity?.settings?.queued_icon);
+ const icon=mode==='blitz'?'arcade_roulette':(s.activity?.icon||s.activity?.settings?.queued_icon);
  const drawing=QwizStage.roundIconSvg(icon||'flag');
  return '<section class="game-empty round-intro" aria-label="Представление раунда"><div class="round-intro-sparks" aria-hidden="true"><i></i><i></i><i></i></div>'+
  '<div class="round-intro-symbol" aria-hidden="true">'+drawing+'</div><div class="eyebrow">СЛЕДУЮЩИЙ РАУНД</div>'+
@@ -509,13 +509,13 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  const cue=s.phase+':'+s.index;if(cue!==ctx.gameCue){ctx.gameCue=cue;if(s.phase==='result')QwizStage.audio.play('reveal');else if(s.phase==='finished')QwizStage.audio.play(s.activity?.sound||'fanfare');else if(s.phase==='question')QwizStage.audio.play('pop')}
  $('playerTeamProgress').hidden=s.phase!=='question';if(s.phase==='question')QwizStage.progress($('playerTeamProgress'),s.public_stats?.teams||[]);
  window.QwizArcade?.syncWallet(s,ctx);
- const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,
+ const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.roulette_skip,s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,
   s.phase==='lobby'&&s.team_lobby?.mode==='election'?JSON.stringify(s.team_lobby?.candidates||[]):''].join(':');
  if(ctx.gameRenderKey===renderKey)return;
  ctx.gameRenderKey=renderKey;
  QwizStage.cancelAssemblyDrag?.(el);
  if((!s.has_answer||s.phase!=='question')&&$('gameNotice').classList.contains('success'))notice('gameNotice','');
- if(s.phase!=='intermission')window.QwizArcade?.stop('player');
+ if(s.phase!=='intermission'||!window.QwizArcade?.isArcade(s.activity)||s.roulette_skip)window.QwizArcade?.stop('player');
   if(s.phase!=='intermission'||s.activity?.settings?.arcade_mode!=='russia_map')window.QwizGeo?.stop('player');
  if(s.phase==='lobby'&&s.team_lobby){
   const lb=s.team_lobby;
@@ -574,6 +574,11 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  '<p class="lobby-people" role="status">Ожидайте сигнала преподавателя</p></section>';
  text('playerStatus','Подключён. Ожидайте начала.');return}
  if(s.phase==='finished'){el.innerHTML='<div class="game-empty player-finale-screen"><div class="eyebrow">ИГРА ЗАВЕРШЕНА</div><h1>Итоги всей игры</h1><p>Общий зачёт команд и участников</p>'+personalResults(s,true)+'</div>';text('playerStatus','Игра завершена.');return}
+ if(s.roulette_skip){
+  window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');
+  el.innerHTML='<section class="roulette-skip" aria-label="Пропуск раунда"><div class="roulette-skip-icon" aria-hidden="true">Ⅱ</div><div class="eyebrow">РУССКАЯ РУЛЕТКА · ПАУЗА</div><h1>Вы пропускаете этот раунд</h1><p>Результат предыдущего испытания. После этого раунда вы автоматически вернётесь в игру.</p><strong id="rouletteSkipClock">'+(s.ends_at?remaining(s.ends_at)+' сек.':'Ожидайте следующего раунда')+'</strong></section>';
+  text('playerStatus','Вы наблюдаете. Следующий раунд будет доступен автоматически.');return;
+ }
  const question=s.question;
  if(s.phase==='intermission'){
   if(s.activity?.type==='intro'){
@@ -779,6 +784,7 @@ function scheduleDeadlineRefresh(delay=700){
  },delay+Math.floor(Math.random()*1500));
 }
 function updateClocks(){
+ if(ctx.room?.roulette_skip){const s=ctx.room;if(s.ends_at){const sec=remaining(s.ends_at);text('rouletteSkipClock',sec+' сек.');if(sec===0&&!s.paused)scheduleDeadlineRefresh(800);}return;}
  if(ctx.room?.paused){lockDisconnectedAnswers();return;}
  if(ctx.room?.phase==='intermission'&&ctx.room?.activity?.type==='round_stats'){
   const remainingSeconds=remaining(ctx.room.ends_at);

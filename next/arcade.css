@@ -1555,3 +1555,62 @@
 @media(prefers-reduced-motion:reduce){
  #projectionMain .arcade-vote-projection{animation:none!important;transition:none!important}
 }
+
+/* Virtual roulette: stable responsive stage; no changing geometry at reveal. */
+#gameContent .roulette-game,#projectionMain .roulette-game,.roulette-game{
+ display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:clamp(7px,1.35dvh,16px);
+ box-sizing:border-box;width:100%;min-width:0;min-height:0;max-height:100%;
+ padding:clamp(12px,2.1dvh,28px);overflow:auto;overscroll-behavior:contain;
+ color:#342849;background:radial-gradient(ellipse at 50% 33%,#eee4ff 0%,#faf7ff 50%,#fff 92%);
+ border:1px solid #e4d9f4;border-radius:22px;
+}
+.roulette-head{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left}
+.roulette-head>div:first-child{min-width:0}
+.roulette-head span,.roulette-count>span,.roulette-clock small{display:block;color:#7957ae;font-weight:850;font-size:clamp(9px,1.35dvh,13px);letter-spacing:.1em;line-height:1.3}
+.roulette-head h1{font-size:clamp(24px,4.3dvh,49px);line-height:1.1;margin:5px 0 0;letter-spacing:-.04em;overflow-wrap:anywhere}
+.roulette-clock{flex:none;min-width:64px;display:flex;flex-direction:column;align-items:center;padding:7px 12px;background:#fff;border-radius:15px;border:1px solid #e6daf6}
+.roulette-clock strong{font-size:clamp(26px,4.8dvh,55px);font-variant-numeric:tabular-nums;line-height:1.1;color:#7043ad}
+.roulette-board{position:relative;display:flex;align-items:center;justify-content:center;flex:0 1 auto;min-height:100px;width:100%;height:clamp(120px,31dvh,360px);isolation:isolate}
+.roulette-art{display:block;max-width:100%;height:100%;width:auto;overflow:visible;filter:drop-shadow(0 14px 16px #47306226)}
+.roulette-disc{transform-origin:130px 130px;transform-box:view-box}
+.roulette-disc.is-spinning{animation:roulette-spin 4.6s linear infinite}
+@keyframes roulette-spin{to{transform:rotate(360deg)}}
+.roulette-cell circle{fill:#3f3059;stroke:#e9dfff;stroke-width:2}
+.roulette-cell text{font-family:system-ui,sans-serif;fill:white;font-size:19px;font-weight:850;text-anchor:middle}
+.roulette-cell.is-red circle{fill:#c64a66;stroke:#ffdbdf}
+.roulette-cell.is-green circle{fill:#228660;stroke:#d8fce9}
+.roulette-count{position:absolute;z-index:2;left:2%;bottom:3%;display:flex;flex-direction:column;align-items:center;gap:2px;padding:9px 12px;background:#fffffff0;border:1px solid #d9c8f2;border-radius:16px;box-shadow:0 5px 22px #4a326314}
+.roulette-count b{font-size:clamp(27px,4.9dvh,51px);line-height:1;color:#7945bf}
+.roulette-count small{font-size:10px;color:#7b6c8d;font-weight:800}
+.roulette-desc{text-align:center;margin:0 auto;color:#665975;font-size:clamp(12px,2dvh,22px);line-height:1.4;max-width:780px}
+.roulette-note{border:1px dashed #d3bce9;border-radius:14px;padding:10px;text-align:center;color:#776394;font-size:13px}
+.roulette-choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(5px,1.4vw,12px);width:100%}
+.roulette-choice{border:1px solid #dfd1f3;border-radius:14px;min-height:clamp(43px,7.4dvh,76px);background:#fff;color:#614096;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;box-shadow:0 3px 0 #e3d8f4}
+.roulette-choice span{font-size:12px;font-weight:700}
+.roulette-choice strong{font-size:clamp(20px,3.7dvh,34px);font-variant-numeric:tabular-nums}
+.roulette-choice.is-picked{background:#7345b1;color:#fff;border-color:#603596;box-shadow:0 3px 0 #4f2c80}
+.roulette-choice:disabled{cursor:default;opacity:.75}
+.roulette-progress,.roulette-totals,.roulette-legend{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:8px 16px;font-size:clamp(12px,1.85dvh,20px);text-align:center}
+.roulette-progress{color:#77658a}.roulette-progress strong{color:#68439e}
+.roulette-legend>span{display:flex;align-items:center;gap:6px}.roulette-legend i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.roulette-legend .is-red{background:#c64a66}.roulette-legend .is-green{background:#228660}
+.roulette-totals span{background:#fff;border:1px solid #e5d9f3;border-radius:12px;padding:8px 12px}
+.roulette-totals b{font-size:1.3em;margin-right:3px}
+.roulette-verdict{display:grid;gap:4px;text-align:center;padding:10px;border:1px solid;border-radius:17px}
+.roulette-verdict strong{font-size:clamp(24px,5.1dvh,54px);line-height:1.05;letter-spacing:.02em}.roulette-verdict span{font-size:clamp(11px,1.75dvh,18px)}
+.roulette-verdict.is-green{background:#e6f7ed;border-color:#b6e5c9;color:#23754d}
+.roulette-verdict.is-red{background:#fff0f1;border-color:#f1c5ce;color:#a53b56}
+.roulette-verdict.is-neutral{background:#fff;border-color:#e5d9f3;color:#78658f}
+.roulette-status{min-height:0;margin:0;text-align:center;font-size:12px;color:#a53b56}.roulette-status:empty{display:none}
+.roulette-loading{text-align:center;align-items:center;min-height:180px}
+.roulette-skip{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;width:100%;min-height:0;height:100%;padding:clamp(15px,4vw,36px);gap:14px;background:radial-gradient(circle at center,#f0e7ff,#fff 80%);border-radius:20px}
+.roulette-skip-icon{width:84px;height:84px;border-radius:26px;background:#ebe0fa;color:#8052b9;display:grid;place-items:center;font-size:46px;box-shadow:inset 0 0 0 1px #d9c6f4}
+.roulette-skip h1{font-size:clamp(24px,5vw,36px);margin:0;color:#4b3b65}
+.roulette-skip p{margin:0;color:#756884;max-width:320px;line-height:1.5}
+.roulette-skip strong{color:#7752aa;font-variant-numeric:tabular-nums}
+#projectionMain .roulette-audience{height:100%;padding:clamp(12px,3dvh,45px)}
+#projectionMain .roulette-audience .roulette-board{height:clamp(180px,48dvh,520px)}
+#projectionMain .roulette-audience .roulette-head h1{font-size:clamp(28px,5.8dvh,72px)}
+#projectionMain .roulette-audience .roulette-count{left:10%;bottom:15%}
+@media(max-height:550px){.roulette-game{justify-content:flex-start!important;gap:6px!important;padding:9px!important}.roulette-board{height:clamp(94px,29dvh,155px);min-height:90px}.roulette-count{padding:5px 8px}.roulette-head h1{font-size:23px}.roulette-choice{min-height:39px}.roulette-desc{font-size:12px}.roulette-head .roulette-clock{padding:4px 8px}}
+@media(prefers-reduced-motion:reduce){.roulette-disc.is-spinning{animation:none}}

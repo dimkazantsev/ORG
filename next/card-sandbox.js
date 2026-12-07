@@ -33,7 +33,7 @@ window.QwizCardSandbox=(()=>{
  function resetRound(){
   if(!session)return;
   session.draw=(session.draw||0)+1;
-  session.picks=new Map();session.mapPicks=new Map();session.geoPicks=new Map();session.taps=0;session.blitzVote=null;session.captainVote=null;
+  session.picks=new Map();session.mapPicks=new Map();session.geoPicks=new Map();session.taps=0;session.blitzVote=null;session.captainVote=null;session.roulettePick=null;session.rouletteBlocked=shuffle([1,2,3,4,5,6,7,8]).slice(0,1+Math.floor(Math.random()*7));
   session.faces=shuffle(['◆','✦','☼','●','▲','♣','◆','✦','☼','●','▲','♣']);
   session.faceUp=[];session.matched=[];session.moves=0;
   clearTimeout(session.secretTimer);session.secretTimer=null;session.secretShowStart=0;
@@ -55,6 +55,7 @@ window.QwizCardSandbox=(()=>{
    {kind:'secret-answer',label:'Ввод кода'},
    {kind:'secret-result',label:'Результат'},
    {kind:'bonus',label:'Бонус'}];
+  if(mode==='blitz')return [{kind:'roulette-intro',label:'Правила'},{kind:'roulette-betting',label:'Ставки'},{kind:'roulette-result',label:'Итоги'}];
   if(isArcade(s)){
    const types=mode==='blitz'?['intro','vote','captain-vote','arcade-result','bonus']:['intro','arcade','arcade-result','bonus'];
    return types.map((kind,i)=>({kind,label:['Заставка',mode==='blitz'?'Голосование':'Игра',mode==='blitz'?'Капитан':'Результат',mode==='blitz'?'Результат':'Бонус', 'Бонус'][i]}));
@@ -276,6 +277,7 @@ window.QwizCardSandbox=(()=>{
    ['team_stats','player_stats'].includes(s.card.type)?'Устаревший тип статистики, отдельный раунд больше не используется.':'Элемент игровой программы')+'</p></div>';
  }
  function scene(s,step){
+  if(step.kind.startsWith('roulette-')){const stage=step.kind.slice(9),done=stage==='result';return window.QwizArcade.rouletteMarkup({stage,blocked_count:s.rouletteBlocked.length,blocked_slots:done?s.rouletteBlocked:null,accepted:s.roulettePick?1:0,eligible_count:1,can_pick:s.view!=='audience',my_pick:s.roulettePick,my_result:!s.roulettePick?'no_pick':s.rouletteBlocked.includes(s.roulettePick)?'eliminated':'survived'},s.view==='audience'?'screen':'player',stage==='intro'?10:stage==='betting'?Number(s.card.settings.arcade_seconds||60):6);}
   switch(step.kind){
    case 'question':return questionHtml(s,step,false);
    case 'answer':return questionHtml(s,step,true);
@@ -571,6 +573,7 @@ window.QwizCardSandbox=(()=>{
     }
    }
    if(button.hasAttribute('data-card-tap')){if(s.view==='audience')return;s.taps+=1;const count=el('cardPlayScreen')?.querySelector('.card-play-tap-art strong');if(count)count.textContent=String(s.taps);return}
+   if(button.hasAttribute('data-roulette-pick')){if(s.view!=='audience'){s.roulettePick=Number(button.dataset.roulettePick);paint();}return;}
    if(button.hasAttribute('data-card-vote')){const [kind,num]=button.dataset.cardVote.split(':');if(kind==='captain')s.captainVote=Number(num);else s.blitzVote=Number(num);paint();return}
    if(button.hasAttribute('data-card-flip')){
     if(s.view==='audience')return;

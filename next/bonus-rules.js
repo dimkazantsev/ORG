@@ -23,13 +23,13 @@ window.QwizBonusSettings=(()=>{
   arcade_seconds:'Полная длительность мини-игры, включая чтение инструкции «Секретного кода».',
   bonus_vote_seconds:'Общее время на выбор стратегии и эффекта, отдельно от времени игры.'
  };
- const fields=c=>[
+ const fields=c=>mode(c)==='blitz'?[]:[
   ['arcade_score_points','Баллы в рейтинг',0,low(c)?10:200,low(c)?10:15],
   ...(mode(c)==='blitz'?[]:[['bonus_min_points','Минимум игровых очков',1,low(c)?10:200,1]]),
   ...(['tug','sequence_memory'].includes(mode(c))?[['bonus_percent','Участие команды, %',50,100,70]]:[]),
   ...(mode(c)==='blitz'?[]:[['bonus_lead','Минимальный отрыв в очках',0,200,15]])
  ];
- const allFields=c=>[...fields(c),['arcade_seconds','Время мини-игры, сек.',...durationRules[mode(c)].slice(0,3)],['bonus_vote_seconds','Время голосования, сек.',voteMin,voteMax,'auto']];
+ const allFields=c=>[...fields(c),['arcade_seconds','Время мини-игры, сек.',...durationRules[mode(c)].slice(0,3)],...(mode(c)==='blitz'?[]:[['bonus_vote_seconds','Время голосования, сек.',voteMin,voteMax,'auto']])];
  const value=(c,[key,,,,fallback])=>key==='arcade_seconds'?duration(c):key==='bonus_vote_seconds'?timing(c):c.settings[key]??fallback;
  function setValue(c,key,v){
   if(key==='bonus_vote_seconds'&&v==='auto')delete c.settings[key];
@@ -68,16 +68,16 @@ window.QwizBonusSettings=(()=>{
  function issues(c){
   if(!active(c))return [];
   const invalid=fields(c).filter(f=>!valid(value(c,f),f[2],f[3])).map(([,label,min,max])=>label+': от '+min+' до '+max);
-  if(!allowed(timing(c)))invalid.push('Время голосования: введите целое число секунд, не меньше двух.');
+  if(mode(c)!=='blitz'&&!allowed(timing(c)))invalid.push('Время голосования: введите целое число секунд, не меньше двух.');
   return invalid;
  }
  const summary=c=>fields(c).map((f,i)=>{
   const v=value(c,f);
   return i===0?'В рейтинг: +'+v:f[0]==='bonus_min_points'?'От '+v+' игровых очков':f[0]==='bonus_percent'?'Участие от '+v+'%':'Отрыв от '+v;
- }).concat([duration(c)+' с игры'],mode(c)==='blitz'?['Правильный ответ']:[],c.settings.adaptive_team_size===true?['Учёт размера команд']:[]).join(' · ');
+ }).concat([duration(c)+' с игры'],mode(c)==='blitz'?['10 с правил · пропуск раунда']:[],c.settings.adaptive_team_size===true?['Учёт размера команд']:[]).join(' · ');
  function applyTime(cards,v){
   if(!allowed(v))return false;
-  for(const c of cards.filter(active))setValue(c,'bonus_vote_seconds',v);
+  for(const c of cards.filter(c=>active(c)&&mode(c)!=='blitz'))setValue(c,'bonus_vote_seconds',v);
   return true;
  }
  const $=id=>document.getElementById(id);

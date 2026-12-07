@@ -7,13 +7,13 @@
 <link rel="stylesheet" href="./theme.css?v=manrope-woff2-20261204-v1">
 <link rel="stylesheet" href="./workspace.css?v=team-hint-space-20261206-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<link rel="stylesheet" href="./stage.css?v=literature-20261206-v1"><script defer src="./stage.js?v=night-perf-20261207-v1"></script>
-<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=host-arcade-shared-20261207-v1"></script>
+<link rel="stylesheet" href="./stage.css?v=literature-20261206-v1"><script defer src="./stage.js?v=roulette-20261207-v1"></script>
+<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=roulette-20261207-v1"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
-<link rel="stylesheet" href="./teams.css?v=room-fauna-20261206-v1"><script defer src="./avatar-art.js?v=fox-animation-20261206-v2"></script><script defer src="./teams.js?v=room-fauna-20261206-v1"></script><script defer src="./workspace-teams.js?v=team-hover-hints-20261206-v1"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=compact-settings-20261206-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
-<link rel="stylesheet" href="./arcade.css?v=secret-instructions-20261205-v1"><script defer src="./arcade.js?v=host-arcade-shared-20261207-v1"></script><script defer src="./secret-code.js?v=secret-instructions-20261205-v1"></script>
+<link rel="stylesheet" href="./teams.css?v=room-fauna-20261206-v1"><script defer src="./avatar-art.js?v=fox-animation-20261206-v2"></script><script defer src="./teams.js?v=room-fauna-20261206-v1"></script><script defer src="./workspace-teams.js?v=team-hover-hints-20261206-v1"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=roulette-20261207-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
+<link rel="stylesheet" href="./arcade.css?v=roulette-20261207-v1"><script defer src="./arcade.js?v=roulette-20261207-v1"></script><script defer src="./secret-code.js?v=secret-instructions-20261205-v1"></script>
 <link rel="stylesheet" href="./russia-geo.css?v=geo-tap-20261205-v1"><script defer src="./russia-geo.js?v=student-preview-20261205-v1"></script>
-<script defer src="./card-geo-preview.js?v=student-preview-20261205-v1"></script><script defer src="./card-sandbox.js?v=music-20261206-v1"></script><!-- qwiz-release --><script defer src="./pwa.js?v=student-preview-20261205-v1"></script><link rel="stylesheet" href="./qa-polish.css?v=welcome-stars-20261205-v1">
+<script defer src="./card-geo-preview.js?v=student-preview-20261205-v1"></script><script defer src="./card-sandbox.js?v=roulette-20261207-v1"></script><!-- qwiz-release --><script defer src="./pwa.js?v=student-preview-20261205-v1"></script><link rel="stylesheet" href="./qa-polish.css?v=welcome-stars-20261205-v1">
 </head><body class="studio-polish" data-design="lavender-20261022"><a class="skip-link" href="#mainContent">К содержимому</a>
 <header class="top"><div class="top-wrap"><a class="brand" href="./"><span class="brand-mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M24 15.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0Z" stroke="currentColor" stroke-width="3.5"/><path d="m19.5 20 5 5" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg></span><span>QWIZ<span class="brand-mid">-</span>PARTY<small>СТУДИЯ ПРЕПОДАВАТЕЛЯ</small></span></a>
 <div class="top-tools">
@@ -84,7 +84,7 @@
    </div>
     <div class="game-palette" id="gamesPalette" hidden><div class="card-library arcade-palette" id="arcadePalette">
      <button type="button" data-card="round" data-geo="russia_map">Карта регионов России</button>
-     <button type="button" data-card="bonus" data-arcade="blitz">Блиц-консенсус</button>
+     <button type="button" data-card="bonus" data-arcade="blitz">Русская рулетка</button>
      <button type="button" data-card="bonus" data-arcade="tug">Тап-баттл</button>
      <button type="button" data-card="duel" data-arcade="captain">Дуэль капитанов</button>
      <button type="button" data-card="bonus" data-arcade="sequence_memory">Секретный код</button>
@@ -111,7 +111,7 @@
    <div class="build-settings-card build-adaptive-card" id="buildAdaptiveSettings" hidden>
     <div><h3>Размер команд</h3><p class="small-help" id="buildAdaptiveHelp">Сравнивает результаты с учётом состава на старте мини-игры.</p></div>
     <label class="build-adaptive-toggle"><input type="checkbox" id="buildAdaptiveTeamSize" aria-describedby="buildAdaptiveHelp"> Подстраивать под размер команд</label>
-    <details class="bonus-method"><summary>Как считается результат</summary><p class="small-help">Тап-баттл и Секретный код: средний результат на игрока. В Тап-баттле порог и отрыв тоже считаются на игрока. Блиц: доля поддержки ответа. Мэмори: результат капитана.</p></details>
+    <details class="bonus-method"><summary>Как считается результат</summary><p class="small-help">Тап-баттл и Секретный код: средний результат на игрока. В Тап-баттле порог и отрыв тоже считаются на игрока. Русская рулетка: личная ставка и пропуск одного раунда. Мэмори: результат капитана.</p></details>
    </div>
    </div></div>
    <div class="bonus-games-head" id="bonusGamesHead" hidden><h2>По мини-играм</h2>
@@ -127,7 +127,7 @@
  </div>
  <details class="team-lab-eligibility">
   <summary>Когда в настоящей игре доступно голосование за бонус?</summary>
-  <p>В серверной версии нужна победа и минимальный результат, указанный преподавателем (по умолчанию 1 очко). Для «Тап-баттла» действует настраиваемый порог активности (по умолчанию 70%) и отрыв (15 очков). Для «Мэмори капитанов» достаточно участия капитана при настроенном отрыве. В «Блиц-консенсусе» действует отдельное сравнение результатов делегатов. Также необходим следующий обычный раунд с вопросами и большинство голосов за стратегию и за конкретный эффект. Преподаватель задаёт общее время двух этапов. Если поле не заполнено, сохраняется прежнее правило игры.</p>
+  <p>В серверной версии нужна победа и минимальный результат, указанный преподавателем (по умолчанию 1 очко). Для «Тап-баттла» действует настраиваемый порог активности (по умолчанию 70%) и отрыв (15 очков). Для «Мэмори капитанов» достаточно участия капитана при настроенном отрыве. «Русская рулетка» не начисляет прежние баллы блица и не открывает бонусное голосование. Также необходим следующий обычный раунд с вопросами и большинство голосов за стратегию и за конкретный эффект. Преподаватель задаёт общее время двух этапов. Если поле не заполнено, сохраняется прежнее правило игры.</p>
  </details>
  <div class="team-lab-demo-controls">
   <label>Кто выиграл мини-игру?
@@ -349,7 +349,7 @@
  <label>Иконка раунда<select id="cardIcon">
  <option value="▦">Вопросы</option><option value="◉">Начало</option><option value="♫">Музыка</option>
  <option value="▥">Статистика</option><option value="♙">Игроки</option><option value="✦">Бонус</option>
- <option value="⇄">Дуэль</option><option value="arcade_blitz">Блиц</option><option value="arcade_tug">Тапалка</option><option value="arcade_captain">Memory</option><option value="★">Финал</option><option value="⚑">Флаги</option>
+ <option value="⇄">Дуэль</option><option value="arcade_blitz">Рулетка</option><option value="arcade_tug">Тапалка</option><option value="arcade_captain">Memory</option><option value="★">Финал</option><option value="⚑">Флаги</option>
  <option value="⌖">География</option><option value="☷">Порядок</option><option value="◆">Логика</option>
  </select></label><div id="cardRoundSettings"><label>Тема<select id="cardTopic"><option value="">Без темы</option></select></label>
  <details id="cardModesDetails" class="card-mode-details" open><summary><strong class="card-modes-title">Механики внутри темы</strong><span id="cardModesInfo" class="small-help">Все доступные</span><svg class="card-modes-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary><p class="small-help">Выберите, какие вопросы попадут в раунд. Отбор выполняется на сервере при запуске игры.</p><div id="cardFlagModes" class="card-mode-grid"></div><div id="cardGeoQuestionModes" class="card-mode-grid" hidden><label class="check-row"><input type="checkbox" data-geo-question-mode value="capital"><span>Административный центр</span></label><label class="check-row"><input type="checkbox" data-geo-question-mode value="district"><span>Федеральный округ</span></label><p class="small-help">Это механики обычных вопросов. Найти субъект, силуэт и другие задания на карте настраиваются отдельно в карточке «Карта России».</p></div><label id="cardCinemaModeWrap" hidden>Формат кинораунда<select id="cardCinemaMode"><option value="">Все форматы</option><option value="frames">Стоп-кадры</option><option value="clips">10-секундные отрывки</option></select></label><p id="cardOtherTopicNote" class="small-help card-topic-note" hidden>Для этой темы используются обычные вопросы из банка. Механики флагов и карты России доступны только в соответствующих темах.</p><div id="cardGeoSettings" class="geo-settings" hidden><h3>Карта России · индивидуальные задания</h3><p class="small-help">Случайная последовательность без повторов у каждого студента. Результаты сохраняются на сервере. На проекторе показываются тема и общая статистика.</p><div class="two-inputs"><label>Субъектов каждому игроку<input id="cardGeoCount" type="number" min="1" max="89" value="15"></label><p class="small-help">Длительность каждого вопроса и показа ответа задаётся выше, в общих настройках раунда. <input id="cardGeoSeconds" type="hidden" value="30"></p></div><div class="geo-modes-grid" id="cardGeoModes"><label><input type="checkbox" value="locate" checked><span>Найти субъект</span></label><label><input type="checkbox" value="identify" checked><span>Угадать название</span></label><label><input type="checkbox" value="capital" checked><span>Административный центр</span></label><label><input type="checkbox" value="flag" checked><span>Узнать по флагу</span></label><label><input type="checkbox" value="silhouette" checked><span>Угадать по силуэту</span></label><label><input type="checkbox" value="neighbour" checked><span>Соседние субъекты</span></label><label><input type="checkbox" value="detective" checked><span>Географический детектив</span></label><label><input type="checkbox" value="district" checked><span>Определи федеральный округ</span></label></div></div></details>

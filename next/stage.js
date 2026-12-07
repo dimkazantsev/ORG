@@ -409,6 +409,7 @@ window.QwizStage=(()=>{
   finale:'<path d="M7 4h10v7c0 7-10 7-10 0V4ZM7 7H3v3c0 3 3 5 6 5m8-8h4v3c0 3-3 5-6 5m-3 2v4m-4 0h8"/>'
  };
  function roundIconSvg(key){
+  if(key==='arcade_roulette')return window.QwizArcade?.previewArt?.('blitz')||'<svg viewBox="0 0 160 130" aria-hidden="true"><circle cx="80" cy="65" r="53" fill="#b69ae7" stroke="#6a45a2" stroke-width="5"/></svg>';
   if(key==='arcade_consensus')return '<svg class="round-art-svg round-consensus-svg" viewBox="0 0 160 130" fill="none" aria-hidden="true">'+
    '<defs><linearGradient id="consensusIntroCard" x1="12" y1="5" x2="147" y2="125" gradientUnits="userSpaceOnUse"><stop stop-color="#b18af6"/><stop offset="1" stop-color="#713bcf"/></linearGradient></defs>'+
    '<rect x="16" y="22" width="61" height="83" rx="13" transform="rotate(-13 16 22)" fill="#e6d6ff" stroke="#8f62db" stroke-width="3"/>'+

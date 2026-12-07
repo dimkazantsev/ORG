@@ -387,7 +387,88 @@ window.QwizArcade=(()=>{
   const seconds=panel.querySelector('[data-projection-vote-seconds]');
   if(seconds)seconds.textContent=String(left(vote.vote_ends_at,tr));
  }
- function paint(tr){const v=tr.view;if(!v?.mode||tr.closed)return;const now=currentTime(tr),capture=Date.parse(v.capture_until||'')||0,end=Date.parse(v.ends_at||'')||0;
+
+ // Fictional roulette mini-game. All outcomes come from the authoritative RPC.
+ function rouletteArt(blocked=null,spin=false){
+  const cells=Array.from({length:8},(_,i)=>{
+   const angle=(i*45-90)*Math.PI/180,x=(130+75*Math.cos(angle)).toFixed(2),y=(130+75*Math.sin(angle)).toFixed(2);
+   const tone=Array.isArray(blocked)?blocked.includes(i+1)?'is-red':'is-green':'';
+   return '<g class="roulette-cell '+tone+'" data-roulette-position="'+(i+1)+'"><circle cx="'+x+'" cy="'+y+'" r="23"/><text x="'+x+'" y="'+y+'" dy=".35em">'+(i+1)+'</text></g>';
+  }).join('');
+  return '<svg class="roulette-art" viewBox="0 0 460 270" role="img" aria-label="Стилизованный игровой револьвер с восемью пронумерованными позициями">'+
+   '<defs><linearGradient id="roulette-metal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#faf6ff"/><stop offset=".32" stop-color="#c8b4ec"/><stop offset=".75" stop-color="#786398"/><stop offset="1" stop-color="#e6dbfb"/></linearGradient>'+
+   '<radialGradient id="roulette-disc" cx=".34" cy=".24"><stop stop-color="#eae0fc"/><stop offset=".66" stop-color="#7b649e"/><stop offset="1" stop-color="#3d2c58"/></radialGradient>'+
+   '<linearGradient id="roulette-grip" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#7d61aa"/><stop offset="1" stop-color="#3b2b53"/></linearGradient></defs>'+
+   '<g class="roulette-prop"><path d="M54 78Q38 80 32 109L49 157 84 167 58 231Q57 239 70 247L120 250 153 181 199 176 211 119 406 119Q418 119 418 105V85Q418 77 406 77L202 77 182 57 95 57Z" fill="url(#roulette-metal)" stroke="#6f5a91" stroke-width="3"/>'+
+   '<path d="M65 160 118 172 94 237 67 235 52 228Z" fill="url(#roulette-grip)" stroke="#50406b" stroke-width="2"/>'+
+   '<path d="M198 89H405M217 105H405" stroke="#f8f3ff" stroke-width="2" opacity=".7"/><path d="M137 177Q155 224 182 206Q196 195 196 175" fill="none" stroke="#8875aa" stroke-width="7"/></g>'+
+   '<g transform="translate(95 3)"><g class="roulette-disc '+(spin?'is-spinning':'')+'"><circle cx="130" cy="130" r="123" fill="url(#roulette-metal)" stroke="#b8a5d8" stroke-width="2"/><circle cx="130" cy="130" r="111" fill="url(#roulette-disc)" stroke="#554373" stroke-width="3"/><circle cx="130" cy="130" r="101" fill="none" stroke="#e6d8ff" stroke-width="1.5" opacity=".45"/>'+cells+
+   '<circle cx="130" cy="130" r="31" fill="url(#roulette-metal)" stroke="#5d497d" stroke-width="2"/><circle cx="130" cy="130" r="15" fill="#796198"/><path d="M130 120v20m-10-10h20" stroke="#daccf3" stroke-width="2" stroke-linecap="round"/></g></g></svg>';
+ }
+ function rouletteMarkup(r,kind='player',seconds=0,busy=false){
+  const result=r.stage==='result',intro=r.stage==='intro',player=kind==='player',betting=r.stage==='betting';
+  const selected=Number(r.my_pick)||0,blocked=result&&Array.isArray(r.blocked_slots)?r.blocked_slots:null;
+  const status=r.my_result==='survived'?'ВЫЖИЛ':r.my_result==='eliminated'?'УБИТ':'СТАВКА НЕ СДЕЛАНА';
+  const desc=intro?'Выберите один номер из восьми. Если ваша позиция окажется красной, вы пропустите следующий раунд.':betting?(player?'Выберите номер. До окончания времени можно изменить ставку.':'Участники выбирают один из восьми номеров на своих устройствах.'):'Результаты определены сервером. Красные позиции — пропуск следующего раунда, зелёные — продолжение игры.';
+  const choices=Array.from({length:8},(_,i)=>'<button type="button" data-roulette-pick="'+(i+1)+'" class="roulette-choice'+(selected===i+1?' is-picked':'')+'" aria-pressed="'+(selected===i+1)+'" '+(!betting||!r.can_pick||busy||seconds<=0?'disabled':'')+'><span>№</span><strong>'+(i+1)+'</strong></button>').join('');
+  const personal=result&&player?'<div class="roulette-verdict '+(r.my_result==='survived'?'is-green':r.my_result==='eliminated'?'is-red':'is-neutral')+'" role="status"><strong>'+status+'</strong><span>'+(selected?'Ваша ставка: № '+selected+' · ':'')+(r.my_result==='eliminated'?'Вы пропускаете следующий игровой раунд.':r.my_result==='survived'?'Вы участвуете в следующем раунде.':'Вы продолжаете игру без результата этого испытания.')+'</span></div>':'';
+  return '<section class="roulette-game '+(player?'roulette-player':'roulette-audience')+' '+(result?'roulette-reveal':'')+'" data-roulette-stage="'+r.stage+'">'+
+    '<header class="roulette-head"><div><span>QWIZ-PARTY · ИГРОВАЯ МЕХАНИКА</span><h1>Русская рулетка</h1></div><div class="roulette-clock"><small>'+(intro?'ПРАВИЛА':betting?'СТАВКИ':'ИТОГИ')+'</small><strong data-roulette-clock>'+seconds+'</strong><small>сек.</small></div></header>'+
+    '<div class="roulette-board"><div class="roulette-count"><span>ЗАРЯЖЕНО</span><b>'+Number(r.blocked_count)+'</b><small>ИЗ 8</small></div>'+rouletteArt(blocked,!result)+'</div>'+
+    personal+'<p class="roulette-desc">'+desc+'</p>'+
+    (betting&&player&&r.can_pick?'<div class="roulette-choices">'+choices+'</div>':intro?'<div class="roulette-note">Ставки откроются после отсчёта</div>':betting&&player?'<div class="roulette-note">Вы наблюдаете за этим раундом</div>':'')+
+    (result?'<div class="roulette-legend"><span><i class="is-red"></i>Убит · пропуск раунда</span><span><i class="is-green"></i>Выжил · продолжает игру</span></div><div class="roulette-totals"><span><b>'+Number(r.survived||0)+'</b> выжили</span><span><b>'+Number(r.eliminated||0)+'</b> пропускают ход</span></div>':'<div class="roulette-progress"><span data-roulette-progress>Ставки: '+Number(r.accepted||0)+' / '+Number(r.eligible_count||0)+'</span>'+(selected&&player?'<strong>Ваша ставка: № '+selected+'</strong>':'')+'</div>')+
+    '<p class="roulette-status" data-arcade-alert role="status"></p></section>';
+ }
+ function rouletteSound(){
+  // A brief digital sound effect, respecting the existing volume and mute settings.
+  const audio=window.QwizStage?.audio,c=audio?.context;if(!audio?.enabled||!c||c.state!=='running'||document.hidden||!audio.volume)return;
+  try{const length=Math.floor(c.sampleRate*.22),b=c.createBuffer(1,length,c.sampleRate),d=b.getChannelData(0);
+   for(let i=0;i<length;i++)d[i]=(Math.random()*2-1)*Math.exp(-i/(length*.14));
+   const src=c.createBufferSource(),gain=c.createGain(),filter=c.createBiquadFilter();
+   src.buffer=b;filter.type='lowpass';filter.frequency.value=2300;gain.gain.value=Math.min(.34,Math.max(0,audio.volume)*.34);
+   src.connect(filter);filter.connect(gain);gain.connect(c.destination);src.start();src.onended=()=>{src.disconnect();filter.disconnect();gain.disconnect()};
+  }catch{}
+ }
+ function paintRoulette(tr){
+  const v=tr.view,r=v.roulette,sec=left(v.ends_at,tr);
+  if(tr.rouletteAck&&tr.rouletteAck.card===v.card_position){
+   if(r.my_pick===tr.rouletteAck.slot||r.stage!=='betting'||Date.now()>tr.rouletteAck.until)tr.rouletteAck=null;
+   else r.my_pick=tr.rouletteAck.slot;
+  }
+  if(tr.voteDialog?.open)tr.voteDialog.close();
+  const key=JSON.stringify([v.card_position,r,tr.rouletteBusy,tr.kind]);
+  if(tr.rouletteKey!==key){
+   tr.rouletteKey=key;tr.root.innerHTML=rouletteMarkup(r,tr.kind,sec,!!tr.rouletteBusy);
+  }
+  if(tr.rouletteLastCard===v.card_position&&tr.rouletteLastStage==='betting'&&r.stage==='result'&&tr.kind==='screen')rouletteSound();
+  tr.rouletteLastCard=v.card_position;tr.rouletteLastStage=r.stage;
+  tickRoulette(tr);
+ }
+ function tickRoulette(tr){
+  const v=tr.view,sec=left(v.ends_at,tr),clock=tr.root.querySelector('[data-roulette-clock]');
+  if(clock)clock.textContent=String(sec);
+  if(sec===0){
+   for(const b of tr.root.querySelectorAll('[data-roulette-pick]'))b.disabled=true;
+   const key=v.card_position+':'+v.roulette.stage;
+   if(tr.rouletteDeadline!==key){tr.rouletteDeadline=key;setTimeout(()=>{if(!tr.closed)void fetchState(tr)},Math.floor(Math.random()*350)+75);}
+  }
+ }
+ async function roulettePick(tr,slot){
+  const v=tr.view;if(tr.closed||tr.rouletteBusy||!v?.roulette?.can_pick||v.roulette.stage!=='betting'||left(v.ends_at,tr)<=0||!Number.isInteger(slot)||slot<1||slot>8)return;
+  tr.rouletteBusy=true;paintRoulette(tr);
+  try{
+   const {data,error}=await tr.client.rpc('qwiz_roulette_pick',{p_room:tr.roomId,p_card:v.card_position,p_slot:slot});
+   if(error||!data?.ok)throw error||Error('Ставка не подтверждена');
+   if(!tr.closed&&tr.view?.card_position===v.card_position){
+    tr.rouletteAck={card:v.card_position,slot,until:Date.now()+6000};tr.view.roulette.my_pick=slot;
+    window.QwizStage?.audio?.play('accept');
+   }
+  }catch(e){showMessage(tr,e?.message||'Не удалось сохранить ставку',true);}
+  finally{tr.rouletteBusy=false;if(!tr.closed&&tr.view?.roulette){paintRoulette(tr);void fetchState(tr)}}
+ }
+
+ function paint(tr){const v=tr.view;if(!v?.mode||tr.closed)return;if(v.roulette){paintRoulette(tr);return;}if(tr.mode==='blitz'&&!tr.root.querySelector('[data-arcade-root]'))tr.root.innerHTML=rootMarkup(tr.mode,tr.kind);const now=currentTime(tr),capture=Date.parse(v.capture_until||'')||0,end=Date.parse(v.ends_at||'')||0;
   const valid=v.running&&now<end,claim=v.mode==='blitz'&&now<capture;
   const list=tr.root.querySelector('[data-arcade-ranks]');if(list)list.innerHTML=rankMarkup(v);
 
@@ -499,7 +580,7 @@ window.QwizArcade=(()=>{
   if(!tr.alertOverride||Date.now()>tr.alertOverride)showMessage(tr,status);
   tick(tr);
  }
- function tick(tr){const v=tr.view;if(!v||tr.closed)return;
+ function tick(tr){const v=tr.view;if(!v||tr.closed)return;if(v.roulette){tickRoulette(tr);return;}
   const clock=tr.root.querySelector('[data-arcade-clock]');const sec=left(v.ends_at,tr);
   if(clock){clock.textContent=sec+' сек.';clock.dataset.urgent=String(sec<=3);}
   if(tr.kind==='screen'&&v.vote){
@@ -538,7 +619,7 @@ window.QwizArcade=(()=>{
   if(ui[kind]?.key===key&&ui[kind].root===root&&ui[kind].client===client)return;
   stop(kind);
   const tr={kind,key,root,code,roomId,client,mode,observe,offset:0,closed:false,fetching:false,pending:0,batch:null,sending:false,view:null,flushTimer:null,confirmedTaps:0,rejectedTaps:0,freezeTaps:false,finalStateRequested:false,finalRefreshRequested:false,finalRefreshTimer:null,qkey:'',secretAnswer:[],secretState:null,secretBusy:false};
-  ui[kind]=tr;root.innerHTML=rootMarkup(mode,kind);
+  ui[kind]=tr;root.innerHTML=mode==='blitz'?'<section class="roulette-game roulette-loading"><span>QWIZ-PARTY</span><h2>Русская рулетка</h2><p data-arcade-personal>Подключаемся к раунду…</p><p data-arcade-alert role="status"></p></section>':rootMarkup(mode,kind);
   if(kind==='player'){
    // A dedicated browser top-layer dialog prevents bonus cards from being cut off
    // by the previous mini-game, any scroll container or the bottom stats bar.
@@ -559,6 +640,7 @@ window.QwizArcade=(()=>{
     if(!tr.closed&&tr.view)paint(tr);
    });
    tr.onClick=e=>{
+     const roulette=e.target.closest('[data-roulette-pick]');if(roulette){if(!roulette.disabled)void roulettePick(tr,Number(roulette.dataset.roulettePick));return;}
      if(window.QwizSecretCode?.click(tr,e))return;
     if(e.target.closest('[data-arcade-tap]')){
       if(tr.mode!=='tug'||e.detail===0||Date.now()-(tr.lastPointerTapAt||0)>700)tap(tr);
@@ -837,5 +919,5 @@ window.QwizArcade=(()=>{
  // An interrupted mobile connection must not require a page reload.
  window.addEventListener('online',()=>{for(const tr of Object.values(ui)){if(tr&&!tr.closed){fetchState(tr);if(tr.batch&&!tr.sending)flush(tr);}}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){for(const tr of Object.values(ui)){if(tr&&!tr.closed)fetchState(tr);}}});
- return {isArcade,mountPlayer,mountProjector,mountHost,hostSnapshot,syncWallet,stop,previewArt:art};
+ return {isArcade,mountPlayer,mountProjector,mountHost,hostSnapshot,syncWallet,stop,previewArt:mode=>mode==='blitz'?rouletteArt(null,false):art(mode),rouletteMarkup};
 })();

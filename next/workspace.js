@@ -22,8 +22,8 @@ const flagModes=[
  ['history','История и символика',true]
 ];
 // Align live teacher preview with arcade labels in existing saved rooms.
-const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Блиц-консенсус',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
-const hostArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_consensus':a.icon}:a};
+const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
+const hostArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_roulette':a.icon}:a};
 const titleKind=id=>flagModes.find(x=>x[0]===id)?.[1]||'Флаги мира';
 const icons={round:'▦',intro:'◉',break:'♫',team_stats:'▥',player_stats:'♙',bonus:'✦',duel:'⇄',finale:'★'};
 const cardSvgPaths={
@@ -60,12 +60,12 @@ const legacyArcadeTitles={'Командная тапалка':'Тап-баттл
 // Saved legacy duplicates may contain several appended suffixes. Display
 // the original title, but do not rename user-defined descriptive titles.
 const cleanCardTitle=value=>String(value||'').replace(/(?:\s*[—–-]\s*копия(?:\s*№?\d+)?|\s*\(\s*копия(?:\s*№?\d+)?\s*\))+\s*$/giu,'').trim();
-const gameTitle=c=>cleanCardTitle(arcadeGames[c?.settings?.arcade_mode]?.title&&legacyArcadeTitles[c.title]
+const gameTitle=c=>c?.settings?.arcade_mode==='blitz'?'Русская рулетка':cleanCardTitle(arcadeGames[c?.settings?.arcade_mode]?.title&&legacyArcadeTitles[c.title]
  ?arcadeGames[c.settings.arcade_mode].title:c.title)||titles[c?.type]||'Карточка';
 const titles={round:'Раунд вопросов',intro:'Начало игры',break:'Музыкальная пауза',team_stats:'Рейтинг команд',player_stats:'Статистика игроков',bonus:'Бонусная активность',duel:'Дуэль команд',finale:'Финал игры'};
 const buildDefaults={count:5,seconds:30,answer_seconds:10,order:'random',offset:0,team_cap:null,player_cap:null,sound:'fanfare',lead_seconds:5,stats_seconds:7,bonus_percent:70,bonus_lead:15};
 const arcadeGames={
- blitz:{title:'Блиц-консенсус',icon:'arcade_blitz',seconds:60,help:'Участники голосуют за ответ, затем капитан видит результаты и принимает итоговое решение. Без решения капитана выбирается мнение большинства. Правильный ответ: настроенные баллы рейтинга (по умолчанию 10) каждой ответившей верно команде.'},
+ blitz:{title:'Русская рулетка',icon:'arcade_blitz',seconds:60,help:'10 секунд правил. Каждый игрок выбирает номер 1–8. Сервер определяет от 1 до 7 проигрышных позиций. Красный результат означает пропуск одного следующего раунда, зелёный — продолжение игры.'},
  tug:{title:'Тап-баттл',icon:'arcade_tug',seconds:45,help:'Все участники нажимают большую 3D-кнопку. Сервер складывает число нажатий игроков в командный результат. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
  captain:{title:'Мэмори капитанов',icon:'arcade_captain',seconds:100,help:'Все капитаны одновременно ищут пары среди 12 плиток. Побеждает завершивший за наименьшее время; при равенстве выигрывает меньшее число ходов. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
  sequence_memory:{title:'Секретный код',icon:'arcade_secret',seconds:45,help:'30 испытаний. Запомните и повторите 4–8 символов. Каждый игрок отвечает один раз; команда соревнуется по среднему результату. Победа даёт 10 очков рейтинга по умолчанию.'}
@@ -739,6 +739,7 @@ function appendCard(type='round',arcadeMode=null){
  return added;
 }
 function cardDesc(c){const settings=c.settings||{};
+ if(settings.arcade_mode==='blitz')return '10 с правил · '+(settings.arcade_seconds||60)+' с ставок · 8 позиций · пропуск одного раунда';
  if(settings.arcade_mode==='russia_map')return 'География России · карта · '+(settings.geo_count||15)+' случайных субъектов каждому игроку · '+((settings.geo_count||15)*((settings.seconds||30)+(settings.answer_seconds||10)))+' сек. · '+(settings.seconds||30)+' сек. на вопрос · '+(settings.answer_seconds||10)+' сек. на ответ';
   if(settings.arcade_mode==='sequence_memory')return 'Последовательность символов · '+(settings.secret_challenge?'испытание №'+settings.secret_challenge:'случайное из 30')+' · все игроки · средний балл команды';
   if(arcadeGames[settings.arcade_mode])return 'Командная мини-игра · '+window.QwizBonusSettings.duration(c)+' секунд · командное голосование за усиления';
@@ -1753,6 +1754,7 @@ async function updateProjectorPreferences(update){
 }
 let moderatorDeckRefreshAt=0;
 function renderModeratorArcadeStats(target,d){
+ if(d.roulette){const r=d.roulette;const html='<div class="moderator-live-team"><span>Ставки</span><strong>'+Number(r.accepted||0)+' / '+Number(r.eligible_count||0)+'</strong></div>'+(r.stage==='result'?'<div class="moderator-live-team"><span>Выжили / пропускают</span><strong>'+Number(r.survived||0)+' / '+Number(r.eliminated||0)+'</strong></div>':'');if(target.innerHTML!==html)target.innerHTML=html;return;}
  const markup=(d.teams||[]).slice(0,8).map(t=>'<div class="moderator-live-team"><span>'+esc(t.name)+'</span><strong>'+Number(t.points||0).toFixed(0)+'</strong></div>').join('')||
    '<p>Ожидаем результаты команд…</p>';
  if(target.innerHTML!==markup)target.innerHTML=markup;
