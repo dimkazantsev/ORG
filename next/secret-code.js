@@ -7,7 +7,6 @@ window.QwizSecretCode=(()=>{
   eagle:'🦅',globe:'🌐',torch:'🔥',letter:'📜',dove:'🕊️',key:'🔑',seal:'📩'};
  const glyph=x=>symbols[x]||'◆';
  const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
- const rules='Запомните порядок символов. После показа повторите его и нажмите «Подтвердить».';
  function readyMs(tr,data){
   const deadline=Date.parse(data?.started_at||'')+Number(data?.ready_ms);
   return Number.isFinite(deadline)?deadline-(Date.now()+(tr.offset||0)):null;
@@ -27,15 +26,15 @@ window.QwizSecretCode=(()=>{
   const phase=scene.querySelector('[data-secret-phase]'),center=scene.querySelector('[data-secret-symbol]'),
     progress=scene.querySelector('[data-secret-progress]'),isPlayer=tr.kind==='player';
   scene.dataset.secretState=data.phase;
-  scene.closest('[data-arcade-root]')?.classList.toggle('is-reading-rules',data.phase==='ready');
-  phase.textContent={ready:'ПРОЧИТАЙТЕ ПРАВИЛА',show:'ЗАПОМНИТЕ СИМВОЛ',answer:'ВОССТАНОВИТЕ КОД',result:'ИТОГИ РАУНДА'}[data.phase];
+  scene.closest('[data-arcade-root]')?.classList.remove('is-reading-rules');
+  phase.textContent={ready:'ПОДГОТОВКА КОДА',show:'ЗАПОМНИТЕ СИМВОЛ',answer:'ВОССТАНОВИТЕ КОД',result:'ИТОГИ РАУНДА'}[data.phase];
   center.textContent=data.phase==='show'?glyph(data.symbol):data.phase==='answer'?'🔒':data.phase==='result'?'✓':'✦';
   tick(tr);
   progress.textContent=data.phase==='show'?data.index+' / '+data.length:
-    data.phase==='ready'?rules:
+    data.phase==='ready'?'Синхронизация времени':
     data.phase==='answer'?'Воспроизведите показанный код':
     'Ответили '+Number(data.answer_count||0)+' участников';
-  if(data.phase==='ready'){const markup=window.QwizStage?.miniRulesList?.('sequence_memory')||'';if(panel.innerHTML!==markup)panel.innerHTML=markup;return;}
+  if(data.phase==='ready'){if(panel.childNodes.length)panel.replaceChildren();return;}
   if(!isPlayer){panel.innerHTML='<p class="arcade-secret-hint">'+esc(data.template||'Секретный код')+' · уровень '+Number(data.level||1)+'</p>';return}
   const key=JSON.stringify([tr.view?.card_position,data.phase,data.submitted,data.length,data.choices,
    data.my_points,data.my_exact,data.solution,tr.secretAnswer,tr.secretBusy]);
