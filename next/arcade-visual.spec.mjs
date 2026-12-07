@@ -86,7 +86,7 @@ for(const [tapWidth,tapHeight] of [[375,812],[1280,800]]){
   await page.goto(URL);
   await page.evaluate(()=>window.mountExample('tug'));
   const btn=page.locator('.arcade-tap-center');
-  await expect(btn).toHaveText('ТАП!');
+  await expect(btn).toHaveText('ЖМИ');
   const visual=await btn.evaluate(el=>{
    const style=getComputedStyle(el),before=getComputedStyle(el,'::before'),
       after=getComputedStyle(el,'::after');
@@ -95,7 +95,7 @@ for(const [tapWidth,tapHeight] of [[375,812],[1280,800]]){
    return {
     pointerBefore:before.pointerEvents,pointerAfter:after.pointerEvents,
     border:parseFloat(style.borderTopWidth),
-    gradient:style.backgroundImage.includes('linear-gradient'),
+    gradient:style.backgroundImage.includes('radial-gradient'),
     ratio:br.width/br.height, radiusPx:parseFloat(style.borderTopLeftRadius), height:br.height,
     centered:Math.abs((br.left+br.width/2)-(sr.left+sr.width/2))<2,
     within:br.left>=sr.left&&br.right<=sr.right&&br.top>=sr.top&&br.bottom<=sr.bottom,
@@ -104,14 +104,14 @@ for(const [tapWidth,tapHeight] of [[375,812],[1280,800]]){
   });
   expect(visual.pointerBefore).toBe('none');
   expect(visual.pointerAfter).toBe('none');
-  expect(visual.border).toBeGreaterThanOrEqual(5);
+  expect(visual.border).toBe(0);
   expect(visual.gradient).toBe(true);
   expect(visual.ratio).toBeGreaterThan(1.25);
-  expect(visual.radiusPx).toBeGreaterThanOrEqual(12);
+  expect(visual.radiusPx).toBeGreaterThanOrEqual(20);
   expect(visual.radiusPx).toBeLessThan(visual.height/2);
   expect(visual.centered).toBe(true);
   expect(visual.within).toBe(true);
-  expect(visual.radius).not.toContain('%');
+  expect(visual.radius).toContain('%');
   await btn.click();
   await expect.poll(()=>page.evaluate(()=>window.accepted.filter(x=>x.action==='tap').length)).toBeGreaterThan(0);
  });
@@ -128,7 +128,7 @@ test('Tap button respects reduced-motion without obscuring the accessible label'
  }));
  expect(effect.transition.split(',').every(s=>parseFloat(s)===0)).toBe(true);
  expect(effect.pseudo).toBe('none');
- expect(effect.label).toBe('ТАП!');
+ expect(effect.label).toBe('ЖМИ');
 });
 
 test('Secret Code is playable: all four choices can be repeated and one server submission is sent',async({page})=>{

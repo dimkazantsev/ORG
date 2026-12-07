@@ -1701,23 +1701,29 @@
 @keyframes qwiz-secret-arrive{from{opacity:.15;transform:scale(.86)}to{opacity:1;transform:scale(1)}}
 @media(prefers-reduced-motion:reduce){.card-play-secret .arcade-secret-symbol{animation:none!important}}
 
-/* Wide rectangular Tap target shared by live play and the card sandbox. */
+/* Tap target: reference from the teacher's team laboratory. */
 .arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center,
 #cardPlayScreen .card-play-arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center,
 .player-compact #gameContent .arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center{
- width:calc(100% - 32px);max-width:480px;height:64%;max-height:160px;min-height:64px;aspect-ratio:auto;
- border-radius:20px;border:5px solid #f4edff;background:linear-gradient(155deg,#8055e5 0%,#6636ca 52%,#5426b7 100%);
- box-shadow:0 6px 0 #472097,0 12px 22px #6031bc35,inset 0 1px 0 #ffffff65;
- color:#fff;font-size:clamp(27px,6vw,44px);font-weight:900;letter-spacing:.025em;text-shadow:none;
+ display:grid;place-items:center;box-sizing:border-box;
+ width:min(calc(100% - 32px),363px);height:auto;aspect-ratio:2/1;max-height:76%;min-height:64px;
+ border:0;border-radius:22% / 44%;padding:0;margin:0;
+ background:radial-gradient(circle at 30% 20%,#c9aeff,#8951dd 65%,#6030a6);
+ box-shadow:inset 0 -11px 20px #54269b50,0 9px 24px #7144b934;
+ color:#fff;font-size:clamp(24px,5vw,34px);font-weight:900;letter-spacing:0;text-shadow:none;
  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
  transform:translate(-50%,-50%);transition:transform 65ms ease-out,box-shadow 65ms ease-out;
 }
-.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center::before{inset:5px;border-radius:15px;border:1px solid #ffffff39;box-shadow:none;pointer-events:none}
-.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center::after{content:none}
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center::before,
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center::after{content:none;pointer-events:none}
 .arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:not(:disabled):active,
 #cardPlayScreen .card-play-arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:not(:disabled):active,
 .player-compact #gameContent .arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:not(:disabled):active{
- transform:translate(-50%,calc(-50% + 4px)) scale(.99);box-shadow:0 2px 0 #472097,0 5px 9px #6031bc35;
+ transform:translate(-50%,-50%) scale(.96);
+ box-shadow:inset 0 -8px 15px #54269b50,0 4px 12px #7144b934;
 }
 .arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:focus-visible{outline:3px solid #6231c6;outline-offset:4px}
-@media(prefers-reduced-motion:reduce){.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center{transition:none!important}}
+@media(prefers-reduced-motion:reduce){
+ .arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center{transition:none!important}
+ .arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:not(:disabled):active{transform:translate(-50%,-50%)}
+}
