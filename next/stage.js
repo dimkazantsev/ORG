@@ -379,25 +379,44 @@ window.QwizStage=(()=>{
  }
  const duration=s=>Number(s.duration||s.question?.duration)||Math.max(1,Math.ceil((Date.parse(s.ends_at)-Date.now())/1000))||30;
  function clockMarkup(s,id='stageTimer'){return '<div class="stage-clock" data-phase="'+esc(s.phase)+'"><div class="clock-label">'+(s.phase==='result'?'Следующий этап через':'Время на ответ')+'</div><div class="clock-value"><strong id="'+id+'">0</strong><span>сек.</span></div><div class="clock-track" role="progressbar" aria-label="Оставшееся время" aria-valuemin="0" aria-valuemax="'+duration(s)+'"><span></span></div><span class="clock-warning" aria-live="polite"></span></div>'}
- const audio={context:null,enabled:(()=>{try{return localStorage.getItem('qwiz-audio-preference-v1')!=='off'}catch{return true}})(),volume:.45,voices:new Set(),lastTick:'',unlocking:null,musicTimer:null,musicKey:'',themeTimer:null,themeWanted:false,themeStep:0,
-  async unlock(){
-   if(!this.enabled)return false;
-   if(this.context?.state==='running')return true;
-   if(this.unlocking)return this.unlocking;
-   this.unlocking=(async()=>{try{
-     this.context ||=new(window.AudioContext||window.webkitAudioContext)();
-     await this.context.resume();
-     return this.context.state==='running';
-   }catch{return false}finally{this.unlocking=null}})();
-   return this.unlocking;
+ const audio={context:null,enabled:(()=>{try{return localStorage.getItem('qwiz-audio-preference-v1')!=='off'}catch{return true}})(),volume:.45,voices:new Set(),lastTick:'',unlocking:null,activated:false,audioEpoch:0,shotBuffer:null,musicTimer:null,musicKey:'',themeTimer:null,themeWanted:false,themeStep:0,
+  // Do not create or resume Web Audio before a trusted user action. Safari can
+  // leave resume() pending indefinitely; a later trusted gesture must retry.
+  unlock(gesture=false){
+   if(!this.enabled||document.hidden)return Promise.resolve(false);
+   if(gesture)this.activated=true;
+   if(!this.activated)return Promise.resolve(false);
+   if(this.context?.state==='running')return Promise.resolve(true);
+   if(this.unlocking&&!gesture)return this.unlocking;
+   let context;
+   try{
+    if(!this.context||this.context.state==='closed'){
+     const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+     if(!AudioContextClass)return Promise.resolve(false);
+     this.context=new AudioContextClass();this.shotBuffer=null;
+    }
+    context=this.context;
+    // resume() and the silent source both execute synchronously inside the gesture.
+    const resumed=context.resume();
+    if(gesture){
+     try{const warm=context.createBufferSource();warm.buffer=context.createBuffer(1,1,context.sampleRate);
+      warm.connect(context.destination);warm.onended=()=>{try{warm.disconnect()}catch{}};warm.start(0);
+     }catch{}
+    }
+    let timer;
+    const request=Promise.race([Promise.resolve(resumed),new Promise(resolve=>{timer=setTimeout(resolve,650)})])
+     .then(()=>this.enabled&&!document.hidden&&this.context===context&&context.state==='running',()=>false)
+     .finally(()=>{clearTimeout(timer);if(this.unlocking===request)this.unlocking=null});
+    this.unlocking=request;return request;
+   }catch{return Promise.resolve(false)}
   },
   async toggle(){
    if(this.enabled){this.enabled=false;this.stop();try{localStorage.setItem('qwiz-audio-preference-v1','off')}catch{}return false}
    this.enabled=true;try{localStorage.setItem('qwiz-audio-preference-v1','on')}catch{}
-   if(await this.unlock())this.play('start');
+   if(await this.unlock(true))this.play('start');
    return true;
   },
-  stop(){this.stopMusic();this.stopTheme();for(const o of this.voices){try{o.stop()}catch{}}this.voices.clear()},
+  stop(){this.audioEpoch++;this.stopMusic();this.stopTheme();for(const o of this.voices){try{o.stop()}catch{}}this.voices.clear()},
   stopMusic(){if(this.musicTimer)clearInterval(this.musicTimer);this.musicTimer=null;this.musicKey=''},
   music(kind='arcade',id='',durationMs=16000){
    if(!this.enabled||document.hidden)return;
@@ -414,7 +433,7 @@ window.QwizStage=(()=>{
    const progression=[0,7,9,5],base=[48,55,57,53],scale=[0,2,4,7,9,12,14,16];
    const notes=[0,2,4,7,9,7,4,2,7,9,12,9,7,4,2,4,9,12,14,12,9,7,4,7,7,9,7,4,2,4,7,2];
    const play=()=>{
-    if(!this.enabled||document.hidden||!this.themeWanted){this.stopTheme();return}
+    if(!this.enabled||!this.themeWanted){this.stopTheme();return}if(document.hidden||!this.volume)return;
     const context=this.context;if(!context||context.state!=='running')return;
     const n=this.themeStep++,bar=Math.floor(n/8)%4,root=base[bar],when=context.currentTime+.02;
     const tone=(midi,len,kind,vol)=>{
@@ -437,7 +456,14 @@ window.QwizStage=(()=>{
   stopTheme(){this.themeWanted=false;if(this.themeTimer)clearInterval(this.themeTimer);this.themeTimer=null;},
   setVolume(v){this.volume=Math.max(0,Math.min(1,Number(v)||0))},
   play(kind){
-   if(!this.enabled||!this.context||this.context.state!=='running'||document.hidden||kind==='none')return;
+   if(!this.enabled||document.hidden||!this.volume||kind==='none'||!this.activated)return;
+   if(this.context?.state!=='running'){
+    const epoch=this.audioEpoch,started=Date.now();
+    void this.unlock().then(ok=>{if(ok&&this.audioEpoch===epoch&&Date.now()-started<=650)this.play(kind)});
+    return;
+   }
+   if(kind==='shot'){this.playShot();return;}
+
    const patterns={tick:[[880,0,.1]],timeup:[[587,0,.22],[740,.12,.26],[880,.27,.5]],reveal:[[523,0,.2],[659,.09,.22],[784,.18,.24],[1047,.3,.5]],start:[[659,0,.13],[988,.13,.3]],accept:[[698,0,.12],[1047,.12,.25]],pop:[[784,0,.12]],round:[[523,0,.15],[784,.16,.3]],fanfare:[[523,0,.18],[659,.15,.18],[784,.3,.2],[1047,.5,.5]],synth:[[440,0,.16],[659,.16,.2],[988,.35,.4]],funny:[[659,0,.13],[523,.14,.13],[880,.3,.28]],
    victory:[[523,0,.16],[659,.14,.16],[784,.3,.16],[1047,.46,.2],[1319,.67,.65]],
    sparkle:[[1047,0,.11],[1319,.12,.14],[1568,.25,.18],[2093,.45,.35]],
@@ -456,13 +482,39 @@ window.QwizStage=(()=>{
     gain.gain.setValueAtTime(.0001,now+delay);gain.gain.linearRampToValueAtTime(this.volume*(kind==='tick'?.12:.18),now+delay+.012);gain.gain.exponentialRampToValueAtTime(.0001,now+delay+len);
     osc.connect(gain);gain.connect(this.context.destination);this.voices.add(osc);osc.onended=()=>{this.voices.delete(osc);osc.disconnect();gain.disconnect()};osc.start(now+delay);osc.stop(now+delay+len+.03)}
   },
+  playShot(){
+   const c=this.context;if(!c||c.state!=='running'||!this.enabled||document.hidden||!this.volume)return;
+   try{
+    if(!this.shotBuffer){const length=Math.max(1,Math.floor(c.sampleRate*.36)),b=c.createBuffer(1,length,c.sampleRate),d=b.getChannelData(0);
+     for(let i=0;i<length;i++)d[i]=((Math.random()*2-1)*.8+Math.sin(2*Math.PI*95*i/c.sampleRate)*.2)*Math.exp(-i/(length*.12));
+     this.shotBuffer=b;
+    }
+    const src=c.createBufferSource(),gain=c.createGain(),filter=c.createBiquadFilter();
+    src.buffer=this.shotBuffer;filter.type='lowpass';filter.frequency.value=3100;
+    gain.gain.value=Math.min(.85,Math.max(0,this.volume)*1.25);
+    src.connect(filter);filter.connect(gain);gain.connect(c.destination);
+    this.voices.add(src);src.onended=()=>{this.voices.delete(src);try{src.disconnect();filter.disconnect();gain.disconnect()}catch{}};
+    src.start();
+   }catch{}
+  },
   countdown(s,left){if(s.phase!=='question'||left>10||left<0)return;const key=[s.code,s.index,s.ends_at,left].join(':');if(this.lastTick===key)return;this.lastTick=key;this.play(left===0?'timeup':'tick')}
  };
  // A browser blocks autoplay until a real key/pointer gesture. Keep audio preference ON
  // by default, but unlock the AudioContext only after the first deliberate interaction.
- const unlockOnGesture=()=>{if(audio.enabled)void audio.unlock().then(()=>{if(audio.themeWanted&&!audio.themeTimer)audio.startTheme()})};
- document.addEventListener('pointerdown',unlockOnGesture,{passive:true});
- document.addEventListener('keydown',unlockOnGesture);
+ const resumeTheme=()=>{if(audio.themeWanted&&!audio.themeTimer)void audio.startTheme()};
+ const unlockOnGesture=event=>{
+  if(!event.isTrusted||!audio.enabled)return;
+  if(event.type==='pointerdown'&&event.pointerType!=='mouse')return;
+  void audio.unlock(true).then(ok=>{if(ok)resumeTheme()});
+ };
+ for(const type of ['pointerdown','pointerup','touchend','click','keydown'])
+  document.addEventListener(type,unlockOnGesture,{capture:true,passive:true});
+ const recoverAudio=()=>{
+  if(document.hidden){audio.audioEpoch++;return;}
+  if(audio.activated&&audio.enabled)void audio.unlock().then(ok=>{if(ok)resumeTheme()});
+ };
+ document.addEventListener('visibilitychange',recoverAudio);
+ window.addEventListener('pageshow',recoverAudio);
  const roundArtPaths={
   flag:'<path d="M5 22V3m0 2c5-3 8 2 15-1v12c-7 3-10-2-15 1"/>',
   round:'<path d="M5 22V3m0 2c5-3 8 2 15-1v12c-7 3-10-2-15 1"/>',

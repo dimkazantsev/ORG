@@ -326,3 +326,27 @@ test('Unstarted lobby cannot be finished accidentally, but active games can be e
  await page.evaluate(()=>{state.room={...state.room,phase:'finished'};renderLive(state.room)});
  await expect(page.locator('#liveFinish')).toBeDisabled();
 });
+
+
+test('Audio unlock retries on a trusted touch gesture, including a pending Safari resume',async({page})=>{
+ await page.goto(base+'arcade-qa-fixture.html');
+ await page.evaluate(()=>{
+  const audio=QwizStage.audio;audio.enabled=true;audio.activated=false;audio.context=null;audio.unlocking=null;
+  window.resumeCalls=0;window.started=[];
+  window.AudioContext=class{constructor(){this.state='suspended';this.sampleRate=44100;this.currentTime=0;this.destination={};}
+   resume(){window.resumeCalls++;if(window.resumeCalls===1)return new Promise(()=>{});this.state='running';return Promise.resolve();}
+   createBuffer(ch,n){return{getChannelData:()=>new Float32Array(n),length:n};}
+   createBufferSource(){return{connect(){},disconnect(){},start(){window.started.push(this.buffer.length)},stop(){}};}
+   createBiquadFilter(){return{frequency:{},connect(){},disconnect(){}};}
+   createGain(){return{gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}
+   createOscillator(){return{frequency:{},connect(){},disconnect(){},start(){window.started.push('tone')},stop(){}};}
+  };
+ });
+ expect(await page.evaluate(()=>QwizStage.audio.unlock())).toBe(false);
+ expect(await page.evaluate(()=>window.resumeCalls)).toBe(0);
+ await page.evaluate(()=>{void QwizStage.audio.unlock(true)});
+ await page.mouse.click(20,20);
+ await expect.poll(()=>page.evaluate(()=>QwizStage.audio.context.state)).toBe('running');
+ const result=await page.evaluate(()=>{const a=QwizStage.audio;for(const cue of ['shot','tick','timeup','reveal','start','accept','pop','round','fanfare','synth','funny','victory','sparkle','arcade','mystery','cosmic','retro','triumphant','heartbeat','bells','sprint','sunrise','jazz','suspense']){a.voices.clear();a.play(cue)}const played=window.started.slice();a.setVolume(0);a.play('shot');a.play('tick');return {shot:played.includes(Math.floor(44100*.36)),tones:played.filter(x=>x==='tone').length,muted:window.started.length===played.length};});
+ expect(result.shot).toBe(true);expect(result.tones).toBeGreaterThan(23);expect(result.muted).toBe(true);
+});
