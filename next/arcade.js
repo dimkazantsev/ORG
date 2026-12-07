@@ -509,7 +509,7 @@ window.QwizArcade=(()=>{
    const obstacle=tr.root.querySelector('[data-runner-obstacle]');if(obstacle)obstacle.hidden=!run.next_at||!!run.selected&&!run.alive;}
   const tap=tr.root.querySelector('[data-arcade-tap]');
   if(tap){let eligible=valid&&(v.mode!=='blitz'||claim)&&!!myTeam;
-   if(v.mode==='tug')eligible=eligible&&!tr.freezeTaps&&now<end-5000;
+   if(v.mode==='tug')eligible=eligible&&!tr.freezeTaps&&now<end-tapReserve(v);
    if(v.mode==='captain')eligible=false;if(v.mode==='rocket')eligible=eligible&&!!v.extra?.selected&&!!v.extra?.alive;
    tap.disabled=!eligible;tap.textContent=META[v.mode].cta;
    const personal=tr.root.querySelector('[data-arcade-personal]');
@@ -615,7 +615,7 @@ window.QwizArcade=(()=>{
   const button=tr.root.querySelector('[data-arcade-tap]');
   if(v.mode==='tug'&&v.running){
    const leftMs=(Date.parse(v.ends_at)||0)-currentTime(tr);
-   if(leftMs<=5000){
+   if(leftMs<=tapReserve(v)){
     tr.freezeTaps=true;
     tr.root.querySelector('.arcade-player')?.classList.add('is-tap-finalizing');
     if(button)button.disabled=true;
@@ -720,12 +720,13 @@ window.QwizArcade=(()=>{
    button.animate([{scale:'1'},{scale:'.955'},{scale:'1'}],{duration:115,easing:'ease-out'});
   }
  }
+ function tapReserve(v){const total=Date.parse(v?.ends_at)-Date.parse(v?.started_at);return Number.isFinite(total)&&total>0?Math.min(5000,Math.max(500,total*.2)):5000;}
  function tapStatus(tr){
   const confirmed=tr.confirmedTaps||0;
   const waiting=(tr.pending||0)+(tr.batch?.count||0);
   const lost=tr.rejectedTaps||0;
   if(lost)return 'Подтверждено: '+confirmed+' · не принято сервером: '+lost+(waiting?' · отправляется: '+waiting:'');
-  if(tr.freezeTaps||((Date.parse(tr.view?.ends_at)||0)-currentTime(tr))<=5000)
+  if(tr.freezeTaps||((Date.parse(tr.view?.ends_at)||0)-currentTime(tr))<=tapReserve(tr.view))
    return waiting?'Приём нажатий завершён. Подтверждено: '+confirmed+' · отправляется: '+waiting:
     'Приём нажатий завершён. Подтверждено сервером: '+confirmed+'. Ожидаем итоги команд.';
   return 'Подтверждено сервером: '+confirmed+(waiting?' · отправляется: '+waiting:' · нажимайте!');
@@ -738,7 +739,7 @@ window.QwizArcade=(()=>{
  function tap(tr){const v=tr.view;if(tr.closed||!v||!v.running||!v.mine)return;
   const now=currentTime(tr),end=Date.parse(v.ends_at)||0;
   if(now>end)return;
-  if(v.mode==='tug'&&(tr.freezeTaps||now>=end-5000))return;
+  if(v.mode==='tug'&&(tr.freezeTaps||now>=end-tapReserve(v)))return;
   if(v.mode==='blitz'&&now>(Date.parse(v.capture_until)||0))return;
   animateTap(tr);
   if(v.mode==='captain')return;if(v.mode==='rocket'){jump(tr);return;}

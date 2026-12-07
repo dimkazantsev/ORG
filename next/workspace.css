@@ -2952,3 +2952,33 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-board{height:300px;min-height:0}
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game[data-roulette-stage="intro"] .roulette-board{height:175px}
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game[data-roulette-stage="intro"] .roulette-clock strong{font-size:42px}
+
+/* Compact, consistent settings: grouped timing and eligibility, responsive cards. */
+#bonusRulesEditor{display:grid;gap:12px;min-width:0}
+#bonusRulesEditor .bonus-section-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 9px}
+#bonusRulesEditor .bonus-section-title h2{font-size:20px;margin:0}
+#bonusRulesEditor .bonus-section-title p{font-size:12px;color:var(--muted);margin:4px 0 0}
+#bonusRulesEditor .bonus-rules-intro{display:flex;gap:8px;padding:8px 12px;border-radius:12px;margin:0;flex:none}
+#bonusRulesEditor .bonus-rules-intro strong{font-size:16px}
+#bonusRulesEditor .bonus-rules-intro span{font-size:11px;max-width:105px}
+#bonusRulesEditor .bonus-shared-grid{display:grid;gap:10px}
+#bonusRulesEditor .build-settings-card{padding:16px;gap:10px;border-radius:16px}
+#bonusRulesEditor #buildSharedBonusFields{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#bonusRulesEditor #buildSharedBonusFields .bonus-setting{background:#faf8ff;border:1px solid #e8e0f2;border-radius:12px;padding:10px;gap:5px}
+#bonusRulesEditor .settings-field-name{min-height:0;font-weight:750;align-items:center;font-size:12px;line-height:1.25}
+#bonusRulesEditor #buildSharedBonusFields input,#bonusRulesEditor .build-bonus-fields input[type=number]{max-width:none;background:#fff;border:1px solid #dcd2e9;border-radius:10px;min-height:44px;width:100%;font-variant-numeric:tabular-nums}
+#bonusRulesEditor .bonus-range{color:#826da0;font-size:11px;font-weight:600;line-height:1.2}
+#bonusRulesEditor .settings-compact-actions{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#bonusRulesEditor #buildVoteCurrent{margin:0}
+#bonusRulesEditor #buildApplyVote{min-width:120px;min-height:42px}
+#bonusRulesEditor .settings-compact-help,#bonusRulesEditor .bonus-method{border-top:1px solid #eee8f5;padding-top:3px;margin:0}
+#bonusRulesEditor .settings-compact-help summary,#bonusRulesEditor .bonus-method summary{min-height:34px}
+#bonusRulesEditor #buildAdaptiveSettings{padding:12px 16px;gap:5px 12px}
+#bonusRulesEditor .build-adaptive-toggle{display:flex;align-items:center;gap:8px;min-height:38px}
+#bonusRulesEditor .bonus-games-head{margin:0}
+#bonusRulesEditor #buildBonusRows{gap:9px}
+#bonusRulesEditor .build-bonus-row{border-radius:14px;overflow:hidden}
+#bonusRulesEditor .build-bonus-row summary{padding:12px;line-height:1.35}
+#bonusRulesEditor .build-bonus-row summary span{margin:3px 0 0 15px}
+@media(max-width:760px){#bonusRulesEditor #buildSharedBonusFields{grid-template-columns:repeat(2,minmax(0,1fr))}#bonusRulesEditor .build-settings-card{padding:10px}#bonusRulesEditor .bonus-section-title{align-items:flex-start}#bonusRulesEditor .bonus-section-title h2{font-size:17px}#bonusRulesEditor .bonus-rules-intro{flex-direction:column;gap:2px;padding:7px 9px}}
+@media(max-width:370px){#bonusRulesEditor #buildSharedBonusFields{grid-template-columns:minmax(0,1fr)}#bonusRulesEditor .bonus-section-title{flex-wrap:wrap}#bonusRulesEditor .bonus-rules-intro{flex-direction:row;align-items:center}#bonusRulesEditor .bonus-rules-intro span{max-width:none}}
