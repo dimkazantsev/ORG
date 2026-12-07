@@ -2795,3 +2795,29 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game :is(.roulette-progress,.roulette-legend,.roulette-totals){font-size:18px}
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-verdict strong{font-size:42px}
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-verdict span{font-size:17px}
+
+/* Shared preview shell: keep the device ratio and give the stage the unused space. */
+@media(min-width:1024px){
+ #cardPlayDialog[data-standard-preview]{width:min(1520px,calc(100vw - 32px));max-width:1520px}
+ #cardPlayDialog[data-standard-preview] .card-play-shell{height:min(1060px,calc(100dvh - 30px))}
+}
+@media(max-width:650px) and (orientation:portrait){
+ #cardPlayDialog[data-standard-preview]{border-radius:12px}
+ #cardPlayDialog[data-standard-preview] .card-play-shell{height:calc(100dvh - 10px)}
+ [data-standard-preview] .card-preview-layout{grid-template-columns:99px minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+ [data-standard-preview] .card-preview-controls{padding:5px 3px}
+ [data-standard-preview] .card-preview-device-picker .card-play-views{gap:2px}
+ [data-standard-preview] .card-preview-device-picker button{gap:4px;padding-inline:3px;line-height:1.15}
+ [data-standard-preview] .card-preview-device-picker svg{width:14px;height:14px}
+ [data-standard-preview] .card-preview-stage figcaption{padding:2px 4px 5px}
+}
+@media(max-height:500px) and (orientation:landscape){
+ #cardPlayDialog[data-standard-preview] .card-play-header{padding-block:5px}
+ #cardPlayDialog[data-standard-preview] .card-play-safety{padding-block:4px}
+ [data-standard-preview] .card-preview-stage figcaption{padding:2px 6px 4px}
+ [data-standard-preview] .card-preview-controls{padding:5px;gap:5px}
+ [data-standard-preview] .card-preview-device-picker{padding-top:4px}
+ [data-standard-preview] .card-preview-device-picker .card-play-views{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px}
+ [data-standard-preview] .card-preview-device-picker button{gap:3px;padding:3px;font-size:10px}
+ [data-standard-preview] .card-preview-device-picker button svg{display:none}
+}
