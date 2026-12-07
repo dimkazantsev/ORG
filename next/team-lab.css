@@ -278,3 +278,7 @@
 #teamLabQuickVote .team-lab-demo-help:empty{display:none}
 @media(max-width:760px){#teamLab .team-lab-controls{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#teamLabStart{grid-column:1/-1;width:100%}}
 @media(max-width:440px){#teamLab .team-lab-controls{grid-template-columns:minmax(0,1fr)}}
+/* Dynamic roster counts in the voting sandbox. */
+.team-lab-demo-roster{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:9px 0;color:var(--muted);font-size:12px;line-height:1.4}
+.team-lab-demo-roster span{min-width:0;overflow-wrap:anywhere}
+.team-lab-demo-roster b{color:var(--accent-hover);font-variant-numeric:tabular-nums;font-weight:800}
