@@ -5,7 +5,7 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=manrope-woff2-20261204-v1">
-<link rel="stylesheet" href="./workspace.css?v=palette-icons-20261207-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
+<link rel="stylesheet" href="./workspace.css?v=bonus-guide-test-20261207-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="./stage.css?v=uniform-rules-20261207-v1"><script defer src="./stage.js?v=uniform-rules-20261207-v1"></script>
 <script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=duration-range-20261207-v1"></script>
@@ -118,27 +118,7 @@
    <p class="small-help">Индивидуальные настройки и правила каждой мини-игры. Рулетка использует личные ставки, а не командные бонусы.</p></div>
    <div id="buildBonusRows"></div>
   </div>
-  <details class="build-bonus-guide">
-   <summary>Справочник эффектов и пробное голосование</summary>
-   <section id="teamLabBonusExplorer" class="team-lab-bonuses" aria-label="Эффекты и пробное голосование">
-    <p>Команда-победитель сначала выбирает усиление или штраф, затем голосует за конкретный эффект.</p>
- <div class="team-lab-catalog-groups">
-  <div><h4 class="team-lab-effect-group-title is-positive">Усиления своей команды</h4><div id="teamLabBonusPositive" class="team-lab-bonus-catalog"></div></div><div><h4 class="team-lab-effect-group-title is-negative">Штрафы сопернику</h4><div id="teamLabBonusNegative" class="team-lab-bonus-catalog"></div></div>
- </div>
- <details class="team-lab-eligibility">
-  <summary>Когда в настоящей игре доступно голосование за бонус?</summary>
-  <p>В серверной версии нужна победа и минимальный результат, указанный преподавателем (по умолчанию 1 очко). Для «Тап-баттла» действует настраиваемый порог активности (по умолчанию 70%) и отрыв (15 очков). Для «Дуэль капитанов» достаточно участия капитана при настроенном отрыве. «Русская рулетка» не начисляет прежние баллы блица и не открывает бонусное голосование. Также необходим следующий обычный раунд с вопросами и большинство голосов за стратегию и за конкретный эффект. Преподаватель задаёт общее время двух этапов. Если поле не заполнено, сохраняется прежнее правило игры.</p>
- </details>
- <div class="team-lab-demo-controls">
-  <label>Кто выиграл мини-игру?
-   <select id="teamLabBonusWinner"><option value="0">Команда преподавателя · 3 одинаковых голоса</option><option value="1">Случайная команда · 3 независимых голоса</option></select>
-  </label>
-  <button type="button" class="team-lab-primary" data-bonus-start>Начать голосование</button>
- </div>
- <div id="teamLabBonusDemo" class="team-lab-demo" hidden></div>
- <p id="teamLabBonusFeedback" class="team-lab-demo-help" role="status">Лаборатория доступна даже после финиша. До запуска теста показываются расчёты; для изменения тестового счёта запустите сборку. Никаких записей на сервере.</p>
-   </section>
-  </details>
+
  </section>
  <section id="buildCheck" hidden aria-label="Проверка и запуск">
   <section class="build-settings-card build-check-settings" id="generalDialog" aria-labelledby="generalSettingsHeading">
@@ -213,6 +193,27 @@
   <details class="team-lab-history-panel"><summary>История раундов, бонусов и штрафов</summary><ol id="teamLabHistory"></ol></details>
  </div>
 </section>
+  <details class="build-bonus-guide" id="buildBonusGuide">
+   <summary>Справочник эффектов и пробное голосование</summary>
+   <section id="teamLabBonusExplorer" class="team-lab-bonuses" aria-label="Эффекты и пробное голосование">
+    <p>Команда-победитель сначала выбирает усиление или штраф, затем голосует за конкретный эффект.</p>
+ <div class="team-lab-catalog-groups">
+  <div><h4 class="team-lab-effect-group-title is-positive">Усиления своей команды</h4><div id="teamLabBonusPositive" class="team-lab-bonus-catalog"></div></div><div><h4 class="team-lab-effect-group-title is-negative">Штрафы сопернику</h4><div id="teamLabBonusNegative" class="team-lab-bonus-catalog"></div></div>
+ </div>
+ <details class="team-lab-eligibility">
+  <summary>Когда в настоящей игре доступно голосование за бонус?</summary>
+  <p>В серверной версии нужна победа и минимальный результат, указанный преподавателем (по умолчанию 1 очко). Для «Тап-баттла» действует настраиваемый порог активности (по умолчанию 70%) и отрыв (15 очков). Для «Дуэль капитанов» достаточно участия капитана при настроенном отрыве. «Русская рулетка» не начисляет прежние баллы блица и не открывает бонусное голосование. Также необходим следующий обычный раунд с вопросами и большинство голосов за стратегию и за конкретный эффект. Преподаватель задаёт общее время двух этапов. Если поле не заполнено, сохраняется прежнее правило игры.</p>
+ </details>
+ <div class="team-lab-demo-controls">
+  <label>Кто выиграл мини-игру?
+   <select id="teamLabBonusWinner"><option value="0">Команда преподавателя · 3 одинаковых голоса</option><option value="1">Случайная команда · 3 независимых голоса</option></select>
+  </label>
+  <button type="button" class="team-lab-primary" data-bonus-start>Начать голосование</button>
+ </div>
+ <div id="teamLabBonusDemo" class="team-lab-demo" hidden></div>
+ <p id="teamLabBonusFeedback" class="team-lab-demo-help" role="status">Лаборатория доступна даже после финиша. До запуска теста показываются расчёты; для изменения тестового счёта запустите сборку. Никаких записей на сервере.</p>
+   </section>
+  </details>
   </details>
  </section>
  <span id="buildMessage" role="status" class="message"></span></div>
