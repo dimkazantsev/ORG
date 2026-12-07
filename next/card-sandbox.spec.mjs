@@ -619,3 +619,44 @@ test('Captain preview fits all device canvases and preserves progress when switc
   if(device==='iPad')await expect(screen.locator('[data-card-flip="0"]')).toHaveClass(/is-open/);
  }
 });
+
+for(const [width,height] of [[320,568],[390,844],[844,390],[768,1024],[1280,800],[1920,1080]]){
+ test('Standard preview keeps each screen proportionate at '+width+'×'+height,async({page})=>{
+  await page.setViewportSize({width,height});
+  await page.evaluate(()=>{
+   state.topics=[{id:'plain',name:'Тестовая тема'}];
+   state.cards[1].topic_id='plain';
+   loadSandboxQuestions=async()=>[{id:'test',kind:'single',prompt:'Какой вариант правильный?',options:['Первый','Второй'],solution:{correct:0}}];
+  });
+  await page.locator('[data-play-card="1"]').click();
+  await expect(page.locator('#cardPlayDialog .card-play-label')).toHaveText('Предпросмотр');
+  await expect(page.locator('#cardPlaySteps option').nth(1)).toHaveText('Вопрос 1');
+  await page.locator('#cardPlaySteps').selectOption('1');
+  for(const [view,w,h] of [['player',390,844],['tablet',820,1180],['desktop',1280,800],['audience',1280,720]]){
+   await page.locator('[data-card-view="'+view+'"]').click();
+   const id=view==='audience'?'cardAudienceFrame':'cardStudentFrame';
+   const frame=page.frameLocator('#'+id);
+   await expect(frame.getByText('Какой вариант правильный?',{exact:true})).toBeVisible();
+   const m=await page.locator('#'+id).evaluate(node=>{
+    const area=document.querySelector('#cardPreviewFit').getBoundingClientRect();
+    const frame=node.getBoundingClientRect(), glass=node.parentElement.getBoundingClientRect();
+    const controls=document.querySelector('.card-preview-controls');
+    const caption=document.querySelector('#cardPreviewCaption').getBoundingClientRect();
+    const visible=document.querySelector('#cardPlayDialog').getBoundingClientRect();
+    return {
+     logical:[node.contentWindow.innerWidth,node.contentWindow.innerHeight],w:frame.width,h:frame.height,
+     glassW:glass.width,glassH:glass.height,
+     within:frame.left>=area.left-1&&frame.right<=area.right+1&&frame.top>=area.top-1&&frame.bottom<=area.bottom+1,
+     caption:caption.bottom<=visible.bottom&&caption.bottom<=innerHeight,
+     overflow:controls.scrollWidth-controls.clientWidth
+    };
+   });
+   expect(m.logical).toEqual([w,h]);
+   expect(Math.abs(m.w*h/w-m.h)).toBeLessThan(1);
+   expect(Math.abs(m.w-m.glassW)).toBeLessThan(1);
+   expect(Math.abs(m.h-m.glassH)).toBeLessThan(1);
+   expect(m.within&&m.caption).toBe(true);
+   expect(m.overflow).toBeLessThanOrEqual(1);
+  }
+ });
+}

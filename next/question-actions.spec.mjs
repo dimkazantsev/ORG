@@ -99,3 +99,27 @@ test('New questions use the same two actions and flags can be published from the
  await expect(page.locator('#bankItems .question-row button')).toHaveText(['Предпросмотр','Изменить']);
  expect(await page.evaluate(()=>window.calls.filter(([name])=>name==='flag_publish'))).toEqual([['flag_publish',{id:'new-flag'}]]);
 });
+
+test('Question preview contains long content and video without clipping on small screens',async({page})=>{
+ const base=(process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8080')+'/next/';
+ await page.goto(base+'question-preview.html');
+ const long='СверхдлиннаяПодпись'.repeat(16);
+ for(const [width,height] of [[320,568],[390,844],[844,390],[768,1024],[1920,1080]]){
+  await page.setViewportSize({width,height});
+  await page.locator('#previewPrompt').evaluate((node,text)=>{
+   node.textContent=text;
+   document.querySelector('#previewChoices').innerHTML='<div class="preview-choice"><b class="preview-letter">А</b><span></span></div>';
+   document.querySelector('.preview-choice span').textContent=text;
+   document.querySelector('#previewMedia').innerHTML='<video controls playsinline aria-label="Фрагмент к вопросу"></video>';
+  },long);
+  const view=await page.locator('#previewMedia video').evaluate(video=>{
+   const r=video.getBoundingClientRect(),box=video.parentElement.getBoundingClientRect();
+   return {contain:getComputedStyle(video).objectFit, width:r.width,inside:r.left>=box.left&&r.right<=box.right+.5,overflow:document.documentElement.scrollWidth-innerWidth};
+  });
+  expect(view.contain).toBe('contain');
+  expect(view.width).toBeGreaterThan(150);
+  expect(view.inside).toBe(true);
+  expect(view.overflow).toBe(0);
+  await expect(page.locator('.brand-preview small')).toHaveText('Предпросмотр');
+ }
+});

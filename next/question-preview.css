@@ -6,4 +6,27 @@ body{margin:0;min-height:100vh;background:#faf9fd;color:#29253d;font-family:Manr
 /* Time-gated memory elements must obey their hidden state over grid/flex rules. */
 [data-memory-study][hidden],[data-memory-answer][hidden]{display:none!important}
 
-.preview-media video{display:block;width:min(100%,480px);max-height:260px;margin:auto;background:#211b31;border-radius:12px}
+/* Media fits the available width and height without cropping its content. */
+.preview-question,.preview-choices,.preview-choice,.preview-media,.preview-top-actions{min-width:0}
+.preview-question,.preview-choice{overflow-wrap:anywhere}
+.preview-top-actions{flex-wrap:wrap}
+.preview-media video{
+ display:block;width:min(100%,680px);height:auto;max-height:min(55vh,440px);max-height:min(55dvh,440px);
+ object-fit:contain;margin:auto;background:#211b31;border-radius:12px
+}
+.preview-media audio{display:block;max-width:100%;margin-inline:auto}
+.preview-navigation{flex-wrap:wrap}
+@media(max-width:460px){
+ .preview-shell{padding:12px}
+ .preview-question{padding:14px;margin-top:12px;border-radius:16px}
+ .preview-question h1{margin-bottom:14px;font-size:clamp(20px,6vw,27px)}
+ .preview-media{margin-block:12px 16px}
+ .preview-choice{min-height:56px;padding:9px 12px;gap:8px;font-size:15px}
+ .preview-top{gap:8px;padding:9px 12px}
+ .preview-top-actions button,.preview-navigation button{min-height:44px;padding:8px 12px}
+}
+@media(max-height:500px) and (orientation:landscape){
+ .preview-top{padding-block:8px}
+ .preview-shell{padding-block:12px}
+ .preview-question{padding-block:12px}
+}

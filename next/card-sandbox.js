@@ -373,6 +373,7 @@ window.QwizCardSandbox=(()=>{
      Date.now()-s.secretShowStart>=SECRET_PREPARE_MS+SECRET_DISPLAY_MS){s.step=2;}
   clearTimeout(s.secretTimer);s.secretTimer=null;
   const current=steps[s.step];
+  dialog.toggleAttribute('data-standard-preview',!current.kind.startsWith('roulette-'));
   const visibleStep=s.step+':'+s.view;
   const changed=s.visibleStep!==visibleStep;s.visibleStep=visibleStep;
   const hasCards=(s.sequence?.length||0)>1,hasStages=steps.length>1;

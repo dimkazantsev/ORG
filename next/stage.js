@@ -514,7 +514,7 @@ window.QwizStage=(()=>{
   if(audio.activated&&audio.enabled)void audio.unlock().then(ok=>{if(ok)resumeTheme()});
  };
  document.addEventListener('visibilitychange',recoverAudio);
- window.addEventListener('pageshow',recoverAudio);
+ window.addEventListener?.('pageshow',recoverAudio);
  const roundArtPaths={
   flag:'<path d="M5 22V3m0 2c5-3 8 2 15-1v12c-7 3-10-2-15 1"/>',
   round:'<path d="M5 22V3m0 2c5-3 8 2 15-1v12c-7 3-10-2-15 1"/>',
