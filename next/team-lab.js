@@ -35,7 +35,7 @@ window.QwizTeamLab=(()=>{
   $('teamLabRetry').hidden=quick||(!loadErrorText&&pick.options.length>1);
   $('teamLabMode').disabled=busy;
   if(!busy){start.textContent=quick?'▶ Проверить бонусы':'▶ Запустить тест';start.disabled=quick?!window.QwizBonusExplorer?.start:!pick.value;}
-  if(!busy&&!run&&quick)setMessage('Два виртуальных состава по три игрока. Голосование и расчёт эффекта — локально, без загрузки сборки.');
+  if(!busy&&!run&&quick)setMessage('При запуске составы случайные: от 2 до 20 игроков в каждой команде. Голосование и расчёт эффекта — локально, без загрузки сборки.');
  }
  function refreshBuilds(){
   const select=$('teamLabBuild');if(!select||!adapter)return;
@@ -441,7 +441,7 @@ window.QwizTeamLab=(()=>{
   log('ДЕМОНСТРАЦИЯ (не игровой раунд): '+team(target).name+' · '+label(key)+' · '+(delta>0?'+':'')+delta+' очков · '+before+' → '+team(target).score);
   stats();return {ok:true,before,delta,after:team(target).score};
  }
- function snapshot(){return run?{index:run.index,phase:run.phase,scores:run.teams.map(t=>t.score),length:run.events.length,
+ function snapshot(){return run?{index:run.index,phase:run.phase,scores:run.teams.map(t=>t.score),members:run.teams.map(t=>t.members),length:run.events.length,
   pending:run.pendingEffect?.key||null,log:run.log.slice(),kind:active()?.kind,answered:run.submitted}:null}
  return Object.freeze({init,refreshBuilds,loadError,snapshot,applyDemoEffect});
 })();
