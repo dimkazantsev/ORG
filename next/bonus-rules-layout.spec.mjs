@@ -67,7 +67,7 @@ test('Common edits only apply to supported games and survive saving',async({page
  await boot(page);
  await page.evaluate(()=>{
   state.cards.splice(-1,0,{type:'bonus',title:'Тап-баттл',settings:{arcade_mode:'tug',bonus_percent:95}});
-  state.cards.splice(-1,0,{type:'duel',title:'Мэмори капитанов',settings:{arcade_mode:'captain'}});
+  state.cards.splice(-1,0,{type:'duel',title:'Дуэль капитанов',settings:{arcade_mode:'captain'}});
  });
  await bonusTab(page).click();
  const vote=page.locator('#buildVoteTime'),apply=page.locator('#buildApplyVote');
@@ -107,7 +107,7 @@ test('Common edits only apply to supported games and survive saving',async({page
  expect(blitz).toMatchObject({arcade_score_points:9,arcade_seconds:100});
  expect(blitz.bonus_vote_seconds).toBeUndefined();
  expect(blitz.bonus_percent).toBeUndefined();
- expect(secret).toMatchObject({bonus_percent:80,bonus_lead:6,bonus_min_points:2,arcade_seconds:91,secret_challenge:4});
+ expect(secret).toMatchObject({bonus_percent:80,bonus_lead:6,bonus_min_points:2,arcade_seconds:100,secret_challenge:4});
  expect(tug).toMatchObject({bonus_percent:80,bonus_lead:6,bonus_min_points:2,arcade_seconds:100});
  expect(captain).toMatchObject({bonus_lead:6,bonus_min_points:2,arcade_seconds:100});
  expect(captain.bonus_percent).toBeUndefined();
@@ -159,7 +159,7 @@ test('Round timing is inline while the plan and launch tools start collapsed',as
 test('One roster setting applies to all four mini-games without changing other cards or sending extra requests',async({page})=>{
  await boot(page);
  await page.evaluate(()=>{
-  for(const [title,arcade_mode] of [['Тап-баттл','tug'],['Мэмори капитанов','captain']]){
+  for(const [title,arcade_mode] of [['Тап-баттл','tug'],['Дуэль капитанов','captain']]){
    state.cards.splice(-1,0,{type:'bonus',title,settings:{arcade_mode,arcade_score_points:15}});
   }
  });
@@ -247,7 +247,7 @@ test('Mobile settings stay compact and secondary sections stay easy to reach',as
  await boot(page,390);
  await page.evaluate(()=>{
   state.cards.splice(-1,0,{type:'round',title:'Раунд',settings:{seconds:30,count:5}});
-  state.cards.splice(-1,0,{type:'duel',title:'Мэмори капитанов',settings:{arcade_mode:'captain'}});
+  state.cards.splice(-1,0,{type:'duel',title:'Дуэль капитанов',settings:{arcade_mode:'captain'}});
   state.cards.splice(-1,0,{type:'bonus',title:'Тап-баттл',settings:{arcade_mode:'tug'}});
  });
  await bonusTab(page).click();

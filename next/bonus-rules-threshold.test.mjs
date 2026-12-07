@@ -57,7 +57,7 @@ test('Common fields are applied only to participating game types and use interse
  assert.equal(tap.settings.arcade_score_points,undefined);
  assert.equal(api.applyShared([tap,blitz,captain,secret],{arcade_seconds:100,arcade_score_points:7,bonus_percent:80}),true);
  assert.equal(blitz.settings.arcade_seconds,100);
- assert.equal(secret.settings.arcade_seconds,91);
+ assert.equal(secret.settings.arcade_seconds,100);
  assert.equal(api.duration(secret),100);
  assert.equal(tap.settings.bonus_percent,80);
  assert.equal(blitz.settings.bonus_percent,undefined);

@@ -22,7 +22,7 @@ const flagModes=[
  ['history','История и символика',true]
 ];
 // Align live teacher preview with arcade labels in existing saved rooms.
-const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
+const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Дуэль капитанов',sequence_memory:'Секретный код'};
 const hostArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_roulette':a.icon}:a};
 const titleKind=id=>flagModes.find(x=>x[0]===id)?.[1]||'Флаги мира';
 const icons={round:'▦',intro:'◉',break:'♫',team_stats:'▥',player_stats:'♙',bonus:'✦',duel:'⇄',finale:'★'};
@@ -56,7 +56,7 @@ const playCardSvg='<svg class="play-card-svg" viewBox="0 0 24 24" fill="none" st
 const trashSvg='<svg class="trash-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 4h4m-7 3 1 13h8l1-13M10 11v6m4-6v6"/></svg>';
 const moveIconLeft='<svg class="move-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>';
 const moveIconRight='<svg class="move-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>';
-const legacyArcadeTitles={'Командная тапалка':'Тап-баттл','Дуэль капитанов · Memory':'Мэмори капитанов','Перетягивание очков':'Тап-баттл','Дуэль капитанов':'Мэмори капитанов'};
+const legacyArcadeTitles={'Командная тапалка':'Тап-баттл','Дуэль капитанов · Memory':'Дуэль капитанов','Перетягивание очков':'Тап-баттл','Мэмори капитанов':'Дуэль капитанов','Мемори капитанов':'Дуэль капитанов'};
 // Saved legacy duplicates may contain several appended suffixes. Display
 // the original title, but do not rename user-defined descriptive titles.
 const cleanCardTitle=value=>String(value||'').replace(/(?:\s*[—–-]\s*копия(?:\s*№?\d+)?|\s*\(\s*копия(?:\s*№?\d+)?\s*\))+\s*$/giu,'').trim();
@@ -67,7 +67,7 @@ const buildDefaults={count:5,seconds:30,answer_seconds:10,order:'random',offset:
 const arcadeGames={
  blitz:{title:'Русская рулетка',icon:'arcade_blitz',seconds:60,help:'10 секунд правил. Каждый игрок выбирает номер 1–8. Сервер определяет от 1 до 7 проигрышных позиций. Красный результат означает пропуск одного следующего раунда, зелёный — продолжение игры.'},
  tug:{title:'Тап-баттл',icon:'arcade_tug',seconds:45,help:'Все участники нажимают большую 3D-кнопку. Сервер складывает число нажатий игроков в командный результат. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
- captain:{title:'Мэмори капитанов',icon:'arcade_captain',seconds:100,help:'Все капитаны одновременно ищут пары среди 12 плиток. Побеждает завершивший за наименьшее время; при равенстве выигрывает меньшее число ходов. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
+ captain:{title:'Дуэль капитанов',icon:'arcade_captain',seconds:100,help:'Все капитаны одновременно ищут пары среди 12 плиток. Побеждает завершивший за наименьшее время; при равенстве выигрывает меньшее число ходов. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
  sequence_memory:{title:'Секретный код',icon:'arcade_secret',seconds:45,help:'30 испытаний. Запомните и повторите 4–8 символов. Каждый игрок отвечает один раз; команда соревнуется по среднему результату. Победа даёт 10 очков рейтинга по умолчанию.'}
 };
 const state={db:null,accountId:null,topics:[],builds:[],questions:[],questionTotal:0,cards:[],buildId:null,editingQuestion:null,editingCard:null,roomCode:null,room:null,bankOffset:0,bankPageSize:25,bankRequest:0,bankLoaded:false,bankLoading:false,channel:null,insights:null,bankTimer:null,roomTimer:null,activePage:'bank',buildsReady:false,dragFrom:null,selectedCard:null,clockOffset:0,liveKey:'',lastDeadlineRefresh:0};

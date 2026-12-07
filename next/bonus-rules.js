@@ -9,7 +9,7 @@ window.QwizBonusSettings=(()=>{
  const valid=(v,min,max)=>v!==''&&Number.isInteger(Number(v))&&Number(v)>=min&&Number(v)<=max;
  const fixedTime=v=>/^\d+$/.test(String(v))&&valid(v,voteMin,voteMax);
  const allowed=v=>v==='auto'||fixedTime(v);
- const durationRules={tug:[30,120,45,0],blitz:[30,120,60,0],captain:[90,120,100,0],sequence_memory:[44,129,54,9]};
+ const durationRules={tug:[30,120,45,0],blitz:[30,120,60,0],captain:[90,120,100,0],sequence_memory:[35,120,45,0]};
  const duration=c=>{
   const [min,max,def,offset]=durationRules[mode(c)];
   const configured=Number(c.settings.arcade_seconds);
@@ -20,7 +20,7 @@ window.QwizBonusSettings=(()=>{
   bonus_min_points:'Минимум очков внутри мини-игры для допуска к голосованию.',
   bonus_percent:'Доля команды, которая должна сыграть. При 70% из десяти человек нужны семь.',
   bonus_lead:'Насколько нужно опередить ближайшего соперника. 0 отключает порог.',
-  arcade_seconds:'Длительность мини-игры. Для рулетки — время ставок, дополнительно 10 секунд правил и 6 секунд итогов. Для «Секретного кода» — с инструкцией.',
+  arcade_seconds:'Время самой мини-игры без 10 секунд правил. Для рулетки — время ставок; дополнительно 6 секунд итогов.',
   bonus_vote_seconds:'Общее время на выбор стратегии и эффекта, отдельно от времени игры.'
  };
  const fields=c=>mode(c)==='blitz'?[]:[
@@ -74,7 +74,7 @@ window.QwizBonusSettings=(()=>{
  const summary=c=>fields(c).map((f,i)=>{
   const v=value(c,f);
   return i===0?'В рейтинг: +'+v:f[0]==='bonus_min_points'?'От '+v+' игровых очков':f[0]==='bonus_percent'?'Участие от '+v+'%':'Отрыв от '+v;
- }).concat([duration(c)+' с игры'],mode(c)==='blitz'?['10 с правил · пропуск раунда']:[],c.settings.adaptive_team_size===true?['Учёт размера команд']:[]).join(' · ');
+ }).concat([duration(c)+(mode(c)==='blitz'?' с ставок':' с игры'),'10 с правил'],mode(c)==='blitz'?['Пропуск одного раунда']:[],c.settings.adaptive_team_size===true?['Учёт размера команд']:[]).join(' · ');
  function applyTime(cards,v){
   if(!allowed(v))return false;
   for(const c of cards.filter(c=>active(c)&&mode(c)!=='blitz'))setValue(c,'bonus_vote_seconds',v);
@@ -104,15 +104,15 @@ window.QwizBonusSettings=(()=>{
   $('sharedBonusHelp').innerHTML=common.map(g=>'<div><dt>'+esc(g.label)+'</dt><dd>'+esc(help[g.key])+' '+esc(g.cards.length===list.length?'Для всех мини-игр.':'Для игр: '+g.cards.map(title).join(', ')+'.')+'</dd></div>').join('');
   el.innerHTML=list.length?list.map(c=>{
    const i=cards.indexOf(c);
-   const controls=allFields(c).filter(([key])=>by.get(key).cards.length===1).map(f=>
+   const controls=allFields(c).filter(([key])=>by.get(key).cards.length===1||(mode(c)==='blitz'&&key==='arcade_seconds')).map(f=>
     fieldMarkup({key:f[0],label:f[1],min:f[2],max:f[3]},value(c,f),'buildBonus-'+i+'-'+f[0],esc)).join('');
    const challenge=mode(c)==='sequence_memory'?
     '<label>Испытание «Секретного кода»<select data-special-challenge>'+[...$('cardSecretChallenge').options].map(o=>
      '<option value="'+esc(o.value)+'"'+(String(c.settings.secret_challenge||0)===o.value?' selected':'')+'>'+esc(o.textContent)+'</option>').join('')+'</select></label>':'';
-   const adaptive=list.length===1?'<label class="build-adaptive-toggle"><input type="checkbox" data-local-adaptive'+(c.settings.adaptive_team_size===true?' checked':'')+'> Подстраивать под размер команд</label>':'';
-   return '<details class="build-bonus-row" data-bonus-card="'+i+'"'+(open.has(String(i))?' open':'')+'><summary><strong>'+esc((i+1)+'. '+title(c))+
+   const adaptive=list.length===1&&mode(c)!=='blitz'?'<label class="build-adaptive-toggle"><input type="checkbox" data-local-adaptive'+(c.settings.adaptive_team_size===true?' checked':'')+'> Подстраивать под размер команд</label>':'';
+   return '<details class="build-bonus-row" data-bonus-mode="'+mode(c)+'" data-bonus-card="'+i+'"'+(open.has(String(i))||mode(c)==='blitz'?' open':'')+'><summary><strong>'+esc((i+1)+'. '+title(c))+
     '</strong><span data-bonus-summary>'+esc(summary(c))+'</span></summary><div class="build-bonus-fields"><div class="bonus-field-grid">'+controls+challenge+adaptive+
-    '</div>'+(!controls&&!challenge&&!adaptive?'<p class="small-help">У этой карточки все параметры заданы выше.</p>':'')+'</div></details>';
+    '</div>'+(mode(c)==='blitz'?'<div class="roulette-settings-note"><strong>Индивидуальная игра на выбывание</strong><span>10 секунд правил · 8 позиций · пропуск следующего раунда. Баллы и бонусное голосование не применяются.</span></div>':'')+(!controls&&!challenge&&!adaptive?'<p class="small-help">У этой карточки все параметры заданы выше.</p>':'')+'</div></details>';
   }).join(''):'<p class="empty">В этой сборке нет мини-игр с бонусным голосованием. Их можно добавить во вкладке «Раунды».</p>';
   const toggle=$('buildAdaptiveTeamSize'),n=list.filter(c=>c.settings.adaptive_team_size===true).length;
   toggle.disabled=list.length<2;
@@ -161,6 +161,7 @@ window.QwizBonusSettings=(()=>{
    else if(key&&field.validity.valid&&field.value!=='')setValue(c,key,field.value);
    else return;
    row.querySelector('[data-bonus-summary]').textContent=summary(c);
+   if(key==='arcade_seconds'&&mode(c)==='blitz'){const g=groups(getCards()).get(key),shared=$('buildSharedBonusFields').querySelector('[data-shared-bonus="arcade_seconds"]');if(shared&&!shared.hasAttribute('data-touched')){shared.value=g.values.size===1?[...g.values][0]:'';shared.placeholder=g.values.size===1?'':'Разные';}}
    onChange();
   });
  }
