@@ -541,3 +541,39 @@
  #generalOpenBonusRules{min-height:44px}
  #generalDialog .round-settings-grid :is(input,select){font-size:16px}
 }
+
+/* Roulette count: quiet inline statistic, not a floating pill.
+   Shared by the live player, projector, host and device preview. */
+.roulette-game .roulette-board .roulette-count,
+#gameContent .roulette-game .roulette-count,
+#projectionMain .roulette-game .roulette-count,
+#liveConsole #arcadeHostPanel .roulette-game .roulette-count,
+#cardPlayScreen .roulette-game .roulette-board .roulette-count,
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"],[data-device="tablet"]) #cardPlayScreen .roulette-game .roulette-board .roulette-count{
+ position:static;display:flex;flex-direction:row;align-items:baseline;justify-content:center;
+ gap:5px;box-sizing:border-box;width:max-content;max-width:100%;margin:0;
+ padding:2px 10px 5px;background:transparent;border:0;border-bottom:1px solid var(--line);
+ border-radius:0;box-shadow:none;white-space:nowrap;font-variant-numeric:tabular-nums;
+}
+.roulette-game .roulette-board .roulette-count>span,
+#cardPlayScreen .roulette-game .roulette-count>span{
+ display:block;color:var(--muted);font-size:clamp(12px,1.65dvh,17px);
+ font-weight:650;letter-spacing:0;text-transform:lowercase;line-height:1.2;margin-right:5px;
+}
+.roulette-game .roulette-board .roulette-count>span::first-letter{text-transform:uppercase}
+.roulette-game .roulette-board .roulette-count b,
+#cardPlayScreen .roulette-game .roulette-count b,
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"],[data-device="tablet"]) #cardPlayScreen .roulette-game .roulette-count b{
+ color:var(--accent-hover);font-size:clamp(20px,3.1dvh,32px);font-weight:800;line-height:1;letter-spacing:-.035em;
+}
+.roulette-game .roulette-board .roulette-count small,
+#cardPlayScreen .roulette-game .roulette-count small{
+ color:var(--muted);font-size:clamp(12px,1.65dvh,17px);font-weight:600;
+ line-height:1.2;letter-spacing:0;text-transform:lowercase;
+}
+#projectionMain .roulette-audience .roulette-count>span,
+#projectionMain .roulette-audience .roulette-count small{font-size:clamp(15px,2.2dvh,24px)}
+#projectionMain .roulette-audience .roulette-count b{font-size:clamp(25px,4dvh,44px)}
+#liveConsole #arcadeHostPanel .roulette-game .roulette-count b{font-size:20px}
+#liveConsole #arcadeHostPanel .roulette-game .roulette-count>span,
+#liveConsole #arcadeHostPanel .roulette-game .roulette-count small{font-size:12px}
