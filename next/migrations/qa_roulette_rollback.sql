@@ -2,7 +2,7 @@
 BEGIN;
 
 DO $qa$
-DECLARE owner uuid; quiz uuid; room uuid; team uuid; code text; rr public.qwiz_roulette_rounds%rowtype; member record; idx integer:=0; snap jsonb; n integer; loser uuid;
+DECLARE owner uuid; quiz uuid; room uuid; team uuid; code text; rr public.qwiz_roulette_rounds%rowtype; member record; idx integer:=0; advanced boolean; snap jsonb; n integer; loser uuid;
 BEGIN
  SELECT id INTO owner FROM auth.users ORDER BY created_at LIMIT 1;
  INSERT INTO public.org_next_quizzes(owner_id,title,questions) VALUES(owner,'QA rollback roulette','[{"round_index":2,"kind":"single","prompt":"QA","options":["A","B"],"correct":0},{"round_index":2,"kind":"single","prompt":"QA2","options":["A","B"],"correct":0},{"round_index":3,"kind":"single","prompt":"QA3","options":["A","B"],"correct":0}]') RETURNING id INTO quiz;
@@ -36,7 +36,9 @@ BEGIN
  IF public.qwiz_answer_eligible(room,loser,0) OR public.qwiz_answer_eligible(room,loser,1) OR NOT public.qwiz_answer_eligible(room,loser,2) THEN RAISE EXCEPTION 'exactly one playable round failed';END IF;
  IF public.qwiz_tick(code) THEN RAISE EXCEPTION 'result advanced before deadline';END IF;
  UPDATE public.qwiz_roulette_rounds SET result_ends_at=clock_timestamp()-interval '1 second' WHERE room_id=room AND card_position=0;
- IF NOT public.qwiz_tick(code) OR NOT EXISTS(SELECT 1 FROM public.qwiz_room_activity WHERE room_id=room AND kind='round_stats') THEN RAISE EXCEPTION 'automatic transition failed';END IF;
+ advanced:=public.qwiz_tick(code);
+ IF NOT advanced THEN RAISE EXCEPTION 'tick returned false: %', (SELECT row_to_json(a) FROM public.qwiz_room_activity a WHERE a.room_id=room);END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.qwiz_room_activity WHERE room_id=room AND kind='round_stats') THEN RAISE EXCEPTION 'advance activity mismatch: %',(SELECT row_to_json(a) FROM public.qwiz_room_activity a WHERE a.room_id=room);END IF;
  IF has_table_privilege('authenticated','public.qwiz_roulette_rounds','SELECT') OR has_function_privilege('authenticated','public.qwiz_roulette_ensure(uuid)','EXECUTE') THEN RAISE EXCEPTION 'private state exposed';END IF;
 END $qa$;
 SELECT '40 server submissions, 15 skipped, 25 survived, visibility, deadlines, eligibility, transition, ACL all passed' AS qa;
