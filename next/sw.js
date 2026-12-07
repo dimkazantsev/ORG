@@ -1,6 +1,6 @@
 /* QWIZ-PARTY PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-20261208-round-results-v130';
+const VERSION='qwiz-pwa-shell-20261208-choice-results-v131';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const SDK='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';

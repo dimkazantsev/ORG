@@ -66,13 +66,7 @@
  background:#f9f5ff;color:#634588;font-size:12px;font-weight:750;
  line-height:1.45;cursor:pointer;
 }
-#teamLab .team-lab-sandbox-toggle>input[type="checkbox"]{
- appearance:auto;display:block;flex:0 0 19px;
- width:19px!important;min-width:19px!important;max-width:19px!important;
- height:19px!important;min-height:19px;max-height:19px;
- margin:0;padding:0;border-radius:5px;accent-color:#7b49c6;
- cursor:pointer;box-shadow:none;
-}
+#teamLab .team-lab-sandbox-toggle>input[type="checkbox"]{display:block;margin:0}
 #teamLab .team-lab-sandbox-toggle>span{display:block;min-width:0;overflow-wrap:anywhere}
 #teamLab .team-lab-sandbox-toggle small{font:inherit;color:#907caa}
 #teamLab .team-lab-sandbox-toggle:has(input:checked){

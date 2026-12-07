@@ -255,7 +255,7 @@ label{display:grid;gap:7px;min-width:0;font-size:12px}
 .rich-choices,.rich-rows{display:grid;gap:11px;margin-top:16px}
 .rich-choice,.rich-row{display:flex;align-items:center;gap:12px;padding:15px 16px;background:#fff;border:1px solid var(--line);border-radius:13px;min-height:65px;color:var(--ink);font-size:14px}
 .rich-choice{cursor:pointer}
-.rich-choice input{flex:0 0 21px;width:21px;height:21px;margin:0}
+.rich-choice input{margin:0}
 .rich-choice .letter{flex:0 0 33px;height:33px;display:grid;place-items:center;border-radius:9px;font-weight:800}
 .rich-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(135px,.9fr)}
 .rich-row>span{overflow-wrap:anywhere}
@@ -346,7 +346,7 @@ button.option:hover:not(:disabled){background:var(--accent-soft);border-color:va
 .option.correct{background:var(--success-soft);border-color:#74a48c}
 .option.wrong{background:var(--danger-soft);border-color:#d08a9a}
 .rich-choice:has(input:checked){background:var(--accent-soft);border-color:var(--accent)}
-.rich-choice input{accent-color:var(--accent)}
+/* Checkboxes are styled by theme.css. */
 .rich-choice .letter{background:var(--accent-soft);color:var(--accent)}
 .side-btn[aria-current="page"]{background:var(--accent-soft);color:var(--accent)}
 .side-btn[aria-current="page"] b{background:var(--lavender);border-color:#d9c9f6}

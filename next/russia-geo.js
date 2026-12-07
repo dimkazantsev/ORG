@@ -80,7 +80,7 @@
     const css=right?'geo-option-correct':wrong?'geo-option-wrong':'';
     const explanation=right?'Правильный ответ':'Вариант ответа';
     return '<button type="button" data-geo-answer="'+esc(x.id)+'" class="'+css+'" aria-label="'+explanation+': '+esc(x.text)+'"'+
-      (feedbackActive?' disabled':'')+'><span class="geo-choice-number" aria-hidden="true">'+String.fromCharCode(65+index)+'</span><span class="geo-choice-label">'+esc(x.text)+(right?' ✓':'')+'</span></button>';
+      (feedbackActive?' disabled':'')+'><span class="geo-choice-number" aria-hidden="true">'+String.fromCharCode(65+index)+'</span><span class="geo-choice-label">'+esc(x.text)+'</span>'+(right?'<span class="geo-result-mark" aria-hidden="true">✓</span>':'')+'</button>';
    }).join('')+'</div>';
  }
  function prompt(q){

@@ -32,3 +32,69 @@ input,select,textarea{accent-color:var(--accent)}
 .skip-link{position:fixed;z-index:99;top:12px;left:12px;transform:translateY(-150%);padding:12px 20px;border-radius:12px;background:var(--accent);color:white;text-decoration:none}
 .skip-link:focus{transform:none}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* Shared choice indicators. Native inputs keep keyboard, label and form semantics. */
+:root{
+ --choice-size:20px;
+ --choice-radius:6px;
+ --choice-outline:#9788ab;
+ --choice-active:var(--accent);
+ --choice-check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m5 12 4 4L19 6' fill='none' stroke='white' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+ --choice-dash:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12h12' stroke='white' stroke-width='2.7' stroke-linecap='round'/%3E%3C/svg%3E");
+ --choice-dot:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='5' fill='white'/%3E%3C/svg%3E");
+ --choice-neutral:#eef0f3;
+ --choice-neutral-border:#b9bec8;
+}
+/* Scope to real check/radio inputs: not selects, switches, tab navigation or text fields. */
+input:is([type="checkbox"],[type="radio"]){
+ appearance:none!important;-webkit-appearance:none!important;
+ box-sizing:border-box!important;display:inline-block;vertical-align:middle;
+ flex:0 0 var(--choice-size)!important;
+ width:var(--choice-size)!important;min-width:var(--choice-size)!important;max-width:var(--choice-size)!important;
+ height:var(--choice-size)!important;min-height:var(--choice-size)!important;max-height:var(--choice-size)!important;
+ padding:0!important;margin:0;
+ border:1.5px solid var(--choice-outline)!important;
+ border-radius:var(--choice-radius)!important;
+ background:var(--surface) center/82% no-repeat!important;
+ box-shadow:none!important;cursor:pointer;
+}
+input[type="radio"]{border-radius:50%!important}
+input:is([type="checkbox"],[type="radio"]):checked,
+input[type="checkbox"]:indeterminate{
+ border-color:var(--choice-active)!important;background-color:var(--choice-active)!important;
+}
+input[type="checkbox"]:checked{background-image:var(--choice-check)!important}
+input[type="checkbox"]:indeterminate{background-image:var(--choice-dash)!important}
+input[type="radio"]:checked{background-image:var(--choice-dot)!important}
+input:is([type="checkbox"],[type="radio"]):focus-visible{
+ outline:2px solid var(--accent)!important;outline-offset:3px!important;
+}
+input:is([type="checkbox"],[type="radio"]):disabled{opacity:.58;cursor:not-allowed}
+/* The same vector glyph for vote selections and correct-answer badges.
+   The projector keeps its existing larger responsive dimensions. */
+.consensus-selected,.card-play-mark,.geo-result-mark{
+ display:inline-block!important;flex:0 0 var(--choice-size)!important;
+ width:var(--choice-size)!important;height:var(--choice-size)!important;
+ min-width:var(--choice-size);margin-inline-start:auto;
+ border-radius:var(--choice-radius)!important;font-size:0!important;
+ background:var(--choice-active) var(--choice-check) center/82% no-repeat!important;
+}
+.consensus-option:not(.is-chosen) .consensus-selected{visibility:hidden}
+.consensus-option.is-chosen .consensus-selected{visibility:visible}
+.card-play-mark,.geo-result-mark{
+ background-color:var(--success)!important;
+}
+.projection-answer-success{border-radius:var(--choice-radius)!important}
+@media(forced-colors:active){
+ input:is([type="checkbox"],[type="radio"]){
+  appearance:auto!important;-webkit-appearance:auto!important;
+  background:revert!important;border:revert!important;forced-color-adjust:auto;
+ }
+ input:is([type="checkbox"],[type="radio"]):checked,
+ input[type="checkbox"]:indeterminate{background:revert!important;border:revert!important}
+ input:is([type="checkbox"],[type="radio"]):focus-visible{outline-color:Highlight!important}
+ .consensus-selected,.card-play-mark,.geo-result-mark{
+  background:Highlight!important;color:HighlightText!important;
+  font-size:16px!important;text-align:center;line-height:var(--choice-size);
+ }
+}
