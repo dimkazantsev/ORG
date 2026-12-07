@@ -1809,7 +1809,7 @@ function moderatorSlideMarkup(slide,s,total,live){
   const sec=Math.max(0,Math.ceil((Date.parse(s.ends_at)-Date.now()-state.clockOffset)/1000))||0;
   return '<article class="moderator-slide is-current host-rules-slide" data-kind="activity">'+QwizStage.miniRulesMarkup(slide.mode,sec,'hostRulesClock')+'</article>';
  }
- const title=slide.kind==='question'?'Вопрос '+(Number(slide.index)+1)+' / '+total:slide.title;
+ const title=live&&s.phase==='intermission'&&s.activity?.type==='round_stats'?'Итоги раунда':slide.kind==='question'?(live&&s.phase==='result'?'Итоги вопроса ':'Вопрос ')+(Number(slide.index)+1)+' / '+total:slide.title;
  const image=typeof slide.media_url==='string'&&/^https:\/\//i.test(slide.media_url)&&!/(rutube\.ru\/|\.(mp4|webm|mp3|ogg|wav)(?:$|[?#]))/i.test(slide.media_url)
   ?'<div class="moderator-slide-image"><img loading="lazy" decoding="async" src="'+esc(slide.media_url)+'" alt="Иллюстрация вопроса"></div>':'';
  const choices=Array.isArray(slide.options)&&slide.kind==='question'?slide.options.map((choice,index)=>{
@@ -1827,9 +1827,12 @@ function moderatorSlideMarkup(slide,s,total,live){
  const mode=slide.mode&&slide.mode!=='russia_map';
  const status=live&&s.phase==='intermission'&&(map||mode)
    ?'<div class="moderator-slide-live" role="status"><span>Загружаем показатели раунда…</span></div>':'';
- const metrics=live&&['team_stats','player_stats'].includes(slide.type)
+ const roundStats=live&&s.phase==='intermission'&&s.activity?.type==='round_stats';
+ const roundRows=s.round_results||{};
+ const rankRows=(rows,label)=>'<section class="moderator-round-rank"><h5>'+label+'</h5><div class="moderator-slide-metrics">'+(rows||[]).map((x,i)=>'<div><span>'+esc((i+1)+'. '+(x.nickname||x.name||'Участник'))+'</span><b>'+Number(x.score||0).toLocaleString('ru-RU')+'</b></div>').join('')+'</div></section>';
+ const metrics=roundStats?'<div class="moderator-round-results">'+rankRows(roundRows.teams,'Команды')+rankRows(roundRows.players,'Участники')+'</div>':live&&['team_stats','player_stats'].includes(slide.type)
    ?'<div class="moderator-slide-metrics">'+
-    (slide.type==='player_stats'?(s.public_stats?.players||[]).slice(0,5).map(x=>'<div><span>'+esc(x.nickname||x.name||'Игрок')+'</span><b>'+Number(x.score||0)+'</b></div>').join(''):
+    (slide.type==='player_stats'?(s.public_stats?.players||[]).map(x=>'<div><span>'+esc(x.nickname||x.name||'Игрок')+'</span><b>'+Number(x.score||0)+'</b></div>').join(''):
     (s.teams||[]).slice().sort((a,b)=>Number(b.score)-Number(a.score)).map(x=>'<div><span>'+esc(x.name)+'</span><b>'+Number(x.score||0)+'</b></div>').join(''))+'</div>':'';
  const prompt=slide.prompt||'';
  return '<article class="moderator-slide is-current'+(map?' has-map':'')+'" data-kind="'+esc(slide.kind)+'">'+
@@ -1877,7 +1880,9 @@ async function updateModeratorSlides(s){
  const key=[s.code,s.phase,s.index,s.activity?.title,s.activity?.type,s.activity?.settings?.arcade_mode].join(':');
  moderatorDeckPending={key,state:s};
  if(key===moderatorDeckKey){
+  const changed=moderatorDeck&&s.activity?.type==='round_stats'&&JSON.stringify(moderatorDeck.state.round_results)!==JSON.stringify(s.round_results);
   if(moderatorDeck)moderatorDeck.state=s;
+  if(changed&&moderatorSlideSelected===1)chooseModeratorSlide(1);
   if(moderatorSlideSelected===1)void updateModeratorLiveStats(s);
   return;
  }

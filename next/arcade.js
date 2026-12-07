@@ -443,13 +443,15 @@ window.QwizArcade=(()=>{
     (result?'<div class="roulette-legend"><span><i class="is-red"></i>Убит · пропуск раунда</span><span><i class="is-green"></i>Выжил · продолжает игру</span></div><div class="roulette-totals"><span><b>'+Number(r.survived||0)+'</b> выжили</span><span><b>'+Number(r.eliminated||0)+'</b> пропускают ход</span></div>':'<div class="roulette-progress"><span data-roulette-progress>Ставки: '+Number(r.accepted||0)+' / '+Number(r.eligible_count||0)+'</span>'+(selected&&player?'<strong>Ваша ставка: № '+selected+'</strong>':'')+'</div>')+
     '<p class="roulette-status" data-arcade-alert role="status"></p></section>';
  }
- function rouletteSound(){
+ async function rouletteSound(){
   // A brief digital sound effect, respecting the existing volume and mute settings.
-  const audio=window.QwizStage?.audio,c=audio?.context;if(!audio?.enabled||!c||c.state!=='running'||document.hidden||!audio.volume)return;
-  try{const length=Math.floor(c.sampleRate*.22),b=c.createBuffer(1,length,c.sampleRate),d=b.getChannelData(0);
-   for(let i=0;i<length;i++)d[i]=(Math.random()*2-1)*Math.exp(-i/(length*.14));
+  const audio=window.QwizStage?.audio;if(!audio?.enabled||document.hidden||!audio.volume)return;
+  if(!(await audio.unlock()))return;
+  const c=audio.context;if(!c||c.state!=='running')return;
+  try{const length=Math.floor(c.sampleRate*.36),b=c.createBuffer(1,length,c.sampleRate),d=b.getChannelData(0);
+   for(let i=0;i<length;i++)d[i]=((Math.random()*2-1)*.8+Math.sin(2*Math.PI*95*i/c.sampleRate)*.2)*Math.exp(-i/(length*.12));
    const src=c.createBufferSource(),gain=c.createGain(),filter=c.createBiquadFilter();
-   src.buffer=b;filter.type='lowpass';filter.frequency.value=2300;gain.gain.value=Math.min(.75,Math.max(0,audio.volume)*.75);
+   src.buffer=b;filter.type='lowpass';filter.frequency.value=3100;gain.gain.value=Math.min(.85,Math.max(0,audio.volume)*1.25);
    src.connect(filter);filter.connect(gain);gain.connect(c.destination);src.start();src.onended=()=>{src.disconnect();filter.disconnect();gain.disconnect()};
   }catch{}
  }
@@ -479,6 +481,7 @@ window.QwizArcade=(()=>{
  }
  async function roulettePick(tr,slot){
   const v=tr.view;if(tr.closed||tr.rouletteBusy||!v?.roulette?.can_pick||v.roulette.stage!=='betting'||left(v.ends_at,tr)<=0||!Number.isInteger(slot)||slot<1||slot>8)return;
+  void window.QwizStage?.audio?.unlock();
   tr.rouletteBusy=true;paintRoulette(tr);
   try{
    const {data,error}=await tr.client.rpc('qwiz_roulette_pick',{p_room:tr.roomId,p_card:v.card_position,p_slot:slot});

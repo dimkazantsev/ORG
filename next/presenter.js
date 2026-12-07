@@ -202,7 +202,7 @@ function finalShow(state){
   '<div class="finale-trophy" aria-hidden="true"><svg viewBox="0 0 168 148" fill="none"><defs><linearGradient id="qwizCupGrad" x1="25" y1="0" x2="150" y2="130"><stop stop-color="#d1a3ff"/><stop offset=".55" stop-color="#9e62ef"/><stop offset="1" stop-color="#6c39d0"/></linearGradient></defs><path d="M47 24h74v47c0 28-18 46-37 46S47 99 47 71V24Z" fill="url(#qwizCupGrad)" stroke="#fff" stroke-width="3"/><path d="M47 36H23v13c0 26 13 38 33 38M121 36h24v13c0 26-13 38-33 38" stroke="#b58aeb" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M84 116v15m-23 3h46" stroke="#8148cc" stroke-width="10" stroke-linecap="round"/><path d="m84 45 7 14 15 2-11 11 3 16-14-7-14 7 3-16-11-11 15-2Z" fill="#fff3c9"/></svg></div></div>'+
   '<div class="finale-summary"><div><i aria-hidden="true">?</i><strong>'+stats.length+'</strong><span>'+({one:'вопрос',few:'вопроса',many:'вопросов'})[new Intl.PluralRules('ru').select(stats.length)]+'</span></div>'+
   '<div><i aria-hidden="true">♙</i><strong>'+answered+'</strong><span>'+({one:'ответ',few:'ответа',many:'ответов'})[new Intl.PluralRules('ru').select(answered)]+' участников</span></div>'+
-  '<div><i aria-hidden="true">✓</i><strong>'+accuracy+'%</strong><span>верных ответов</span></div></div>'+
+  '<div><i aria-hidden="true">'+QwizStage.uiIcon('check')+'</i><strong>'+accuracy+'%</strong><span>верных ответов</span></div></div>'+
   '<div class="projection-round-columns"><section class="stage-team-results"><h2><span class="finale-heading-icon">♛</span>Рейтинг команд</h2><p class="finale-panel-caption">Финальные результаты игры</p>'+list(teams)+'</section>'+
   '<section class="stage-player-results"><h2><span class="finale-heading-icon">♙</span>Личный рейтинг</h2><p class="finale-panel-caption">Финальные результаты участников</p>'+list(players)+'</section></div>'+
   '<p class="projection-final-footnote">Полная статистика игры доступна каждому участнику на его устройстве.</p>'+
@@ -285,7 +285,7 @@ function questionScene(state){
    '<div class="projection-answer-single">'+answerLetter+
     '<div class="projection-answer-primary">'+answerArt+
       (answerArt&&(q.kind==='flag'||q.flag_assembly)?'':'<strong class="projection-answer-text">'+escapeText(answerText)+'</strong>')+'</div>'+
-    '<span class="projection-answer-success" aria-hidden="true">✓</span>'+
+    '<span class="projection-answer-success" aria-hidden="true">'+QwizStage.uiIcon('check')+'</span>'+
    '</div>'+
    (explanation&&!q.flag_assembly?'<p class="projection-answer-explanation">'+escapeText(explanation)+'</p>':'')+
    (q.kind==='audio'||QwizStage.isLiteraturePrompt(q.prompt)?QwizStage.sourceLinks(answer):'')+

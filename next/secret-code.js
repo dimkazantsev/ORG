@@ -28,7 +28,8 @@ window.QwizSecretCode=(()=>{
   scene.dataset.secretState=data.phase;
   scene.closest('[data-arcade-root]')?.classList.remove('is-reading-rules');
   phase.textContent={ready:'ПОДГОТОВКА КОДА',show:'ЗАПОМНИТЕ СИМВОЛ',answer:'ВОССТАНОВИТЕ КОД',result:'ИТОГИ РАУНДА'}[data.phase];
-  center.textContent=data.phase==='show'?glyph(data.symbol):data.phase==='answer'?'🔒':data.phase==='result'?'✓':'✦';
+  if(data.phase==='result'){if(!center.querySelector('svg'))center.innerHTML=window.QwizStage.uiIcon('check');}
+  else center.textContent=data.phase==='show'?glyph(data.symbol):data.phase==='answer'?'🔒':'✦';
   tick(tr);
   progress.textContent=data.phase==='show'?data.index+' / '+data.length:
     data.phase==='ready'?'Синхронизация времени':

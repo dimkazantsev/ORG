@@ -627,3 +627,25 @@ input[type="checkbox"]{accent-color:#7545d1}
  #generalDialog .round-settings-footer{gap:6px}
  #generalDialog .round-settings-footer .small-help{line-height:1.3}
 }
+
+#projectionMain .projection-round-columns{align-items:stretch;grid-template-columns:repeat(2,minmax(0,1fr))}
+#projectionMain .projection-round-columns>section{align-self:stretch;min-width:0;overflow:hidden}
+#projectionMain .projection-round-leaders li{background:#f9f6ff;border-color:#e8def7;min-width:0}
+#projectionMain .projection-round-leaders li b::after{content:none}
+#projectionMain .projection-answer-success svg{width:58%;height:58%;stroke-width:2.6}
+[data-secret-symbol] svg{width:clamp(44px,12vw,84px);height:clamp(44px,12vw,84px);color:#6d45c5}
+#liveConsole .moderator-round-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+#liveConsole .moderator-round-rank{min-width:0;max-height:36vh;overflow:auto;border:1px solid #e9def8;background:#faf7ff;border-radius:14px;padding:10px}
+#liveConsole .moderator-round-rank h5{margin:0 0 7px;font-size:14px}
+#liveConsole .moderator-round-rank .moderator-slide-metrics{grid-template-columns:minmax(0,1fr);gap:5px}
+#liveConsole .moderator-round-rank .moderator-slide-metrics>div{display:flex;justify-content:space-between;gap:6px;background:#fff;border-radius:9px;padding:7px;align-items:center}
+#liveConsole .moderator-round-rank .moderator-slide-metrics b{flex:none;font-variant-numeric:tabular-nums}
+.arcade-secret-choices{grid-template-columns:repeat(auto-fit,minmax(min(100%,46px),1fr));max-width:420px;margin-inline:auto}
+.arcade-secret-choices button{display:grid;place-items:center;line-height:1;padding:4px}
+.arcade-tap-btn.arcade-tap-center{border-radius:28px;border:2px solid #fff9;background:linear-gradient(155deg,#9769ed,#6333ca);box-shadow:0 6px 0 #452397,0 12px 30px #6f43c84d;color:#fff;font-weight:900;letter-spacing:.025em;touch-action:manipulation}
+.arcade-tap-btn.arcade-tap-center:active{transform:translateY(3px);box-shadow:0 3px 0 #452397}
+@media(max-width:600px){
+ #projectionMain .projection-round-columns,#liveConsole .moderator-round-results{grid-template-columns:minmax(0,1fr)}
+ .arcade-secret-choices{grid-template-columns:repeat(5,minmax(0,1fr));max-width:340px}
+ #liveConsole .moderator-round-rank{max-height:30vh}
+}
