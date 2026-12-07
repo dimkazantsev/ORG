@@ -1,6 +1,6 @@
 /* QWIZ-PARTY PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-20261208-cinema-stall-v128';
+const VERSION='qwiz-pwa-shell-20261208-cinema-ios-v129';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const SDK='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
@@ -45,7 +45,7 @@ self.addEventListener('fetch',event=>{
  if(url.origin!==self.location.origin)return; // all API/auth/other CDN traffic is network-only
  if(!url.pathname.startsWith(ROOT.pathname))return;
  // Native media must use HTTP byte ranges; Cache.put rejects partial 206 responses.
- if(req.headers.has('range')||url.pathname.startsWith(new URL('./assets/music-v1/',ROOT).pathname))return;
+ if(req.headers.has('range')||req.destination==='video'||url.pathname.startsWith(new URL('./media/cinema/',ROOT).pathname)||url.pathname.startsWith(new URL('./assets/music-v1/',ROOT).pathname))return;
  if(url.pathname.includes('/rest/')||url.pathname.includes('/auth/')||url.pathname.includes('/realtime/'))return;
  if(req.mode==='navigate'){
   if(!pagePaths.has(url.pathname))return;
