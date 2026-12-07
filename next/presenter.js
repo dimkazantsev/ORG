@@ -9,7 +9,7 @@ let room=cardPreview?'':query.get('room')?.trim().toUpperCase()||'';
 const $=id=>document.getElementById(id);
 const escapeText=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Saved-room labels can be legacy; projector must display the same name as phones.
-const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
+const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Дуэль капитанов',sequence_memory:'Секретный код'};
 const screenArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_roulette':a.icon}:a};
 const ctx={client:null,last:null,channel:null,local:null,checking:false,timer:null,previousQuestion:-2,finalStep:0,finalTimer:null,sound:false,audio:null,lastReleaseAttempt:0,verifiedAt:null,offset:0,renderKey:''};
 const seconds=t=>Math.max(0,Math.ceil((Date.parse(t)-Date.now()-ctx.offset)/1000))||0;
@@ -151,21 +151,26 @@ function automaticRoundStandings(state){
  '<span>'+(reward.tone==='harm'?'Против команды ':'Для команды ')+escapeText(reward.target)+'</span></div>':'';
  // On a short 720p projector display the leading rows at a readable scale.
  // All participants retain their complete individual scoreboard on their own device.
- const displayLimit=window.innerHeight<900?5:8;
+ const displayLimit=window.innerWidth<=800?3:window.innerHeight<600?3:window.innerHeight<900?5:8;
+ const modeTitle=QwizStage.miniGameRules[d.mode]?.title;
+ const modeSubtitle=d.mode==='blitz'?'Русская рулетка · продолжение игры':d.mode==='captain'?'Дуэль капитанов · найденные пары':d.mode==='tug'?'Тап-баттл · нажатия команды':modeTitle;
  const teamNames=new Map((state.teams||[]).map(t=>[String(t.id),String(t.name||'')])); 
- const list=(rows,unit)=>'<ol class="projection-round-leaders">'+rows.slice(0,displayLimit).map((r,i)=>
- '<li><span>'+(i+1)+'</span><strong>'+escapeText(r.nickname||r.name||'Участник')+
+ const list=(rows,unit)=>!rows.length?'<p class="round-empty">Результаты пока недоступны</p>':'<ol class="projection-round-leaders">'+rows.slice(0,displayLimit).map((r,i)=>
+ '<li class="'+(i===0?'is-leader':'')+'"><span>'+(i+1)+'</span><strong>'+escapeText(r.nickname||r.name||'Участник')+
  (unit==='players'&&(r.team_name||teamNames.get(String(r.team_id||'')))?'<small class="projection-player-team">Команда: '+escapeText(r.team_name||teamNames.get(String(r.team_id)))+'</small>':'')+
  '</strong><b>'+
  Math.round(Number(r.score||0)).toLocaleString('ru-RU',{maximumFractionDigits:0})+'</b></li>').join('')+'</ol>'+
- (rows.length>displayLimit?'<p class="projection-rank-more">Ещё '+(rows.length-displayLimit)+' · полный список доступен участникам</p>':'');
+ (rows.length>displayLimit?'<p class="projection-rank-more">Ещё '+(rows.length-displayLimit)+' · в рейтинге</p>':'');
  $('projectionMain').innerHTML='<section class="projection-round-results" aria-label="Результаты завершённого раунда">'+
- (d.mode?'<span class="projection-eyebrow">РАУНД ЗАВЕРШЁН · РЕЗУЛЬТАТЫ</span>':'')+'<h1>Итоги раунда</h1>'+rewardBanner+
+ '<span class="projection-eyebrow">'+(modeTitle?'МИНИ-ИГРА ЗАВЕРШЕНА':'КОМАНДНЫЙ И ЛИЧНЫЙ РЕЙТИНГ')+'</span><h1>'+(modeTitle?'Итоги мини-игры':'Итоги раунда')+'</h1>'+
+ (modeSubtitle?'<p class="round-results-note">'+escapeText(modeSubtitle)+'</p>':'')+rewardBanner+
  '<div class="projection-round-columns"><section aria-label="Результаты команд"><h2>Команды <small>· '+escapeText(d.team_unit||'очки')+'</small></h2>'+list(teams,'teams')+'</section>'+
  '<section aria-label="Результаты участников"><h2>Участники <small>· '+escapeText(d.player_unit||'баллы')+'</small></h2>'+list(players,'players')+'</section></div>'+
  '<p>Следующий этап через <strong id="projectorResultCountdown">'+(state.ends_at?seconds(state.ends_at):'—')+'</strong> сек.</p></section>';
 }
 function roundIntroScene(state){
+ const mode=state.activity?.settings?.arcade_mode||state.activity?.settings?.queued_settings?.arcade_mode;
+ if(QwizStage.miniGameRules[mode]){$('projectionMain').innerHTML=QwizStage.miniRulesMarkup(mode,seconds(state.ends_at),'countdownNumber');return;}
  const title=state.activity?.title||'Новый раунд',icon=state.activity?.icon||'flag';
  const art=QwizStage.roundIconSvg(icon);
  $('projectionMain').innerHTML='<section class="projection-intro-card" aria-label="Представление следующего раунда">'+
@@ -200,7 +205,7 @@ function finalShow(state){
   '<div class="finale-trophy" aria-hidden="true"><svg viewBox="0 0 168 148" fill="none"><defs><linearGradient id="qwizCupGrad" x1="25" y1="0" x2="150" y2="130"><stop stop-color="#d1a3ff"/><stop offset=".55" stop-color="#9e62ef"/><stop offset="1" stop-color="#6c39d0"/></linearGradient></defs><path d="M47 24h74v47c0 28-18 46-37 46S47 99 47 71V24Z" fill="url(#qwizCupGrad)" stroke="#fff" stroke-width="3"/><path d="M47 36H23v13c0 26 13 38 33 38M121 36h24v13c0 26-13 38-33 38" stroke="#b58aeb" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M84 116v15m-23 3h46" stroke="#8148cc" stroke-width="10" stroke-linecap="round"/><path d="m84 45 7 14 15 2-11 11 3 16-14-7-14 7 3-16-11-11 15-2Z" fill="#fff3c9"/></svg></div></div>'+
   '<div class="finale-summary"><div><i aria-hidden="true">?</i><strong>'+stats.length+'</strong><span>'+({one:'вопрос',few:'вопроса',many:'вопросов'})[new Intl.PluralRules('ru').select(stats.length)]+'</span></div>'+
   '<div><i aria-hidden="true">♙</i><strong>'+answered+'</strong><span>'+({one:'ответ',few:'ответа',many:'ответов'})[new Intl.PluralRules('ru').select(answered)]+' участников</span></div>'+
-  '<div><i aria-hidden="true">✓</i><strong>'+accuracy+'%</strong><span>верных ответов</span></div></div>'+
+  '<div><i aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></i><strong>'+accuracy+'%</strong><span>верных ответов</span></div></div>'+
   '<div class="projection-round-columns"><section class="stage-team-results"><h2><span class="finale-heading-icon">♛</span>Рейтинг команд</h2><p class="finale-panel-caption">Финальные результаты игры</p>'+list(teams)+'</section>'+
   '<section class="stage-player-results"><h2><span class="finale-heading-icon">♙</span>Личный рейтинг</h2><p class="finale-panel-caption">Финальные результаты участников</p>'+list(players)+'</section></div>'+
   '<p class="projection-final-footnote">Полная статистика игры доступна каждому участнику на его устройстве.</p>'+
@@ -248,7 +253,7 @@ function projectionAssemblyPalette(question){
 }
 function questionScene(state){
  const q=state.question;
- const media=q.kind==='video'?(state.phase!=='question'&&QwizStage.rutubeSegment(q.media_url)?'':QwizStage.videoMarkup(q.media_url,'projection-video',q.illustration_url)):
+ const media=q.kind==='video'?(state.phase!=='question'?'':QwizStage.videoMarkup(q.media_url,'projection-video',q.illustration_url)):
   q.kind==='audio'?QwizStage.audioMarkup(q.media_url,'projection-audio'):'';
  // Projector displays choice pictures during the question without answer markers.
  // Server reveals the correct answer only after the result phase begins.
@@ -283,7 +288,7 @@ function questionScene(state){
    '<div class="projection-answer-single">'+answerLetter+
     '<div class="projection-answer-primary">'+answerArt+
       (answerArt&&(q.kind==='flag'||q.flag_assembly)?'':'<strong class="projection-answer-text">'+escapeText(answerText)+'</strong>')+'</div>'+
-    '<span class="projection-answer-success" aria-hidden="true">✓</span>'+
+    '<span class="projection-answer-success" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></span>'+
    '</div>'+
    (explanation&&!q.flag_assembly?'<p class="projection-answer-explanation">'+escapeText(explanation)+'</p>':'')+
    (q.kind==='audio'||QwizStage.isLiteraturePrompt(q.prompt)?QwizStage.sourceLinks(answer):'')+
@@ -358,6 +363,9 @@ function questionScene(state){
   const main=$('projectionMain'),scene=main?.firstElementChild;
   if(!main||!scene||main.clientHeight<100||main.clientWidth<100)return;
   if(scene.matches('.lobby-cinematic')){scene.style.zoom='1';return;}
+  if(scene.matches('.projection-round-results')&&window.innerWidth<=800){
+   scene.style.zoom='1';scene.style.flexShrink='0';scene.dataset.fittedZoom='1';return;
+  }
   if(scene.matches('.projection-lobby.has-team-entry')){
    fitTeamLobby(main,scene);
    return;
@@ -410,7 +418,11 @@ function questionScene(state){
   scene.style.flexShrink='0';
   scene.style.maxHeight='none';
   scene.style.marginTop='0';scene.style.marginBottom='0';
-  const availW=Math.max(100,main.clientWidth-12),availH=Math.max(90,main.clientHeight-12);
+  const isRoundResults=scene.matches('.projection-round-results');
+  const mainStyle=isRoundResults?getComputedStyle(main):null;
+  const padding=(a,b)=>mainStyle?(parseFloat(mainStyle[a])||0)+(parseFloat(mainStyle[b])||0):0;
+  const availW=Math.max(100,main.clientWidth-12-padding('paddingLeft','paddingRight')),
+        availH=Math.max(90,main.clientHeight-12-padding('paddingTop','paddingBottom'));
   const measure=()=>({w:Math.max(scene.scrollWidth,scene.getBoundingClientRect().width),
                        h:Math.max(scene.scrollHeight,scene.getBoundingClientRect().height)});
   const m=measure();
@@ -454,9 +466,11 @@ function applyProjectionSettings(settings){
    QwizStage.audio.enabled=sound;
  }
 }
+let latestCinemaProjectionState=null;
 function render(state){
+ latestCinemaProjectionState=state;
  const main=$('projectionMain');
- if(!cardPreview&&QwizStage.holdCinema(main,state.code,state.index,state.phase,()=>render(state)))return;
+ if(!cardPreview&&QwizStage.holdCinema(main,state.code,state.index,state.phase,()=>render(latestCinemaProjectionState)))return;
  delete main.dataset.cinemaHold;
  if(state?.activity)state={...state,activity:screenArcadeActivity(state.activity)};
  applyProjectionSettings(state.screen_settings);
@@ -470,7 +484,7 @@ function render(state){
  $('projectionPlay').hidden=cardPreview||!state.code;$('projectionPlay').href=link(state.code);
  // Public display always has a single QR during lobby, including existing rooms.
  if(state.phase==='lobby'&&!state.team_lobby)state={...state,team_lobby:{mode:'legacy',confirmed:false,team_count:(state.lobby_teams||[]).length,captain_count:0,captains_ready:false}};
- const key=[state.code,state.phase,state.index,state.activity?.title,state.activity?.type,state.activity?.settings?.arcade_mode,state.team_lobby?.mode,state.team_lobby?.team_count,state.team_lobby?.confirmed,state.team_lobby?.captains_ready,state.team_lobby?.captain_count,state.question?.prompt,state.question?.kind, ...(state.phase==='lobby'?(state.lobby_teams||[]).map(t=>[t.id,t.name,t.members??t.players].join('/')):[])].join(':');
+ const key=[state.code,state.phase,state.index,state.activity?.title,state.activity?.type,state.activity?.settings?.arcade_mode,state.team_lobby?.mode,state.team_lobby?.team_count,state.team_lobby?.confirmed,state.team_lobby?.captains_ready,state.team_lobby?.captain_count,state.question?.prompt,state.question?.kind,state.question?.media_url, ...(state.phase==='lobby'?(state.lobby_teams||[]).map(t=>[t.id,t.name,t.members??t.players].join('/')):[])].join(':');
  if(key===ctx.renderKey){
   if(state.phase==='intermission'&&state.activity?.type==='round_stats'&&$('projectorResultCountdown')){
    $('projectorResultCountdown').textContent=state.ends_at?seconds(state.ends_at):'—';

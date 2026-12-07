@@ -45,9 +45,20 @@ for(const w of [320,768,1440]){
   await expect(page.locator('#roundCards')).toBeHidden();
   const rows=page.locator('.build-bonus-row');
   await expect(rows).toHaveCount(2);
-  await expect(rows.first().locator('summary')).toContainText('пропуск раунда');
+  await expect(rows.first().locator('summary')).toContainText('Пропуск одного раунда');
+  for(const row of await rows.all()){
+   await expect(row).not.toHaveAttribute('open','');
+   await expect(row.locator('summary strong')).not.toHaveText(/^\d+\./);
+  }
+  await expect(rows.first().locator('input:visible')).toHaveCount(0);
+  await rows.first().locator('summary').click();
+  await expect(rows.first().locator('input:visible')).toHaveCount(1);
+  await rows.first().locator('summary').click();
   await expect(rows.first().locator('input:visible')).toHaveCount(0);
   await expect(page.locator('#teamLabBonusPositive')).toBeHidden();
+  await expect(page.locator('#buildBonuses .build-bonus-guide')).toHaveCount(0);
+  await expect(page.locator('#buildCheck #buildTeamSimulation #buildBonusGuide')).toHaveCount(1);
+  await expect(page.locator('#buildBonusGuide')).toHaveJSProperty('open',false);
   await expect(page.locator('[data-shared-bonus="arcade_score_points"]')).toHaveCount(0);
   await expect(page.locator('[data-shared-bonus="arcade_seconds"]')).toBeVisible();
   await rows.last().locator('summary').click();
@@ -67,7 +78,7 @@ test('Common edits only apply to supported games and survive saving',async({page
  await boot(page);
  await page.evaluate(()=>{
   state.cards.splice(-1,0,{type:'bonus',title:'Тап-баттл',settings:{arcade_mode:'tug',bonus_percent:95}});
-  state.cards.splice(-1,0,{type:'duel',title:'Мэмори капитанов',settings:{arcade_mode:'captain'}});
+  state.cards.splice(-1,0,{type:'duel',title:'Дуэль капитанов',settings:{arcade_mode:'captain'}});
  });
  await bonusTab(page).click();
  const vote=page.locator('#buildVoteTime'),apply=page.locator('#buildApplyVote');
@@ -79,24 +90,24 @@ test('Common edits only apply to supported games and survive saving',async({page
  await expect(apply).toBeDisabled();
  await vote.fill('60');
  const duration=page.locator('[data-shared-bonus="arcade_seconds"]');
- await expect(duration).toHaveAttribute('min','90');
- await duration.fill('100');
+ await expect(duration).toHaveAttribute('min','5');
+ await duration.fill('3600');
  const score=page.locator('[data-shared-bonus="arcade_score_points"]');
  await expect(score).toHaveAttribute('max','10');
  await score.fill('7');
- await page.locator('[data-shared-bonus="bonus_percent"]').fill('80');
+ await page.locator('[data-shared-bonus="bonus_percent"]').fill('5');
  await page.locator('[data-shared-bonus="bonus_lead"]').fill('6');
  await page.locator('[data-shared-bonus="bonus_min_points"]').fill('2');
  expect(await page.evaluate(()=>state.cards[1].settings.bonus_vote_seconds)).toBeUndefined();
  await apply.click();
- await expect(page.locator('[data-shared-bonus="arcade_seconds"]')).toHaveValue('100');
+ await expect(page.locator('[data-shared-bonus="arcade_seconds"]')).toHaveValue('3600');
  const rows=page.locator('.build-bonus-row');
  await expect(rows).toHaveCount(4);
  await rows.nth(1).locator('summary').click();
  const challenge=rows.nth(1).locator('[data-special-challenge]');
  await expect(challenge).toBeVisible();
  await challenge.selectOption('4');
- await expect(rows.locator('[data-bonus-key]')).toHaveCount(0);
+ await expect(rows.locator('[data-bonus-key]')).toHaveCount(1);
  await page.locator('#saveBuild').click();
  await expect(page.locator('#buildSaveToast')).toHaveText('Сборка сохранена');
  const calls=await page.evaluate(()=>window.calls);
@@ -104,12 +115,12 @@ test('Common edits only apply to supported games and survive saving',async({page
  const saved=calls[0][1].p_input;
  expect(saved.description).toBe('Не потерять');
  const [intro,blitz,secret,tug,captain,finale]=saved.cards.map(c=>c.settings);
- expect(blitz).toMatchObject({arcade_score_points:9,arcade_seconds:100});
+ expect(blitz).toMatchObject({arcade_score_points:9,arcade_seconds:3600});
  expect(blitz.bonus_vote_seconds).toBeUndefined();
  expect(blitz.bonus_percent).toBeUndefined();
- expect(secret).toMatchObject({bonus_percent:80,bonus_lead:6,bonus_min_points:2,arcade_seconds:91,secret_challenge:4});
- expect(tug).toMatchObject({bonus_percent:80,bonus_lead:6,bonus_min_points:2,arcade_seconds:100});
- expect(captain).toMatchObject({bonus_lead:6,bonus_min_points:2,arcade_seconds:100});
+ expect(secret).toMatchObject({bonus_percent:5,bonus_lead:6,bonus_min_points:2,arcade_seconds:3600,secret_challenge:4});
+ expect(tug).toMatchObject({bonus_percent:5,bonus_lead:6,bonus_min_points:2,arcade_seconds:3600});
+ expect(captain).toMatchObject({bonus_lead:6,bonus_min_points:2,arcade_seconds:3600});
  expect(captain.bonus_percent).toBeUndefined();
  expect(intro.arcade_seconds).toBeUndefined();
  expect(finale.arcade_seconds).toBeUndefined();
@@ -159,7 +170,7 @@ test('Round timing is inline while the plan and launch tools start collapsed',as
 test('One roster setting applies to all four mini-games without changing other cards or sending extra requests',async({page})=>{
  await boot(page);
  await page.evaluate(()=>{
-  for(const [title,arcade_mode] of [['Тап-баттл','tug'],['Мэмори капитанов','captain']]){
+  for(const [title,arcade_mode] of [['Тап-баттл','tug'],['Дуэль капитанов','captain']]){
    state.cards.splice(-1,0,{type:'bonus',title,settings:{arcade_mode,arcade_score_points:15}});
   }
  });
@@ -167,12 +178,12 @@ test('One roster setting applies to all four mini-games without changing other c
  const control=page.getByRole('checkbox',{name:/Подстраивать под размер команд/});
  await expect(control).not.toBeChecked();
  await control.check();
- await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(4);
+ await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(3);
  expect(await page.evaluate(()=>window.calls)).toEqual([]);
  await page.locator('#saveBuild').click();
  await expect(page.locator('#buildSaveToast')).toHaveText('Сборка сохранена');
  const cards=await page.evaluate(()=>window.calls.find(([,args])=>args.p_action==='build_save')[1].p_input.cards);
- expect(cards.filter(c=>c.settings.adaptive_team_size).map(c=>c.settings.arcade_mode)).toEqual(['blitz','sequence_memory','tug','captain']);
+ expect(cards.filter(c=>c.settings.adaptive_team_size).map(c=>c.settings.arcade_mode)).toEqual(['sequence_memory','tug','captain']);
  expect(cards[0].settings.adaptive_team_size).toBeUndefined();
  await control.uncheck();
  await expect(page.locator('.build-bonus-row summary').filter({hasText:'Учёт размера команд'})).toHaveCount(0);
@@ -247,7 +258,7 @@ test('Mobile settings stay compact and secondary sections stay easy to reach',as
  await boot(page,390);
  await page.evaluate(()=>{
   state.cards.splice(-1,0,{type:'round',title:'Раунд',settings:{seconds:30,count:5}});
-  state.cards.splice(-1,0,{type:'duel',title:'Мэмори капитанов',settings:{arcade_mode:'captain'}});
+  state.cards.splice(-1,0,{type:'duel',title:'Дуэль капитанов',settings:{arcade_mode:'captain'}});
   state.cards.splice(-1,0,{type:'bonus',title:'Тап-баттл',settings:{arcade_mode:'tug'}});
  });
  await bonusTab(page).click();

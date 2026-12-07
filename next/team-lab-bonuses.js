@@ -17,10 +17,13 @@ window.QwizBonusExplorer=(()=>{
  ]);
  const get=id=>effects.find(x=>x.id===id);
  const rand=n=>Math.floor(Math.random()*n);
- let trial=null,used=0,initialised=false;
+ let trial=null,used=0,initialised=false,quickScores=[0,0];
+ const randomMembers=()=>2+rand(19);
+ const voterCount=()=>trial.members[trial.winner];
+ const majority=()=>Math.floor(voterCount()/2)+1;
  function scores(){
   const snap=window.QwizTeamLab?.snapshot?.();
-  return Array.isArray(snap?.scores)&&snap.scores.length===2?snap.scores.slice():[0,0];
+  return Array.isArray(snap?.scores)&&snap.scores.length===2?snap.scores.slice():quickScores.slice();
  }
  function allowedStrategy(winner,strategy){
   if(strategy==='support')return true;
@@ -64,19 +67,19 @@ window.QwizBonusExplorer=(()=>{
    keys.map(key=>{
     const count=votes.filter(v=>v===key).length;
     const name=key==='support'?'Усилить себя':key==='sabotage'?'Ослабить соперника':get(key)?.title||key;
-    return '<div><span>'+html(name)+'</span><b>'+count+'/3</b><span class="team-lab-vote-track"><i style="width:'+(count/3*100)+'%"></i></span></div>';
+    return '<div><span>'+html(name)+'</span><b>'+count+'/'+voterCount()+'</b><span class="team-lab-vote-track"><i style="width:'+(count/voterCount()*100)+'%"></i></span></div>';
    }).join('')+'</div>';
  }
  function display(){
   const panel=byId('teamLabBonusDemo');if(!panel||!trial)return;
   const winner=trial.winner===0?'Преподаватель':'Случайная команда';
   const rival=trial.winner===0?'Случайная команда':'Преподаватель';
-  const who=trial.winner===0?'Вы управляете тремя голосами: одно нажатие = 3 из 3.':
-   'Система независимо выбирает три голоса. Отсутствие большинства означает, что эффекта нет.';
+  const n=voterCount();
+  const who=trial.winner===0?'Одно нажатие — все '+n+' голосов за ваш выбор.':'Система независимо генерирует '+n+' голосов. При отсутствии большинства эффект не применяется.';
   const head='<div class="team-lab-demo-header"><span class="team-lab-demo-stage">ШАГ '+
    (trial.stage==='strategy'?'1/3':trial.stage==='option'?'2/3':'3/3')+
    ' · '+html(winner)+'</span><button type="button" data-bonus-reset>↻ Новое голосование</button></div>'+
-   '<p class="team-lab-demo-detail">'+html(who)+'</p>';
+   '<div class="team-lab-demo-roster"><span>Преподаватель: <b>'+trial.members[0]+'</b></span><span>Соперники: <b>'+trial.members[1]+'</b></span><span>Для большинства: <b>'+majority()+' из '+n+'</b></span></div><p class="team-lab-demo-detail">'+html(who)+'</p>';
   if(trial.stage==='strategy'){
    panel.innerHTML=head+'<h4>Команда-победитель выбирает стратегию</h4><div class="team-lab-demo-options">'+
    '<button type="button" data-demo-strategy="support"><strong>Усилить себя</strong><small>Зелёный маршрут · получить очки</small></button>'+
@@ -84,7 +87,7 @@ window.QwizBonusExplorer=(()=>{
   }else if(trial.stage==='option'){
    const arr=effects.filter(e=>e.tone===(trial.strategy==='support'?'positive':'negative'));
    panel.innerHTML=head+'<h4>Большинство определило маршрут: '+(trial.strategy==='support'?'усиление':'штраф')+'</h4>'+
-    '<p class="team-lab-demo-detail">Голоса за стратегию «'+(trial.strategy==='support'?'усилить себя':'ослабить соперника')+'»: '+trial.strategyVotes.filter(v=>v===trial.strategy).length+'/3. Теперь выбирается конкретный эффект; снова требуется минимум 2 из 3.</p>'+
+    '<p class="team-lab-demo-detail">Голоса за стратегию «'+(trial.strategy==='support'?'усилить себя':'ослабить соперника')+'»: '+trial.strategyVotes.filter(v=>v===trial.strategy).length+'/'+n+'. Теперь выбирается конкретный эффект; требуется минимум '+majority()+' из '+n+'.</p>'+
     '<div class="team-lab-demo-options">'+arr.map(e=>'<button type="button" data-demo-option="'+e.id+'"><strong>'+
        html(e.title)+' · '+html(e.value)+'</strong><small>'+html(e.detail)+'</small></button>').join('')+'</div>'+votesBlock();
   }else{
@@ -99,9 +102,9 @@ window.QwizBonusExplorer=(()=>{
      '<span aria-hidden="true">→</span><div><small>ПОСЛЕ</small><b>'+trial.after+'</b></div></div>'+
      '<p class="team-lab-demo-detail">Расчёт: '+html(effect.formula)+'. '+html(effect.detail)+'</p>'+
      '<p class="team-lab-demo-note">В настоящей комнате эффект возникает после двух голосований большинства победившей команды и применяется в следующем обычном раунде с вопросами. Здесь — моментальный локальный расчёт для проверки.</p>'+
-     (trial.applied?'<div class="team-lab-feedback" role="status">Тестовый счёт изменён на '+(trial.delta>0?'+':'')+trial.delta+'; в журнале зафиксирован эффект.</div>':
+     (trial.applied?'<div class="team-lab-feedback" role="status">Тестовый счёт изменён на '+(trial.delta>0?'+':'')+trial.delta+(window.QwizTeamLab?.snapshot?.()?'; в журнале зафиксирован эффект.':'.')+'</div>':
        '<button class="team-lab-primary" type="button" data-demo-apply>Применить к тестовому счёту</button>'):
-    '<h4>Эффект не получен</h4><p class="team-lab-demo-note">Три голоса разошлись: большинство не выбрало один вариант. В настоящей игре бонус не начисляется.</p>')+
+    '<h4>Эффект не получен</h4><p class="team-lab-demo-note">Голоса распределились без строгого большинства. В настоящей игре бонус не начисляется.</p>')+
     '<div class="team-lab-demo-votes-summary" aria-label="Итоги голосований">'+
      '<div><strong>Этап 1 · Стратегия:</strong> '+html(votesSummary(trial.strategyVotes))+'</div>'+
      '<div><strong>Этап 2 · Эффект:</strong> '+html(votesSummary(trial.optionVotes))+'</div>'+
@@ -114,15 +117,15 @@ window.QwizBonusExplorer=(()=>{
   if(!effect){trial={...trial,stage:'result',effect:null,strategyVotes:trial.strategyVotes||[],optionVotes:trial.votes||[]};display();return}
   const recipient=effect.tone==='negative'?1-trial.winner:trial.winner;
   const before=Math.max(0,Math.round(Number(scores()[recipient])||0));
-  const change=value(id,before,3);
+  const change=value(id,before,trial.members[recipient]);
   trial={...trial,stage:'result',effect:id,target:recipient,before,delta:change,after:before+change,
    optionVotes:trial.votes.slice(),applied:false};
   display();
  }
  function selectStrategy(strategy){
   if(!trial||trial.stage!=='strategy'||!allowedStrategy(trial.winner,strategy))return;
-  trial.votes=trial.winner===0?[strategy,strategy,strategy]:
-   Array.from({length:3},()=>rand(2)===0?'support':'sabotage');
+  trial.votes=trial.winner===0?Array(voterCount()).fill(strategy):
+   Array.from({length:voterCount()},()=>rand(2)===0?'support':'sabotage');
   const picked=winningChoice(trial.votes);
   trial.strategyVotes=trial.votes.slice();
   if(!picked){trial.stage='result';trial.effect=null;trial.optionVotes=[];display();return}
@@ -132,15 +135,19 @@ window.QwizBonusExplorer=(()=>{
   if(!trial||trial.stage!=='option')return;
   const opts=effects.filter(x=>x.tone===(trial.strategy==='support'?'positive':'negative')).map(x=>x.id);
   if(!opts.includes(choice))return;
-  trial.votes=trial.winner===0?[choice,choice,choice]:
-   Array.from({length:3},()=>opts[rand(opts.length)]);
+  trial.votes=trial.winner===0?Array(voterCount()).fill(choice):
+   Array.from({length:voterCount()},()=>opts[rand(opts.length)]);
   effectComplete(winningChoice(trial.votes));
  }
  function restart(){
   const winner=Number(byId('teamLabBonusWinner')?.value||0);
-  trial={stage:'strategy',winner:winner===1?1:0,strategy:null,strategyVotes:[],optionVotes:[],votes:[],effect:null,applied:false};
+  const liveMembers=window.QwizTeamLab?.snapshot?.()?.members;
+  const members=Array.isArray(liveMembers)&&liveMembers.length===2?liveMembers.slice():[randomMembers(),randomMembers()];
+  trial={stage:'strategy',winner:winner===1?1:0,members,strategy:null,strategyVotes:[],optionVotes:[],votes:[],effect:null,applied:false};
+  byId('teamLabBonusFeedback').textContent=window.QwizTeamLab?.snapshot?.()?'Используется счёт запущенной симуляции. Эффект применяется только после подтверждения.':'Отдельный локальный счёт: преподаватель '+quickScores[0]+' · соперники '+quickScores[1]+'. Сборка не требуется.';
   display();
  }
+ function reset(){trial=null;quickScores=[0,0];const panel=byId('teamLabBonusDemo');if(panel){panel.hidden=true;panel.replaceChildren()}const msg=byId('teamLabBonusFeedback');if(msg)msg.textContent='';}
  function init(){
   if(initialised||!byId('teamLabBonusExplorer'))return;
   initialised=true;
@@ -149,7 +156,7 @@ window.QwizBonusExplorer=(()=>{
     '<p>'+html(e.detail)+'</p></article>';
   byId('teamLabBonusPositive').innerHTML=effects.filter(e=>e.tone==='positive').map(cardHtml).join('');
   byId('teamLabBonusNegative').innerHTML=effects.filter(e=>e.tone==='negative').map(cardHtml).join('');
-  const root=byId('teamLabBonusExplorer');
+  const root=byId('teamLabQuickVote');
   root.addEventListener('click',event=>{
    const button=event.target.closest('button');if(!button)return;
    if(button.hasAttribute('data-bonus-start')||button.hasAttribute('data-bonus-reset'))restart();
@@ -157,19 +164,24 @@ window.QwizBonusExplorer=(()=>{
    else if(button.hasAttribute('data-demo-option'))selectOption(button.dataset.demoOption);
    else if(button.hasAttribute('data-demo-apply')&&trial?.stage==='result'&&!trial.applied&&trial.effect){
     const lab=window.QwizTeamLab;
-    if(lab?.applyDemoEffect){
+    if(lab?.snapshot?.()&&lab?.applyDemoEffect){
      const result=lab.applyDemoEffect({key:trial.effect,target:trial.target,delta:trial.delta,source:'catalogue',expected:trial.before});
      if(result?.ok){
       trial.applied=true;trial.before=result.before;trial.delta=result.delta;trial.after=result.after;
      }else{byId('teamLabBonusFeedback').textContent=result?.message||'Сначала запустите тест команды.'}
-    }else byId('teamLabBonusFeedback').textContent='Для изменения тестового счёта сначала запустите игру.';
+    }else{
+     const before=quickScores[trial.target],delta=value(trial.effect,before,trial.members[trial.target]);
+     quickScores[trial.target]=Math.max(0,before+delta);
+     trial.applied=true;trial.before=before;trial.delta=delta;trial.after=quickScores[trial.target];
+     byId('teamLabBonusFeedback').textContent='Отдельный локальный счёт: преподаватель '+quickScores[0]+' · соперники '+quickScores[1]+'. Сборка не требуется.';
+    }
     display();
    }
   });
   byId('teamLabBonusWinner').addEventListener('change',()=>{
-   if(trial)restart();
+   if(trial&&!byId('teamLabQuickVote').hidden)restart();
   });
  }
  document.addEventListener('DOMContentLoaded',init);
- return Object.freeze({effects,calc:value,init});
+ return Object.freeze({effects,calc:value,init,start:restart,reset});
 })();

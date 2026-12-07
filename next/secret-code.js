@@ -7,13 +7,12 @@ window.QwizSecretCode=(()=>{
   eagle:'🦅',globe:'🌐',torch:'🔥',letter:'📜',dove:'🕊️',key:'🔑',seal:'📩'};
  const glyph=x=>symbols[x]||'◆';
  const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
- const rules='Запомните порядок символов. После показа повторите его и нажмите «Подтвердить».';
  function readyMs(tr,data){
   const deadline=Date.parse(data?.started_at||'')+Number(data?.ready_ms);
   return Number.isFinite(deadline)?deadline-(Date.now()+(tr.offset||0)):null;
  }
  function tick(tr){
-  if(tr.secretState?.phase!=='ready')return;
+  if(!['ready','prepare'].includes(tr.secretState?.phase))return;
   const ms=readyMs(tr,tr.secretState),center=tr.root.querySelector('[data-secret-symbol]');
   if(!center||ms===null)return;
   const value=ms>0?Math.ceil(ms/1000)+' с':'…';
@@ -27,13 +26,27 @@ window.QwizSecretCode=(()=>{
   const phase=scene.querySelector('[data-secret-phase]'),center=scene.querySelector('[data-secret-symbol]'),
     progress=scene.querySelector('[data-secret-progress]'),isPlayer=tr.kind==='player';
   scene.dataset.secretState=data.phase;
-  phase.textContent={ready:'ПРОЧИТАЙТЕ ПРАВИЛА',show:'ЗАПОМНИТЕ СИМВОЛ',answer:'ВОССТАНОВИТЕ КОД',result:'ИТОГИ РАУНДА'}[data.phase];
-  center.textContent=data.phase==='show'?glyph(data.symbol):data.phase==='answer'?'🔒':data.phase==='result'?'✓':'✦';
+  scene.closest('[data-arcade-root]')?.classList.remove('is-reading-rules');
+  phase.textContent={ready:'ПРАВИЛА ИГРЫ',prepare:'ПРИГОТОВЬТЕСЬ',show:'ЗАПОМНИТЕ СИМВОЛ',answer:'ВОССТАНОВИТЕ КОД',result:'ИТОГИ РАУНДА'}[data.phase];
+  if(data.phase==='result'){if(!center.querySelector('svg'))center.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';}
+  else if(data.phase==='show'){
+   const frame=String(data.index);
+   if(center.dataset.symbolFrame!==frame||center.textContent!==glyph(data.symbol)){
+    center.dataset.symbolFrame=frame;
+    center.textContent=glyph(data.symbol);
+    if(typeof center.animate==='function'&&!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches){
+     center.getAnimations?.().forEach(a=>a.cancel());
+     center.animate([{opacity:.15,transform:'scale(.86)'},{opacity:1,transform:'scale(1)'}],{duration:240,easing:'ease-out'});
+    }
+   }
+  }else{delete center.dataset.symbolFrame;center.textContent=data.phase==='answer'?'🔒':'✦';}
   tick(tr);
   progress.textContent=data.phase==='show'?data.index+' / '+data.length:
-    data.phase==='ready'?rules:
+    data.phase==='prepare'?'Первый символ появится через несколько секунд':
+    data.phase==='ready'?'Запомните порядок символов, затем воспроизведите его и нажмите «Подтвердить».':
     data.phase==='answer'?'Воспроизведите показанный код':
     'Ответили '+Number(data.answer_count||0)+' участников';
+  if(['ready','prepare'].includes(data.phase)){if(panel.childNodes.length)panel.replaceChildren();return;}
   if(!isPlayer){panel.innerHTML='<p class="arcade-secret-hint">'+esc(data.template||'Секретный код')+' · уровень '+Number(data.level||1)+'</p>';return}
   const key=JSON.stringify([tr.view?.card_position,data.phase,data.submitted,data.length,data.choices,
    data.my_points,data.my_exact,data.solution,tr.secretAnswer,tr.secretBusy]);
@@ -55,8 +68,8 @@ window.QwizSecretCode=(()=>{
  }
  async function refresh(tr){
   if(tr.closed||tr.secretBusyPoll||tr.mode!=='sequence_memory'||!tr.view?.running)return;
-  if(tr.secretState&&!['show','ready'].includes(tr.secretState.phase))return;
-  if(tr.secretState?.phase==='ready'&&readyMs(tr,tr.secretState)>120)return;
+  if(tr.secretState&&!['show','ready','prepare'].includes(tr.secretState.phase))return;
+  if(['ready','prepare'].includes(tr.secretState?.phase)&&readyMs(tr,tr.secretState)>120)return;
   tr.secretBusyPoll=true;
   try{
    const {data,error}=await tr.client.rpc('qwiz_secret_code_state',{p_code:tr.code});

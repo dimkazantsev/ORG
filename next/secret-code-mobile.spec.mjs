@@ -82,3 +82,22 @@ test('Secret Code displays rules for ten seconds without early symbol requests',
  await expect(stage.locator('[data-secret-symbol]')).toHaveText('👑');
  expect(await stage.locator('[data-secret-symbol]').evaluate(n=>n.getBoundingClientRect().height)).toBeGreaterThan(36);
 });
+
+test('Repeated Secret Code symbols have distinct frame transitions and preparation does not expose the code',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(URL);
+ const value=await page.evaluate(()=>{
+  const root=document.createElement('section');
+  root.innerHTML='<div data-secret-stage><span data-secret-phase></span><span data-secret-symbol></span><span data-secret-progress></span></div><div data-secret-panel></div>';
+  document.body.append(root);
+  const tr={root,kind:'screen',mode:'sequence_memory',offset:0},symbol=root.querySelector('[data-secret-symbol]');
+  let animations=0;symbol.animate=()=>{animations++;return {cancel(){}}};
+  QwizSecretCode.render(tr,{phase:'prepare',started_at:new Date().toISOString(),ready_ms:3000});
+  const prep=symbol.textContent;
+  QwizSecretCode.render(tr,{phase:'show',index:1,length:8,symbol:'red'});
+  QwizSecretCode.render(tr,{phase:'show',index:1,length:8,symbol:'red'});
+  QwizSecretCode.render(tr,{phase:'show',index:2,length:8,symbol:'red'});
+  return {prep,animations,frame:symbol.dataset.symbolFrame,progress:root.querySelector('[data-secret-progress]').textContent};
+ });
+ expect(value).toEqual({prep:'3 с',animations:2,frame:'2',progress:'2 / 8'});
+});

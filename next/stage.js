@@ -2,6 +2,19 @@
 // Shared question visuals and audio; scoring and phase transitions stay on the server.
 window.QwizStage=(()=>{
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const miniGameRules={
+ tug:{title:'Тап-баттл',who:'Все участники каждой команды.',how:'После отсчёта быстро нажимайте кнопку «ТАП!» на своём телефоне.',goal:'Наберите как можно больше нажатий. Если включён учёт размера команд, применяется поправка на состав.'},
+ captain:{title:'Дуэль капитанов',who:'Играют капитаны. Остальные участники наблюдают за прогрессом.',how:'Открывайте по две плитки и находите одинаковые символы. Всего 12 плиток и 6 пар.',goal:'Найдите все пары быстрее соперников. При равном времени учитывается число ходов.'},
+ sequence_memory:{title:'Секретный код',who:'Каждый участник играет за свою команду.',how:'Запомните порядок символов, затем воспроизведите его и нажмите «Подтвердить».',goal:'За точное восстановление кода начисляются очки. Команды сравниваются по результату.'},
+ russia_map:{title:'Карта России',who:'Каждый участник выполняет свои задания.',how:'Читайте вопрос, выбирайте регион на карте или вариант ответа и подтверждайте выбор.',goal:'Правильно решите как можно больше заданий за время раунда.'},
+ rocket:{title:'Дино-забег',who:'Участники выбранных команд.',how:'Следите за препятствиями и нажимайте кнопку прыжка вовремя.',goal:'Преодолейте как можно больше препятствий.'},
+ blitz:{title:'Русская рулетка',who:'Все допущенные к раунду участники.',how:'После отсчёта выберите один номер от 1 до 8. Выбор можно изменить до конца ставок.',goal:'Зелёная позиция — продолжаете игру. Красная — пропускаете следующий раунд.'}
+ };
+ function miniRulesList(mode){const r=miniGameRules[mode];if(!r)return '';return '<dl class="mini-rules-list">'+[['Кто играет',r.who],['Что делать',r.how],['Каков результат',r.goal]].map(([label,value],i)=>'<div><span aria-hidden="true">0'+(i+1)+'</span><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>';}
+ function miniRulesMarkup(mode,seconds=10,clockId=''){
+  const r=miniGameRules[mode];if(!r)return '';
+  return '<section class="mini-rules" data-mini-rules="'+esc(mode)+'" aria-label="Правила игры"><div class="mini-rules-timer" data-round-intro-count><span>ДО НАЧАЛА</span><strong'+(clockId?' id="'+esc(clockId)+'"':'')+'>'+Math.max(0,Number(seconds)||0)+'</strong><small>секунд</small></div><div class="mini-rules-title"><span>QWIZ-PARTY · ПРАВИЛА ИГРЫ</span><h1>'+esc(r.title)+'</h1></div>'+miniRulesList(mode)+'<p class="mini-rules-foot">Игра начнётся автоматически после отсчёта.</p></section>';
+ }
  const literaturePrefix='Кто написал этот отрывок?\n\n';
  const isLiteraturePrompt=p=>typeof p==='string'&&p.startsWith(literaturePrefix)&&p.length>literaturePrefix.length;
  const promptContent=p=>isLiteraturePrompt(p)
@@ -79,14 +92,15 @@ window.QwizStage=(()=>{
  }
  const rutubeOrigin='https://rutube.ru';
  const sceneSeconds=10;
+ const appleTouchMedia=typeof navigator!=='undefined'&&(/iPhone|iPad|iPod/i.test(navigator.userAgent||'')||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
  const cinemaHolds=new WeakMap();
  function stampCinema(root,room,index){
   if(!root.querySelector('.qwiz-rutube'))return;
   root.dataset.cinemaRoom=String(room);root.dataset.cinemaIndex=String(index);
  }
  function holdCinema(root,room,index,phase,resume){
-  if(root.dataset.cinemaRoom!==String(room)||!['question','result','intermission'].includes(phase)
-     ||phase==='question'&&root.dataset.cinemaIndex===String(index))return false;
+  // The authoritative room transition always wins over a stalled third-party player.
+  if(root.dataset.cinemaRoom!==String(room)||root.dataset.cinemaIndex!==String(index)||phase!=='result')return false;
   const box=root.querySelector('.qwiz-rutube[data-mounted]:not([data-playback="ended"]):not([data-cinema-error]):not([data-cinema-expired])');
   if(!box)return false;
   const pending=cinemaHolds.get(box);
@@ -98,7 +112,8 @@ window.QwizStage=(()=>{
    clearTimeout(timeout);box.removeEventListener('qwiz-cinema-settled',release);cinemaHolds.delete(box);
    if(root.contains(box)){delete root.dataset.cinemaHold;entry.resume();}
   };
-  const timeout=setTimeout(()=>{box.dataset.cinemaExpired='true';release();},90000);
+  // Allow a started scene or confirmed ad to finish on the result screen, but never hold a new question.
+  const timeout=setTimeout(()=>{box.dataset.cinemaExpired='true';release();},box.dataset.playback==='ad'?30000:box.dataset.playback==='quiz'?15000:8000);
   box.addEventListener('qwiz-cinema-settled',release,{once:true});
   return true;
  }
@@ -111,7 +126,7 @@ window.QwizStage=(()=>{
    if(!/^\d{1,6}$/.test(raw||''))return null;
    const start=Number(raw),end=start+sceneSeconds;
    if(start<3||url.searchParams.has('stopTime')&&url.searchParams.get('stopTime')!==String(end))return null;
-   return {start,end,url:rutubeOrigin+url.pathname.replace(/\/$/,'')+'?t='+start+'&autoplay=true&autostartmute=false'};
+   return {start,end,url:rutubeOrigin+url.pathname.replace(/\/$/,'')+'?t='+start+'&autoplay=true&autostartmute='+(appleTouchMedia?'true':'false')};
   }catch{return null}
  }
  function startRutube(box){
@@ -120,6 +135,7 @@ window.QwizStage=(()=>{
   let frame=box.querySelector('iframe');
   if(!segment||!frame)return;
   box.dataset.mounted='true';
+  if(appleTouchMedia)box.dataset.touchMedia='true';
   const status=box.querySelector('[role="status"]'),retry=box.querySelector('.rutube-retry');
   const countdown=box.querySelector('.rutube-countdown');
   const settled=()=>box.dispatchEvent(new Event('qwiz-cinema-settled'));
@@ -127,10 +143,10 @@ window.QwizStage=(()=>{
   let finished=false,started=false,resuming=false,ad=false,confirmedAd=false,last=null,anchor=null,elapsed=0,error=false,ready=false;
   let shownSince=null,shownTotal=0;
   function freeze(){if(shownSince!==null){shownTotal+=Math.max(0,performance.now()-shownSince)/1000;shownSince=null;}}
-  let phase='',watchdog=0,nudge=0,autoNudged=false,muted=null,soundRequested=false,soundRecovered=false;
+  let phase='',watchdog=0,nudge=0,stallTimer=0,autoNudged=false,muted=null,soundRequested=false,soundRecovered=false,stallRecovered=false,interruptedTime=null;
   const command=(type,data={})=>frame.contentWindow?.postMessage(JSON.stringify({type,data}),rutubeOrigin);
   function requestSound(){
-   if(!started||ad||resuming||finished||error||soundRequested||muted===false)return;
+   if(appleTouchMedia||!started||ad||resuming||finished||error||soundRequested||muted===false)return;
    soundRequested=true;command('player:unMute');
   }
   function show(message='',action=''){
@@ -140,7 +156,7 @@ window.QwizStage=(()=>{
   }
   function mode(value){
    box.dataset.playback=value;
-   if(value==='ad')frame.removeAttribute('aria-hidden');
+   if(value==='ad'||value==='waiting'||appleTouchMedia&&value==='quiz'){frame.removeAttribute('aria-hidden');frame.removeAttribute('tabindex');}
    else frame.setAttribute('aria-hidden','true');
   }
   function monitor(){
@@ -149,8 +165,8 @@ window.QwizStage=(()=>{
     if(finished||started&&!resuming||error)return;
     if(ad)show('RUTUBE ещё показывает рекламу.');
     else if(ready&&!autoNudged){kick();monitor();}
-    else if(ready)show('RUTUBE не запустил отрывок.','Повторить подключение');
-    else show('Нет ответа от RUTUBE.','Повторить подключение');
+    else if(ready){box.dataset.manualMedia='true';command('player:showControls');show('Нажмите ▶ непосредственно в плеере.','Повторить подключение');}
+    else {box.dataset.manualMedia='true';command('player:showControls');if(!autoNudged)kick();show('Нет ответа от RUTUBE. Нажмите ▶ в плеере.','Повторить подключение');}
    },12000);
   }
   function kick(){autoNudged=true;command('player:mute');command('player:play');}
@@ -163,21 +179,43 @@ window.QwizStage=(()=>{
     kick();
    },5200);
   }
+  // A provider can stop delivering frames without emitting an error.
+  // Keep the authoritative room responsive; allow a deliberate retry.
+  function monitorFrames(){
+   clearTimeout(stallTimer);
+   stallTimer=setTimeout(()=>{
+    if(finished||ad||error||!started)return;
+    freeze();anchor=null;last=null;interruptedTime=null;
+    if(!stallRecovered){
+     // One in-place recovery preserves the existing iframe and avoids replaying preroll.
+     stallRecovered=true;resuming=true;phase='';soundRecovered=true;mode('waiting');
+     box.dataset.manualMedia='true';command('player:showControls');
+     command('player:mute');command('player:play');
+     show('Восстанавливаем воспроизведение…','Повторить подключение');
+     monitorFrames();return;
+    }
+    error=true;mode('waiting');
+    box.dataset.manualMedia='true';box.dataset.cinemaError='true';
+    command('player:showControls');
+    show('Воспроизведение остановилось. Попробуйте подключиться снова.','Повторить подключение');
+    settled();
+   },stallRecovered&&resuming?6000:16000);
+  }
   function end(){
-   if(finished)return;
+   if(finished)return;clearTimeout(stallTimer);
    finished=true;clearTimeout(watchdog);clearTimeout(nudge);
    command('player:pause');frame.remove();mode('ended');
-   show('Отрывок закончился.');settled();
+   show('Отрывок закончился.');settled();session.abort();observer.disconnect();
   }
   mode('waiting');monitor();
   retry.addEventListener('click',()=>{
    if(ad||finished||started&&!resuming&&!error)return;
-   clearTimeout(nudge);nudge=0;const next=frame.cloneNode(false);frame.replaceWith(next);frame=next;
-   started=false;resuming=false;last=null;anchor=null;elapsed=0;shownSince=null;shownTotal=0;error=false;delete box.dataset.cinemaError;ready=false;autoNudged=false;phase='';muted=null;soundRequested=false;soundRecovered=false;
-   mode('waiting');show();monitor();
+   clearTimeout(nudge);clearTimeout(stallTimer);nudge=0;const next=frame.cloneNode(false);frame.replaceWith(next);frame=next;
+   started=false;resuming=false;last=null;anchor=null;elapsed=0;shownSince=null;shownTotal=0;error=false;delete box.dataset.cinemaError;ready=false;autoNudged=false;phase='';muted=null;soundRequested=false;soundRecovered=false;stallRecovered=false;interruptedTime=null;ad=false;confirmedAd=false;
+   delete box.dataset.manualMedia;mode('waiting');show();monitor();
   },opts);
   const observer=new MutationObserver(()=>{
-   if(!box.isConnected){session.abort();clearTimeout(watchdog);clearTimeout(nudge);observer.disconnect();}
+   if(!box.isConnected){session.abort();clearTimeout(watchdog);clearTimeout(nudge);clearTimeout(stallTimer);observer.disconnect();}
   });
   observer.observe(document.body,{childList:true,subtree:true});
   window.addEventListener('message',event=>{
@@ -186,12 +224,16 @@ window.QwizStage=(()=>{
    try{if(typeof msg==='string')msg=JSON.parse(msg)}catch{return}
    if(!msg||typeof msg!=='object')return;
    const type=msg.type,data=msg.data;
-   if(type==='player:ready'){
+   if(type==='player:ready'||type==='player:init'&&!ready){
     ready=true;
-    if(!ad){show();monitor();command('player:hideControls');queueAutoplay();}
+    if(!ad){
+     if(appleTouchMedia){show('Нажмите ▶ в плеере, если отрывок не запустился.','Повторить подключение');command('player:showControls');kick();}
+     else {show('Подключаем отрывок…');command('player:hideControls');}
+     monitor();queueAutoplay();
+    }
    }
    if(type==='player:error'){
-    error=true;clearTimeout(watchdog);clearTimeout(nudge);mode('waiting');
+    error=true;clearTimeout(watchdog);clearTimeout(nudge);clearTimeout(stallTimer);mode('waiting');
     show('RUTUBE не смог воспроизвести этот отрывок.','Повторить подключение');box.dataset.cinemaError='true';settled();return;
    }
    if(type==='player:volumeChange'&&typeof data?.muted==='boolean'){muted=data.muted;box.dataset.audio=muted?'muted':'audible';}
@@ -200,45 +242,53 @@ window.QwizStage=(()=>{
    if(adStart||!started&&state==='advert'){
     confirmedAd ||= adStart;
     if(!ad){
-     ad=true;resuming=started;last=null;anchor=null;freeze();autoNudged=false;soundRequested=false;soundRecovered=false;
+     ad=true;resuming=started;last=null;anchor=null;freeze();clearTimeout(stallTimer);autoNudged=false;soundRequested=false;soundRecovered=false;
      mode('ad');show(started?'RUTUBE вставил рекламу. Отрывок продолжится.':'Реклама RUTUBE перед отрывком.');monitor();
     }
     return;
    }
    if(type==='player:adEnd'||(type==='player:rollState'&&data?.state==='complete')){
     if(!ad)return;
-    ad=false;confirmedAd=false;last=null;phase='';mode('waiting');command('player:hideControls');
+    ad=false;confirmedAd=false;last=null;phase='';mode('waiting');if(!appleTouchMedia)command('player:hideControls');
     show();monitor();queueAutoplay();return;
    }
    if(confirmedAd)return;
    if(state&&state!=='advert')phase=state;
    if(type==='player:playStart'||state==='playing'){
-    ad=false;phase='playing';command('player:hideControls');clearTimeout(nudge);nudge=0;
+    ad=false;phase='playing';if(!appleTouchMedia)command('player:hideControls');clearTimeout(nudge);nudge=0;
    }
    const interrupted=['buffering','seeking','pause','paused','stopped'].includes(phase);
-   if(interrupted){anchor=null;last=null;freeze();}
+   if(interrupted&&state){anchor=null;last=null;interruptedTime=null;freeze();}
    if(['pause','paused','stopped'].includes(state)&&!ad){
     // Some browsers pause when the provider unmutes without a user gesture.
     if(started&&!resuming&&soundRequested&&!soundRecovered&&state!=='stopped'){
      soundRecovered=true;resuming=true;monitor();command('player:mute');command('player:play');
     }
-    command('player:hideControls');queueAutoplay();
+    if(!appleTouchMedia)command('player:hideControls');queueAutoplay();
    }
    if(type==='player:playComplete'&&started&&!ad&&!resuming){
     error=true;mode('waiting');show('RUTUBE закончил ролик раньше, чем отыграли 10 секунд.','Повторить подключение');box.dataset.cinemaError='true';settled();return;
    }
-   if(type==='player:currentTime'&&!ad&&!error&&!interrupted&&Number.isFinite(data?.time)){
+   if(type==='player:currentTime'&&!ad&&!error&&Number.isFinite(data?.time)){
+    // Safari may resume without delivering a new changeState event. Require two
+    // advancing timestamps after a pause/buffer; never accept a single seek jump.
+    if(interrupted){
+     const prior=interruptedTime;interruptedTime=data.time;
+     if(phase==='seeking'||prior===null||data.time<=prior||data.time-prior>2.5)return;
+     phase='playing';anchor=null;last=null;interruptedTime=null;
+    }
     const prev=last;last=data.time;
     if(last<segment.start)return;
-    if(phase!=='playing'&&!(prev>=segment.start&&last>prev&&last-prev<.8))return;
+    if(phase!=='playing'&&!(prev>=segment.start&&last>prev&&last-prev<=2.5))return;
     phase='playing';
     if(!started||resuming){
      resuming=false;started=true;mode('quiz');clearTimeout(watchdog);clearTimeout(nudge);
-     show();command('player:hideControls');
+     delete box.dataset.manualMedia;show();if(!appleTouchMedia)command('player:hideControls');
      requestSound();
     }
     // Only advancing content between confirmed interruptions counts.
     if(shownSince===null)shownSince=performance.now();
+    if(prev===null||last>prev||!stallTimer)monitorFrames();
     if(anchor!==null&&last>anchor)elapsed+=last-anchor;
     anchor=last;
     // A provider timestamp can jump forward after ads. Never charge time that
@@ -270,10 +320,10 @@ window.QwizStage=(()=>{
   if(typeof url!=='string'||!/^https:\/\//i.test(url))return '';
   // The curated same-origin copies include a fallback for players without WebM.
   if(/^https:\/\/dimkazantsev\.github\.io\/ORG\/next\/media\/cinema\/clip-[0-9]{2}\.webm$/.test(url)){
-   return '<video class="'+esc(cls)+'" controls playsinline preload="metadata" aria-label="Кинофрагмент">'+
-    '<source src="'+esc(url)+'" type="video/webm"><source src="'+esc(url.replace(/\.webm$/,'.mp4'))+'" type="video/mp4"></video>';
+   return '<video class="'+esc(cls)+'" controls autoplay muted playsinline webkit-playsinline preload="auto" data-qwiz-cinema-video aria-label="Кинофрагмент">'+
+    '<source src="'+esc(url.replace(/\.webm$/,'.mp4'))+'" type="video/mp4"><source src="'+esc(url)+'" type="video/webm"></video>';
   }
-  return '<video class="'+esc(cls)+'" controls playsinline preload="metadata" src="'+esc(url)+'" aria-label="Фрагмент к вопросу"></video>';
+  return '<video class="'+esc(cls)+'" controls autoplay muted playsinline webkit-playsinline preload="auto" data-qwiz-cinema-video src="'+esc(url)+'" aria-label="Фрагмент к вопросу"></video>';
  }
  function illustration(q,answer,content=''){
   // Memory mechanic: show the source flag first, then hide it at the shared
@@ -300,6 +350,23 @@ window.QwizStage=(()=>{
  }
  function hydrateIllustrations(root=document){
   hydrateRutube(root);
+  for(const video of root.querySelectorAll('video:not([data-qwiz-hydrated])')){
+   video.dataset.qwizHydrated='true';
+   video.playsInline=true;
+   if(video.hasAttribute('data-qwiz-cinema-video')){
+    // Set the attributes before attaching the video; leave native controls available
+    // if iOS low-power mode or browser preferences deny autoplay.
+    video.muted=true;video.defaultMuted=true;
+    let started=false,attempting=false;
+    const start=()=>{
+     if(started||attempting||!video.isConnected||document.hidden)return;
+     attempting=true;
+     Promise.resolve(video.play()).catch(()=>{}).finally(()=>{attempting=false;});
+    };
+    video.addEventListener('playing',()=>{started=true;},{once:true});
+    video.addEventListener('canplay',start,{once:true});start();
+   }
+  }
   hydrateFlagVisuals(root);
   for(const img of root.querySelectorAll('.question-picture img')){
    const picture=img.closest('.question-picture'),marker=picture.querySelector('.answer-hotspot');
@@ -312,25 +379,44 @@ window.QwizStage=(()=>{
  }
  const duration=s=>Number(s.duration||s.question?.duration)||Math.max(1,Math.ceil((Date.parse(s.ends_at)-Date.now())/1000))||30;
  function clockMarkup(s,id='stageTimer'){return '<div class="stage-clock" data-phase="'+esc(s.phase)+'"><div class="clock-label">'+(s.phase==='result'?'Следующий этап через':'Время на ответ')+'</div><div class="clock-value"><strong id="'+id+'">0</strong><span>сек.</span></div><div class="clock-track" role="progressbar" aria-label="Оставшееся время" aria-valuemin="0" aria-valuemax="'+duration(s)+'"><span></span></div><span class="clock-warning" aria-live="polite"></span></div>'}
- const audio={context:null,enabled:(()=>{try{return localStorage.getItem('qwiz-audio-preference-v1')!=='off'}catch{return true}})(),volume:.45,voices:new Set(),lastTick:'',unlocking:null,musicTimer:null,musicKey:'',themeTimer:null,themeWanted:false,themeStep:0,
-  async unlock(){
-   if(!this.enabled)return false;
-   if(this.context?.state==='running')return true;
-   if(this.unlocking)return this.unlocking;
-   this.unlocking=(async()=>{try{
-     this.context ||=new(window.AudioContext||window.webkitAudioContext)();
-     await this.context.resume();
-     return this.context.state==='running';
-   }catch{return false}finally{this.unlocking=null}})();
-   return this.unlocking;
+ const audio={context:null,enabled:(()=>{try{return localStorage.getItem('qwiz-audio-preference-v1')!=='off'}catch{return true}})(),volume:.45,voices:new Set(),lastTick:'',unlocking:null,activated:false,audioEpoch:0,shotBuffer:null,musicTimer:null,musicKey:'',themeTimer:null,themeWanted:false,themeStep:0,
+  // Do not create or resume Web Audio before a trusted user action. Safari can
+  // leave resume() pending indefinitely; a later trusted gesture must retry.
+  unlock(gesture=false){
+   if(!this.enabled||document.hidden)return Promise.resolve(false);
+   if(gesture)this.activated=true;
+   if(!this.activated)return Promise.resolve(false);
+   if(this.context?.state==='running')return Promise.resolve(true);
+   if(this.unlocking&&!gesture)return this.unlocking;
+   let context;
+   try{
+    if(!this.context||this.context.state==='closed'){
+     const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+     if(!AudioContextClass)return Promise.resolve(false);
+     this.context=new AudioContextClass();this.shotBuffer=null;
+    }
+    context=this.context;
+    // resume() and the silent source both execute synchronously inside the gesture.
+    const resumed=context.resume();
+    if(gesture){
+     try{const warm=context.createBufferSource();warm.buffer=context.createBuffer(1,1,context.sampleRate);
+      warm.connect(context.destination);warm.onended=()=>{try{warm.disconnect()}catch{}};warm.start(0);
+     }catch{}
+    }
+    let timer;
+    const request=Promise.race([Promise.resolve(resumed),new Promise(resolve=>{timer=setTimeout(resolve,650)})])
+     .then(()=>this.enabled&&!document.hidden&&this.context===context&&context.state==='running',()=>false)
+     .finally(()=>{clearTimeout(timer);if(this.unlocking===request)this.unlocking=null});
+    this.unlocking=request;return request;
+   }catch{return Promise.resolve(false)}
   },
   async toggle(){
    if(this.enabled){this.enabled=false;this.stop();try{localStorage.setItem('qwiz-audio-preference-v1','off')}catch{}return false}
    this.enabled=true;try{localStorage.setItem('qwiz-audio-preference-v1','on')}catch{}
-   if(await this.unlock())this.play('start');
+   if(await this.unlock(true))this.play('start');
    return true;
   },
-  stop(){this.stopMusic();this.stopTheme();for(const o of this.voices){try{o.stop()}catch{}}this.voices.clear()},
+  stop(){this.audioEpoch++;this.stopMusic();this.stopTheme();for(const o of this.voices){try{o.stop()}catch{}}this.voices.clear()},
   stopMusic(){if(this.musicTimer)clearInterval(this.musicTimer);this.musicTimer=null;this.musicKey=''},
   music(kind='arcade',id='',durationMs=16000){
    if(!this.enabled||document.hidden)return;
@@ -347,7 +433,7 @@ window.QwizStage=(()=>{
    const progression=[0,7,9,5],base=[48,55,57,53],scale=[0,2,4,7,9,12,14,16];
    const notes=[0,2,4,7,9,7,4,2,7,9,12,9,7,4,2,4,9,12,14,12,9,7,4,7,7,9,7,4,2,4,7,2];
    const play=()=>{
-    if(!this.enabled||document.hidden||!this.themeWanted){this.stopTheme();return}
+    if(!this.enabled||!this.themeWanted){this.stopTheme();return}if(document.hidden||!this.volume)return;
     const context=this.context;if(!context||context.state!=='running')return;
     const n=this.themeStep++,bar=Math.floor(n/8)%4,root=base[bar],when=context.currentTime+.02;
     const tone=(midi,len,kind,vol)=>{
@@ -370,7 +456,14 @@ window.QwizStage=(()=>{
   stopTheme(){this.themeWanted=false;if(this.themeTimer)clearInterval(this.themeTimer);this.themeTimer=null;},
   setVolume(v){this.volume=Math.max(0,Math.min(1,Number(v)||0))},
   play(kind){
-   if(!this.enabled||!this.context||this.context.state!=='running'||document.hidden||kind==='none')return;
+   if(!this.enabled||document.hidden||!this.volume||kind==='none'||!this.activated)return;
+   if(this.context?.state!=='running'){
+    const epoch=this.audioEpoch,started=Date.now();
+    void this.unlock().then(ok=>{if(ok&&this.audioEpoch===epoch&&Date.now()-started<=650)this.play(kind)});
+    return;
+   }
+   if(kind==='shot'){this.playShot();return;}
+
    const patterns={tick:[[880,0,.1]],timeup:[[587,0,.22],[740,.12,.26],[880,.27,.5]],reveal:[[523,0,.2],[659,.09,.22],[784,.18,.24],[1047,.3,.5]],start:[[659,0,.13],[988,.13,.3]],accept:[[698,0,.12],[1047,.12,.25]],pop:[[784,0,.12]],round:[[523,0,.15],[784,.16,.3]],fanfare:[[523,0,.18],[659,.15,.18],[784,.3,.2],[1047,.5,.5]],synth:[[440,0,.16],[659,.16,.2],[988,.35,.4]],funny:[[659,0,.13],[523,.14,.13],[880,.3,.28]],
    victory:[[523,0,.16],[659,.14,.16],[784,.3,.16],[1047,.46,.2],[1319,.67,.65]],
    sparkle:[[1047,0,.11],[1319,.12,.14],[1568,.25,.18],[2093,.45,.35]],
@@ -389,13 +482,39 @@ window.QwizStage=(()=>{
     gain.gain.setValueAtTime(.0001,now+delay);gain.gain.linearRampToValueAtTime(this.volume*(kind==='tick'?.12:.18),now+delay+.012);gain.gain.exponentialRampToValueAtTime(.0001,now+delay+len);
     osc.connect(gain);gain.connect(this.context.destination);this.voices.add(osc);osc.onended=()=>{this.voices.delete(osc);osc.disconnect();gain.disconnect()};osc.start(now+delay);osc.stop(now+delay+len+.03)}
   },
+  playShot(){
+   const c=this.context;if(!c||c.state!=='running'||!this.enabled||document.hidden||!this.volume)return;
+   try{
+    if(!this.shotBuffer){const length=Math.max(1,Math.floor(c.sampleRate*.36)),b=c.createBuffer(1,length,c.sampleRate),d=b.getChannelData(0);
+     for(let i=0;i<length;i++)d[i]=((Math.random()*2-1)*.8+Math.sin(2*Math.PI*95*i/c.sampleRate)*.2)*Math.exp(-i/(length*.12));
+     this.shotBuffer=b;
+    }
+    const src=c.createBufferSource(),gain=c.createGain(),filter=c.createBiquadFilter();
+    src.buffer=this.shotBuffer;filter.type='lowpass';filter.frequency.value=3100;
+    gain.gain.value=Math.min(.85,Math.max(0,this.volume)*1.25);
+    src.connect(filter);filter.connect(gain);gain.connect(c.destination);
+    this.voices.add(src);src.onended=()=>{this.voices.delete(src);try{src.disconnect();filter.disconnect();gain.disconnect()}catch{}};
+    src.start();
+   }catch{}
+  },
   countdown(s,left){if(s.phase!=='question'||left>10||left<0)return;const key=[s.code,s.index,s.ends_at,left].join(':');if(this.lastTick===key)return;this.lastTick=key;this.play(left===0?'timeup':'tick')}
  };
  // A browser blocks autoplay until a real key/pointer gesture. Keep audio preference ON
  // by default, but unlock the AudioContext only after the first deliberate interaction.
- const unlockOnGesture=()=>{if(audio.enabled)void audio.unlock().then(()=>{if(audio.themeWanted&&!audio.themeTimer)audio.startTheme()})};
- document.addEventListener('pointerdown',unlockOnGesture,{passive:true});
- document.addEventListener('keydown',unlockOnGesture);
+ const resumeTheme=()=>{if(audio.themeWanted&&!audio.themeTimer)void audio.startTheme()};
+ const unlockOnGesture=event=>{
+  if(!event.isTrusted||!audio.enabled)return;
+  if(event.type==='pointerdown'&&event.pointerType!=='mouse')return;
+  void audio.unlock(true).then(ok=>{if(ok)resumeTheme()});
+ };
+ for(const type of ['pointerdown','pointerup','touchend','click','keydown'])
+  document.addEventListener(type,unlockOnGesture,{capture:true,passive:true});
+ const recoverAudio=()=>{
+  if(document.hidden){audio.audioEpoch++;return;}
+  if(audio.activated&&audio.enabled)void audio.unlock().then(ok=>{if(ok)resumeTheme()});
+ };
+ document.addEventListener('visibilitychange',recoverAudio);
+ window.addEventListener('pageshow',recoverAudio);
  const roundArtPaths={
   flag:'<path d="M5 22V3m0 2c5-3 8 2 15-1v12c-7 3-10-2-15 1"/>',
   round:'<path d="M5 22V3m0 2c5-3 8 2 15-1v12c-7 3-10-2-15 1"/>',
@@ -745,5 +864,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{miniGameRules,miniRulesMarkup,miniRulesList,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,teamTile,teams,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();

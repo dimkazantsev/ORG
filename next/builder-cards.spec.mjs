@@ -46,7 +46,7 @@ test('New geography and arcade cards insert after current card, retaining their 
  await expect(cards.nth(1)).toHaveAttribute('aria-current','true');
  await page.locator('#openGamesPalette').click();
  await page.locator('#arcadePalette [data-arcade="captain"]').click();
- await expect(cards.nth(2).locator('h3')).toHaveText('Мэмори капитанов');
+ await expect(cards.nth(2).locator('h3')).toHaveText('Дуэль капитанов');
  await expect(cards.nth(2)).toHaveAttribute('aria-current','true');
  await expect(cards.last().locator('h3')).toHaveText('Финал игры');
 });
@@ -313,7 +313,7 @@ test('All builder card types keep their settings, form fields, and dialog contro
  await expect(page.locator('#cardArcadeSettings')).toBeVisible();
  const fields=await page.locator('#cardArcadeSettings').evaluate(el=>({
   parentWidth:el.getBoundingClientRect().width,
-  childWidth:el.querySelector('input').getBoundingClientRect().width
+  childWidth:el.querySelector('#cardArcadeHelp').getBoundingClientRect().width
  }));
  expect(fields.childWidth).toBeLessThanOrEqual(fields.parentWidth+1);
 });
@@ -575,7 +575,7 @@ test('Saving an arcade-only build with Memory and Blitz Consensus does not requi
   state.buildId=null;
   state.cards=[
    card('intro'),
-   {...card('bonus'),title:'Мэмори капитанов',settings:{...card('bonus').settings,arcade_mode:'captain',arcade_seconds:30}},
+   {...card('bonus'),title:'Дуэль капитанов',settings:{...card('bonus').settings,arcade_mode:'captain',arcade_seconds:30}},
    {...card('bonus'),title:'Блиц-консенсус',settings:{...card('bonus').settings,arcade_mode:'blitz',arcade_seconds:60}},
    card('finale')
   ];

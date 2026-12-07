@@ -4,7 +4,7 @@ window.QwizArcade=(()=>{
  const META={
   blitz:{title:'Блиц-консенсус',desc:'Сначала голосует каждый участник. Затем капитан видит мнения команды и выбирает окончательный ответ.',cta:'ГОЛОСОВАТЬ'},
   tug:{title:'Тап-баттл',desc:'Все участники нажимают кнопку одновременно. На табло видны реальные тапы. Если преподаватель включил учёт размера команд, результат сравнивается с поправкой на состав.',cta:'ТАП!'},
-  captain:{title:'Мэмори капитанов',desc:'Открывайте по две плитки и собирайте пары. Быстрее всех!',cta:'ОТКРЫТЬ ПЛИТКУ'},
+  captain:{title:'Дуэль капитанов',desc:'Открывайте по две плитки и собирайте пары. Быстрее всех!',cta:'ОТКРЫТЬ ПЛИТКУ'},
    sequence_memory:{title:'Секретный код',desc:'Запомните последовательность символов и воспроизведите весь порядок. Каждый участник играет за свою команду.',cta:'ПОДТВЕРДИТЬ'}
  };
  const COLORS=['#9470e2','#b58add','#e6a95d','#76ad83','#ea7f9b','#a78be5','#bb86c8'];
@@ -42,7 +42,7 @@ window.QwizArcade=(()=>{
     '<div class="arcade-runner-obstacle" data-runner-obstacle><svg viewBox="0 0 52 86" class="dino-cactus" shape-rendering="crispEdges" aria-hidden="true"><path d="M20 6H31V78H20Z M9 25H18V51H9Z M9 45H26V54H9Z M33 34H43V60H33Z M26 51H43V61H26Z M16 77H36V84H16Z" fill="#4c806c"/></svg></div><div class="arcade-runner-floor"></div><span class="arcade-runner-score" aria-hidden="true">ДИНО · ЗАБЕГ</span></div>';
   if(mode==='tug')return '<div class="arcade-tap-stage" aria-hidden="true"><div class="arcade-tap-glow"></div><span class="arcade-tap-sparks">✧　✦　✧</span></div>';
   if(mode==='sequence_memory')return '<div class="arcade-secret-scene" data-secret-stage role="status" aria-live="off"><span class="arcade-secret-eyebrow" data-secret-phase>ПОДГОТОВКА КОДА</span><span class="arcade-secret-symbol" data-secret-symbol>✦</span><span class="arcade-secret-progress" data-secret-progress>Синхронизация времени</span></div>';
-  if(mode==='captain')return '<div class="arcade-memory-hero" aria-hidden="true"><div class="memory-stage"><span class="memory-stage-halo"></span><span class="memory-stage-card memory-stage-card-a"><i>◈</i></span><span class="memory-stage-card memory-stage-card-b"><i>✦</i></span><span class="memory-stage-card memory-stage-card-c"><i>◈</i></span><span class="memory-stage-card memory-stage-card-d"><i>✦</i></span></div></div>';
+  if(mode==='captain')return '<div class="arcade-memory-hero captain-hero" aria-hidden="true"><div class="captain-hero-grid"><span class="captain-hero-card"><i>◇</i></span><span class="captain-hero-card is-pair"><i>✦</i></span><span class="captain-hero-card is-pair"><i>✦</i></span><span class="captain-hero-card"><i>○</i></span></div><span class="captain-hero-label">12 ПЛИТОК · 6 ПАР</span></div>';
   return '<div class="consensus-hero" role="img" aria-label="Участники команды голосуют, капитан принимает решение">'+
     '<span class="consensus-hero-aura"></span>'+
     '<span class="consensus-hero-card consensus-hero-card-left"><b>A</b><i></i><i></i></span>'+
@@ -60,6 +60,13 @@ window.QwizArcade=(()=>{
       '<span>'+Number(t.votes||0)+'/'+Number(t.members||0)+'</span>'+
       (t.submitted?'<em>Ответ капитана принят</em>':'')+'</div>').join('')+'</div>';
   }
+  if(v?.mode==='captain'){
+   const teams=v.teams||[],players=v.extra?.players||[];
+   const rows=teams.map(t=>{const d=players.find(p=>p.team_id===t.id)||{},pairs=Math.min(6,Math.max(0,Number(d.pairs)||0)),moves=Math.max(0,Number(d.moves)||0),done=d.completed_ms!=null;
+    return '<article class="arcade-rank captain-team-row"><div class="captain-team-name"><span class="captain-team-dot" aria-hidden="true"></span><strong class="arcade-rank-name">'+escape(t.name)+'</strong><small>'+ (done?'Все пары найдены':moves+' ходов')+'</small></div><div class="captain-team-progress" aria-label="'+pairs+' из 6 пар">'+Array.from({length:6},(_,i)=>'<span class="'+(i<pairs?'is-found':'')+'"></span>').join('')+'</div><div class="captain-team-value"><strong class="arcade-rank-score">'+pairs+'<small>/6</small></strong><span>'+ (done?Math.ceil(Number(d.completed_ms)/1000)+' сек.':'пар')+'</span></div></article>';
+   }).join('');
+   return '<div class="captain-team-list" aria-label="Прогресс команд">'+(rows||'<p class="captain-empty">Ожидаем данные команд</p>')+'</div>';
+  }
   const teams=v?.teams||[],max=Math.max(1,...teams.map(t=>Number(t.points)||0));
   return teams.map((t,i)=>{const d=(v.extra?.players||[]).find(p=>p.team_id===t.id);
    const score=v.mode==='sequence_memory'?Number(t.points||0).toFixed(1).replace(/\.0$/,'')+' / 10':v.mode==='captain'?(d?.completed_ms!=null?Math.ceil(d.completed_ms/1000)+' сек.':(d?.pairs||0)+'/6 пар'):
@@ -69,7 +76,7 @@ window.QwizArcade=(()=>{
  function rootMarkup(mode,kind='player'){const m=META[mode];return '<div class="arcade-shell arcade-'+kind+(kind==='screen'?' arcade-projection':'')+'" data-arcade-root="'+mode+'">'+
   '<div class="arcade-head"><div><span class="arcade-kicker">QWIZ-PARTY · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>'+escape(m.title)+'</h2></div><span class="arcade-countdown" data-arcade-clock>—</span></div>'+
   '<p class="arcade-lead">'+escape(m.desc)+'</p><div class="arcade-scene">'+art(mode)+(kind==='screen'&&mode==='tug'?'<div class="arcade-projection-tap-button" aria-label="ЖМИ! — нажимайте кнопку на телефонах" role="img"><strong>ЖМИ!</strong><small>Нажимайте на телефонах</small></div>':'')+(kind==='player'&&['tug','rocket'].includes(mode)?'<button type="button" class="arcade-tap-btn '+(mode==='tug'?'arcade-tap-center':'arcade-runner-jump-btn')+'" data-arcade-tap disabled>'+escape(m.cta)+'</button>':'')+'</div>'+
-  '<div data-arcade-question hidden></div>'+(mode==='sequence_memory'?'<section class="arcade-secret-panel" data-secret-panel role="region" aria-label="Восстановление секретного кода"></section>':'')+(mode==='captain'&&kind==='player'?'<div class="arcade-memory-info" data-memory-info role="status"></div><div class="arcade-memory-board" data-arcade-memory role="group" aria-label="Поле Мэмори"></div>':'')+'<section class="arcade-vote-transition" data-arcade-vote-transition role="status" hidden><span class="arcade-kicker">РЕЗУЛЬТАТЫ КОМАНД</span><strong>Подводим итоги</strong><p>Ожидаем следующего этапа голосования.</p></section><div class="arcade-ranks" data-arcade-ranks></div>'+
+  '<div data-arcade-question hidden></div>'+(mode==='sequence_memory'?'<section class="arcade-secret-panel" data-secret-panel role="region" aria-label="Восстановление секретного кода"></section>':'')+(mode==='captain'&&kind==='player'?'<div class="arcade-memory-info" data-memory-info role="status"></div><div class="arcade-memory-board" data-arcade-memory role="group" aria-label="Поле поиска пар"></div>':'')+'<section class="arcade-vote-transition" data-arcade-vote-transition role="status" hidden><span class="arcade-kicker">РЕЗУЛЬТАТЫ КОМАНД</span><strong>Подводим итоги</strong><p>Ожидаем следующего этапа голосования.</p></section><div class="arcade-ranks" data-arcade-ranks></div>'+
   (kind==='player'?(['tug','rocket'].includes(mode)?'':(['captain','blitz','sequence_memory'].includes(mode)?'':'<button type="button" class="arcade-tap-btn" data-arcade-tap disabled>'+escape(m.cta)+'</button>'))+(['captain','blitz','sequence_memory'].includes(mode)?'':'<span class="arcade-tap-caption" data-arcade-personal>Синхронизация с игровым сервером…</span>'):'')+
   '<div class="arcade-alert" role="status" aria-live="polite" data-arcade-alert>Подключаем результаты…</div><div class="arcade-badges" data-arcade-badges></div><section class="arcade-vote" data-arcade-vote hidden></section></div>'+
   (kind==='screen'?'<section class="arcade-vote-projection" data-arcade-vote-screen hidden role="region" aria-label="Голосование за бонус или штраф"></section>':'');
@@ -152,7 +159,7 @@ window.QwizArcade=(()=>{
     ((!canVote&&!canFinalize||tr.consensusBusy)?'disabled':'')+
     ' aria-pressed="'+chosen+'"><b class="consensus-letter">'+String.fromCharCode(65+i)+'</b>'+
     image+(showCounts?'<strong class="consensus-votes">'+(tally.get(i)||0)+' гол.</strong>':'')+
-    (chosen?'<span class="consensus-selected">✓</span>':'')+'</button>';
+    '<span class="consensus-selected" aria-hidden="true">✓</span></button>';
   }).join('');
   const caption=stage==='reading'?'Читайте вопрос. Голосование скоро откроется.':
    stage==='voting'?(isPlayer?'Выберите ответ. До конца этапа можно изменить голос.':'Все участники выбирают ответ одновременно.'):
@@ -207,7 +214,7 @@ window.QwizArcade=(()=>{
   el.querySelector('.arcade-memory-front').textContent=icon||'·';
   el.dataset.icon=icon||'';
   el.disabled=true;
-  el.setAttribute('aria-label','Открытая плитка '+(index+1));
+  el.setAttribute('aria-label',(matched?'Найденная пара, плитка ':'Открытая плитка ')+(index+1));
   el.removeAttribute('aria-busy');
  }
  function memoryClosed(tr,index){
@@ -219,25 +226,37 @@ window.QwizArcade=(()=>{
   el.disabled=false;el.removeAttribute('aria-busy');
   el.setAttribute('aria-label','Закрытая плитка '+(index+1));
  }
+ function captainProgressMarkup(pairs=0,moves=0,label='Найдите все пары'){
+  pairs=Math.min(6,Math.max(0,Number(pairs)||0));moves=Math.max(0,Number(moves)||0);
+  return '<div class="captain-progress-top"><span class="captain-progress-label">'+escape(label)+'</span><strong>'+pairs+'<small>/6 пар</small></strong></div><div class="captain-progress-track" aria-hidden="true">'+Array.from({length:6},(_,i)=>'<i class="'+(i<pairs?'is-found':'')+'"></i>').join('')+'</div><div class="captain-progress-meta"><span>Ходов: '+moves+'</span><span>'+Math.round(pairs/6*100)+'%</span></div>';
+ }
+ function captainTileMarkup(index,icon='',matched=false,opened=false,preview=false,disabled=false){
+  return '<button type="button" class="arcade-memory-tile'+(matched?' is-open is-matched':opened?' is-open':'')+'" '+(preview?'data-card-flip':'data-arcade-tile')+'="'+index+'" aria-label="'+(matched?'Найденная пара, плитка ':opened?'Открытая плитка ':'Закрытая плитка ')+(index+1)+'" '+(disabled||matched||opened?'disabled':'')+'><span class="arcade-memory-tile-inner"><span class="arcade-memory-back"><i aria-hidden="true">✦</i><small aria-hidden="true">'+String(index+1).padStart(2,'0')+'</small></span><span class="arcade-memory-front">'+escape(icon)+'</span></span></button>';
+ }
  function memoryStatus(tr,m){
   const el=tr.root.querySelector('[data-memory-info]');if(!el)return;
   const cards=tr.root.querySelectorAll('[data-arcade-memory] .is-matched').length;
   const pairs=Math.max(Number(m?.pairs)||0,Math.floor(cards/2));
   const moves=Math.max(Number(m?.moves)||0,Number(tr.memory?.localMoves)||0);
-  el.textContent=m?.captain===false?'Играет капитан вашей команды':
-   m?.completed_ms!=null?'Все 6 пар найдены · '+moves+' ходов':
-    'Найдено '+pairs+'/6 пар · '+moves+' ходов';
+  const own=(m?.players||[]).find(p=>p.team_id===tr.view?.mine?.team_id);
+  const spectator=m?.captain===false;
+  const label=spectator?'Играет капитан вашей команды':m?.completed_ms!=null?'Все пары найдены':'Найдите все пары';
+  const html=captainProgressMarkup(spectator?own?.pairs??pairs:pairs,spectator?own?.moves??moves:moves,label);
+  if(el.innerHTML!==html)el.innerHTML=html;
  }
  function paintMemory(tr,m,valid){
   const board=tr.root.querySelector('[data-arcade-memory]');if(!board)return;
   const serverTiles=Array.isArray(m.tiles)?m.tiles:[];
-  if(serverTiles.length!==12)return;
+  const shell=board.closest('[data-arcade-root="captain"]');
+  const spectator=m.captain===false;
+  shell?.classList.toggle('is-captain-spectator',spectator);
+  board.hidden=spectator;
+  if(spectator)board.style.setProperty('display','none','important');else board.style.removeProperty('display');
+  if(spectator||serverTiles.length!==12){memoryStatus(tr,m);return;}
   const mem=tr.memory||(tr.memory={processing:false,requests:[],next:[],visible:[],localMoves:0,holdUntil:0,runId:0});
   const enabled=valid&&!!m.captain&&m.completed_ms==null;
   if(board.children.length!==12){
-   board.innerHTML=serverTiles.map(tile=>'<button type="button" class="arcade-memory-tile" data-arcade-tile="'+tile.index+
-    '" aria-label="Закрытая плитка '+(tile.index+1)+'"><span class="arcade-memory-tile-inner">'+
-    '<span class="arcade-memory-back">✦</span><span class="arcade-memory-front"></span></span></button>').join('');
+   board.innerHTML=serverTiles.map(tile=>captainTileMarkup(tile.index)).join('');
   }
   // A background snapshot may predate acknowledged flips; do not rewind local animation.
   const syncing=mem.processing||mem.requests.length>0||mem.visible.length>0||
@@ -305,7 +324,7 @@ window.QwizArcade=(()=>{
       mem.visible=[];mem.holdUntil=Date.now()+850;
       memoryStage(tr);
       memoryStatus(tr,tr.view?.extra||{});
-      if(answer.completed){showMessage(tr,'Мэмори пройдена. Все пары найдены.');break;}
+      if(answer.completed){showMessage(tr,'Дуэль завершена. Все пары найдены.');break;}
      }else{
       mem.localMoves+=1;memoryStatus(tr,tr.view?.extra||{});
       // The server holds a mismatched pair for just 640ms (was 1900ms).
@@ -419,21 +438,12 @@ window.QwizArcade=(()=>{
   return '<section class="roulette-game '+(player?'roulette-player':'roulette-audience')+' '+(result?'roulette-reveal':'')+'" data-roulette-stage="'+r.stage+'">'+
     '<header class="roulette-head"><div><span>QWIZ-PARTY · ИГРОВАЯ МЕХАНИКА</span><h1>Русская рулетка</h1></div><div class="roulette-clock"><small>'+(intro?'ПРАВИЛА':betting?'СТАВКИ':'ИТОГИ')+'</small><strong data-roulette-clock>'+seconds+'</strong><small>сек.</small></div></header>'+
     '<div class="roulette-board"><div class="roulette-count"><span>ЗАРЯЖЕНО</span><b>'+Number(r.blocked_count)+'</b><small>ИЗ 8</small></div>'+rouletteArt(blocked,!result)+'</div>'+
-    personal+'<p class="roulette-desc">'+desc+'</p>'+
+    personal+(intro&&window.QwizStage?.miniRulesList?window.QwizStage.miniRulesList('blitz'):'<p class="roulette-desc">'+desc+'</p>')+
     (betting&&player&&r.can_pick?'<div class="roulette-choices">'+choices+'</div>':intro?'<div class="roulette-note">Ставки откроются после отсчёта</div>':betting&&player?'<div class="roulette-note">Вы наблюдаете за этим раундом</div>':'')+
     (result?'<div class="roulette-legend"><span><i class="is-red"></i>Убит · пропуск раунда</span><span><i class="is-green"></i>Выжил · продолжает игру</span></div><div class="roulette-totals"><span><b>'+Number(r.survived||0)+'</b> выжили</span><span><b>'+Number(r.eliminated||0)+'</b> пропускают ход</span></div>':'<div class="roulette-progress"><span data-roulette-progress>Ставки: '+Number(r.accepted||0)+' / '+Number(r.eligible_count||0)+'</span>'+(selected&&player?'<strong>Ваша ставка: № '+selected+'</strong>':'')+'</div>')+
     '<p class="roulette-status" data-arcade-alert role="status"></p></section>';
  }
- function rouletteSound(){
-  // A brief digital sound effect, respecting the existing volume and mute settings.
-  const audio=window.QwizStage?.audio,c=audio?.context;if(!audio?.enabled||!c||c.state!=='running'||document.hidden||!audio.volume)return;
-  try{const length=Math.floor(c.sampleRate*.22),b=c.createBuffer(1,length,c.sampleRate),d=b.getChannelData(0);
-   for(let i=0;i<length;i++)d[i]=(Math.random()*2-1)*Math.exp(-i/(length*.14));
-   const src=c.createBufferSource(),gain=c.createGain(),filter=c.createBiquadFilter();
-   src.buffer=b;filter.type='lowpass';filter.frequency.value=2300;gain.gain.value=Math.min(.34,Math.max(0,audio.volume)*.34);
-   src.connect(filter);filter.connect(gain);gain.connect(c.destination);src.start();src.onended=()=>{src.disconnect();filter.disconnect();gain.disconnect()};
-  }catch{}
- }
+ function rouletteSound(){window.QwizStage?.audio?.play('shot');}
  function paintRoulette(tr){
   const v=tr.view,r=v.roulette,sec=left(v.ends_at,tr);
   if(tr.rouletteAck&&tr.rouletteAck.card===v.card_position){
@@ -445,7 +455,7 @@ window.QwizArcade=(()=>{
   if(tr.rouletteKey!==key){
    tr.rouletteKey=key;tr.root.innerHTML=rouletteMarkup(r,tr.kind,sec,!!tr.rouletteBusy);
   }
-  if(tr.rouletteLastCard===v.card_position&&tr.rouletteLastStage==='betting'&&r.stage==='result'&&tr.kind==='screen')rouletteSound();
+  if(r.stage==='result'&&tr.rouletteSoundCard!==v.card_position){tr.rouletteSoundCard=v.card_position;if(tr.kind==='screen'||tr.kind==='player')rouletteSound();}
   tr.rouletteLastCard=v.card_position;tr.rouletteLastStage=r.stage;
   tickRoulette(tr);
  }
@@ -460,6 +470,7 @@ window.QwizArcade=(()=>{
  }
  async function roulettePick(tr,slot){
   const v=tr.view;if(tr.closed||tr.rouletteBusy||!v?.roulette?.can_pick||v.roulette.stage!=='betting'||left(v.ends_at,tr)<=0||!Number.isInteger(slot)||slot<1||slot>8)return;
+  void window.QwizStage?.audio?.unlock?.();
   tr.rouletteBusy=true;paintRoulette(tr);
   try{
    const {data,error}=await tr.client.rpc('qwiz_roulette_pick',{p_room:tr.roomId,p_card:v.card_position,p_slot:slot});
@@ -491,7 +502,7 @@ window.QwizArcade=(()=>{
    const obstacle=tr.root.querySelector('[data-runner-obstacle]');if(obstacle)obstacle.hidden=!run.next_at||!!run.selected&&!run.alive;}
   const tap=tr.root.querySelector('[data-arcade-tap]');
   if(tap){let eligible=valid&&(v.mode!=='blitz'||claim)&&!!myTeam;
-   if(v.mode==='tug')eligible=eligible&&!tr.freezeTaps&&now<end-5000;
+   if(v.mode==='tug')eligible=eligible&&!tr.freezeTaps&&now<end-tapReserve(v);
    if(v.mode==='captain')eligible=false;if(v.mode==='rocket')eligible=eligible&&!!v.extra?.selected&&!!v.extra?.alive;
    tap.disabled=!eligible;tap.textContent=META[v.mode].cta;
    const personal=tr.root.querySelector('[data-arcade-personal]');
@@ -597,11 +608,11 @@ window.QwizArcade=(()=>{
   const button=tr.root.querySelector('[data-arcade-tap]');
   if(v.mode==='tug'&&v.running){
    const leftMs=(Date.parse(v.ends_at)||0)-currentTime(tr);
-   if(leftMs<=5000){
+   if(leftMs<=tapReserve(v)){
     tr.freezeTaps=true;
     tr.root.querySelector('.arcade-player')?.classList.add('is-tap-finalizing');
     if(button)button.disabled=true;
-    // The final five seconds are for reliable submission, not new clicks.
+    // Reserve up to five seconds (20% on short rounds) for reliable submission.
     if((tr.batch||tr.pending)&&!tr.sending&&!tr.flushTimer)void flush(tr);
     if(!tr.finalRefreshRequested){
      tr.finalRefreshRequested=true;
@@ -702,15 +713,16 @@ window.QwizArcade=(()=>{
    button.animate([{scale:'1'},{scale:'.955'},{scale:'1'}],{duration:115,easing:'ease-out'});
   }
  }
+ function tapReserve(v){const total=Date.parse(v?.ends_at)-Date.parse(v?.started_at);return Number.isFinite(total)&&total>0?Math.min(5000,Math.max(500,total*.2)):5000;}
  function tapStatus(tr){
   const confirmed=tr.confirmedTaps||0;
   const waiting=(tr.pending||0)+(tr.batch?.count||0);
   const lost=tr.rejectedTaps||0;
   if(lost)return 'Подтверждено: '+confirmed+' · не принято сервером: '+lost+(waiting?' · отправляется: '+waiting:'');
-  if(tr.freezeTaps||((Date.parse(tr.view?.ends_at)||0)-currentTime(tr))<=5000)
+  if(tr.freezeTaps||((Date.parse(tr.view?.ends_at)||0)-currentTime(tr))<=tapReserve(tr.view))
    return waiting?'Приём нажатий завершён. Подтверждено: '+confirmed+' · отправляется: '+waiting:
     'Приём нажатий завершён. Подтверждено сервером: '+confirmed+'. Ожидаем итоги команд.';
-  return 'Подтверждено сервером: '+confirmed+(waiting?' · отправляется: '+waiting:' · нажимайте!');
+  return 'Нажатия: '+(confirmed+waiting)+(waiting?' · подтверждено: '+confirmed:' · нажимайте!');
  }
  function updateTapStatus(tr){
   if(tr.mode!=='tug')return;
@@ -720,7 +732,7 @@ window.QwizArcade=(()=>{
  function tap(tr){const v=tr.view;if(tr.closed||!v||!v.running||!v.mine)return;
   const now=currentTime(tr),end=Date.parse(v.ends_at)||0;
   if(now>end)return;
-  if(v.mode==='tug'&&(tr.freezeTaps||now>=end-5000))return;
+  if(v.mode==='tug'&&(tr.freezeTaps||now>=end-tapReserve(v)))return;
   if(v.mode==='blitz'&&now>(Date.parse(v.capture_until)||0))return;
   animateTap(tr);
   if(v.mode==='captain')return;if(v.mode==='rocket'){jump(tr);return;}
@@ -802,7 +814,7 @@ window.QwizArcade=(()=>{
   try{const {data,error}=await tr.client.rpc('qwiz_arcade_play',{p_room:tr.roomId,p_action:action,p_tile:tile});if(error)throw error;
    if(data?.early){tr.lastJumpTarget=null;showMessage(tr,'Рано! Прыгните ближе к препятствию.');}
    else if(data?.eliminated)showMessage(tr,'Столкновение. Попытка завершена.',true);
-   else if(data?.completed)showMessage(tr,'Мэмори пройдена. Результат зафиксирован.');
+   else if(data?.completed)showMessage(tr,'Дуэль завершена. Результат зафиксирован.');
    await fetchState(tr);
   }catch(e){showMessage(tr,e.message||'Действие не принято',true);tr.alertOverride=Date.now()+2600}
   finally{tr.gameBusy=false}
@@ -924,5 +936,5 @@ window.QwizArcade=(()=>{
  // An interrupted mobile connection must not require a page reload.
  window.addEventListener('online',()=>{for(const tr of Object.values(ui)){if(tr&&!tr.closed){fetchState(tr);if(tr.batch&&!tr.sending)flush(tr);}}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){for(const tr of Object.values(ui)){if(tr&&!tr.closed)fetchState(tr);}}});
- return {isArcade,mountPlayer,mountProjector,mountHost,hostSnapshot,syncWallet,stop,previewArt:mode=>mode==='blitz'?rouletteArt(null,false):art(mode),rouletteMarkup};
+ return {isArcade,mountPlayer,mountProjector,mountHost,hostSnapshot,syncWallet,stop,previewArt:mode=>mode==='blitz'?rouletteArt(null,false):art(mode),rouletteMarkup,captainProgressMarkup,captainTileMarkup};
 })();

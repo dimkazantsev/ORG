@@ -35,8 +35,7 @@ window.addEventListener('message',e=>{
  const clip=q.kind==='video'?QwizStage.videoMarkup(q.solution?.media_url,'preview-video',q.solution?.illustration_url):q.kind==='audio'?QwizStage.audioMarkup(q.solution?.media_url,'preview-audio'):'';
  $('previewMedia').innerHTML=clip||(typeof media==='string'&&/^https:\/\//.test(media)?
   (isVisual?QwizStage.flagVisualContent(media,q.solution.flag_visual,false):'<img src="'+esc(media)+'" alt="Изображение к вопросу" loading="lazy">'):'');
- QwizStage.hydrateRutube($('previewMedia'));
- QwizStage.hydrateFlagVisuals($('previewMedia'));
+ QwizStage.hydrateIllustrations($('previewMedia'));
  $('previewMedia').hidden=!$('previewMedia').innerHTML;
  $('previewChoices').innerHTML=(q.options||[]).map((o,i)=>'<div class="preview-choice">'+optionMarkup(o,i)+'</div>').join('');
  $('previewChoices').removeAttribute('data-memory-answer');$('previewChoices').hidden=false;

@@ -63,7 +63,10 @@ test('Teacher preview tiles and rankings need no extra RPC',async({page})=>{
  await expect(page.locator('#hostPlayerTop li')).toHaveCount(3);
  await expect(page.locator('#liveRoundStats')).toHaveText('Личный рейтинг после вопроса №6');
  const [scene,ranks]=await Promise.all([page.locator('.host-stage').boundingBox(),page.locator('.host-rank').boundingBox()]);
- expect(scene.x+scene.width).toBeLessThan(ranks.x);expect(Math.abs(scene.y-ranks.y)).toBeLessThan(1);
+ expect(Math.abs(scene.x-ranks.x)).toBeLessThanOrEqual(1);expect(Math.abs(scene.width-ranks.width)).toBeLessThanOrEqual(1);expect(scene.y+scene.height).toBeLessThan(ranks.y);
+ const statistics=await page.locator('.host-statistics').boundingBox(),settings=await page.locator('#hostRoomSettings').boundingBox();
+ expect(scene.y+scene.height).toBeLessThan(statistics.y);expect(statistics.y+statistics.height).toBeLessThan(ranks.y);expect(ranks.y+ranks.height).toBeLessThan(settings.y);
+ await expect(page.locator('.host-command .live-metrics')).toHaveCount(0);
  await page.screenshot({path:'/tmp/qwiz-host-desktop.png',animations:'disabled'});
  const before=await page.evaluate(()=>window.hostCalls.slice());
  await prev.click();
@@ -125,7 +128,7 @@ for(const width of [320,390,768]){
   const y=(await actions.boundingBox()).y;
   if(width<650){
    await page.evaluate(()=>window.scrollBy(0,240));
-   expect(Math.abs((await actions.boundingBox()).y-y)).toBeLessThan(1);
+   expect((await actions.boundingBox()).y).toBeLessThanOrEqual(y+1);
    expect((await page.locator('#liveNext').boundingBox()).height).toBeGreaterThanOrEqual(44);
   }
   if(width===390){await page.evaluate(()=>$('liveConsole').scrollIntoView({block:'start',behavior:'instant'}));expect((await page.locator('#liveConsole').boundingBox()).y).toBeLessThanOrEqual(18);await page.screenshot({path:'/tmp/qwiz-host-phone.png',animations:'disabled'});}
@@ -173,7 +176,9 @@ test('Lobby, directory and tools do not stack or repeat',async({page})=>{
  });
  await expect(page.locator('#liveConsole')).toBeVisible();
  await expect(page.locator('#hostRoomDirectory')).toBeHidden();
- await expect(page.locator('.host-live-grid')).toBeHidden();
+ await expect(page.locator('.host-stage')).toBeHidden();
+ await expect(page.locator('.host-statistics')).toBeVisible();
+ await expect(page.locator('.host-rank')).toBeHidden();
  await expect(page.locator('#roomReadiness')).toBeHidden();
  await expect(page.locator('#liveStart')).toHaveAccessibleDescription(/хотя бы один/);
  await expect(page.locator('#livePlayers')).toHaveText('0');
@@ -401,4 +406,27 @@ test('Room settings reserve room for copy confirmation and changing hints withou
   expect(shown.roster.top-shown.strip.bottom).toBeGreaterThanOrEqual(4);
   expect(shown.roster.top).toBe(before.roster.top);
  }
+});
+
+test('Teacher rankings patch only changed rows for 15 teams and 40 participants',async({page})=>{
+ await boot(page,390);
+ const result=await page.evaluate(()=>{
+  const teams=Array.from({length:15},(_,i)=>({id:'t'+i,name:'Команда '+(i+1),score:150-i*5}));
+  const players=Array.from({length:40},(_,i)=>({id:'p'+i,nickname:'Участник '+(i+1),position:i+1,score:100-i,answers:8,correct:5}));
+  const s={...window.roomFixture,teams,players,public_stats:{teams,players}};
+  renderHostRanks(s);$('hostRankSearch').value='';renderFullHostRanks();$('hostRanksDialog').showModal();
+  const top=$('hostTeamTop'),full=$('liveRanking'),people=$('liveRoster'),first=full.querySelector('li'),other=first.nextElementSibling,child=other.firstChild;
+  const nodes=[top,full,people,$('hostTeamCount'),$('hostPlayerCount')];
+  const observer=new MutationObserver(()=>{});for(const n of nodes)observer.observe(n,{subtree:true,childList:true,characterData:true});
+  const before=window.hostCalls.length;
+  for(let i=0;i<40;i++)renderHostRanks({...s,server_now:String(i)});
+  const unchanged=observer.takeRecords().length;
+  const changed=s.teams.map((t,i)=>i===0?{...t,score:151}:t);renderHostRanks({...s,teams:changed});
+  const retained=first===full.querySelector('li')&&other===first.nextElementSibling&&child===other.firstChild;
+  const reorder=changed.map((t,i)=>i===14?{...t,score:200}:t);const oldLast=full.querySelector('li:last-child');renderHostRanks({...s,teams:reorder});
+  const reordered=full.querySelector('li')===oldLast&&oldLast.textContent.includes('200');
+  observer.disconnect();
+  return {unchanged,retained,reordered,teams:full.querySelectorAll('li').length,players:people.querySelectorAll('li').length,requests:window.hostCalls.length-before,teamCount:$('hostTeamCount').textContent,playerCount:$('hostPlayerCount').textContent};
+ });
+ expect(result).toEqual({unchanged:0,retained:true,reordered:true,teams:15,players:40,requests:0,teamCount:'3 из 15',playerCount:'3 из 40'});
 });

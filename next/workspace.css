@@ -393,7 +393,7 @@ body.studio-polish :is(.page,#hostRoomDirectory)>.page-head{position:relative;is
 .round-card[data-type="finale"] .small-help{color:var(--accent);font-weight:750}.round-card[data-type="finale"] h3{font-size:22px;line-height:1.2;letter-spacing:-.035em;margin-top:6px}.round-card[data-type="finale"] .round-sub{color:#67517f;font-size:12px;line-height:1.65}.round-card[data-type="finale"] .round-actions{border-color:#dcd0ed}.round-card[data-type="finale"] .round-edit{background:#fff;color:var(--accent);border-color:#d6c3f1;font-weight:750}
 .finale-card-tags{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px}.finale-card-tags span{background:#e5d8f6;color:#67468e!important;font-size:10px;padding:4px 7px;border-radius:5px}
 .finale-preview{padding:20px;border-radius:15px;background:var(--accent-soft);font-size:14px}.finale-preview p{margin:8px 0 0;color:var(--muted);font-size:13px}.settings-intro{font-size:14px;line-height:1.6;color:var(--muted);margin-top:0}
-.bulk-optional{padding:16px 0;border-top:1px solid var(--line);display:grid;gap:12px}.check-row{display:flex!important;align-items:center;gap:10px!important;font-size:13px!important}.check-row input{width:18px!important;height:18px;min-height:18px!important;accent-color:var(--accent)}
+.bulk-optional{padding:16px 0;border-top:1px solid var(--line);display:grid;gap:12px}.check-row{display:flex!important;align-items:center;gap:10px!important;font-size:13px!important}.check-row input{margin:0}
 .moderator-clock:empty{display:none}.moderator-clock{float:right;margin:16px 0 10px 20px;min-width:144px}.moderator-clock .clock-value strong{font-size:48px}.moderator-clock .clock-track{height:5px}.live-actions{clear:both}
 #cardRoundSettings{display:grid;gap:16px}[hidden]#cardRoundSettings,[hidden]#cardFinalePreview{display:none}
 @media(max-width:600px){.composer-actions{flex-wrap:wrap}.composer-actions button{flex:1 1 40%}.round-card[data-type="finale"] h3{font-size:23px}.moderator-clock{float:none;margin:16px 0 0;max-width:none}.moderator-clock .stage-clock{text-align:left}.moderator-clock .clock-value{justify-content:flex-start}}
@@ -1009,22 +1009,7 @@ body.studio-polish :is(.page,#hostRoomDirectory)>.page-head{position:relative;is
  transition:border-color .15s ease,background-color .15s ease,box-shadow .15s ease;
 }
 #cardModesDetails .card-mode-grid>label.check-row>input[type="checkbox"],
-#cardModesDetails .geo-modes-grid>label>input[type="checkbox"]{
- box-sizing:border-box;
- display:block;
- flex:0 0 20px;
- width:20px!important;
- min-width:20px!important;
- max-width:20px!important;
- height:20px!important;
- min-height:20px!important;
- max-height:20px!important;
- margin:0!important;
- padding:0!important;
- border-radius:5px;
- accent-color:var(--accent);
- cursor:pointer;
-}
+#cardModesDetails .geo-modes-grid>label>input[type="checkbox"]{display:block;margin:0!important;}
 #cardModesDetails .card-mode-grid>label.check-row>span,
 #cardModesDetails .geo-modes-grid>label>span{
  display:block;
@@ -2004,7 +1989,7 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
 
 
 .build-adaptive-toggle{display:flex;align-items:center;gap:9px;min-height:44px;color:var(--accent-hover);font-weight:750}
-.build-adaptive-toggle input{margin:0;width:18px;height:18px;flex:0 0 18px}
+.build-adaptive-toggle input{margin:0}
 /* One visible action row; the fixed finale has only settings and preview. */
 #roundCards.round-grid{align-items:start;gap:9px}
 #roundCards .round-card{
@@ -2123,7 +2108,14 @@ body:has(#qwizUpdateBanner:not([hidden]), #qwizPwaStatus:not([hidden])) #buildSa
 #buildRounds #gamesPalette{margin:0 0 9px;padding:8px}
 #buildRounds #arcadePalette{margin:0;gap:7px}
 #buildRounds #arcadePalette button{min-height:48px;padding:6px 9px;gap:8px}
-#buildRounds #arcadePalette .arcade-palette-icon{width:30px;height:30px;flex-basis:30px}
+/* Scale badge and line art together: 30px badge, 18px glyph, light outline. */
+#buildRounds #arcadePalette .arcade-palette-icon{
+ width:30px;height:30px;flex:0 0 30px;border-radius:9px;
+}
+#buildRounds #arcadePalette .arcade-palette-icon svg{
+ display:block;width:18px;height:18px;flex:0 0 18px;
+ stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;
+}
 #roundCards.round-grid{align-items:stretch}
 #roundCards .round-card{grid-template-rows:auto 1fr auto}
 @media(min-width:601px){#roundCards.round-grid{grid-auto-rows:1fr}}
@@ -2795,6 +2787,225 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game :is(.roulette-progress,.roulette-legend,.roulette-totals){font-size:18px}
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-verdict strong{font-size:42px}
 .card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-verdict span{font-size:17px}
+
+/* Native device canvas for the local Captain Memory demonstration. */
+#cardPlayScreen[data-mechanic="captain"][data-step="arcade"]{position:absolute;inset:0 auto auto 0;width:var(--roulette-preview-width);height:var(--roulette-preview-height);max-width:none;max-height:none;min-width:0;min-height:0;transform:scale(var(--roulette-preview-scale,1));transform-origin:top left;padding:0;overflow:hidden;background:#fff}
+#cardPlayScreen .captain-preview{box-sizing:border-box;width:100%;height:100%;display:flex;flex-direction:column;justify-content:center;gap:13px;padding:24px;border:0;border-radius:0;background:linear-gradient(155deg,#faf7ff,#fff 70%);color:#332944;overflow:hidden}
+#cardPlayScreen .captain-preview .arcade-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:0}
+#cardPlayScreen .captain-preview .arcade-kicker{font-size:10px;letter-spacing:.08em;color:#8268a7}
+#cardPlayScreen .captain-preview .arcade-head h2{font-size:27px;line-height:1.14;word-break:normal;overflow-wrap:normal;margin:4px 0 0}
+#cardPlayScreen .captain-preview .arcade-countdown{flex:none;min-width:0;background:#eee5fb;color:#6c48a6;padding:8px 12px;border-radius:12px;font-size:17px;white-space:nowrap}
+#cardPlayScreen .captain-preview .arcade-lead{font-size:14px;line-height:1.4;margin:0;color:#726581}
+#cardPlayScreen .captain-preview .arcade-scene{height:100px;min-height:0;flex:none;border-radius:14px;overflow:hidden;margin:0}
+#cardPlayScreen .captain-preview .captain-hero-card{width:43px}
+#cardPlayScreen .captain-preview .captain-hero-card i{font-size:27px}
+#cardPlayScreen .captain-preview .card-play-memory{box-sizing:border-box;width:100%;max-width:360px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 auto;padding:0 0 4px}
+#cardPlayScreen .captain-preview .arcade-memory-tile{position:relative;width:100%;height:auto;min-height:0;aspect-ratio:1;padding:0;border:0;background:none;box-shadow:none;border-radius:13px;overflow:visible}
+#cardPlayScreen .captain-preview .arcade-memory-tile-inner{display:block;width:100%;height:100%;position:absolute;inset:0}
+#cardPlayScreen .captain-preview .arcade-memory-back,#cardPlayScreen .captain-preview .arcade-memory-front{font-size:28px;border-radius:inherit}
+#cardPlayScreen .captain-preview .arcade-memory-back i{font-size:30px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .captain-preview{padding:48px;gap:22px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .captain-preview .arcade-head h2{font-size:42px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .captain-preview .arcade-lead{font-size:22px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .captain-preview .arcade-scene{height:160px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .captain-preview .card-play-memory{max-width:550px;gap:14px}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-content:center;gap:20px 48px;padding:48px}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .arcade-head{grid-column:1/-1}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .arcade-head h2{font-size:44px}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .arcade-lead{grid-column:1;font-size:20px}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .arcade-scene{grid-column:1;height:185px}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .arcade-memory-info{grid-column:1}
+.card-preview-stage[data-device="desktop"] #cardPlayScreen .captain-preview .card-play-memory{grid-column:2;grid-row:2/5;max-width:480px;gap:14px}
+.card-preview-stage[data-device="audience"] #cardPlayScreen .captain-preview{padding:50px 90px;gap:22px}
+.card-preview-stage[data-device="audience"] #cardPlayScreen .captain-preview .arcade-head h2{font-size:48px}
+.card-preview-stage[data-device="audience"] #cardPlayScreen .captain-preview .arcade-lead{font-size:22px}
+.card-preview-stage[data-device="audience"] #cardPlayScreen .captain-preview .arcade-scene{height:220px}
+.card-preview-stage[data-device="audience"] #cardPlayScreen .captain-preview .arcade-memory-info{max-width:720px;margin-inline:auto!important}
+
+/* Teacher workspace: full-width sequential sections. No empty side rail. */
+#liveConsole .host-command{position:sticky;top:8px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:10px;margin-bottom:12px}
+#liveConsole .host-command .live-actions,#liveConsole #liveClock:empty+.live-actions,
+#liveConsole[data-host-phase="lobby"] #liveClock:empty+.live-actions{
+ position:static;inset:auto;grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr) auto;
+ gap:8px;align-items:center;box-shadow:none;border:0;background:none;padding:0;margin:0;
+}
+#liveConsole .live-actions #hostPreviewBack{grid-column:1;grid-row:1}
+#liveConsole .live-actions :is(#liveStart,#livePause){grid-column:2;grid-row:1}
+#liveConsole .live-actions #liveNext{grid-column:3;grid-row:1}
+#liveConsole .live-actions #liveFinish{grid-column:4;grid-row:1;min-width:0}
+#liveConsole .live-actions button{width:100%;min-height:44px;font-size:13px;white-space:normal}
+#liveConsole #liveClock{grid-row:2;grid-column:1/-1;width:min(100%,540px);justify-self:center;min-width:0}
+#liveConsole #liveClock .stage-clock{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px}
+#liveConsole #liveClock .clock-track,#liveConsole #liveClock .clock-warning{grid-column:1/-1}
+#liveConsole #liveClock .clock-warning:empty{display:none}
+#liveConsole[data-host-phase="lobby"] .host-command,#liveConsole[data-host-phase="finished"] .host-command{grid-template-columns:minmax(0,1fr)}
+#liveConsole[data-host-phase="lobby"] .live-actions,#liveConsole.is-finished .live-actions{display:flex;justify-content:center}
+#liveConsole[data-host-phase="lobby"] #liveStart,#liveConsole.is-finished #liveStart{width:min(100%,360px);min-height:46px}
+#liveConsole[data-host-phase="lobby"] #hostPreviewBack,#liveConsole[data-host-phase="finished"] #hostPreviewBack{display:none!important}
+#liveConsole .host-live-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+#liveConsole[data-host-phase="lobby"] .host-live-grid{display:grid!important}
+#liveConsole[data-host-phase="lobby"] :is(.host-stage,.host-rank){display:none!important}
+#liveConsole .host-statistics{min-width:0;border:1px solid var(--line);border-radius:16px;background:#fff;padding:clamp(10px,1.6vw,18px)}
+#liveConsole .host-statistics .live-metrics{width:100%;max-width:none;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#liveConsole[data-host-phase="lobby"] .host-statistics .live-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+#liveConsole .live-metrics>div{padding:11px 13px;background:#f8f4ff;border:1px solid #e9dff6;border-radius:12px}
+#liveConsole .live-metrics strong{font-size:clamp(16px,2vw,22px)}
+#liveConsole .live-metrics span{font-size:12px}
+#liveConsole .host-stage .moderator-slides{grid-template-columns:minmax(0,1fr) minmax(0,3fr) minmax(0,1fr);gap:12px}
+#liveConsole .host-stage .moderator-slide.is-current{padding:4px 2px}
+#liveConsole .host-stage .moderator-slide.is-current h4{font-size:clamp(16px,2vw,22px);line-height:1.25;margin:0 0 6px}
+#liveConsole .host-slide-tile{min-height:76px;overflow-wrap:break-word}
+#liveConsole .host-rank-pair>section{padding:12px}
+#liveConsole .host-rank-pair h4{font-size:14px}
+#liveConsole .host-rank-row{font-size:14px;padding:8px 0}
+#liveConsole .host-rank-empty{font-size:12px}
+/* The host already has a separate projector. Only show useful live information here. */
+#liveConsole #arcadeHostPanel{margin:10px 0 0;padding:0;border:0;background:transparent}
+#liveConsole #arcadeHostPanel[hidden]{display:none!important}
+#liveConsole #arcadeHostPanel .arcade-host{display:flex;flex-direction:column;gap:10px;min-height:0;max-height:none;padding:10px 12px;margin:0;border:1px solid #e6dcf4;border-radius:13px;background:#faf8ff}
+#liveConsole #arcadeHostPanel .arcade-host :is(.arcade-scene,.arcade-lead){display:none!important}
+#liveConsole #arcadeHostPanel .arcade-host[data-arcade-root="sequence_memory"] .arcade-scene{display:flex!important;height:clamp(100px,18dvh,170px);min-height:0}
+#liveConsole #arcadeHostPanel .arcade-head{margin:0;gap:8px;align-items:center}
+#liveConsole #arcadeHostPanel .arcade-kicker{font-size:10px}
+#liveConsole #arcadeHostPanel .arcade-head h2{font-size:17px;margin:2px 0 0}
+#liveConsole #arcadeHostPanel .arcade-countdown{font-size:clamp(19px,2.6vw,27px);white-space:nowrap}
+#liveConsole #arcadeHostPanel .arcade-ranks{display:grid;gap:7px;margin:0;min-height:0}
+#liveConsole #arcadeHostPanel .arcade-rank:not(.captain-team-row){grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) auto;gap:8px;min-width:0}
+#liveConsole #arcadeHostPanel .arcade-rank-name{white-space:normal;overflow-wrap:anywhere}
+#liveConsole #arcadeHostPanel .arcade-rank-score{font-size:clamp(12px,1.6vw,17px);white-space:normal;text-align:right}
+#liveConsole #arcadeHostPanel .arcade-alert{margin:0;font-size:12px;min-height:0}
+#liveConsole #arcadeHostPanel .arcade-badges:empty{display:none}
+#liveConsole #arcadeHostPanel .roulette-game{padding:12px;gap:9px;max-height:none;overflow:visible}
+#liveConsole #arcadeHostPanel .roulette-head h1{font-size:20px}
+#liveConsole #arcadeHostPanel .roulette-clock strong{font-size:24px}
+#liveConsole #arcadeHostPanel .roulette-board{height:120px;min-height:0}
+#liveConsole #arcadeHostPanel .roulette-game:not([data-roulette-stage="result"]) .roulette-board{height:auto;grid-template-rows:auto}
+#liveConsole #arcadeHostPanel .roulette-game:not([data-roulette-stage="result"]) .roulette-art{display:none}
+#liveConsole #arcadeHostPanel .roulette-desc{font-size:13px}
+#liveConsole #arcadeHostPanel :is(.roulette-progress,.roulette-legend,.roulette-totals){font-size:13px}
+#liveConsole .host-live-grid:has(#arcadeHostPanel:not([hidden])) .moderator-slide-live{display:none}
+@media(max-width:850px){
+ #liveConsole .host-stage .moderator-slides{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"current current" "prev next";gap:8px}
+ #liveConsole .host-slide-tile{min-height:52px}
+}
+@media(max-width:650px){
+ #liveConsole .host-command{position:sticky;top:4px;padding:6px;gap:4px}
+ #liveConsole .host-command .live-actions{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+ #liveConsole .live-actions #liveFinish{grid-column:1/-1;grid-row:2;min-height:38px}
+ #liveConsole .live-actions button{font-size:12px;padding:6px 4px;gap:4px}
+ #liveConsole .host-statistics .live-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #liveConsole .live-metrics>div{padding:9px}
+ #liveConsole .host-rank-pair{grid-template-columns:minmax(0,1fr)}
+ #liveConsole .host-rank-pair>section{padding:10px}
+ #liveConsole .host-stage,#liveConsole .host-rank,#liveConsole .host-statistics{padding:10px}
+ #liveConsole #arcadeHostPanel .arcade-rank:not(.captain-team-row){grid-template-columns:minmax(0,1fr) auto}
+ #liveConsole #arcadeHostPanel .arcade-rank:not(.captain-team-row) .arcade-rank-track{grid-row:2;grid-column:1/-1}
+ #roomsPage:has(#liveConsole:not([hidden]):not([data-host-loading])){padding-bottom:16px}
+}
+
+/* Loading must override every phase-specific layout; lobby start remains centered. */
+#liveConsole[data-host-loading] .host-live-grid{display:none!important}
+#liveConsole[data-host-phase="lobby"] .host-command .live-actions,
+#liveConsole[data-host-phase="finished"] .host-command .live-actions{display:flex;justify-content:center;grid-column:1/-1}
+#liveConsole[data-host-phase="lobby"] .host-command .live-actions #liveStart,
+#liveConsole[data-host-phase="finished"] .host-command .live-actions #liveStart{flex:0 1 360px}
+
+.bonus-rules-intro{display:flex;align-items:center;gap:12px;padding:12px 16px;border:1px solid #e5d9f6;background:#f3ecff;border-radius:13px;margin-bottom:9px;color:#6e4ca2}
+.bonus-rules-intro strong{font-size:18px;white-space:nowrap}.bonus-rules-intro span{font-size:13px;line-height:1.4}
+#bonusRulesEditor .build-bonus-row[data-bonus-mode="blitz"]{border-color:#d7c4ef;background:#faf7ff}
+.roulette-settings-note{display:grid;gap:4px;padding:10px 12px;border-radius:10px;background:#eee5fb;color:#68449c;font-size:12px;line-height:1.4}
+#cardPlayScreen .roulette-game[data-roulette-stage="intro"]{display:flex!important;flex-direction:column!important;gap:10px!important;padding:18px!important;height:100%;overflow:hidden;max-width:none}
+#cardPlayScreen .roulette-game[data-roulette-stage="intro"] .roulette-head{flex-direction:column-reverse;text-align:center}
+#cardPlayScreen .roulette-game[data-roulette-stage="intro"] .roulette-clock{flex:0 0 auto}
+#cardPlayScreen .roulette-game[data-roulette-stage="intro"] .roulette-board{height:150px;flex:none}
+#cardPlayScreen .roulette-game[data-roulette-stage="intro"] .mini-rules-list dd{font-size:13px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game[data-roulette-stage="intro"] .mini-rules-list{grid-template-columns:repeat(3,minmax(0,1fr))}
+.card-preview-stage:is([data-device="tablet"],[data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game[data-roulette-stage="intro"] .mini-rules-list dd{font-size:19px}
+
+#liveConsole .host-rules-slide .mini-rules{padding:12px;gap:10px;max-width:none;overflow:visible}
+#liveConsole .host-rules-slide .mini-rules-timer strong{font-size:42px}
+#liveConsole .host-rules-slide .mini-rules-title h1{font-size:24px}
+#liveConsole .host-rules-slide .mini-rules-list dd{font-size:13px}
+
+/* Native device preview: reserve space for content before sizing artwork. */
+#cardPlayScreen[data-step^="roulette-"] .roulette-game{justify-content:center!important;gap:10px!important;padding:18px!important}
+#cardPlayScreen .roulette-game .roulette-board{height:200px;flex:0 1 auto;min-height:90px;grid-template-rows:auto minmax(0,1fr)}
+#cardPlayScreen .roulette-game .roulette-art{width:auto;max-width:100%;height:100%;min-height:0;align-self:center;justify-self:center}
+#cardPlayScreen .roulette-game[data-roulette-stage="result"] .roulette-board{height:155px}
+#cardPlayScreen .roulette-game[data-roulette-stage="intro"] .roulette-board{height:108px;flex:0 1 auto;min-height:85px}
+#cardPlayScreen .roulette-game[data-roulette-stage="intro"] .roulette-head>div:first-child{flex:0 0 auto}
+#cardPlayScreen .roulette-game[data-roulette-stage="intro"] .mini-rules-list>div{padding:7px 10px;gap:2px 8px}
+#cardPlayScreen .roulette-game .roulette-status:empty{display:none!important}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game{padding:35px!important;gap:18px!important}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game .roulette-board{height:320px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game[data-roulette-stage="result"] .roulette-board{height:270px}
+.card-preview-stage[data-device="tablet"] #cardPlayScreen .roulette-game[data-roulette-stage="intro"] .roulette-board{height:200px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game{padding:24px 38px!important;gap:12px 32px!important;grid-template-rows:auto repeat(4,minmax(0,auto));align-content:center}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game .roulette-board{height:300px;min-height:0}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game[data-roulette-stage="intro"] .roulette-board{height:175px}
+.card-preview-stage:is([data-device="desktop"],[data-device="audience"]) #cardPlayScreen .roulette-game[data-roulette-stage="intro"] .roulette-clock strong{font-size:42px}
+
+/* Compact, consistent settings: grouped timing and eligibility, responsive cards. */
+#bonusRulesEditor{display:grid;gap:12px;min-width:0}
+#bonusRulesEditor .bonus-section-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 9px}
+#bonusRulesEditor .bonus-section-title h2{font-size:20px;margin:0}
+#bonusRulesEditor .bonus-section-title p{font-size:12px;color:var(--muted);margin:4px 0 0}
+#bonusRulesEditor .bonus-rules-intro{display:flex;gap:8px;padding:8px 12px;border-radius:12px;margin:0;flex:none}
+#bonusRulesEditor .bonus-rules-intro strong{font-size:16px}
+#bonusRulesEditor .bonus-rules-intro span{font-size:11px;max-width:105px}
+#bonusRulesEditor .bonus-shared-grid{display:grid;gap:10px}
+#bonusRulesEditor .build-settings-card{padding:16px;gap:10px;border-radius:16px}
+#bonusRulesEditor #buildSharedBonusFields{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#bonusRulesEditor #buildSharedBonusFields .bonus-setting{background:#faf8ff;border:1px solid #e8e0f2;border-radius:12px;padding:10px;gap:5px}
+#bonusRulesEditor .settings-field-name{min-height:0;font-weight:750;align-items:center;font-size:12px;line-height:1.25}
+#bonusRulesEditor #buildSharedBonusFields input,#bonusRulesEditor .build-bonus-fields input[type=number]{max-width:none;background:#fff;border:1px solid #dcd2e9;border-radius:10px;min-height:44px;width:100%;font-variant-numeric:tabular-nums}
+#bonusRulesEditor .bonus-range{color:#826da0;font-size:11px;font-weight:600;line-height:1.2}
+#bonusRulesEditor .settings-compact-actions{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#bonusRulesEditor #buildVoteCurrent{margin:0}
+#bonusRulesEditor #buildApplyVote{min-width:120px;min-height:42px}
+#bonusRulesEditor .settings-compact-help,#bonusRulesEditor .bonus-method{border-top:1px solid #eee8f5;padding-top:3px;margin:0}
+#bonusRulesEditor .settings-compact-help summary,#bonusRulesEditor .bonus-method summary{min-height:34px}
+#bonusRulesEditor #buildAdaptiveSettings{padding:12px 16px;gap:5px 12px}
+#bonusRulesEditor .build-adaptive-toggle{display:flex;align-items:center;gap:8px;min-height:38px}
+#bonusRulesEditor .bonus-games-head{margin:0}
+#bonusRulesEditor #buildBonusRows{gap:9px}
+#bonusRulesEditor .build-bonus-row{border-radius:14px;overflow:hidden}
+#bonusRulesEditor .build-bonus-row summary{padding:12px;line-height:1.35}
+#bonusRulesEditor .build-bonus-row summary span{margin:3px 0 0 15px}
+@media(max-width:760px){#bonusRulesEditor #buildSharedBonusFields{grid-template-columns:repeat(2,minmax(0,1fr))}#bonusRulesEditor .build-settings-card{padding:10px}#bonusRulesEditor .bonus-section-title{align-items:flex-start}#bonusRulesEditor .bonus-section-title h2{font-size:17px}#bonusRulesEditor .bonus-rules-intro{flex-direction:column;gap:2px;padding:7px 9px}}
+@media(max-width:370px){#bonusRulesEditor #buildSharedBonusFields{grid-template-columns:minmax(0,1fr)}#bonusRulesEditor .bonus-section-title{flex-wrap:wrap}#bonusRulesEditor .bonus-rules-intro{flex-direction:row;align-items:center}#bonusRulesEditor .bonus-rules-intro span{max-width:none}}
+/* Reference and trial voting are part of the local simulation, not game settings. */
+#buildTeamSimulation>.build-bonus-guide{
+ min-width:0;margin:0 12px 12px;border:1px solid var(--line);
+ border-radius:12px;background:var(--surface);box-shadow:none;
+}
+#buildTeamSimulation>.build-bonus-guide>summary{
+ position:relative;display:block;list-style:none;min-height:44px;
+ padding:11px 36px 11px 13px;font-weight:750;font-size:14px;line-height:1.45;
+ border-radius:11px;overflow-wrap:anywhere;
+}
+#buildTeamSimulation>.build-bonus-guide>summary::-webkit-details-marker{display:none}
+#buildTeamSimulation>.build-bonus-guide>summary::marker{content:""}
+#buildTeamSimulation>.build-bonus-guide>summary::after{
+ content:"";position:absolute;right:16px;top:17px;width:8px;height:8px;
+ border-right:2px solid var(--accent);border-bottom:2px solid var(--accent);transform:rotate(45deg);
+}
+#buildTeamSimulation>.build-bonus-guide[open]>summary{background:var(--accent-soft);border-radius:11px 11px 0 0;border-bottom:1px solid var(--line)}
+#buildTeamSimulation>.build-bonus-guide[open]>summary::after{transform:rotate(225deg);top:20px}
+#buildTeamSimulation>.build-bonus-guide>.team-lab-bonuses{margin:8px;min-width:0;max-width:calc(100% - 16px);box-sizing:border-box}
+@media(max-width:600px){#buildTeamSimulation>.build-bonus-guide{margin:0 8px 8px}}
+
+/* Teacher rankings: stable compact rows and readable names/values. */
+#liveConsole .host-rank-pair h4{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#liveConsole .host-rank-count{font-size:11px;font-weight:500;color:var(--subtle);font-variant-numeric:tabular-nums;white-space:nowrap}
+#liveConsole .host-rank-count:empty{display:none}
+:is(#liveConsole,#hostRanksDialog) .host-rank-row{grid-template-columns:22px minmax(0,1fr) minmax(0,auto);gap:8px;align-items:start}
+:is(#liveConsole,#hostRanksDialog) .host-rank-pos{width:22px;min-height:21px;height:auto;background:#eeeaf5;color:#5b5369;font-size:11px;border-radius:6px;padding:2px 0}
+:is(#liveConsole,#hostRanksDialog) .host-rank-row:first-child .host-rank-pos{background:#e7dcf8;color:#563085}
+:is(#liveConsole,#hostRanksDialog) .host-rank-row strong{text-align:right;max-width:100%;overflow-wrap:anywhere}
+:is(#liveConsole,#hostRanksDialog) .host-rank-name{overflow-wrap:anywhere;line-height:1.4}
+#hostRanksDialog .host-rank-pair>section{min-width:0}
+@media(max-width:650px){:is(#liveConsole,#hostRanksDialog) .host-rank-row{gap:6px;font-size:13px}}
 
 /* Shared preview shell: keep the device ratio and give the stage the unused space. */
 @media(min-width:1024px){

@@ -51,13 +51,13 @@ test('Teacher can choose a positive whole-second window outside 18–24',()=>{
 test('Common fields are applied only to participating game types and use intersected limits',()=>{
  const tap=card('tug',{bonus_percent:90}),blitz=card('blitz'),captain=card('captain'),secret=card('sequence_memory');
  const settings=api.groups([tap,blitz,captain,secret]);
- assert.deepEqual([settings.get('arcade_seconds').min,settings.get('arcade_seconds').max],[90,120]);
+ assert.deepEqual([settings.get('arcade_seconds').min,settings.get('arcade_seconds').max],[5,2147480000]);
  assert.equal(settings.get('bonus_percent').cards.length,2);
- assert.equal(api.applyShared([tap,blitz,captain,secret],{arcade_seconds:89,arcade_score_points:0}),false);
+ assert.equal(api.applyShared([tap,blitz,captain,secret],{arcade_seconds:4,arcade_score_points:0}),false);
  assert.equal(tap.settings.arcade_score_points,undefined);
  assert.equal(api.applyShared([tap,blitz,captain,secret],{arcade_seconds:100,arcade_score_points:7,bonus_percent:80}),true);
  assert.equal(blitz.settings.arcade_seconds,100);
- assert.equal(secret.settings.arcade_seconds,91);
+ assert.equal(secret.settings.arcade_seconds,100);
  assert.equal(api.duration(secret),100);
  assert.equal(tap.settings.bonus_percent,80);
  assert.equal(blitz.settings.bonus_percent,undefined);
@@ -67,3 +67,5 @@ test('Common fields are applied only to participating game types and use interse
  assert.equal(another.settings.arcade_score_points,7);
  assert.equal(api.duration(another),100);
 });
+
+test('Five seconds, one hour, and 5–100 percent are valid; no legacy 120-second cap',()=>{const cards=[card('tug'),card('sequence_memory'),card('captain'),card('blitz'),card('russia_map')];for(const seconds of [5,30,3600,86400]){assert.equal(api.applyShared(cards,{arcade_seconds:seconds,bonus_percent:5}),true);for(const c of cards)assert.equal(api.duration(c),seconds);}assert.equal(api.applyShared(cards,{bonus_percent:100}),true);for(const x of [0,4,101])assert.equal(api.applyShared(cards,{bonus_percent:x}),false);assert.equal(api.applyShared(cards,{arcade_seconds:4}),false);});

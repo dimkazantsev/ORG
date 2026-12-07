@@ -4,16 +4,16 @@
 <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=qwiz-2"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="./theme.css?v=manrope-woff2-20261204-v1">
-<link rel="stylesheet" href="./workspace.css?v=preview-fit-20261207-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
+<link rel="stylesheet" href="./theme.css?v=choice-system-20261208-v1">
+<link rel="stylesheet" href="./workspace.css?v=host-ranks-preview-20261208-v9"><link rel="stylesheet" href="./team-lab.css?v=random-voters-20261207-v1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<link rel="stylesheet" href="./stage.css?v=literature-20261206-v1"><script defer src="./stage.js?v=roulette-20261207-v1"></script>
-<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=roulette-20261207-v1"></script>
+<link rel="stylesheet" href="./stage.css?v=host-ranks-20261208-v8"><script defer src="./stage.js?v=ios-audio-tap-20261208-v2"></script>
+<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=host-ranks-20261208-v8"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
-<link rel="stylesheet" href="./teams.css?v=room-fauna-20261206-v1"><script defer src="./avatar-art.js?v=fox-animation-20261206-v2"></script><script defer src="./teams.js?v=room-fauna-20261206-v1"></script><script defer src="./workspace-teams.js?v=team-hover-hints-20261206-v1"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=roulette-20261207-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
-<link rel="stylesheet" href="./arcade.css?v=roulette-front-20261207-v3"><script defer src="./arcade.js?v=roulette-front-20261207-v3"></script><script defer src="./secret-code.js?v=secret-instructions-20261205-v1"></script>
+<link rel="stylesheet" href="./teams.css?v=room-fauna-20261206-v1"><script defer src="./avatar-art.js?v=fox-animation-20261206-v2"></script><script defer src="./teams.js?v=room-fauna-20261206-v1"></script><script defer src="./workspace-teams.js?v=team-hover-hints-20261206-v1"></script><script defer src="./team-lab-bonuses.js?v=random-voters-20261207-v1"></script><script defer src="./bonus-rules.js?v=collapsed-adaptive-20261207-v1"></script><script defer src="./team-lab.js?v=random-voters-20261207-v1"></script>
+<link rel="stylesheet" href="./arcade.css?v=ios-audio-tap-20261208-v2"><script defer src="./arcade.js?v=ios-audio-tap-20261208-v2"></script><script defer src="./secret-code.js?v=secret-pacing-20261208-v1"></script>
 <link rel="stylesheet" href="./russia-geo.css?v=geo-tap-20261205-v1"><script defer src="./russia-geo.js?v=student-preview-20261205-v1"></script>
-<script defer src="./card-geo-preview.js?v=student-preview-20261205-v1"></script><script defer src="./card-sandbox.js?v=preview-fit-20261207-v1"></script><!-- qwiz-release --><script defer src="./pwa.js?v=student-preview-20261205-v1"></script><link rel="stylesheet" href="./qa-polish.css?v=welcome-stars-20261205-v1">
+<script defer src="./card-geo-preview.js?v=student-preview-20261205-v1"></script><script defer src="./card-sandbox.js?v=preview-fit-20261208-v2"></script><!-- qwiz-release --><script defer src="./pwa.js?v=student-preview-20261205-v1"></script><link rel="stylesheet" href="./qa-polish.css?v=ios-audio-tap-20261208-v2">
 </head><body class="studio-polish" data-design="lavender-20261022"><a class="skip-link" href="#mainContent">К содержимому</a>
 <header class="top"><div class="top-wrap"><a class="brand" href="./"><span class="brand-mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M24 15.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0Z" stroke="currentColor" stroke-width="3.5"/><path d="m19.5 20 5 5" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg></span><span>QWIZ<span class="brand-mid">-</span>PARTY<small>СТУДИЯ ПРЕПОДАВАТЕЛЯ</small></span></a>
 <div class="top-tools">
@@ -94,7 +94,7 @@
  <section id="buildBonuses" hidden aria-label="Бонусы и штрафы">
   <div id="bonusRulesEditor">
    <div id="bonusShared" class="bonus-shared" hidden>
-    <h2>Общие настройки мини-игр</h2>
+    <div class="bonus-section-title"><div><h2>Настройки мини-игр</h2><p>Общие параметры действуют только на совместимые игры.</p></div><div class="bonus-rules-intro"><strong>10 сек.</strong><span>Правила перед стартом</span></div></div>
     <div class="bonus-shared-grid">
    <div id="buildBonusTime" class="build-settings-card" hidden>
     <div class="bonus-field-grid" id="buildSharedBonusFields"></div>
@@ -109,36 +109,16 @@
     </details>
    </div>
    <div class="build-settings-card build-adaptive-card" id="buildAdaptiveSettings" hidden>
-    <div><h3>Размер команд</h3><p class="small-help" id="buildAdaptiveHelp">Сравнивает результаты с учётом состава на старте мини-игры.</p></div>
+    <div><h3>Баланс команд</h3><p class="small-help" id="buildAdaptiveHelp">Учитывает численность команды на старте. Влияние на результат зависит от мини-игры.</p></div>
     <label class="build-adaptive-toggle"><input type="checkbox" id="buildAdaptiveTeamSize" aria-describedby="buildAdaptiveHelp"> Подстраивать под размер команд</label>
-    <details class="bonus-method"><summary>Как считается результат</summary><p class="small-help">Тап-баттл и Секретный код: средний результат на игрока. В Тап-баттле порог и отрыв тоже считаются на игрока. Русская рулетка: личная ставка и пропуск одного раунда. Мэмори: результат капитана.</p></details>
+    <details class="bonus-method"><summary>Как работает учёт размера команд</summary><div class="adaptive-explanation small-help"><p><strong>Тап-баттл.</strong> При включении: сумма нажатий ÷ число игроков команды на старте (включая не сыгравших). Например, 5 игроков сделали 100 нажатий — 20 на игрока; 10 игроков сделали 150 нажатий — 15 на игрока. Побеждает первая команда. При выключении сравниваются суммы: 100 и 150, побеждает вторая. Минимум игровых очков и отрыв для бонуса сравниваются в тех же единицах, что и результат. Порог участия считается по доле игроков.</p><p><strong>Секретный код.</strong> Средний балл всех игроков стартового состава применяется всегда; неответившие учитываются как 0. Переключатель фиксирует стартовый состав и число ответивших при проверке порога участия. При выключении порог участия учитывает текущий состав и ответы.</p><p><strong>Дуэль капитанов.</strong> Победу определяет результат капитана, а не число участников. Переключатель фиксирует численность в статистике, но не меняет результат капитана.</p><p><strong>Русская рулетка и Карта регионов России.</strong> Настройка к ним не применяется.</p><p><strong>Важно:</strong> настройка не выравнивает команды автоматически, не меняет число игроков и не умножает баллы общего рейтинга. Сохраните сборку для применения при создании новой комнаты.</p></div></details>
    </div>
    </div></div>
-   <div class="bonus-games-head" id="bonusGamesHead" hidden><h2>По мини-играм</h2>
-   <p class="small-help">Здесь только параметры, которые не используются в других карточках этой сборки.</p></div>
+   <div class="bonus-games-head" id="bonusGamesHead" hidden><h2>Индивидуальные настройки</h2>
+   <p class="small-help">Индивидуальные настройки и правила каждой мини-игры. Рулетка использует личные ставки, а не командные бонусы.</p></div>
    <div id="buildBonusRows"></div>
   </div>
-  <details class="build-bonus-guide">
-   <summary>Справочник эффектов и пробное голосование</summary>
-   <section id="teamLabBonusExplorer" class="team-lab-bonuses" aria-label="Эффекты и пробное голосование">
-    <p>Команда-победитель сначала выбирает усиление или штраф, затем голосует за конкретный эффект.</p>
- <div class="team-lab-catalog-groups">
-  <div><h4 class="team-lab-effect-group-title is-positive">Усиления своей команды</h4><div id="teamLabBonusPositive" class="team-lab-bonus-catalog"></div></div><div><h4 class="team-lab-effect-group-title is-negative">Штрафы сопернику</h4><div id="teamLabBonusNegative" class="team-lab-bonus-catalog"></div></div>
- </div>
- <details class="team-lab-eligibility">
-  <summary>Когда в настоящей игре доступно голосование за бонус?</summary>
-  <p>В серверной версии нужна победа и минимальный результат, указанный преподавателем (по умолчанию 1 очко). Для «Тап-баттла» действует настраиваемый порог активности (по умолчанию 70%) и отрыв (15 очков). Для «Мэмори капитанов» достаточно участия капитана при настроенном отрыве. «Русская рулетка» не начисляет прежние баллы блица и не открывает бонусное голосование. Также необходим следующий обычный раунд с вопросами и большинство голосов за стратегию и за конкретный эффект. Преподаватель задаёт общее время двух этапов. Если поле не заполнено, сохраняется прежнее правило игры.</p>
- </details>
- <div class="team-lab-demo-controls">
-  <label>Кто выиграл мини-игру?
-   <select id="teamLabBonusWinner"><option value="0">Команда преподавателя · 3 одинаковых голоса</option><option value="1">Случайная команда · 3 независимых голоса</option></select>
-  </label>
-  <button type="button" class="team-lab-primary" data-bonus-start>Начать голосование</button>
- </div>
- <div id="teamLabBonusDemo" class="team-lab-demo" hidden></div>
- <p id="teamLabBonusFeedback" class="team-lab-demo-help" role="status">Лаборатория доступна даже после финиша. До запуска теста показываются расчёты; для изменения тестового счёта запустите сборку. Никаких записей на сервере.</p>
-   </section>
-  </details>
+
  </section>
  <section id="buildCheck" hidden aria-label="Проверка и запуск">
   <section class="build-settings-card build-check-settings" id="generalDialog" aria-labelledby="generalSettingsHeading">
@@ -180,7 +160,9 @@
   <span class="team-lab-isolation">Локально · 0 серверных начислений</span>
  </div>
  <div class="team-lab-controls">
-  <label for="teamLabBuild">Сохранённая сборка<select id="teamLabBuild"><option value="">Загрузка сохранённых сборок…</option></select></label>
+  <label for="teamLabMode">Режим тестирования<select id="teamLabMode"><option value="full">Вся сборка</option><option value="bonus">Только бонусы и штрафы</option></select></label>
+  <label id="teamLabBuildField" for="teamLabBuild">Сохранённая сборка<select id="teamLabBuild"><option value="">Загрузка сохранённых сборок…</option></select></label>
+  <label id="teamLabWinnerField" for="teamLabBonusWinner" hidden>Режим голосования<select id="teamLabBonusWinner"><option value="0">Ручное голосование</option><option value="1">Автоматическое голосование</option></select></label>
   <button type="button" class="team-lab-primary" id="teamLabStart" disabled>▶ Запустить тест</button>
   <button type="button" class="secondary-button team-lab-retry" id="teamLabRetry" hidden>↻ Обновить список</button>
    <button type="button" class="secondary-button" id="teamLabStop" hidden>Остановить</button>
@@ -212,7 +194,26 @@
    <span>Переключение вручную</span></div>
   <details class="team-lab-history-panel"><summary>История раундов, бонусов и штрафов</summary><ol id="teamLabHistory"></ol></details>
  </div>
+ <section id="teamLabQuickVote" hidden aria-label="Проверка бонусов и штрафов">
+  <div id="teamLabBonusDemo" class="team-lab-demo" hidden></div>
+  <p id="teamLabBonusFeedback" class="team-lab-demo-help" role="status"></p>
+ </section>
 </section>
+  <details class="build-bonus-guide" id="buildBonusGuide">
+   <summary>Справочник эффектов</summary>
+   <section id="teamLabBonusExplorer" class="team-lab-bonuses" aria-label="Справочник эффектов">
+    <p>Команда-победитель сначала выбирает усиление или штраф, затем голосует за конкретный эффект.</p>
+ <div class="team-lab-catalog-groups">
+  <div><h4 class="team-lab-effect-group-title is-positive">Усиления своей команды</h4><div id="teamLabBonusPositive" class="team-lab-bonus-catalog"></div></div><div><h4 class="team-lab-effect-group-title is-negative">Штрафы сопернику</h4><div id="teamLabBonusNegative" class="team-lab-bonus-catalog"></div></div>
+ </div>
+ <details class="team-lab-eligibility">
+  <summary>Когда в настоящей игре доступно голосование за бонус?</summary>
+  <p>В серверной версии нужна победа и минимальный результат, указанный преподавателем (по умолчанию 1 очко). Для «Тап-баттла» действует настраиваемый порог активности (по умолчанию 70%) и отрыв (15 очков). Для «Дуэль капитанов» достаточно участия капитана при настроенном отрыве. «Русская рулетка» не начисляет прежние баллы блица и не открывает бонусное голосование. Также необходим следующий обычный раунд с вопросами и большинство голосов за стратегию и за конкретный эффект. Преподаватель задаёт общее время двух этапов. Если поле не заполнено, сохраняется прежнее правило игры.</p>
+ </details>
+
+
+   </section>
+  </details>
   </details>
  </section>
  <span id="buildMessage" role="status" class="message"></span></div>
@@ -227,8 +228,8 @@
    </div>
   </div>
   <div class="host-command">
- <div class="live-metrics"><div><span>Участников</span><strong id="livePlayers">0</strong></div><div><span>Команд</span><strong id="liveTeams">0</strong></div><div><span>Этап</span><strong id="livePhase">—</strong></div><div><span>Ответов</span><strong id="liveAnswers">0</strong></div></div>
- <div id="liveClock" class="moderator-clock"></div><div class="live-actions" role="group" aria-label="Постоянный пульт ведущего"><button id="liveStart" class="primary-button" type="button" aria-describedby="liveControlsHint">▶ Начать</button><button id="livePause" class="secondary-button" type="button">⏸ Пауза</button><button id="liveNext" class="primary-button" type="button">Далее →</button><button id="liveFinish" class="danger-button" type="button">Завершить</button><button id="liveReveal" type="button" hidden aria-hidden="true" tabindex="-1">Показать ответ</button></div>
+ 
+ <div id="liveClock" class="moderator-clock"></div><div class="live-actions" role="group" aria-label="Постоянный пульт ведущего"><button id="hostPreviewBack" class="secondary-button" type="button" disabled title="Предпросмотр предыдущего этапа без изменения игры">‹ Назад</button><button id="liveStart" class="primary-button" type="button" aria-describedby="liveControlsHint">▶ Начать</button><button id="livePause" class="secondary-button" type="button">⏸ Пауза</button><button id="liveNext" class="primary-button" type="button">Далее →</button><button id="liveFinish" class="danger-button" type="button">Завершить</button><button id="liveReveal" type="button" hidden aria-hidden="true" tabindex="-1">Показать ответ</button></div>
   </div>
   <p class="live-controls-hint" id="liveControlsHint" hidden></p>
   <div class="room-readiness" id="roomReadiness" hidden><div><strong id="roomReadinessTitle"></strong><p id="roomReadinessText"></p></div><div class="room-readiness-actions"><button type="button" class="primary-button" id="addRoomQuestions">Добавить вопросы</button><button type="button" class="secondary-button" id="refreshRoomContent">Обновить вопросы</button></div></div>
@@ -245,14 +246,18 @@
      </div>
      <button id="hostSlideNext" class="host-slide-tile" type="button" aria-controls="hostSlideContent" aria-pressed="false" data-host-slide="2" hidden></button>
     </div>
-    <section id="arcadeHostPanel" class="arcade-host-panel" hidden></section>
    </div>
+   <section class="host-statistics" aria-labelledby="hostStatisticsHeading">
+    <div class="host-card-heading"><h3 id="hostStatisticsHeading">Статистика игры</h3></div>
+    <div class="live-metrics"><div><span>Участников</span><strong id="livePlayers">0</strong></div><div><span>Команд</span><strong id="liveTeams">0</strong></div><div><span>Этап</span><strong id="livePhase">—</strong></div><div><span>Ответов</span><strong id="liveAnswers">0</strong></div></div>
+    <section id="arcadeHostPanel" class="arcade-host-panel" hidden></section>
+   </section>
    <aside class="host-rank" aria-labelledby="hostRankHeading">
     <div class="host-card-heading"><h3 id="hostRankHeading">Рейтинг</h3><button type="button" class="small-button" id="hostShowRanks">Все</button></div>
     <div id="liveRoundStats" class="small-help"></div>
     <div class="host-rank-pair">
-     <section aria-labelledby="hostTeamRankLabel"><h4 id="hostTeamRankLabel">Команды</h4><div id="hostTeamTop"></div></section>
-     <section aria-labelledby="hostPlayerRankLabel"><h4 id="hostPlayerRankLabel">Участники</h4><div id="hostPlayerTop"></div></section>
+     <section aria-labelledby="hostTeamRankLabel"><h4 id="hostTeamRankLabel">Команды <span id="hostTeamCount" class="host-rank-count" aria-label="Показано команд"></span></h4><div id="hostTeamTop"></div></section>
+     <section aria-labelledby="hostPlayerRankLabel"><h4 id="hostPlayerRankLabel">Участники <span id="hostPlayerCount" class="host-rank-count" aria-label="Показано участников"></span></h4><div id="hostPlayerTop"></div></section>
     </div>
    </aside>
   </div>

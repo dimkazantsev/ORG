@@ -1626,3 +1626,98 @@
 }
 .roulette-game .roulette-count b{font-size:clamp(22px,3.8dvh,36px)}
 .roulette-game .roulette-art{display:block;min-width:0;min-height:0;width:auto;height:100%;max-width:100%;max-height:100%;aspect-ratio:1}
+
+/* Captain memory: shared, restrained game UI with stable tiles and clear progress. */
+[data-arcade-root="captain"] .captain-hero{
+ display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+ width:100%;height:100%;min-height:0!important;background:radial-gradient(ellipse at 50% 20%,#fff,#ede2fb 70%)!important;
+}
+[data-arcade-root="captain"] .captain-hero::before{display:none}
+.captain-hero-grid{display:flex;align-items:center;justify-content:center;gap:9px;perspective:700px}
+.captain-hero-card{position:relative;display:grid;place-items:center;width:clamp(34px,6dvh,64px);aspect-ratio: .82;border:1px solid #bfa9e5;border-radius:11px;background:linear-gradient(145deg,#fff,#e3d4fa);box-shadow:0 4px 0 #c7b3e6,0 6px 12px #6d4c9e20;color:#8058b9;transform:rotate(-7deg)}
+.captain-hero-card:nth-child(2){transform:translateY(-4px) rotate(-3deg)}
+.captain-hero-card:nth-child(3){transform:translateY(-4px) rotate(3deg)}
+.captain-hero-card:nth-child(4){transform:rotate(7deg)}
+.captain-hero-card.is-pair{background:linear-gradient(145deg,#fff,#d3f0e0);border-color:#a6d6b9;color:#32855e;box-shadow:0 4px 0 #b2d8c2,0 6px 12px #3d7c4a16}
+.captain-hero-card i{font-style:normal;font-size:clamp(21px,4dvh,37px);line-height:1}
+.captain-hero-label{font-size:10px;font-weight:800;letter-spacing:.12em;color:#765b9c}
+[data-arcade-root="captain"] .arcade-memory-info{box-sizing:border-box;background:#f9f6ff;border:1px solid #e6dcf5;border-radius:15px;padding:10px 13px;text-align:left!important;display:grid;gap:7px;margin:0!important;width:100%}
+.captain-progress-top,.captain-progress-meta{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.captain-progress-label{font-size:13px;font-weight:750;color:#625078}
+.captain-progress-top strong{font-size:24px;line-height:1;color:#6843a0;white-space:nowrap;font-variant-numeric:tabular-nums}
+.captain-progress-top small{font-size:12px;font-weight:750;color:#79668e;margin-left:2px}
+.captain-progress-track,.captain-team-progress{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+.captain-progress-track i,.captain-team-progress span{display:block;min-width:0;height:7px;border-radius:5px;background:#e5d9f3}
+.captain-progress-track .is-found,.captain-team-progress .is-found{background:#4b9f78}
+.captain-progress-meta{font-size:11px;color:#82718e;font-weight:700}
+[data-arcade-root="captain"] .arcade-memory-board[hidden]{display:none!important}
+[data-arcade-root="captain"] .arcade-memory-back i{font-style:normal;font-size:clamp(20px,4.3dvh,36px);line-height:1}
+[data-arcade-root="captain"] .arcade-memory-back small{position:absolute;bottom:6px;right:7px;font-size:10px;font-weight:750;opacity:.8;color:#fff;font-variant-numeric:tabular-nums}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"]:not(.is-boost-voting):not(.is-vote-transition){gap:9px;justify-content:center;padding:12px;min-height:0;max-width:520px}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .arcade-scene{height:clamp(58px,10dvh,90px)!important;flex:none;margin:0!important;background:#f8f4ff!important;border:0!important;box-shadow:none}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .captain-hero-card{width:clamp(30px,4.8dvh,43px)}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .captain-hero-card i{font-size:22px}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .captain-hero-label{display:none}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .arcade-head h2{font-size:clamp(21px,5.3vw,29px);overflow-wrap:normal;word-break:normal}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .arcade-countdown{min-width:58px;min-height:39px;font-size:16px;padding:6px 8px}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .arcade-memory-board:not([hidden]){max-width:min(100%,430px,calc((100dvh - 260px)*1.25));gap:8px!important;padding:0 0 6px;margin:0 auto!important}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .arcade-memory-back,.captain-preview .arcade-memory-back{background:linear-gradient(155deg,#aa8bdc,#7250ae);border:1px solid #c9b4ed;box-shadow:0 3px 0 #59418d,inset 0 1px 0 #ffffff60;color:#fff}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .arcade-memory-front,.captain-preview .arcade-memory-front{background:#fff;border:1.5px solid #bfaae3;box-shadow:0 3px 0 #d3c4ec;color:#69449e}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .is-matched .arcade-memory-front,.captain-preview .is-matched .arcade-memory-front{background:#e5f6ec;color:#287451;border-color:#a6d5b9;box-shadow:0 3px 0 #b0d8c1}
+.captain-team-list{display:grid;gap:10px;width:100%;min-width:0}
+.captain-team-row{box-sizing:border-box;display:grid!important;grid-template-columns:minmax(0,1.3fr) minmax(65px,1fr) auto!important;align-items:center;gap:14px!important;border:1px solid #e3d8f1;border-radius:14px;padding:12px!important;background:#fff;min-height:0}
+.captain-team-name{display:grid;grid-template-columns:9px minmax(0,1fr);align-items:center;gap:2px 7px;min-width:0}
+.captain-team-dot{width:8px;height:8px;border-radius:50%;background:#a383d0}
+.captain-team-name strong{font-size:clamp(12px,2.5dvh,23px);white-space:normal!important;overflow-wrap:anywhere}
+.captain-team-name small{grid-column:2;color:#837390;font-size:11px}
+.captain-team-value{text-align:right;display:grid;gap:2px;white-space:nowrap}
+.captain-team-value strong{font-size:clamp(19px,3.4dvh,32px);color:#6843a0}
+.captain-team-value strong small{font-size:.6em;color:#9482a8}
+.captain-team-value>span{font-size:11px;color:#837390}
+.captain-empty,.captain-preview-audience-note{font-size:13px;text-align:center;color:#81708f}
+#projectionMain .arcade-projection[data-arcade-root="captain"] .arcade-scene{height:clamp(100px,23dvh,210px);min-height:0;flex:none}
+#projectionMain .arcade-projection[data-arcade-root="captain"] .arcade-ranks{width:100%;max-width:1000px;margin-inline:auto;overflow:auto}
+#projectionMain .arcade-projection[data-arcade-root="captain"] .captain-team-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"].is-captain-spectator:not(.is-boost-voting) .arcade-ranks,
+#gameContent .arcade-shell.arcade-player[data-arcade-root="captain"].is-vote-transition:not(.is-boost-voting) .arcade-ranks{display:block!important;min-height:0;overflow-y:auto}
+@media(max-height:600px){
+ #gameContent .arcade-shell.arcade-player[data-arcade-root="captain"]:not(.is-captain-spectator) .arcade-scene{display:none!important}
+ #gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .arcade-memory-board:not([hidden]){max-width:min(100%,320px,calc((100dvh - 220px)*1.25))}
+ #gameContent .arcade-shell.arcade-player[data-arcade-root="captain"] .arcade-memory-info{padding:7px 10px;gap:4px}
+}
+
+[data-arcade-root="sequence_memory"].is-reading-rules .arcade-head .arcade-countdown,[data-arcade-root="sequence_memory"].is-reading-rules .arcade-lead,[data-arcade-root="sequence_memory"].is-reading-rules .arcade-ranks{display:none!important}
+[data-arcade-root="sequence_memory"].is-reading-rules .arcade-secret-scene{display:flex;flex-direction:column;justify-content:center;gap:8px;text-align:center}
+[data-arcade-root="sequence_memory"].is-reading-rules .arcade-secret-progress{display:none}
+[data-arcade-root="sequence_memory"].is-reading-rules .arcade-scene{height:auto;min-height:0;flex:none}
+.roulette-game[data-roulette-stage="intro"] .roulette-head{flex-direction:column-reverse;text-align:center}
+.roulette-game[data-roulette-stage="intro"] .roulette-clock{align-self:center}
+.roulette-game[data-roulette-stage="intro"] .roulette-board{height:clamp(75px,17dvh,150px)}
+.roulette-game[data-roulette-stage="intro"] .roulette-progress,.roulette-game[data-roulette-stage="intro"] .roulette-note{display:none}
+
+[data-secret-state="prepare"] .arcade-secret-symbol{color:var(--secret-purple);font-variant-numeric:tabular-nums;font-weight:850;font-size:clamp(26px,6vmin,48px)}
+.arcade-shell[data-arcade-root="sequence_memory"]:has([data-secret-state="prepare"]) .arcade-countdown{visibility:hidden}
+.card-play-secret [data-secret-state="show"] .arcade-secret-symbol{animation:qwiz-secret-arrive 240ms ease-out both}
+@keyframes qwiz-secret-arrive{from{opacity:.15;transform:scale(.86)}to{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){.card-play-secret .arcade-secret-symbol{animation:none!important}}
+
+/* Wide rectangular Tap target shared by live play and the card sandbox. */
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center,
+#cardPlayScreen .card-play-arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center,
+.player-compact #gameContent .arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center{
+ width:calc(100% - 32px);max-width:480px;height:64%;max-height:160px;min-height:64px;aspect-ratio:auto;
+ border-radius:20px;border:5px solid #f4edff;background:linear-gradient(155deg,#8055e5 0%,#6636ca 52%,#5426b7 100%);
+ box-shadow:0 6px 0 #472097,0 12px 22px #6031bc35,inset 0 1px 0 #ffffff65;
+ color:#fff;font-size:clamp(27px,6vw,44px);font-weight:900;letter-spacing:.025em;text-shadow:none;
+ touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
+ transform:translate(-50%,-50%);transition:transform 65ms ease-out,box-shadow 65ms ease-out;
+}
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center::before{inset:5px;border-radius:15px;border:1px solid #ffffff39;box-shadow:none;pointer-events:none}
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center::after{content:none}
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:not(:disabled):active,
+#cardPlayScreen .card-play-arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:not(:disabled):active,
+.player-compact #gameContent .arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:not(:disabled):active{
+ transform:translate(-50%,calc(-50% + 4px)) scale(.99);box-shadow:0 2px 0 #472097,0 5px 9px #6031bc35;
+}
+.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center:focus-visible{outline:3px solid #6231c6;outline-offset:4px}
+@media(prefers-reduced-motion:reduce){.arcade-shell.arcade-player[data-arcade-root="tug"] .arcade-tap-center{transition:none!important}}

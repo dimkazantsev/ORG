@@ -51,7 +51,7 @@ test('Tap-battle counts first pointerdown instantly without double click and bat
   b.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
  });
  await expect(page.locator('[data-arcade-personal]')).toContainText('Нажатия: 1');
- await expect.poll(()=>page.evaluate(()=>window.accepted.filter(x=>x.action==='tap').reduce((n,x)=>n+x.count,0))).toBeGreaterThanOrEqual(1);
+ await expect.poll(()=>page.evaluate(()=>window.accepted.filter(x=>x.action==='tap').reduce((n,x)=>n+x.count,0))).toBe(1);
  // Existing server batches are idempotent. 7 additional touches should
  // remain responsive before the server has acknowledged the next batch.
  await page.evaluate(()=>{
@@ -60,7 +60,7 @@ test('Tap-battle counts first pointerdown instantly without double click and bat
    b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerType:'touch',isPrimary:true,pointerId:i+2}));
  });
  await expect(page.locator('[data-arcade-personal]')).toContainText('Нажатия: 8');
- await expect.poll(()=>page.evaluate(()=>window.accepted.filter(x=>x.action==='tap').reduce((n,x)=>n+x.count,0)),{timeout:9000}).toBeGreaterThanOrEqual(8);
+ await expect.poll(()=>page.evaluate(()=>window.accepted.filter(x=>x.action==='tap').reduce((n,x)=>n+x.count,0)),{timeout:9000}).toBe(8);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(2);
 });
 
@@ -72,7 +72,7 @@ test('Removed Dino stays absent, while active team games have matching names on 
   const paths=['app.js','presenter.js','workspace.js'];
   const texts=await Promise.all(paths.map(async p=>(await fetch('./'+p)).text()));
   return texts.map(x=>({rocketRemoved:!x.includes("rocket:'Дино-забег'"),
-   tug:x.includes("tug:'Тап-баттл'"),blitz:x.includes("blitz:'Блиц-консенсус'"),captain:x.includes("captain:'Мэмори капитанов'"),
+   tug:x.includes("tug:'Тап-баттл'"),blitz:x.includes("blitz:'Русская рулетка'"),captain:x.includes("captain:'Дуэль капитанов'"),
    normalizes:/ArcadeActivity\(/.test(x)}));
  });
  expect(values).toHaveLength(3);
@@ -95,7 +95,8 @@ for(const [tapWidth,tapHeight] of [[375,812],[1280,800]]){
    return {
     pointerBefore:before.pointerEvents,pointerAfter:after.pointerEvents,
     border:parseFloat(style.borderTopWidth),
-    layers:style.backgroundImage.split('radial-gradient').length-1,
+    gradient:style.backgroundImage.includes('linear-gradient'),
+    ratio:br.width/br.height, radiusPx:parseFloat(style.borderTopLeftRadius), height:br.height,
     centered:Math.abs((br.left+br.width/2)-(sr.left+sr.width/2))<2,
     within:br.left>=sr.left&&br.right<=sr.right&&br.top>=sr.top&&br.bottom<=sr.bottom,
     radius:style.borderRadius
@@ -104,10 +105,13 @@ for(const [tapWidth,tapHeight] of [[375,812],[1280,800]]){
   expect(visual.pointerBefore).toBe('none');
   expect(visual.pointerAfter).toBe('none');
   expect(visual.border).toBeGreaterThanOrEqual(5);
-  expect(visual.layers).toBeGreaterThanOrEqual(2);
+  expect(visual.gradient).toBe(true);
+  expect(visual.ratio).toBeGreaterThan(1.25);
+  expect(visual.radiusPx).toBeGreaterThanOrEqual(12);
+  expect(visual.radiusPx).toBeLessThan(visual.height/2);
   expect(visual.centered).toBe(true);
   expect(visual.within).toBe(true);
-  expect(visual.radius).toContain('%');
+  expect(visual.radius).not.toContain('%');
   await btn.click();
   await expect.poll(()=>page.evaluate(()=>window.accepted.filter(x=>x.action==='tap').length)).toBeGreaterThan(0);
  });

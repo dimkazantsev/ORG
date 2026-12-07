@@ -1,11 +1,11 @@
 /* QWIZ-PARTY PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-20261207-roulette-front-v108';
+const VERSION='qwiz-pwa-shell-20261208-host-ranks-ios-preview-v134';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const SDK='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
 const ROOT=new URL('./',self.registration.scope);
-const SHELL=['./','./index.html','./workspace.html','./presenter.html','./profile.html','./manifest.webmanifest','./pwa.js','./pwa-icon.svg','../favicon.svg','./assets/manrope-variable.woff2','./theme.css','./stage.css','./stage.js','./app.js','./app.css','./arcade.js','./secret-code.js','./arcade.css','./qa-polish.css','./card-sandbox.js','./card-geo-preview.js','./memory-challenges.plan.json','./player-layout.js','./player-layout.css','./russia-geo.js','./russia-geo.css','./lobby.css','./motion.css','./teams.js','./teams.css','./avatar-art.js','./workspace.js','./workspace.css','./workspace-teams.js','./team-lab.js','./team-lab-bonuses.js','./bonus-rules.js','./team-lab.css','./presenter.js','./presenter.css','./profile.js','./profile.css','./vendor/qrcode.min.js'];
+const SHELL=['./','./index.html','./workspace.html','./presenter.html','./profile.html','./manifest.webmanifest','./pwa.js','./pwa-icon.svg','../favicon.svg','./assets/manrope-variable.woff2','./theme.css','./stage.css','./stage.js','./app.js','./app.css','./arcade.js','./secret-code.js','./arcade.css','./qa-polish.css','./round-results.css','./card-sandbox.js','./card-geo-preview.js','./memory-challenges.plan.json','./player-layout.js','./player-layout.css','./russia-geo.js','./russia-geo.css','./lobby.css','./motion.css','./teams.js','./teams.css','./avatar-art.js','./workspace.js','./workspace.css','./workspace-teams.js','./team-lab.js','./team-lab-bonuses.js','./bonus-rules.js','./team-lab.css','./presenter.js','./presenter.css','./profile.js','./profile.css','./vendor/qrcode.min.js'];
 const assetPaths=new Set(SHELL.map(p=>new URL(p,ROOT).pathname));
 const pagePaths=new Set(['./','./index.html','./workspace.html','./presenter.html','./profile.html'].map(p=>new URL(p,ROOT).pathname));
 self.addEventListener('install',event=>{
@@ -45,7 +45,7 @@ self.addEventListener('fetch',event=>{
  if(url.origin!==self.location.origin)return; // all API/auth/other CDN traffic is network-only
  if(!url.pathname.startsWith(ROOT.pathname))return;
  // Native media must use HTTP byte ranges; Cache.put rejects partial 206 responses.
- if(req.headers.has('range')||url.pathname.startsWith(new URL('./assets/music-v1/',ROOT).pathname))return;
+ if(req.headers.has('range')||req.destination==='video'||url.pathname.startsWith(new URL('./media/cinema/',ROOT).pathname)||url.pathname.startsWith(new URL('./assets/music-v1/',ROOT).pathname))return;
  if(url.pathname.includes('/rest/')||url.pathname.includes('/auth/')||url.pathname.includes('/realtime/'))return;
  if(req.mode==='navigate'){
   if(!pagePaths.has(url.pathname))return;

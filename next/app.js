@@ -7,7 +7,7 @@ const q=(selector,root=document)=>root.querySelector(selector);
 const qa=(selector,root=document)=>[...root.querySelectorAll(selector)];
 const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 // Canonical names for legacy saved arcade cards and all player intro screens.
-const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
+const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Дуэль капитанов',sequence_memory:'Секретный код'};
 const playerArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_roulette':a.icon}:a};
 const cardPreview=window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1';
 const storage={get(k){if(cardPreview)return null;try{return sessionStorage.getItem('org2:'+k)}catch{return null}},set(k,v){if(cardPreview)return;try{sessionStorage.setItem('org2:'+k,v)}catch{}},del(k){if(cardPreview)return;try{sessionStorage.removeItem('org2:'+k)}catch{}}};
@@ -127,7 +127,8 @@ function dataState(room){
  // The answer RPC already returned accepted:true. A slower, pre-commit state
  // snapshot must not make that confirmed answer appear unsent on this phone.
  const ack=ctx.answerAck;
- if(ack&&room){
+ if(room&&ctx.room&&room.room_id===ctx.room.room_id&&(Number(room.index)<Number(ctx.room.index)||(room.phase==='countdown'&&ctx.room.phase!=='countdown'))){ctx.answerAck=null;ctx.pickedAnswer=null;ctx.gameRenderKey='';}
+ if(ctx.answerAck&&room&&ack){
   if(room.room_id===ack.room_id&&room.index===ack.index&&room.phase==='question')
    room={...room,has_answer:true};
   else if(room.room_id!==ack.room_id||room.index!==ack.index||room.phase!=='question')
@@ -404,10 +405,13 @@ function roundScorePanel(view,title,final=false,endsAt=null){
  const rows=view?.teams||[],players=view?.players||[],reward=view?.reward||null;
  const arcade=['tug','rocket','captain','blitz','sequence_memory'].includes(view?.mode);
  const metricUnit=String(view?.metric_unit||'результат');
+ const modeTitle=QwizStage.miniGameRules[view?.mode]?.title;
+ const modeSubtitle=view?.mode==='blitz'?'Русская рулетка · продолжение игры':view?.mode==='captain'?'Дуэль капитанов · найденные пары':view?.mode==='tug'?'Тап-баттл · нажатия команды':modeTitle;
+ const unitFor=isTeam=>String((isTeam?view?.team_unit:view?.player_unit)||'баллов');
  const fmtScore=x=>Number(x||0).toLocaleString('ru-RU',{maximumFractionDigits:0});
  const fmtMetric=x=>Number(x||0).toLocaleString('ru-RU',{notation:'compact',maximumFractionDigits:1});
  const value=(x,isTeam)=>arcade&&view.mode!=='blitz'?'<span class="round-performance">'+fmtMetric(x.metric)+' <small>'+esc(metricUnit)+'</small></span>':
-  '<span class="round-question-points">'+fmtScore(x.score)+' <small>баллов</small></span>';
+  '<span class="round-question-points">'+fmtScore(x.score)+' <small>'+esc(unitFor(isTeam))+'</small></span>';
  const rowset=(a,isTeam)=>{
   if(!a.length)return '<p class="small-help">Результаты обрабатываются сервером</p>';
   const myRef=isTeam?ctx.room?.me?.team_id:ctx.room?.me?.id;
@@ -417,33 +421,33 @@ function roundScorePanel(view,title,final=false,endsAt=null){
   if(mobile&&ownIndex>=3)indices.push(ownIndex);
   return '<ol class="round-score-list">'+indices.map(i=>{
     const x=a[i],self=x.id===myRef;
-    return '<li class="'+(self?'is-mine':'')+'"><span class="round-rank">'+(i+1)+
-      '</span><strong>'+esc(x.nickname||x.name||'Участник')+'</strong><b>'+
+    return '<li class="'+(self?'is-mine':'')+(i===0?' is-leader':'')+'"><span class="round-rank">'+(i+1)+
+      '</span><strong>'+esc(x.nickname||x.name||'Участник')+(self?'<small class="round-own-label">'+(isTeam?'Ваша команда':'Вы')+'</small>':'')+'</strong><b>'+
       value(x,isTeam)+'</b></li>';
    }).join('')+'</ol>'+
-   (mobile&&a.length>indices.length?'<p class="round-more-count">Ещё участников: '+(a.length-indices.length)+'</p>':'');
+   (mobile&&a.length>indices.length?'<p class="round-more-count">Ещё в рейтинге: '+(a.length-indices.length)+'</p>':'');
  };
  const myId=ctx.room?.me?.id,myTeamId=ctx.room?.me?.team_id;
  const myIndex=players.findIndex(x=>x.id===myId),teamIndex=rows.findIndex(x=>x.id===myTeamId);
  const team=teamIndex>=0?rows[teamIndex]:null,individual=myIndex>=0?players[myIndex]:null;
  const highlight=individual||team?'<div class="round-self-summary" aria-label="Ваши результаты">'+
-  (team?'<div><span>ВАША КОМАНДА · '+(teamIndex+1)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(team.metric):fmtScore(team.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:'баллов за вопросы')+'</small></div>':'')+
-  (individual?'<div><span>ВАШ РЕЗУЛЬТАТ · '+(myIndex+1)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(individual.metric):fmtScore(individual.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:'баллов за вопросы')+'</small></div>':'')+
+  (team?'<div><span>ВАША КОМАНДА · '+(teamIndex+1)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(team.metric):fmtScore(team.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:unitFor(true))+'</small></div>':'')+
+  (individual?'<div><span>ВАШ РЕЗУЛЬТАТ · '+(myIndex+1)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(individual.metric):fmtScore(individual.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:unitFor(false))+'</small></div>':'')+
   '</div>':'';
- const rewardBanner=reward?'<div class="round-reward-banner"><strong>Выбран командный бонус · '+esc(reward.title)+'</strong>'+
+ const rewardBanner=reward?'<div class="round-reward-banner is-'+(reward.tone==='harm'?'harm':'boost')+'"><strong>'+(reward.tone==='harm'?'Командный штраф':'Командный бонус')+' · '+esc(reward.title)+'</strong>'+
   '<p>Команда: '+esc(reward.target)+'. Эффект действует в следующем раунде.</p></div>':'';
  return '<section class="round-results-page'+(arcade?' is-arcade':'')+(final?' is-final':'')+'">'+
-  '<div class="round-results-orbit" aria-hidden="true">✦</div>'+
-  (final||arcade?'<span class="eyebrow">'+(final?'ИГРА ЗАВЕРШЕНА':'РАУНД ЗАВЕРШЁН')+'</span>':'')+
-  '<h1>'+esc(title||'Результаты')+'</h1>'+highlight+
-  (view?.mode==='blitz'?'<p class="round-results-note">Блиц · правильный ответ: 10 баллов</p>':view?.mode==='captain'?'<p class="round-results-note">Мэмори · найденные пары</p>':view?.mode==='tug'?'<p class="round-results-note">Тап-баттл · нажатия команды</p>':'')+
-  rewardBanner+'<div class="round-results-grid"><section><h2>Команды</h2>'+rowset(rows,true)+'</section>'+
-  '<section><h2>Участники</h2>'+rowset(players,false)+'</section></div>'+
+  '<span class="eyebrow">'+(final?'ИГРА ЗАВЕРШЕНА':modeTitle?'МИНИ-ИГРА ЗАВЕРШЕНА':'КОМАНДНЫЙ И ЛИЧНЫЙ РЕЙТИНГ')+'</span>'+
+  '<h1>'+esc(modeTitle?'Итоги мини-игры':title||'Результаты')+'</h1>'+
+  (modeSubtitle?'<p class="round-results-note">'+esc(modeSubtitle)+'</p>':'')+highlight+
+  rewardBanner+'<div class="round-results-grid"><section><h2>Команды <small>'+rows.length+'</small></h2>'+rowset(rows,true)+'</section>'+
+  '<section><h2>Участники <small>'+players.length+'</small></h2>'+rowset(players,false)+'</section></div>'+
   (!final?'<p class="round-results-next" id="playerNextStatus" role="status">'+
     (endsAt&&remaining(endsAt)>0?'Следующая карточка через <strong id="playerResultCountdown">'+remaining(endsAt)+'</strong> сек.':'Ожидаем перехода от сервера…')+'</p>':'')+'</section>';
 }
 function roundIntroMarkup(s){
  const mode=s.activity?.settings?.arcade_mode||s.activity?.settings?.queued_settings?.arcade_mode;
+ if(QwizStage.miniGameRules[mode])return QwizStage.miniRulesMarkup(mode,remaining(s.ends_at),'playerCountdown');
  const title=ARCADE_VISIBLE_NAMES[mode]||s.activity?.title||'Следующий раунд';
  const icon=mode==='blitz'?'arcade_roulette':(s.activity?.icon||s.activity?.settings?.queued_icon);
  const drawing=QwizStage.roundIconSvg(icon||'flag');
@@ -576,7 +580,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  if(s.phase==='finished'){el.innerHTML='<div class="game-empty player-finale-screen"><div class="eyebrow">ИГРА ЗАВЕРШЕНА</div><h1>Итоги всей игры</h1><p>Общий зачёт команд и участников</p>'+personalResults(s,true)+'</div>';text('playerStatus','Игра завершена.');return}
  if(s.roulette_skip){
   window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');
-  el.innerHTML='<section class="roulette-skip" aria-label="Пропуск раунда"><div class="roulette-skip-icon" aria-hidden="true">Ⅱ</div><div class="eyebrow">РУССКАЯ РУЛЕТКА · ПАУЗА</div><h1>Вы пропускаете этот раунд</h1><p>Результат предыдущего испытания. После этого раунда вы автоматически вернётесь в игру.</p><strong id="rouletteSkipClock">'+(s.ends_at?remaining(s.ends_at)+' сек.':'Ожидайте следующего раунда')+'</strong></section>';
+  el.innerHTML='<section class="roulette-skip" aria-label="Пропуск раунда"><div class="roulette-skip-icon" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="17" stroke="currentColor" stroke-width="2.5"/><path d="M17 17l14 14m0-14L17 31" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></div><div class="eyebrow">РУССКАЯ РУЛЕТКА · ПАУЗА</div><h1>Ты убит</h1><p>Результат предыдущего испытания. После этого раунда вы автоматически вернётесь в игру.</p><strong id="rouletteSkipClock">'+(s.ends_at?remaining(s.ends_at)+' сек.':'Ожидайте следующего раунда')+'</strong></section>';
   text('playerStatus','Вы наблюдаете. Следующий раунд будет доступен автоматически.');return;
  }
  const question=s.question;
@@ -626,7 +630,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  if(richKind==='hotspot'&&s.phase==='question'){interactive=optsMarkup.match(/<button type="button" id="richSpot"[\s\S]*?<\/button>/)?.[0]||'';optsMarkup=optsMarkup.replace(interactive,'').replace(/<p class="muted-small">[\s\S]*?<\/p>/,'')}
  const hint=s.phase==='question'?(optsMarkup.match(/^<p class="muted-small">[\s\S]*?<\/p>/)?.[0]||''):'';
  if(hint)optsMarkup=optsMarkup.slice(hint.length);
- const clip=richKind==='video'?(s.phase!=='question'&&QwizStage.rutubeSegment(question.media_url)?'':QwizStage.videoMarkup(question.media_url,'rich-media',question.illustration_url)):
+ const clip=richKind==='video'?(s.phase!=='question'?'':QwizStage.videoMarkup(question.media_url,'rich-media',question.illustration_url)):
   richKind==='audio'?QwizStage.audioMarkup(question.media_url,'rich-media'):'';
  const media=clip||QwizStage.rutubeSegment(question.media_url)?'':QwizStage.illustration(question,s.answer,interactive);
  const markup='<div class="player-question-top"><span class="eyebrow">Вопрос '+(s.index+1)+' / '+s.total+'</span>'+QwizStage.clockMarkup(s,'playerTimer')+'</div><div class="player-question-layout"><div class="player-prompt">'+media+'<h1>'+QwizStage.promptContent(question.prompt)+'</h1>'+clip+hint+'</div><div class="player-responses">'+
@@ -641,9 +645,9 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  ((question.explanation||s.answer?.explanation)?'<p>'+esc(question.explanation||s.answer.explanation)+'</p>':'')+'</section>'+(question.flag_assembly?'':personalResults(s)):optsMarkup+'<p class="notice player-answer-confirmation'+(done?' success':'')+'" role="status" aria-live="polite">'+(done?'Ответ принят.':time===0?'Приём ответов завершён.':'')+'</p>')+'</div></div>';
  // Keep the same player mounted when the answer or timer state changes.
  const rutube=QwizStage.rutubeSegment(question.media_url);
- const sceneKey=s.phase==='question'&&(rutube||richKind==='audio'&&clip)
+ const sceneKey=s.phase==='question'&&(rutube||['audio','video'].includes(richKind)&&clip)
   ?JSON.stringify([s.room_id||s.code,s.index,question.media_url]):'';
- if(sceneKey&&sceneKey===el.dataset.cinemaKey&&el.querySelector('.player-prompt :is(.qwiz-rutube,.qwiz-question-audio)')){
+ if(sceneKey&&sceneKey===el.dataset.cinemaKey&&el.querySelector('.player-prompt :is(.qwiz-rutube,.qwiz-question-audio,video)')){
   const blocks=document.createElement('template');blocks.innerHTML=markup;
   for(const sel of ['.player-question-top','.player-responses'])
    el.querySelector(sel)?.replaceWith(blocks.content.querySelector(sel));

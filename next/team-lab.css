@@ -66,13 +66,7 @@
  background:#f9f5ff;color:#634588;font-size:12px;font-weight:750;
  line-height:1.45;cursor:pointer;
 }
-#teamLab .team-lab-sandbox-toggle>input[type="checkbox"]{
- appearance:auto;display:block;flex:0 0 19px;
- width:19px!important;min-width:19px!important;max-width:19px!important;
- height:19px!important;min-height:19px;max-height:19px;
- margin:0;padding:0;border-radius:5px;accent-color:#7b49c6;
- cursor:pointer;box-shadow:none;
-}
+#teamLab .team-lab-sandbox-toggle>input[type="checkbox"]{display:block;margin:0}
 #teamLab .team-lab-sandbox-toggle>span{display:block;min-width:0;overflow-wrap:anywhere}
 #teamLab .team-lab-sandbox-toggle small{font:inherit;color:#907caa}
 #teamLab .team-lab-sandbox-toggle:has(input:checked){
@@ -268,3 +262,17 @@
 .bonus-rules-fields input[readonly]{background:#f5f1fa;color:#624a7d;cursor:default;border-color:#d8c8e8;box-shadow:none}
 .bonus-rules-validation{margin:10px 0 12px;border:1px solid #e7bac8;background:#fff6f8;color:#9f315b;border-radius:11px;padding:11px 14px;font-size:12px;line-height:1.6;font-weight:700}
 .bonus-rules-validation[hidden]{display:none!important}
+/* Shared launcher for full-build and quick-effect testing. */
+#teamLab .team-lab-controls{display:grid;grid-template-columns:minmax(145px,.75fr) minmax(0,1.6fr) auto;gap:10px;align-items:end}
+#teamLab .team-lab-controls label{min-width:0}
+#teamLab .team-lab-controls select{font-weight:650}
+#teamLab .team-lab-controls button{min-height:44px}
+#teamLabQuickVote{min-width:0;margin-top:10px}
+#teamLabQuickVote .team-lab-demo{margin-top:0}
+#teamLabQuickVote .team-lab-demo-help:empty{display:none}
+@media(max-width:760px){#teamLab .team-lab-controls{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#teamLabStart{grid-column:1/-1;width:100%}}
+@media(max-width:440px){#teamLab .team-lab-controls{grid-template-columns:minmax(0,1fr)}}
+/* Dynamic roster counts in the voting sandbox. */
+.team-lab-demo-roster{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:9px 0;color:var(--muted);font-size:12px;line-height:1.4}
+.team-lab-demo-roster span{min-width:0;overflow-wrap:anywhere}
+.team-lab-demo-roster b{color:var(--accent-hover);font-variant-numeric:tabular-nums;font-weight:800}

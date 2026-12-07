@@ -173,10 +173,10 @@ html:fullscreen{overflow-y:auto}
 
 
 /* Hide the provider’s spoiler before playback and reserve its title strip during the question. */
-.qwiz-rutube{box-sizing:border-box;position:relative;display:grid!important;grid-template-rows:auto auto;align-items:stretch;min-width:0;overflow:hidden;background:#100d17!important;color:#fff;border-radius:14px;border:0!important;padding:0;width:min(100%,calc(var(--rutube-height-limit,520px) * 16 / 9));max-height:none}
+.qwiz-rutube{container-type:inline-size;box-sizing:border-box;position:relative;display:grid!important;grid-template-rows:auto auto;align-items:stretch;min-width:0;overflow:hidden;background:#100d17!important;color:#fff;border-radius:14px;border:0!important;padding:0;width:min(100%,calc(var(--rutube-height-limit,520px) * 16 / 9));max-height:none}
 .rutube-screen{position:relative;min-height:0;aspect-ratio:16/9;isolation:isolate}
 .rutube-screen iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
-.rutube-screen::after{content:"";position:absolute;inset:0 0 auto;height:min(44px,100%);background:#100d17;pointer-events:none}
+.rutube-screen::after{content:"";position:absolute;inset:0 0 auto;height:min(44px,100%);height:clamp(22px,6.5cqi,44px);background:#100d17;pointer-events:none}
 .rutube-countdown{display:none;position:absolute;right:10px;bottom:10px;z-index:2;min-width:2ch;padding:.28rem .45rem;border-radius:.55rem;background:#100d17;color:#fff;text-align:center;font:bold .86rem/1.12 system-ui;font-variant-numeric:tabular-nums;pointer-events:none}
 .qwiz-rutube[data-playback="quiz"] .rutube-countdown{display:block}
 [data-cinema-hold] .stage-clock{visibility:hidden}
@@ -223,3 +223,29 @@ html:fullscreen{overflow-y:auto}
 }
 .player-compact #gameView .player-question-layout:has(.literature-excerpt){flex:0 0 auto}
 .player-compact #gameView .literature-excerpt{padding:7px 9px;font-size:15px;line-height:1.34}
+
+/* Shared rules screen, sized to the available game viewport. */
+.mini-rules{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(8px,1.6dvh,18px);width:100%;max-width:780px;margin:auto;padding:clamp(12px,2.5dvh,28px);min-width:0;min-height:0;color:#36284e;background:radial-gradient(ellipse at 50% 8%,#eee3ff,#fff 72%);border:1px solid #e3d8f4;border-radius:22px;overflow:auto;text-align:center}
+.mini-rules-timer{display:grid;justify-items:center;gap:1px;color:#7046b1;flex:none}
+.mini-rules-timer>span,.mini-rules-title>span{font-size:10px;font-weight:850;letter-spacing:.1em;color:#8163a9}
+.mini-rules-timer strong{font-size:clamp(38px,8dvh,76px);line-height:1;font-variant-numeric:tabular-nums}
+.mini-rules-timer small{font-size:12px;font-weight:700}
+.mini-rules-title h1{font-size:clamp(22px,4.5dvh,42px);line-height:1.12;letter-spacing:-.035em;word-break:normal;overflow-wrap:normal;margin:4px 0 0}
+.mini-rules-list{display:grid;gap:7px;margin:0;width:100%;text-align:left;min-width:0}
+.mini-rules-list>div{display:grid;grid-template-columns:26px minmax(0,1fr);gap:3px 9px;padding:9px 12px;background:#fff;border:1px solid #e7def3;border-radius:12px;align-items:start}
+.mini-rules-list>div>span{grid-row:1/3;background:#f0e8fc;color:#7954b5;display:grid;place-items:center;border-radius:8px;width:26px;height:26px;font-size:11px;font-weight:800}
+.mini-rules-list dt{font-weight:800;font-size:clamp(12px,2dvh,18px);line-height:1.2}
+.mini-rules-list dd{grid-column:2;margin:0;color:#6d607e;font-size:clamp(12px,1.8dvh,17px);line-height:1.35}
+.mini-rules-foot{margin:0;color:#806ca0;font-size:clamp(11px,1.5dvh,14px)}
+#projectionMain .mini-rules{height:100%;max-width:980px;overflow:hidden}
+#projectionMain .mini-rules-list{grid-template-columns:repeat(3,minmax(0,1fr))}
+#projectionMain .mini-rules-list>div{padding:14px;align-content:start}
+@media(max-width:650px){#projectionMain .mini-rules-list{grid-template-columns:1fr}.mini-rules{padding:12px;gap:8px}}
+@media(max-height:570px){.mini-rules{justify-content:flex-start;padding:8px;gap:5px}.mini-rules-timer strong{font-size:34px}.mini-rules-list>div{padding:5px 8px}.mini-rules-list dd{font-size:12px}}
+
+/* The browser must be able to receive a real tap inside its own media frame. */
+.qwiz-rutube[data-touch-media="true"]:is([data-playback="waiting"],[data-playback="quiz"]) .rutube-screen iframe,
+.qwiz-rutube[data-manual-media="true"][data-playback="waiting"] .rutube-screen iframe{pointer-events:auto}
+.qwiz-rutube:is([data-touch-media="true"],[data-manual-media="true"])[data-playback="waiting"] .rutube-screen::after{height:clamp(22px,6.5cqi,44px)}
+.qwiz-rutube:is([data-touch-media="true"],[data-manual-media="true"])[data-playback="waiting"] .rutube-screen::before{display:none}
+.rutube-retry:not([hidden]){min-height:44px}
