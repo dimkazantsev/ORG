@@ -406,6 +406,7 @@ function roundScorePanel(view,title,final=false,endsAt=null){
  const arcade=['tug','rocket','captain','blitz','sequence_memory'].includes(view?.mode);
  const metricUnit=String(view?.metric_unit||'результат');
  const modeTitle=QwizStage.miniGameRules[view?.mode]?.title;
+ const modeSubtitle=view?.mode==='blitz'?'Русская рулетка · продолжение игры':view?.mode==='captain'?'Дуэль капитанов · найденные пары':view?.mode==='tug'?'Тап-баттл · нажатия команды':modeTitle;
  const unitFor=isTeam=>String((isTeam?view?.team_unit:view?.player_unit)||'баллов');
  const fmtScore=x=>Number(x||0).toLocaleString('ru-RU',{maximumFractionDigits:0});
  const fmtMetric=x=>Number(x||0).toLocaleString('ru-RU',{notation:'compact',maximumFractionDigits:1});
@@ -438,7 +439,7 @@ function roundScorePanel(view,title,final=false,endsAt=null){
  return '<section class="round-results-page'+(arcade?' is-arcade':'')+(final?' is-final':'')+'">'+
   '<span class="eyebrow">'+(final?'ИГРА ЗАВЕРШЕНА':modeTitle?'МИНИ-ИГРА ЗАВЕРШЕНА':'РАУНД ЗАВЕРШЁН')+'</span>'+
   '<h1>'+esc(modeTitle?'Итоги мини-игры':title||'Результаты')+'</h1>'+
-  (modeTitle?'<p class="round-results-note">'+esc(modeTitle)+'</p>':'')+highlight+
+  (modeSubtitle?'<p class="round-results-note">'+esc(modeSubtitle)+'</p>':'')+highlight+
   rewardBanner+'<div class="round-results-grid"><section><h2>Команды <small>'+rows.length+'</small></h2>'+rowset(rows,true)+'</section>'+
   '<section><h2>Участники <small>'+players.length+'</small></h2>'+rowset(players,false)+'</section></div>'+
   (!final?'<p class="round-results-next" id="playerNextStatus" role="status">'+
