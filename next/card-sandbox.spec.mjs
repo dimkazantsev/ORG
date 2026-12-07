@@ -379,7 +379,7 @@ for(const width of [320,390,768,1440]){
     });
     expect([fit.w,fit.h]).toEqual([w,h]);
     expect(fit.scrollX).toBeLessThanOrEqual(1);expect(fit.scrollY).toBeLessThanOrEqual(1);
-    expect(fit.gameX).toBeLessThanOrEqual(1);expect(fit.gameY).toBeLessThanOrEqual(1);
+    expect(fit.gameX,device+' stage '+step+' horizontal').toBeLessThanOrEqual(1);expect(fit.gameY,device+' stage '+step+' vertical').toBeLessThanOrEqual(1);
     expect(fit.intact).toBe(true);expect(fit.inside).toBe(true);expect(fit.separated).toBe(true);
     expect(fit.tap).toBeGreaterThanOrEqual(44);
     if(step==='1'&&device!=='ТВ в аудитории'){

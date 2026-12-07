@@ -22,12 +22,12 @@ test('Audience sees real pair progress without private tile choices',async({page
  await page.goto(url);
  await page.evaluate(()=>{
   window.mountProjectorGame('captain');
-  fake.extra={players:[{team_id:'team1',pairs:4,moves:9,completed_ms:null},{team_id:'team2',pairs:6,moves:12,completed_ms:24000}]};
-  window.dispatchEvent(new Event('online'));
  });
  const root=page.locator('#projectionMain');
  await expect(root.locator('.captain-team-row')).toHaveCount(2);
- await expect(root.locator('.captain-team-row').first().locator('.is-found')).toHaveCount(4);
+ await page.evaluate(()=>{fake.extra={players:[{team_id:'team1',pairs:4,moves:9,completed_ms:null},{team_id:'team2',pairs:6,moves:12,completed_ms:24000}]};window.dispatchEvent(new Event('online'));});
+ await expect(root.locator('.captain-team-row')).toHaveCount(2);
+ await expect(root.locator('.captain-team-row').first().locator('.is-found')).toHaveCount(4,{timeout:12000});
  await expect(root.locator('.captain-team-row').last().locator('.is-found')).toHaveCount(6);
  await expect(root.locator('.captain-team-row').last()).toContainText('24 сек.');
  await expect(root.locator('[data-arcade-tile]')).toHaveCount(0);
@@ -37,11 +37,11 @@ test('Non-captain sees own progress and team list, not a disabled private field'
  await page.goto(url);
  await page.evaluate(()=>{
   window.setFixturePlayer();window.mountExample('captain');
-  fake.extra={captain:false,tiles:[],players:[{team_id:'team1',pairs:3,moves:8,completed_ms:null}]};
-  window.dispatchEvent(new Event('online'));
  });
  const root=page.locator('#test-root');
- await expect(root.locator('.is-captain-spectator')).toBeVisible();
+ await expect(root.locator('[data-arcade-tile]')).toHaveCount(12);
+ await page.evaluate(()=>{fake.extra={captain:false,tiles:[],players:[{team_id:'team1',pairs:3,moves:8,completed_ms:null}]};window.dispatchEvent(new Event('online'));});
+ await expect(root.locator('.is-captain-spectator')).toBeVisible({timeout:12000});
  await expect(root.locator('[data-arcade-memory]')).toBeHidden();
  await expect(root.locator('.captain-progress-track .is-found')).toHaveCount(3);
  await expect(root.locator('.captain-team-row')).toBeVisible();

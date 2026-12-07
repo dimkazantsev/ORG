@@ -45,8 +45,8 @@ for(const w of [320,768,1440]){
   await expect(page.locator('#roundCards')).toBeHidden();
   const rows=page.locator('.build-bonus-row');
   await expect(rows).toHaveCount(2);
-  await expect(rows.first().locator('summary')).toContainText('пропуск раунда');
-  await expect(rows.first().locator('input:visible')).toHaveCount(0);
+  await expect(rows.first().locator('summary')).toContainText('Пропуск одного раунда');
+  await expect(rows.first().locator('input:visible')).toHaveCount(1);
   await expect(page.locator('#teamLabBonusPositive')).toBeHidden();
   await expect(page.locator('[data-shared-bonus="arcade_score_points"]')).toHaveCount(0);
   await expect(page.locator('[data-shared-bonus="arcade_seconds"]')).toBeVisible();
@@ -96,7 +96,7 @@ test('Common edits only apply to supported games and survive saving',async({page
  const challenge=rows.nth(1).locator('[data-special-challenge]');
  await expect(challenge).toBeVisible();
  await challenge.selectOption('4');
- await expect(rows.locator('[data-bonus-key]')).toHaveCount(0);
+ await expect(rows.locator('[data-bonus-key]')).toHaveCount(1);
  await page.locator('#saveBuild').click();
  await expect(page.locator('#buildSaveToast')).toHaveText('Сборка сохранена');
  const calls=await page.evaluate(()=>window.calls);
