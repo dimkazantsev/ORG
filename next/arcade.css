@@ -1572,13 +1572,13 @@
 .roulette-clock strong{font-size:clamp(26px,4.8dvh,55px);font-variant-numeric:tabular-nums;line-height:1.1;color:#7043ad}
 .roulette-board{position:relative;display:flex;align-items:center;justify-content:center;flex:0 1 auto;min-height:100px;width:100%;height:clamp(120px,31dvh,360px);isolation:isolate}
 .roulette-art{display:block;max-width:100%;height:100%;width:auto;overflow:visible;filter:drop-shadow(0 14px 16px #47306226)}
-.roulette-disc{transform-origin:130px 130px;transform-box:view-box}
+.roulette-disc{transform-origin:50% 50%;transform-box:view-box}
 .roulette-disc.is-spinning{animation:roulette-spin 4.6s linear infinite}
 @keyframes roulette-spin{to{transform:rotate(360deg)}}
-.roulette-cell circle{fill:#3f3059;stroke:#e9dfff;stroke-width:2}
-.roulette-cell text{font-family:system-ui,sans-serif;fill:white;font-size:19px;font-weight:850;text-anchor:middle}
-.roulette-cell.is-red circle{fill:#c64a66;stroke:#ffdbdf}
-.roulette-cell.is-green circle{fill:#228660;stroke:#d8fce9}
+.roulette-cell-face{fill:#37294e;stroke:#e9dfff;stroke-width:1.5}
+.roulette-cell text{font-family:system-ui,sans-serif;fill:white;font-size:21px;font-weight:850;text-anchor:middle}
+.roulette-cell.is-red .roulette-cell-face{fill:#b63e5b;stroke:#ffdbdf}
+.roulette-cell.is-green .roulette-cell-face{fill:#217b58;stroke:#d8fce9}
 .roulette-count{position:absolute;z-index:2;left:2%;bottom:3%;display:flex;flex-direction:column;align-items:center;gap:2px;padding:9px 12px;background:#fffffff0;border:1px solid #d9c8f2;border-radius:16px;box-shadow:0 5px 22px #4a326314}
 .roulette-count b{font-size:clamp(27px,4.9dvh,51px);line-height:1;color:#7945bf}
 .roulette-count small{font-size:10px;color:#7b6c8d;font-weight:800}
@@ -1614,3 +1614,15 @@
 #projectionMain .roulette-audience .roulette-count{left:10%;bottom:15%}
 @media(max-height:550px){.roulette-game{justify-content:flex-start!important;gap:6px!important;padding:9px!important}.roulette-board{height:clamp(94px,29dvh,155px);min-height:90px}.roulette-count{padding:5px 8px}.roulette-head h1{font-size:23px}.roulette-choice{min-height:39px}.roulette-desc{font-size:12px}.roulette-head .roulette-clock{padding:4px 8px}}
 @media(prefers-reduced-motion:reduce){.roulette-disc.is-spinning{animation:none}}
+
+/* Keep the count out of the frontal emblem, including real player and audience screens. */
+#gameContent .roulette-board,#projectionMain .roulette-board,.roulette-game .roulette-board{
+ display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);
+ align-items:center;justify-items:center;gap:8px;
+}
+#gameContent .roulette-count,#projectionMain .roulette-count,.roulette-game .roulette-count{
+ position:static;display:flex;flex-direction:row;gap:7px;
+ padding:6px 13px;border-radius:100px;white-space:nowrap;
+}
+.roulette-game .roulette-count b{font-size:clamp(22px,3.8dvh,36px)}
+.roulette-game .roulette-art{display:block;min-width:0;min-height:0;width:auto;height:100%;max-width:100%;max-height:100%;aspect-ratio:1}

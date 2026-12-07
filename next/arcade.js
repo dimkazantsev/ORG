@@ -389,21 +389,25 @@ window.QwizArcade=(()=>{
  }
 
  // Fictional roulette mini-game. All outcomes come from the authoritative RPC.
+ // Front-facing, fictional game emblem. All geometry shares one circular axis.
+ let rouletteArtSerial=0;
  function rouletteArt(blocked=null,spin=false){
+  const id='roulette-art-'+(++rouletteArtSerial)+'-';
+  const paint=name=>'url(#'+id+name+')';
   const cells=Array.from({length:8},(_,i)=>{
-   const angle=(i*45-90)*Math.PI/180,x=(130+75*Math.cos(angle)).toFixed(2),y=(130+75*Math.sin(angle)).toFixed(2);
+   const angle=(i*45-90)*Math.PI/180,x=(140+80*Math.cos(angle)).toFixed(2),y=(140+80*Math.sin(angle)).toFixed(2);
    const tone=Array.isArray(blocked)?blocked.includes(i+1)?'is-red':'is-green':'';
-   return '<g class="roulette-cell '+tone+'" data-roulette-position="'+(i+1)+'"><circle cx="'+x+'" cy="'+y+'" r="23"/><text x="'+x+'" y="'+y+'" dy=".35em">'+(i+1)+'</text></g>';
+   return '<g class="roulette-cell '+tone+'" data-roulette-position="'+(i+1)+'"><circle class="roulette-cell-rim" cx="'+x+'" cy="'+y+'" r="27" fill="'+paint('bevel')+'"/><circle class="roulette-cell-face" cx="'+x+'" cy="'+y+'" r="23"/><text x="'+x+'" y="'+y+'" dy=".35em">'+(i+1)+'</text></g>';
   }).join('');
-  return '<svg class="roulette-art" viewBox="0 0 460 270" role="img" aria-label="Стилизованный игровой револьвер с восемью пронумерованными позициями">'+
-   '<defs><linearGradient id="roulette-metal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#faf6ff"/><stop offset=".32" stop-color="#c8b4ec"/><stop offset=".75" stop-color="#786398"/><stop offset="1" stop-color="#e6dbfb"/></linearGradient>'+
-   '<radialGradient id="roulette-disc" cx=".34" cy=".24"><stop stop-color="#eae0fc"/><stop offset=".66" stop-color="#7b649e"/><stop offset="1" stop-color="#3d2c58"/></radialGradient>'+
-   '<linearGradient id="roulette-grip" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#7d61aa"/><stop offset="1" stop-color="#3b2b53"/></linearGradient></defs>'+
-   '<g class="roulette-prop"><path d="M54 78Q38 80 32 109L49 157 84 167 58 231Q57 239 70 247L120 250 153 181 199 176 211 119 406 119Q418 119 418 105V85Q418 77 406 77L202 77 182 57 95 57Z" fill="url(#roulette-metal)" stroke="#6f5a91" stroke-width="3"/>'+
-   '<path d="M65 160 118 172 94 237 67 235 52 228Z" fill="url(#roulette-grip)" stroke="#50406b" stroke-width="2"/>'+
-   '<path d="M198 89H405M217 105H405" stroke="#f8f3ff" stroke-width="2" opacity=".7"/><path d="M137 177Q155 224 182 206Q196 195 196 175" fill="none" stroke="#8875aa" stroke-width="7"/></g>'+
-   '<g transform="translate(95 3)"><g class="roulette-disc '+(spin?'is-spinning':'')+'"><circle cx="130" cy="130" r="123" fill="url(#roulette-metal)" stroke="#b8a5d8" stroke-width="2"/><circle cx="130" cy="130" r="111" fill="url(#roulette-disc)" stroke="#554373" stroke-width="3"/><circle cx="130" cy="130" r="101" fill="none" stroke="#e6d8ff" stroke-width="1.5" opacity=".45"/>'+cells+
-   '<circle cx="130" cy="130" r="31" fill="url(#roulette-metal)" stroke="#5d497d" stroke-width="2"/><circle cx="130" cy="130" r="15" fill="#796198"/><path d="M130 120v20m-10-10h20" stroke="#daccf3" stroke-width="2" stroke-linecap="round"/></g></g></svg>';
+  const marks=Array.from({length:24},(_,i)=>'<path d="M140 13V'+(i%3===0?19:16)+'" transform="rotate('+(i*15)+' 140 140)" stroke="#efe8ff" stroke-width="'+(i%3===0?1.9:1)+'" opacity="'+(i%3===0?.85:.34)+'" stroke-linecap="round"/>').join('');
+  return '<svg class="roulette-art" data-roulette-perspective="front" viewBox="0 0 280 280" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Фронтальная игровая эмблема рулетки с восемью пронумерованными позициями">'+
+   '<defs><linearGradient id="'+id+'case" x1="0%" y1="0%" x2="85%" y2="100%"><stop stop-color="#fbf8ff"/><stop offset=".22" stop-color="#d5c5ed"/><stop offset=".55" stop-color="#806c9e"/><stop offset=".77" stop-color="#53416e"/><stop offset="1" stop-color="#c2aedf"/></linearGradient>'+
+   '<linearGradient id="'+id+'bevel" x1="0%" y1="0%" x2="100%" y2="100%"><stop stop-color="#eee5ff"/><stop offset=".45" stop-color="#b6a0d8"/><stop offset="1" stop-color="#614d80"/></linearGradient>'+
+   '<radialGradient id="'+id+'face" cx="38%" cy="30%" r="75%"><stop stop-color="#9b85bf"/><stop offset=".55" stop-color="#6c568f"/><stop offset="1" stop-color="#49375f"/></radialGradient>'+
+   '<radialGradient id="'+id+'hub" cx="34%" cy="27%" r="75%"><stop stop-color="#f6edff"/><stop offset=".6" stop-color="#b7a0d7"/><stop offset="1" stop-color="#70598f"/></radialGradient></defs>'+
+   '<g class="roulette-front-frame"><circle cx="140" cy="140" r="135" fill="'+paint('case')+'" stroke="#b7a5d2" stroke-width="1.5"/><circle cx="140" cy="140" r="129" fill="none" stroke="#e9def8" stroke-width="1.5" opacity=".8"/><circle cx="140" cy="140" r="120" fill="#45345e" stroke="#b7a3d6" stroke-width="2"/>'+marks+'</g>'+
+   '<g class="roulette-disc '+(spin?'is-spinning':'')+'"><circle cx="140" cy="140" r="115" fill="'+paint('face')+'" stroke="'+paint('bevel')+'" stroke-width="3"/><circle cx="140" cy="140" r="108" fill="none" stroke="#e4d7fc" opacity=".27"/>'+cells+
+   '<circle cx="140" cy="140" r="35" fill="#53416f" stroke="#c9b7e9" stroke-width="2"/><circle cx="140" cy="140" r="29" fill="'+paint('hub')+'"/><circle cx="140" cy="140" r="19" fill="none" stroke="#f9f3ff" opacity=".6"/><path d="M140 127L153 140 140 153 127 140Z" fill="#8065a6" stroke="#e3d5fa" stroke-width="1.5"/><circle cx="140" cy="140" r="4" fill="#f4eaff"/></g></svg>';
  }
  function rouletteMarkup(r,kind='player',seconds=0,busy=false){
   const result=r.stage==='result',intro=r.stage==='intro',player=kind==='player',betting=r.stage==='betting';

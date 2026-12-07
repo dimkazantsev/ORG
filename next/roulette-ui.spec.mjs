@@ -67,3 +67,16 @@ test('one-round skip screen overrides answers, returns to questions automaticall
  await expect(page.locator('#gameContent .roulette-skip')).toHaveCount(0);
  await expect(page.locator('#gameContent [data-answer]')).toHaveCount(4);
 });
+
+test('Frontal emblem has one axis, unique paint IDs and eight evenly spaced positions',async({page})=>{
+ await page.goto(base+'arcade-qa-fixture.html');
+ const result=await page.evaluate(()=>{
+  const host=document.createElement('div');
+  host.innerHTML=QwizArcade.previewArt('blitz')+QwizArcade.previewArt('blitz');
+  const svgs=[...host.querySelectorAll('svg.roulette-art')];
+  return {count:svgs.length,unique:new Set([...host.querySelectorAll('[id]')].map(e=>e.id)).size===host.querySelectorAll('[id]').length,
+   front:svgs.every(s=>s.getAttribute('data-roulette-perspective')==='front'&&s.getAttribute('viewBox')==='0 0 280 280'&&!s.querySelector('.roulette-prop')),
+   positions:svgs.every(s=>[...s.querySelectorAll('[data-roulette-position]')].length===8&&[...s.querySelectorAll('.roulette-cell-face')].every(c=>Math.abs(Math.hypot(Number(c.getAttribute('cx'))-140,Number(c.getAttribute('cy'))-140)-80)<.02))};
+ });
+ expect(result).toEqual({count:2,unique:true,front:true,positions:true});
+});
