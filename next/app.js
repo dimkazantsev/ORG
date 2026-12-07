@@ -577,7 +577,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  if(s.phase==='finished'){el.innerHTML='<div class="game-empty player-finale-screen"><div class="eyebrow">ИГРА ЗАВЕРШЕНА</div><h1>Итоги всей игры</h1><p>Общий зачёт команд и участников</p>'+personalResults(s,true)+'</div>';text('playerStatus','Игра завершена.');return}
  if(s.roulette_skip){
   window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');
-  el.innerHTML='<section class="roulette-skip" aria-label="Пропуск раунда"><div class="roulette-skip-icon" aria-hidden="true">Ⅱ</div><div class="eyebrow">РУССКАЯ РУЛЕТКА · ПАУЗА</div><h1>Вы пропускаете этот раунд</h1><p>Результат предыдущего испытания. После этого раунда вы автоматически вернётесь в игру.</p><strong id="rouletteSkipClock">'+(s.ends_at?remaining(s.ends_at)+' сек.':'Ожидайте следующего раунда')+'</strong></section>';
+  el.innerHTML='<section class="roulette-skip" aria-label="Пропуск раунда"><div class="roulette-skip-icon" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="17" stroke="currentColor" stroke-width="2.5"/><path d="M17 17l14 14m0-14L17 31" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></div><div class="eyebrow">РУССКАЯ РУЛЕТКА · ПАУЗА</div><h1>Ты убит</h1><p>Результат предыдущего испытания. После этого раунда вы автоматически вернётесь в игру.</p><strong id="rouletteSkipClock">'+(s.ends_at?remaining(s.ends_at)+' сек.':'Ожидайте следующего раунда')+'</strong></section>';
   text('playerStatus','Вы наблюдаете. Следующий раунд будет доступен автоматически.');return;
  }
  const question=s.question;

@@ -98,8 +98,8 @@ window.QwizStage=(()=>{
   root.dataset.cinemaRoom=String(room);root.dataset.cinemaIndex=String(index);
  }
  function holdCinema(root,room,index,phase,resume){
-  if(root.dataset.cinemaRoom!==String(room)||!['question','result','intermission'].includes(phase)
-     ||phase==='question'&&root.dataset.cinemaIndex===String(index))return false;
+  // The authoritative room transition always wins over a stalled third-party player.
+  if(root.dataset.cinemaRoom!==String(room)||root.dataset.cinemaIndex!==String(index)||phase!=='result')return false;
   const box=root.querySelector('.qwiz-rutube[data-mounted]:not([data-playback="ended"]):not([data-cinema-error]):not([data-cinema-expired])');
   if(!box)return false;
   const pending=cinemaHolds.get(box);
@@ -111,7 +111,7 @@ window.QwizStage=(()=>{
    clearTimeout(timeout);box.removeEventListener('qwiz-cinema-settled',release);cinemaHolds.delete(box);
    if(root.contains(box)){delete root.dataset.cinemaHold;entry.resume();}
   };
-  const timeout=setTimeout(()=>{box.dataset.cinemaExpired='true';release();},90000);
+  const timeout=setTimeout(()=>{box.dataset.cinemaExpired='true';release();},2500);
   box.addEventListener('qwiz-cinema-settled',release,{once:true});
   return true;
  }
@@ -153,7 +153,7 @@ window.QwizStage=(()=>{
   }
   function mode(value){
    box.dataset.playback=value;
-   if(value==='ad')frame.removeAttribute('aria-hidden');
+   if(value==='ad'||value==='waiting'){frame.removeAttribute('aria-hidden');frame.removeAttribute('tabindex');}
    else frame.setAttribute('aria-hidden','true');
   }
   function monitor(){
@@ -185,6 +185,7 @@ window.QwizStage=(()=>{
   mode('waiting');monitor();
   retry.addEventListener('click',()=>{
    if(ad||finished||started&&!resuming&&!error)return;
+   if(ready&&!error&&!started){command('player:mute');command('player:play');monitor();return;}
    clearTimeout(nudge);nudge=0;const next=frame.cloneNode(false);frame.replaceWith(next);frame=next;
    started=false;resuming=false;last=null;anchor=null;elapsed=0;shownSince=null;shownTotal=0;error=false;delete box.dataset.cinemaError;ready=false;autoNudged=false;phase='';muted=null;soundRequested=false;soundRecovered=false;
    mode('waiting');show();monitor();
@@ -201,7 +202,7 @@ window.QwizStage=(()=>{
    const type=msg.type,data=msg.data;
    if(type==='player:ready'){
     ready=true;
-    if(!ad){show();monitor();command('player:hideControls');queueAutoplay();}
+    if(!ad){show('Если отрывок не начинается, нажмите воспроизведение.','Воспроизвести');monitor();queueAutoplay();}
    }
    if(type==='player:error'){
     error=true;clearTimeout(watchdog);clearTimeout(nudge);mode('waiting');
@@ -283,10 +284,10 @@ window.QwizStage=(()=>{
   if(typeof url!=='string'||!/^https:\/\//i.test(url))return '';
   // The curated same-origin copies include a fallback for players without WebM.
   if(/^https:\/\/dimkazantsev\.github\.io\/ORG\/next\/media\/cinema\/clip-[0-9]{2}\.webm$/.test(url)){
-   return '<video class="'+esc(cls)+'" controls playsinline preload="metadata" aria-label="Кинофрагмент">'+
-    '<source src="'+esc(url)+'" type="video/webm"><source src="'+esc(url.replace(/\.webm$/,'.mp4'))+'" type="video/mp4"></video>';
+   return '<video class="'+esc(cls)+'" controls playsinline webkit-playsinline preload="auto" aria-label="Кинофрагмент">'+
+    '<source src="'+esc(url.replace(/\.webm$/,'.mp4'))+'" type="video/mp4"><source src="'+esc(url)+'" type="video/webm"></video>';
   }
-  return '<video class="'+esc(cls)+'" controls playsinline preload="metadata" src="'+esc(url)+'" aria-label="Фрагмент к вопросу"></video>';
+  return '<video class="'+esc(cls)+'" controls playsinline webkit-playsinline preload="auto" src="'+esc(url)+'" aria-label="Фрагмент к вопросу"></video>';
  }
  function illustration(q,answer,content=''){
   // Memory mechanic: show the source flag first, then hide it at the shared
@@ -313,6 +314,16 @@ window.QwizStage=(()=>{
  }
  function hydrateIllustrations(root=document){
   hydrateRutube(root);
+  for(const video of root.querySelectorAll('video:not([data-qwiz-hydrated])')){
+   video.dataset.qwizHydrated='true';
+   video.playsInline=true;
+   if(video.classList.contains('projection-video')){
+    // Muted playback is allowed by Safari/Chromium without a gesture.
+    video.muted=true;video.defaultMuted=true;
+    const start=()=>video.play().catch(()=>{});
+    video.addEventListener('canplay',start,{once:true});start();
+   }
+  }
   hydrateFlagVisuals(root);
   for(const img of root.querySelectorAll('.question-picture img')){
    const picture=img.closest('.question-picture'),marker=picture.querySelector('.answer-hotspot');

@@ -449,7 +449,7 @@ window.QwizArcade=(()=>{
   try{const length=Math.floor(c.sampleRate*.22),b=c.createBuffer(1,length,c.sampleRate),d=b.getChannelData(0);
    for(let i=0;i<length;i++)d[i]=(Math.random()*2-1)*Math.exp(-i/(length*.14));
    const src=c.createBufferSource(),gain=c.createGain(),filter=c.createBiquadFilter();
-   src.buffer=b;filter.type='lowpass';filter.frequency.value=2300;gain.gain.value=Math.min(.34,Math.max(0,audio.volume)*.34);
+   src.buffer=b;filter.type='lowpass';filter.frequency.value=2300;gain.gain.value=Math.min(.75,Math.max(0,audio.volume)*.75);
    src.connect(filter);filter.connect(gain);gain.connect(c.destination);src.start();src.onended=()=>{src.disconnect();filter.disconnect();gain.disconnect()};
   }catch{}
  }
@@ -464,7 +464,7 @@ window.QwizArcade=(()=>{
   if(tr.rouletteKey!==key){
    tr.rouletteKey=key;tr.root.innerHTML=rouletteMarkup(r,tr.kind,sec,!!tr.rouletteBusy);
   }
-  if(tr.rouletteLastCard===v.card_position&&tr.rouletteLastStage==='betting'&&r.stage==='result'&&tr.kind==='screen')rouletteSound();
+  if(r.stage==='result'&&tr.rouletteSoundCard!==v.card_position){tr.rouletteSoundCard=v.card_position;if(tr.kind==='screen'||tr.kind==='player')rouletteSound();}
   tr.rouletteLastCard=v.card_position;tr.rouletteLastStage=r.stage;
   tickRoulette(tr);
  }
