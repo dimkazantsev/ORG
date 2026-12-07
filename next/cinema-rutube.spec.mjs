@@ -345,3 +345,54 @@ test('iOS allows a real tap on the embedded player and starts muted',async({page
  expect(await iframe.evaluate(el=>getComputedStyle(el).pointerEvents)).toBe('auto');
  await expect(page.locator('.qwiz-rutube')).toHaveAttribute('data-touch-media','true');
 });
+
+
+test('cinema stall recovers in the same iframe, then exposes a usable retry',async({page})=>{
+ const requests=[];await mockPlayer(page,requests);
+ await page.goto(origin+'/next/question-preview.html');
+ await page.setContent('<link rel=stylesheet href="/next/stage.css"><main></main>');
+ await page.addScriptTag({url:origin+'/next/stage.js'});await page.clock.install();
+ await page.evaluate(src=>{const root=document.querySelector('main');root.innerHTML=QwizStage.videoMarkup(src+'?t=28&stopTime=38','projection-video');QwizStage.hydrateRutube(root)},embed);
+ const pane=page.locator('.qwiz-rutube');
+ const frame=page.frames().find(f=>f.url().startsWith(embed))||await page.waitForEvent('framenavigated',f=>f.url().startsWith(embed));
+ const signal=(type,data)=>frame.evaluate(x=>movieEvent(...x),[type,data]);
+ await signal('player:playStart',{});await signal('player:currentTime',{time:28});
+ await expect(pane).toHaveAttribute('data-playback','quiz');
+ await page.clock.runFor(16001);
+ await expect(pane).toHaveAttribute('data-manual-media','true');
+ await expect(pane.getByRole('status')).toHaveText(/Восстанавливаем/);
+ expect(requests).toHaveLength(1);
+ await expect.poll(()=>frame.evaluate(()=>commands.includes('player:play'))).toBe(true);
+ await page.clock.runFor(6001);
+ await expect(pane).toHaveAttribute('data-cinema-error','true');
+ await expect(pane.locator('iframe')).toHaveCSS('pointer-events','auto');
+ await pane.getByRole('button',{name:'Повторить подключение'}).click();
+ await expect.poll(()=>requests.length).toBe(2);
+ await expect(pane.locator('iframe')).toHaveCount(1);
+});
+
+test('cinema resumes from advancing timestamps without a second playing notification',async({page})=>{
+ await mockPlayer(page,[]);
+ await page.goto(origin+'/next/question-preview.html');
+ await page.setContent('<main></main>');
+ await page.addScriptTag({url:origin+'/next/stage.js'});
+ await page.evaluate(src=>{const root=document.querySelector('main');root.innerHTML=QwizStage.videoMarkup(src+'?t=28&stopTime=38','rich-media');QwizStage.hydrateRutube(root)},embed);
+ const frame=page.frames().find(f=>f.url().startsWith(embed))||await page.waitForEvent('framenavigated',f=>f.url().startsWith(embed));
+ const signal=(type,data)=>frame.evaluate(x=>movieEvent(...x),[type,data]);
+ await signal('player:changeState',{state:'paused'});
+ await signal('player:currentTime',{time:28});await signal('player:currentTime',{time:28.5});
+ await expect(page.locator('.qwiz-rutube')).toHaveAttribute('data-playback','quiz');
+});
+
+test('native cinema prefers MP4, autoplays muted inline and keeps real controls',async({page})=>{
+ await page.goto(origin+'/next/question-preview.html');
+ await page.setContent('<main></main>');
+ await page.addScriptTag({url:origin+'/next/stage.js'});
+ await page.route('https://dimkazantsev.github.io/ORG/next/media/cinema/**',r=>r.abort());
+ await page.evaluate(()=>{const root=document.querySelector('main');root.innerHTML=QwizStage.videoMarkup('https://dimkazantsev.github.io/ORG/next/media/cinema/clip-03.webm','rich-media');QwizStage.hydrateIllustrations(root)});
+ const v=page.locator('main video');
+ for(const attr of ['autoplay','muted','playsinline','controls'])await expect(v).toHaveAttribute(attr,'');
+ await expect(v.locator('source').first()).toHaveAttribute('type','video/mp4');
+ await expect(v.locator('source').last()).toHaveAttribute('type','video/webm');
+ expect(await v.evaluate(el=>el.muted&&el.playsInline)).toBe(true);
+});
