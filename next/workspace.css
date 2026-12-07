@@ -2989,3 +2989,23 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 #bonusRulesEditor .build-bonus-row summary span{margin:3px 0 0 15px}
 @media(max-width:760px){#bonusRulesEditor #buildSharedBonusFields{grid-template-columns:repeat(2,minmax(0,1fr))}#bonusRulesEditor .build-settings-card{padding:10px}#bonusRulesEditor .bonus-section-title{align-items:flex-start}#bonusRulesEditor .bonus-section-title h2{font-size:17px}#bonusRulesEditor .bonus-rules-intro{flex-direction:column;gap:2px;padding:7px 9px}}
 @media(max-width:370px){#bonusRulesEditor #buildSharedBonusFields{grid-template-columns:minmax(0,1fr)}#bonusRulesEditor .bonus-section-title{flex-wrap:wrap}#bonusRulesEditor .bonus-rules-intro{flex-direction:row;align-items:center}#bonusRulesEditor .bonus-rules-intro span{max-width:none}}
+/* Reference and trial voting are part of the local simulation, not game settings. */
+#buildTeamSimulation>.build-bonus-guide{
+ min-width:0;margin:0 12px 12px;border:1px solid var(--line);
+ border-radius:12px;background:var(--surface);box-shadow:none;
+}
+#buildTeamSimulation>.build-bonus-guide>summary{
+ position:relative;display:block;list-style:none;min-height:44px;
+ padding:11px 36px 11px 13px;font-weight:750;font-size:14px;line-height:1.45;
+ border-radius:11px;overflow-wrap:anywhere;
+}
+#buildTeamSimulation>.build-bonus-guide>summary::-webkit-details-marker{display:none}
+#buildTeamSimulation>.build-bonus-guide>summary::marker{content:""}
+#buildTeamSimulation>.build-bonus-guide>summary::after{
+ content:"";position:absolute;right:16px;top:17px;width:8px;height:8px;
+ border-right:2px solid var(--accent);border-bottom:2px solid var(--accent);transform:rotate(45deg);
+}
+#buildTeamSimulation>.build-bonus-guide[open]>summary{background:var(--accent-soft);border-radius:11px 11px 0 0;border-bottom:1px solid var(--line)}
+#buildTeamSimulation>.build-bonus-guide[open]>summary::after{transform:rotate(225deg);top:20px}
+#buildTeamSimulation>.build-bonus-guide>.team-lab-bonuses{margin:8px;min-width:0;max-width:calc(100% - 16px);box-sizing:border-box}
+@media(max-width:600px){#buildTeamSimulation>.build-bonus-guide{margin:0 8px 8px}}
