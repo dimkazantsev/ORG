@@ -272,7 +272,7 @@ test('gives ten seconds from the first displayed scene frame, never from preroll
  expect(requests).toHaveLength(1);
 });
 
-test('the classroom projector keeps one iframe through results and the next question during playback',async({page})=>{
+test('the classroom projector keeps one iframe through results but obeys the next question immediately',async({page})=>{
  const requests=[];await mockPlayer(page,requests);
  await page.goto(origin+'/next/presenter.html');
  await page.clock.install();
@@ -289,12 +289,11 @@ test('the classroom projector keeps one iframe through results and the next ques
  await expect(pane).toHaveAttribute('data-playback','quiz');
  await page.evaluate(()=>{
   render({...window.testRoom,phase:'result',answer:{text:'Спойлер'}});
-  render({...window.testRoom,index:1,question:{kind:'single',prompt:'Следующий вопрос',options:['А','Б']}});
  });
  await expect(pane.locator('iframe')).toHaveCount(1);
- await expect(page.getByText('Следующий вопрос',{exact:true})).toHaveCount(0);
- await page.clock.runFor(10000);
- await signal('player:currentTime',{time:38});
+ await page.evaluate(()=>{
+  render({...window.testRoom,index:1,question:{kind:'single',prompt:'Следующий вопрос',options:['А','Б']}});
+ });
  await expect(pane.locator('iframe')).toHaveCount(0);
  await expect(page.getByText('Следующий вопрос',{exact:true})).toBeVisible();
  expect(requests).toHaveLength(1);
@@ -330,4 +329,19 @@ test(`mobile video keeps 16:9 during a RUTUBE ad at ${width}×${height}`,async({
  const last=page.locator('#gameContent .option').last();
  await last.scrollIntoViewIfNeeded();
  await expect(last).toBeInViewport();
+});
+
+test('iOS allows a real tap on the embedded player and starts muted',async({page})=>{
+ await page.addInitScript(()=>{Object.defineProperty(navigator,'userAgent',{get:()=> 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1'})});
+ const requests=[];await mockPlayer(page,requests);
+ await page.goto(origin+'/next/question-preview.html');
+ await page.setContent('<link rel=stylesheet href="/next/stage.css"><main></main>');
+ await page.addScriptTag({url:origin+'/next/stage.js'});
+ await page.evaluate(src=>{const root=document.querySelector('main');root.innerHTML=QwizStage.videoMarkup(src+'?t=28&stopTime=38','rich-media');QwizStage.hydrateRutube(root)},embed);
+ const iframe=page.locator('main iframe');
+ await expect(iframe).toHaveCount(1);
+ await expect.poll(()=>requests.length).toBe(1);
+ expect(new URL(requests[0]).searchParams.get('autostartmute')).toBe('true');
+ expect(await iframe.evaluate(el=>getComputedStyle(el).pointerEvents)).toBe('auto');
+ await expect(page.locator('.qwiz-rutube')).toHaveAttribute('data-touch-media','true');
 });
