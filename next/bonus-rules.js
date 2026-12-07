@@ -84,8 +84,10 @@ window.QwizBonusSettings=(()=>{
   for(const c of cards.filter(c=>active(c)&&hasBonus(c)))setValue(c,'bonus_vote_seconds',v);
   return true;
  }
+ const adaptiveHelp=m=>m==='tug'?'Включено: сумма нажатий делится на число игроков команды на старте. Минимум игровых очков и отрыв проверяются по среднему на игрока, участие — по доле игроков стартового состава. Выключено: сравниваются суммы нажатий, а состав для порога участия определяется на момент расчёта.':m==='sequence_memory'?'Средний балл по стартовому составу применяется всегда; неответившие получают 0. Переключатель фиксирует состав и число ответивших для порога участия: присоединившиеся после старта не учитываются.':m==='captain'?'Результат определяется игрой капитана и не делится на размер команды. При включении численность в статистике берётся на момент старта; условия победы и допуска капитана не меняются.':'Размер команды учитывается только в поддерживаемых механиках.';
  const $=id=>document.getElementById(id);
  let getCards=()=>[],onChange=()=>{},viewEsc,viewTitle;
+ let renderedCards=[];
  function fieldMarkup({key,label,min,max},v,id,esc,shared=false,scope=''){
   const attr=shared?'data-shared-bonus':'data-bonus-key',timer=key==='bonus_vote_seconds';
   const hint=key==='arcade_seconds'?'От 5 секунд':key==='bonus_percent'?'5–100%':key==='bonus_vote_seconds'?'От 2 секунд или авто':min+'–'+max;
@@ -96,7 +98,8 @@ window.QwizBonusSettings=(()=>{
  }
  function render(cards,esc,title){
   viewEsc=esc;viewTitle=title;
-  const el=$('buildBonusRows'),open=new Set([...el.querySelectorAll('details[open]')].map(e=>e.dataset.bonusCard));
+  const el=$('buildBonusRows'),open=new Set([...el.querySelectorAll('details[open]')].map(e=>renderedCards[Number(e.dataset.bonusCard)]).filter(Boolean));
+  renderedCards=cards.slice();
   const list=cards.filter(active),by=groups(cards),common=[...by.values()].filter(g=>g.cards.length>=2);
   $('bonusShared').hidden=!common.length;
   $('bonusGamesHead').hidden=!list.length;
@@ -114,8 +117,8 @@ window.QwizBonusSettings=(()=>{
    const challenge=mode(c)==='sequence_memory'?
     '<label>Испытание «Секретного кода»<select data-special-challenge>'+[...$('cardSecretChallenge').options].map(o=>
      '<option value="'+esc(o.value)+'"'+(String(c.settings.secret_challenge||0)===o.value?' selected':'')+'>'+esc(o.textContent)+'</option>').join('')+'</select></label>':'';
-   const adaptive=list.filter(hasBonus).length===1&&hasBonus(c)?'<label class="build-adaptive-toggle"><input type="checkbox" data-local-adaptive'+(c.settings.adaptive_team_size===true?' checked':'')+'> Подстраивать под размер команд</label>':'';
-   return '<details class="build-bonus-row" data-bonus-mode="'+mode(c)+'" data-bonus-card="'+i+'"'+(open.has(String(i))||mode(c)==='blitz'?' open':'')+'><summary><strong>'+esc((i+1)+'. '+title(c))+
+   const adaptive=list.filter(hasBonus).length===1&&hasBonus(c)?'<label class="build-adaptive-toggle"><input type="checkbox" data-local-adaptive'+(c.settings.adaptive_team_size===true?' checked':'')+'> Подстраивать под размер команд</label><p class="small-help">'+esc(adaptiveHelp(mode(c)))+'</p>':'';
+   return '<details class="build-bonus-row" data-bonus-mode="'+mode(c)+'" data-bonus-card="'+i+'"'+(open.has(c)?' open':'')+'><summary><strong>'+esc(title(c))+
     '</strong><span data-bonus-summary>'+esc(summary(c))+'</span></summary><div class="build-bonus-fields"><div class="bonus-field-grid">'+controls+challenge+adaptive+
     '</div>'+(mode(c)==='blitz'?'<div class="roulette-settings-note"><strong>Индивидуальная игра на выбывание</strong><span>10 секунд правил · 8 позиций · пропуск следующего раунда. Баллы и бонусное голосование не применяются.</span></div>':'')+(!controls&&!challenge&&!adaptive?'<p class="small-help">У этой карточки все параметры заданы выше.</p>':'')+'</div></details>';
   }).join(''):'<p class="empty">В этой сборке нет мини-игр. Их можно добавить во вкладке «Раунды».</p>';
