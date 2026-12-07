@@ -308,3 +308,24 @@ test('Quick effects use the single launcher without a saved build or a network r
  await expect(page.locator('#teamLabQuickVote')).toBeHidden();
  await expect(page.locator('#teamLabStart')).toBeDisabled();
 });
+
+test('Quick voting uses random unequal rosters, strict majority and actual team size',async({page})=>{
+ await page.evaluate(()=>{state.builds=[];state.buildsReady=true;QwizTeamLab.refreshBuilds();let i=0;Math.random=()=>[.12,.44][i++%2]});
+ await page.locator('#teamLabMode').selectOption('bonus');
+ await expect(page.locator('#teamLabBonusWinner option')).toHaveText(['Ручное голосование','Автоматическое голосование']);
+ await page.locator('#teamLabStart').click();
+ const roster=page.locator('.team-lab-demo-roster');
+ await expect(roster).toContainText('Преподаватель: 4');
+ await expect(roster).toContainText('Соперники: 10');
+ await expect(roster).toContainText('Для большинства: 3 из 4');
+ await page.locator('[data-demo-strategy="support"]').click();
+ await expect(page.locator('#teamLabBonusDemo')).toContainText('4/4');
+ await page.locator('[data-demo-option="teamwork"]').click();
+ await page.locator('[data-demo-apply]').click();
+ await expect(page.locator('#teamLabBonusFeedback')).toContainText('преподаватель 12');
+ await page.locator('#teamLabBonusWinner').selectOption('1');
+ await page.evaluate(()=>{let i=0;Math.random=()=>[.1,.9][i++%2]});
+ await page.locator('[data-demo-strategy="support"]').click();
+ await expect(page.locator('#teamLabBonusDemo')).toContainText('Эффект не получен');
+ await expect(page.locator('[data-demo-apply]')).toHaveCount(0);
+});
