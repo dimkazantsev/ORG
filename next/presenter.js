@@ -11,7 +11,7 @@ const escapeText=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 // Saved-room labels can be legacy; projector must display the same name as phones.
 const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Блиц-консенсус',captain:'Мэмори капитанов',sequence_memory:'Секретный код'};
 const screenArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_consensus':a.icon}:a};
-const ctx={client:null,last:null,channel:null,local:null,checking:false,timer:null,previousQuestion:-2,finalStep:0,finalTimer:null,sound:false,audio:null,lastReleaseAttempt:0,offset:0,renderKey:''};
+const ctx={client:null,last:null,channel:null,local:null,checking:false,timer:null,previousQuestion:-2,finalStep:0,finalTimer:null,sound:false,audio:null,lastReleaseAttempt:0,verifiedAt:null,offset:0,renderKey:''};
 const seconds=t=>Math.max(0,Math.ceil((Date.parse(t)-Date.now()-ctx.offset)/1000))||0;
 function showError(s){$('projectionError').textContent=s;$('projectionError').hidden=false}
 function clearError(){$('projectionError').hidden=true}
@@ -585,8 +585,8 @@ async function refresh({queueIfChecking=true}={}){
    timer=setTimeout(()=>{controller.abort();reject(Error('Сервер долго не отвечает'));},9500);
   })]);}finally{clearTimeout(timer);}
   const {data,error}=result;if(error)throw Error(error.message);
-  if(data.server_now)ctx.offset=Date.parse(data.server_now)-(sentAt+Date.now())/2;ctx.last=data;render(data);clearError();
- }catch(e){showError('Связь с игрой прервана. Пробуем восстановить: '+e.message)}
+  if(data.server_now)ctx.offset=Date.parse(data.server_now)-(sentAt+Date.now())/2;ctx.last=data;render(data);clearError();ctx.verifiedAt=Date.now();
+ }catch(e){ctx.verifiedAt=null;showError('Связь с игрой прервана. Пробуем восстановить: '+e.message)}
  finally{
   ctx.checking=false;
   if(ctx.refreshQueued){ctx.refreshQueued=false;queueMicrotask(()=>refresh());}
@@ -596,6 +596,19 @@ let presenterEventTimer=null;
 function scheduleProjectionRefresh(){
  if(presenterEventTimer)clearTimeout(presenterEventTimer);
  presenterEventTimer=setTimeout(()=>{presenterEventTimer=null;refresh();},250+Math.floor(Math.random()*350));
+}
+const projectionPollMs=4500;
+function scheduleProjectionPoll(delay=projectionPollMs){
+ setTimeout(()=>{
+  if(!document.hidden&&navigator.onLine){
+   const age=ctx.verifiedAt==null?Infinity:Date.now()-ctx.verifiedAt;
+   // A successful fresh read already covered this timer tick. Keep the
+   // fallback deadline anchored to that snapshot, not to the skipped tick.
+   if(age>=0&&age<1200){scheduleProjectionPoll(projectionPollMs-age);return;}
+   void refresh({queueIfChecking:false});
+  }
+  scheduleProjectionPoll();
+ },delay);
 }
 function subscribe(){if(ctx.channel)ctx.client.removeChannel(ctx.channel);
  ctx.channel=ctx.client.channel('org-next-'+room,{config:{broadcast:{ack:false}}});
@@ -630,7 +643,7 @@ async function init(){
  ctx.client=window.supabase.createClient(SUPABASE_URL,KEY);
  subscribe();await refresh();
  // Realtime phase broadcasts remain immediate; HTTP is a staggered recovery fallback.
-  setInterval(()=>{if(!document.hidden&&navigator.onLine)refresh({queueIfChecking:false})},4500);
+ scheduleProjectionPoll();
  setInterval(()=>{
   const s=ctx.last;if(!s||document.hidden)return;
   if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0&&Date.now()-ctx.lastReleaseAttempt>2600){ctx.lastReleaseAttempt=Date.now();refresh()}}
