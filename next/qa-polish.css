@@ -649,3 +649,7 @@ input[type="checkbox"]{accent-color:#7545d1}
  .arcade-secret-choices{grid-template-columns:repeat(5,minmax(0,1fr));max-width:340px}
  #liveConsole .moderator-round-rank{max-height:30vh}
 }
+
+.saved-builds .saved-build-actions>button{flex-basis:45px;width:45px;height:45px;min-width:45px;min-height:45px}
+.arcade-secret-choices{grid-template-columns:repeat(4,minmax(0,1fr));max-width:360px;margin-inline:auto}
+.arcade-secret-choices button{min-height:44px;aspect-ratio:auto}

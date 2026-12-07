@@ -1694,3 +1694,9 @@
 .roulette-game[data-roulette-stage="intro"] .roulette-clock{align-self:center}
 .roulette-game[data-roulette-stage="intro"] .roulette-board{height:clamp(75px,17dvh,150px)}
 .roulette-game[data-roulette-stage="intro"] .roulette-progress,.roulette-game[data-roulette-stage="intro"] .roulette-note{display:none}
+
+[data-secret-state="prepare"] .arcade-secret-symbol{color:var(--secret-purple);font-variant-numeric:tabular-nums;font-weight:850;font-size:clamp(26px,6vmin,48px)}
+.arcade-shell[data-arcade-root="sequence_memory"]:has([data-secret-state="prepare"]) .arcade-countdown{visibility:hidden}
+.card-play-secret [data-secret-state="show"] .arcade-secret-symbol{animation:qwiz-secret-arrive 240ms ease-out both}
+@keyframes qwiz-secret-arrive{from{opacity:.15;transform:scale(.86)}to{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){.card-play-secret .arcade-secret-symbol{animation:none!important}}

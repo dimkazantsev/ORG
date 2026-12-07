@@ -90,9 +90,15 @@ test('Secret Code sandbox shows symbols, accepts once, reveals only local points
  await sandbox.open();
  sandbox.select('1');
  assert.equal((sandbox.steps().match(/>Правила<\/option>/g)||[]).length,1);
- assert.match(sandbox.html(),/ЗАПОМНИТЕ СИМВОЛ/);
- assert.doesNotMatch(sandbox.html(),/ПРОЧИТАЙТЕ ПРАВИЛА/);
- sandbox.advance(8999);
+ assert.match(sandbox.html(),/ПРИГОТОВЬТЕСЬ/);
+ assert.match(sandbox.html(),/3 с/);
+ sandbox.advance(2999);
+ assert.match(sandbox.html(),/ПРИГОТОВЬТЕСЬ/);
+ sandbox.advance(1);
+ assert.match(sandbox.html(),/data-symbol-frame="1"/);
+ sandbox.advance(2000);
+ assert.match(sandbox.html(),/data-symbol-frame="2"/);
+ sandbox.advance(13999);
  assert.match(sandbox.html(),/ЗАПОМНИТЕ СИМВОЛ/);
  sandbox.advance(1);
  assert.match(sandbox.html(),/data-card-secret-choice=/);
