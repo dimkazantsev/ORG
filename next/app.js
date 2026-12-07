@@ -437,7 +437,7 @@ function roundScorePanel(view,title,final=false,endsAt=null){
  const rewardBanner=reward?'<div class="round-reward-banner is-'+(reward.tone==='harm'?'harm':'boost')+'"><strong>'+(reward.tone==='harm'?'Командный штраф':'Командный бонус')+' · '+esc(reward.title)+'</strong>'+
   '<p>Команда: '+esc(reward.target)+'. Эффект действует в следующем раунде.</p></div>':'';
  return '<section class="round-results-page'+(arcade?' is-arcade':'')+(final?' is-final':'')+'">'+
-  '<span class="eyebrow">'+(final?'ИГРА ЗАВЕРШЕНА':modeTitle?'МИНИ-ИГРА ЗАВЕРШЕНА':'РАУНД ЗАВЕРШЁН')+'</span>'+
+  '<span class="eyebrow">'+(final?'ИГРА ЗАВЕРШЕНА':modeTitle?'МИНИ-ИГРА ЗАВЕРШЕНА':'КОМАНДНЫЙ И ЛИЧНЫЙ РЕЙТИНГ')+'</span>'+
   '<h1>'+esc(modeTitle?'Итоги мини-игры':title||'Результаты')+'</h1>'+
   (modeSubtitle?'<p class="round-results-note">'+esc(modeSubtitle)+'</p>':'')+highlight+
   rewardBanner+'<div class="round-results-grid"><section><h2>Команды <small>'+rows.length+'</small></h2>'+rowset(rows,true)+'</section>'+

@@ -28,6 +28,6 @@ test('Enhanced Tap stage and tactile button use only existing CSS; game RPC and 
 for(const page of ['index.html','presenter.html','workspace.html','arcade-qa-fixture.html']){
  test('Tap stylesheet cache updated on '+page,()=>{
   const html=readFileSync(new URL('./'+page,import.meta.url),'utf8');
-  assert.match(html,/arcade\.css\?v=ios-audio-tap-20261208-v1/);
+  assert.match(html,/arcade\.css\?v=ios-audio-tap-20261208-v2/);
  });
 }
