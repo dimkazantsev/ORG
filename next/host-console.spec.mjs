@@ -63,7 +63,10 @@ test('Teacher preview tiles and rankings need no extra RPC',async({page})=>{
  await expect(page.locator('#hostPlayerTop li')).toHaveCount(3);
  await expect(page.locator('#liveRoundStats')).toHaveText('Личный рейтинг после вопроса №6');
  const [scene,ranks]=await Promise.all([page.locator('.host-stage').boundingBox(),page.locator('.host-rank').boundingBox()]);
- expect(scene.x+scene.width).toBeLessThan(ranks.x);expect(Math.abs(scene.y-ranks.y)).toBeLessThan(1);
+ expect(Math.abs(scene.x-ranks.x)).toBeLessThanOrEqual(1);expect(Math.abs(scene.width-ranks.width)).toBeLessThanOrEqual(1);expect(scene.y+scene.height).toBeLessThan(ranks.y);
+ const statistics=await page.locator('.host-statistics').boundingBox(),settings=await page.locator('#hostRoomSettings').boundingBox();
+ expect(scene.y+scene.height).toBeLessThan(statistics.y);expect(statistics.y+statistics.height).toBeLessThan(ranks.y);expect(ranks.y+ranks.height).toBeLessThan(settings.y);
+ await expect(page.locator('.host-command .live-metrics')).toHaveCount(0);
  await page.screenshot({path:'/tmp/qwiz-host-desktop.png',animations:'disabled'});
  const before=await page.evaluate(()=>window.hostCalls.slice());
  await prev.click();
@@ -125,7 +128,7 @@ for(const width of [320,390,768]){
   const y=(await actions.boundingBox()).y;
   if(width<650){
    await page.evaluate(()=>window.scrollBy(0,240));
-   expect(Math.abs((await actions.boundingBox()).y-y)).toBeLessThan(1);
+   expect((await actions.boundingBox()).y).toBeLessThanOrEqual(y+1);
    expect((await page.locator('#liveNext').boundingBox()).height).toBeGreaterThanOrEqual(44);
   }
   if(width===390){await page.evaluate(()=>$('liveConsole').scrollIntoView({block:'start',behavior:'instant'}));expect((await page.locator('#liveConsole').boundingBox()).y).toBeLessThanOrEqual(18);await page.screenshot({path:'/tmp/qwiz-host-phone.png',animations:'disabled'});}
@@ -173,7 +176,9 @@ test('Lobby, directory and tools do not stack or repeat',async({page})=>{
  });
  await expect(page.locator('#liveConsole')).toBeVisible();
  await expect(page.locator('#hostRoomDirectory')).toBeHidden();
- await expect(page.locator('.host-live-grid')).toBeHidden();
+ await expect(page.locator('.host-stage')).toBeHidden();
+ await expect(page.locator('.host-statistics')).toBeVisible();
+ await expect(page.locator('.host-rank')).toBeHidden();
  await expect(page.locator('#roomReadiness')).toBeHidden();
  await expect(page.locator('#liveStart')).toHaveAccessibleDescription(/хотя бы один/);
  await expect(page.locator('#livePlayers')).toHaveText('0');

@@ -58,8 +58,9 @@ test('inline autoplay, neutral title, exactly one player, cleanup and viewport '
  await expect(pane.getByRole('button',{name:'Включить звук'})).toHaveCount(0);
  await expect(frame.locator('#spoiler')).not.toBeVisible();
  await expect.poll(()=>paneCover(iframe)).toBe('visible');
- const maskHeight=await iframe.evaluate(el=>parseFloat(getComputedStyle(el.parentElement,'::after').height));
- expect(maskHeight).toBe(44);
+ const mask=await iframe.evaluate(el=>({height:parseFloat(getComputedStyle(el.parentElement,'::after').height),width:el.getBoundingClientRect().width}));
+ expect(mask.height).toBeCloseTo(Math.max(22,Math.min(44,mask.width*.065)),0);
+ if(width===390)expect(mask.height).toBeLessThan(30);
  await page.clock.runFor(9980);await signal('player:currentTime',{time:37.98});await expect(iframe).toBeVisible();
  await page.clock.runFor(20);await signal('player:currentTime',{time:38});
  await expect(iframe).toHaveCount(0);

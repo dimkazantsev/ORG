@@ -34,6 +34,11 @@ test('Host slide and arcade panel render one response without refetching when pr
  await expect(stats).toContainText('Север');
  await expect(stats).toContainText('17');
  await expect(page.locator('#arcadeHostPanel [data-arcade-ranks]')).toContainText('Север');
+ await expect(page.locator('#arcadeHostPanel .arcade-scene')).toBeHidden();
+ await expect(page.locator('#arcadeHostPanel .arcade-countdown')).toBeVisible();
+ const [stage,statsPanel,ranks]=await Promise.all(['.host-stage','.host-statistics','.host-rank'].map(s=>page.locator(s).boundingBox()));
+ expect(stage.y+stage.height).toBeLessThan(statsPanel.y);
+ expect(statsPanel.y+statsPanel.height).toBeLessThan(ranks.y);
  expect(await page.evaluate(()=>window.arcadeRequests)).toBe(1);
  await page.locator('#hostSlidePrev').click();
  await expect(page.locator('#hostSlideContent')).toContainText('Предыдущий вопрос');

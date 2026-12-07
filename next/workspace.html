@@ -5,10 +5,10 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=manrope-woff2-20261204-v1">
-<link rel="stylesheet" href="./workspace.css?v=captain-redesign-20261207-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
+<link rel="stylesheet" href="./workspace.css?v=host-stack-cinema-20261207-v1"><link rel="stylesheet" href="./team-lab.css?v=russian-votes-20261028-1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<link rel="stylesheet" href="./stage.css?v=literature-20261206-v1"><script defer src="./stage.js?v=roulette-20261207-v1"></script>
-<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=roulette-20261207-v1"></script>
+<link rel="stylesheet" href="./stage.css?v=host-stack-cinema-20261207-v1"><script defer src="./stage.js?v=roulette-20261207-v1"></script>
+<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=host-stack-cinema-20261207-v1"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
 <link rel="stylesheet" href="./teams.css?v=room-fauna-20261206-v1"><script defer src="./avatar-art.js?v=fox-animation-20261206-v2"></script><script defer src="./teams.js?v=room-fauna-20261206-v1"></script><script defer src="./workspace-teams.js?v=team-hover-hints-20261206-v1"></script><script defer src="./team-lab-bonuses.js?v=russian-votes-20261028-1"></script><script defer src="./bonus-rules.js?v=roulette-20261207-v1"></script><script defer src="./team-lab.js?v=rating-points-20261028-1"></script>
 <link rel="stylesheet" href="./arcade.css?v=captain-redesign-20261207-v1"><script defer src="./arcade.js?v=captain-redesign-20261207-v1"></script><script defer src="./secret-code.js?v=secret-instructions-20261205-v1"></script>
@@ -227,8 +227,8 @@
    </div>
   </div>
   <div class="host-command">
- <div class="live-metrics"><div><span>Участников</span><strong id="livePlayers">0</strong></div><div><span>Команд</span><strong id="liveTeams">0</strong></div><div><span>Этап</span><strong id="livePhase">—</strong></div><div><span>Ответов</span><strong id="liveAnswers">0</strong></div></div>
- <div id="liveClock" class="moderator-clock"></div><div class="live-actions" role="group" aria-label="Постоянный пульт ведущего"><button id="liveStart" class="primary-button" type="button" aria-describedby="liveControlsHint">▶ Начать</button><button id="livePause" class="secondary-button" type="button">⏸ Пауза</button><button id="liveNext" class="primary-button" type="button">Далее →</button><button id="liveFinish" class="danger-button" type="button">Завершить</button><button id="liveReveal" type="button" hidden aria-hidden="true" tabindex="-1">Показать ответ</button></div>
+ 
+ <div id="liveClock" class="moderator-clock"></div><div class="live-actions" role="group" aria-label="Постоянный пульт ведущего"><button id="hostPreviewBack" class="secondary-button" type="button" disabled title="Предпросмотр предыдущего этапа без изменения игры">‹ Назад</button><button id="liveStart" class="primary-button" type="button" aria-describedby="liveControlsHint">▶ Начать</button><button id="livePause" class="secondary-button" type="button">⏸ Пауза</button><button id="liveNext" class="primary-button" type="button">Далее →</button><button id="liveFinish" class="danger-button" type="button">Завершить</button><button id="liveReveal" type="button" hidden aria-hidden="true" tabindex="-1">Показать ответ</button></div>
   </div>
   <p class="live-controls-hint" id="liveControlsHint" hidden></p>
   <div class="room-readiness" id="roomReadiness" hidden><div><strong id="roomReadinessTitle"></strong><p id="roomReadinessText"></p></div><div class="room-readiness-actions"><button type="button" class="primary-button" id="addRoomQuestions">Добавить вопросы</button><button type="button" class="secondary-button" id="refreshRoomContent">Обновить вопросы</button></div></div>
@@ -245,8 +245,12 @@
      </div>
      <button id="hostSlideNext" class="host-slide-tile" type="button" aria-controls="hostSlideContent" aria-pressed="false" data-host-slide="2" hidden></button>
     </div>
-    <section id="arcadeHostPanel" class="arcade-host-panel" hidden></section>
    </div>
+   <section class="host-statistics" aria-labelledby="hostStatisticsHeading">
+    <div class="host-card-heading"><h3 id="hostStatisticsHeading">Статистика игры</h3></div>
+    <div class="live-metrics"><div><span>Участников</span><strong id="livePlayers">0</strong></div><div><span>Команд</span><strong id="liveTeams">0</strong></div><div><span>Этап</span><strong id="livePhase">—</strong></div><div><span>Ответов</span><strong id="liveAnswers">0</strong></div></div>
+    <section id="arcadeHostPanel" class="arcade-host-panel" hidden></section>
+   </section>
    <aside class="host-rank" aria-labelledby="hostRankHeading">
     <div class="host-card-heading"><h3 id="hostRankHeading">Рейтинг</h3><button type="button" class="small-button" id="hostShowRanks">Все</button></div>
     <div id="liveRoundStats" class="small-help"></div>
