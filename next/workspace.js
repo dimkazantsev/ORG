@@ -1462,8 +1462,7 @@ async function openHostRoom(code){
   $('liveConsole').dataset.hostLoading='true';
   $('activeRoomName').textContent='Открываем комнату…';$('activeRoomCode').textContent=code;
   msg('liveMessage','');state.room=null;state.hostRoomError=null;
-  for(const id of ['hostTeamTop','hostPlayerTop','liveRanking','liveRoster'])updateLiveMarkup(id,'');
-  $('liveRoundStats').textContent='';
+  resetHostRanks();
   resetModeratorDeck();
  }
  state.roomDirectory=false;state.roomCode=code;
@@ -1554,49 +1553,108 @@ async function readLiveRoom(code){
  }
 }
 function updateLiveMarkup(id,html){const node=$(id);if(node.__qwizMarkup===html)return;node.innerHTML=html;node.__qwizMarkup=html;}
-let hostRanks={room:'',teams:[],players:[],stamp:''};
-function hostRankRows(rows,kind,search='',summary=false){
- const match=search.trim().toLocaleLowerCase('ru').replace(/ё/g,'е');
+function updateHostText(id,value){const node=$(id),text=String(value??'');if(node.textContent!==text)node.textContent=text;}
+let hostRanks={room:'',teams:[],players:[],stamp:'',teamKey:null,playerKey:null};
+function resetHostRanks(room=''){
+ hostRanks={room,teams:[],players:[],stamp:'',teamKey:null,playerKey:null};
+ for(const id of ['hostTeamTop','hostPlayerTop','liveRanking','liveRoster'])updateLiveMarkup(id,'');
+ for(const id of ['hostTeamCount','hostPlayerCount','liveRoundStats','hostRanksCaption'])updateHostText(id,'');
+}
+function hostRankSearchKey(value){return String(value??'').trim().toLocaleLowerCase('ru').replace(/ё/g,'е');}
+function hostRankSelection(rows,search,summary){
+ const match=hostRankSearchKey(search);
+ return summary?rows.slice(0,3):match?rows.filter(row=>hostRankSearchKey(row.label).includes(match)):rows;
+}
+function hostRankEmpty(rows,kind){
  const empty=kind==='teams'?'Команды ещё не созданы.':'Личный рейтинг появится после показа результатов.';
- if(!rows.length)return '<p class="host-rank-empty">'+empty+'</p>';
- const selected=summary?rows.slice(0,3):rows.filter(row=>row.label.toLocaleLowerCase('ru').replace(/ё/g,'е').includes(match));
- if(!selected.length)return '<p class="host-rank-empty">Ничего не найдено.</p>';
- return '<ol class="host-rank-list">'+selected.map(row=>'<li class="host-rank-row">'+
-  '<span class="host-rank-pos">'+esc(row.rank)+'</span><span class="host-rank-name">'+esc(row.label)+
+ return '<p class="host-rank-empty">'+(rows.length?'Ничего не найдено.':empty)+'</p>';
+}
+function hostRankRow(row,kind,summary){
+ return '<span class="host-rank-pos">'+esc(row.rank)+'</span><span class="host-rank-name">'+esc(row.label)+
   (!summary&&kind==='teams'&&row.details?'<small>'+esc(row.details)+'</small>':'')+
   (!summary&&kind==='players'&&row.correct!=null&&row.answers!=null?'<small>Верных: '+esc(row.correct)+' из '+esc(row.answers)+'</small>':'')+
-  '</span><strong aria-label="'+esc(row.score!=null?row.score+' баллов':'Баллы не раскрыты')+'">'+esc(row.score??'—')+'</strong></li>').join('')+'</ol>';
+  '</span><strong aria-label="'+esc(row.score!=null?row.score+' баллов':'Баллы не раскрыты')+'">'+esc(row.score??'—')+'</strong>';
+}
+function hostRankRows(rows,kind,search='',summary=false){
+ const selected=hostRankSelection(rows,search,summary);
+ if(!selected.length)return hostRankEmpty(rows,kind);
+ return '<ol class="host-rank-list">'+selected.map(row=>'<li class="host-rank-row">'+hostRankRow(row,kind,summary)+'</li>').join('')+'</ol>';
+}
+// Keep list and row identity across snapshots; update only changed row fields.
+function patchHostRankList(id,rows,kind,search='',summary=false){
+ const node=$(id),selected=hostRankSelection(rows,search,summary);
+ if(!selected.length){updateLiveMarkup(id,hostRankEmpty(rows,kind));return;}
+ node.__qwizMarkup=undefined;
+ let list=node.firstElementChild;
+ if(!list?.classList.contains('host-rank-list')){
+  list=document.createElement('ol');list.className='host-rank-list';node.replaceChildren(list);
+ }
+ const existing=new Map(Array.from(list.children,li=>[li.dataset.rankKey,li]));
+ const seen=new Map();
+ let cursor=list.firstElementChild;
+ for(const row of selected){
+  const base=String(row.id??row.label),occurrence=seen.get(base)||0;
+  seen.set(base,occurrence+1);
+  const key=JSON.stringify([base,occurrence]);
+  let li=existing.get(key);
+  if(li)existing.delete(key);
+  else{li=document.createElement('li');li.className='host-rank-row';li.dataset.rankKey=key;}
+  const markup=hostRankRow(row,kind,summary);
+  if(li.__qwizMarkup!==markup){li.innerHTML=markup;li.__qwizMarkup=markup;}
+  if(li!==cursor)list.insertBefore(li,cursor);
+  cursor=li.nextElementSibling;
+ }
+ for(const li of existing.values())li.remove();
 }
 function renderFullHostRanks(){
  const query=$('hostRankSearch').value;
- if($('hostRanksCaption').textContent!==hostRanks.stamp)$('hostRanksCaption').textContent=hostRanks.stamp;
- updateLiveMarkup('liveRanking',hostRankRows(hostRanks.teams,'teams',query));
- updateLiveMarkup('liveRoster',hostRankRows(hostRanks.players,'players',query));
+ updateHostText('hostRanksCaption',hostRanks.stamp);
+ patchHostRankList('liveRanking',hostRanks.teams,'teams',query);
+ patchHostRankList('liveRoster',hostRanks.players,'players',query);
 }
 function renderHostRanks(s){
  const room=s.room_id||s.code;
- if(hostRanks.room!==room||s.phase==='lobby')hostRanks={room,teams:[],players:[],stamp:''};
+ if(hostRanks.room!==room)resetHostRanks(room);
  const stats=s.public_stats||{},latest=(stats.question_stats||[]).at(-1);
  const completed=Math.max(0,Number(s.index)+1)||0;
+ let playersChanged=false;
  if(Array.isArray(stats.players)&&stats.players.length){
-  hostRanks.players=stats.players.map((p,i)=>({label:String(p.nickname||p.name||'Участник'),rank:p.position||i+1,score:p.score,answers:p.answers,correct:p.correct}));
+  const playerKey=JSON.stringify(stats.players.map(p=>[p.id??p.player_id,p.nickname||p.name,p.position,p.score,p.answers,p.correct]));
+  if(hostRanks.playerKey!==playerKey){
+   hostRanks.playerKey=playerKey;
+   hostRanks.players=stats.players.map((p,i)=>({id:p.id??p.player_id,label:String(p.nickname||p.name||'Участник'),rank:p.position||i+1,score:p.score,answers:p.answers,correct:p.correct}));
+   playersChanged=true;
+  }
   hostRanks.stamp=s.phase==='finished'?'Итоговый личный рейтинг':s.activity?.type==='round_stats'?'Личный рейтинг после раунда':completed?'Личный рейтинг после вопроса №'+completed:'Последние раскрытые результаты';
  }
- const scores=(s.teams||[]).slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
- const effects=new Map();
- for(const effect of s.team_effects||s.team_lobby?.effects_history||[]){
-  const list=effects.get(effect.team_id)||[];
-  const points=Number(effect.points_awarded);
-  list.push(String(effect.choice||'Эффект')+(Number.isFinite(points)?' ('+(points>=0?'+':'')+points+')':''));
-  effects.set(effect.team_id,list);
+ const teams=s.teams||[],history=s.team_effects||s.team_lobby?.effects_history||[],publicTeams=stats.teams||[];
+ const teamKey=JSON.stringify([teams.map(t=>[t.id,t.name,t.score]),history.map(e=>[e.team_id,e.choice,e.points_awarded]),publicTeams.map(t=>[t.id,t.boost?.title])]);
+ const teamsChanged=hostRanks.teamKey!==teamKey;
+ if(teamsChanged){
+  hostRanks.teamKey=teamKey;
+  const scores=teams.slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
+  const effects=new Map();
+  for(const effect of history){
+   const list=effects.get(effect.team_id)||[];
+   const points=Number(effect.points_awarded);
+   list.push(String(effect.choice||'Эффект')+(Number.isFinite(points)?' ('+(points>=0?'+':'')+points+')':''));
+   effects.set(effect.team_id,list);
+  }
+  const boosts=new Map(publicTeams.map(t=>[t.id,t.boost?.title]));
+  hostRanks.teams=scores.map((t,i)=>({id:t.id,label:String(t.name||'Команда'),rank:i+1,score:t.score,details:[boosts.get(t.id),...(effects.get(t.id)||[])].filter(Boolean).join(' · ')}));
  }
- const boosts=new Map((stats.teams||[]).map(t=>[t.id,t.boost?.title]));
- hostRanks.teams=scores.map((t,i)=>({label:String(t.name||'Команда'),rank:i+1,score:t.score,details:[boosts.get(t.id),...(effects.get(t.id)||[])].filter(Boolean).join(' · ')}));
  const info=hostRanks.stamp||(latest?'Верных ответов: '+latest.correct+' из '+latest.answered:'');
- if($('liveRoundStats').textContent!==info)$('liveRoundStats').textContent=info;
- updateLiveMarkup('hostTeamTop',hostRankRows(hostRanks.teams,'teams','',true));
- updateLiveMarkup('hostPlayerTop',hostRankRows(hostRanks.players,'players','',true));
- if($('hostRanksDialog').open)renderFullHostRanks();
+ updateHostText('liveRoundStats',info);
+ updateHostText('hostTeamCount',hostRanks.teams.length>3?'3 из '+hostRanks.teams.length:String(hostRanks.teams.length));
+ updateHostText('hostPlayerCount',hostRanks.players.length>3?'3 из '+hostRanks.players.length:String(hostRanks.players.length));
+ if(teamsChanged||!$('hostTeamTop').hasChildNodes())patchHostRankList('hostTeamTop',hostRanks.teams,'teams','',true);
+ if(playersChanged||!$('hostPlayerTop').hasChildNodes())patchHostRankList('hostPlayerTop',hostRanks.players,'players','',true);
+ if($('hostRanksDialog').open){
+  updateHostText('hostRanksCaption',hostRanks.stamp);
+  const query=$('hostRankSearch').value;
+  if(teamsChanged)patchHostRankList('liveRanking',hostRanks.teams,'teams',query);
+  if(playersChanged)patchHostRankList('liveRoster',hostRanks.players,'players',query);
+ }
 }
 function renderLive(s){
  delete $('liveConsole').dataset.hostLoading;
@@ -1606,9 +1664,9 @@ function renderLive(s){
  if(state.liveClockKey!==clockKey){$('liveClock').innerHTML=liveClockOn?QwizStage.clockMarkup(s,'liveTimer'):'';state.liveClockKey=clockKey;}
  if(liveClockOn)QwizStage.updateClock(s,state.clockOffset,document,'liveTimer',false);
 $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
- $('livePlayers').textContent=(s.players||[]).length;$('liveTeams').textContent=(s.teams||[]).length;
- $('livePhase').textContent=s.phase==='intermission'?(s.activity?.title||QwizStage.phaseLabel(s.phase)):QwizStage.phaseLabel(s.phase);
- $('liveAnswers').textContent=s.answers_count||0;
+ updateHostText('livePlayers',(s.players||[]).length);updateHostText('liveTeams',(s.teams||[]).length);
+ updateHostText('livePhase',s.phase==='intermission'?(s.activity?.title||QwizStage.phaseLabel(s.phase)):QwizStage.phaseLabel(s.phase));
+ updateHostText('liveAnswers',s.answers_count||0);
  $('liveStart').hidden=false;$('liveStart').disabled=!['lobby','finished'].includes(s.phase);
  QwizStage.iconLabel($('liveStart'),s.phase==='finished'?'Повторить игру':'Начать',s.phase==='finished'?'refresh':'play');
  $('liveStart').setAttribute('aria-label',s.phase==='finished'?'Создать новую сессию той же игры, сохранив историю':'Начать текущую игру');
@@ -1628,7 +1686,7 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
   s.question?s.question.prompt+' · '+(s.index+1)+' / '+s.total:
   s.phase==='finished'?'Игра завершена. Итоги на экране аудитории.':'Ожидание начала игры.';
  if(s.phase!=='lobby')renderHostRanks(s);
- else hostRanks={room:s.room_id||s.code,teams:[],players:[],stamp:''};
+ else if(hostRanks.room!==(s.room_id||s.code)||hostRanks.teamKey!==null||hostRanks.playerKey!==null)resetHostRanks(s.room_id||s.code);
  $('hostPreviewBack').hidden=['lobby','finished'].includes(s.phase);
  $('hostPreviewBack').disabled=controlRequestBusy||!['question','result','countdown'].includes(s.phase)||Number(s.index)<1;
  renderTeamManager(s);

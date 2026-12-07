@@ -407,3 +407,26 @@ test('Room settings reserve room for copy confirmation and changing hints withou
   expect(shown.roster.top).toBe(before.roster.top);
  }
 });
+
+test('Teacher rankings patch only changed rows for 15 teams and 40 participants',async({page})=>{
+ await boot(page,390);
+ const result=await page.evaluate(()=>{
+  const teams=Array.from({length:15},(_,i)=>({id:'t'+i,name:'Команда '+(i+1),score:150-i*5}));
+  const players=Array.from({length:40},(_,i)=>({id:'p'+i,nickname:'Участник '+(i+1),position:i+1,score:100-i,answers:8,correct:5}));
+  const s={...window.roomFixture,teams,players,public_stats:{teams,players}};
+  renderHostRanks(s);$('hostRankSearch').value='';renderFullHostRanks();$('hostRanksDialog').showModal();
+  const top=$('hostTeamTop'),full=$('liveRanking'),people=$('liveRoster'),first=full.querySelector('li'),other=first.nextElementSibling,child=other.firstChild;
+  const nodes=[top,full,people,$('hostTeamCount'),$('hostPlayerCount')];
+  const observer=new MutationObserver(()=>{});for(const n of nodes)observer.observe(n,{subtree:true,childList:true,characterData:true});
+  const before=window.hostCalls.length;
+  for(let i=0;i<40;i++)renderHostRanks({...s,server_now:String(i)});
+  const unchanged=observer.takeRecords().length;
+  const changed=s.teams.map((t,i)=>i===0?{...t,score:151}:t);renderHostRanks({...s,teams:changed});
+  const retained=first===full.querySelector('li')&&other===first.nextElementSibling&&child===other.firstChild;
+  const reorder=changed.map((t,i)=>i===14?{...t,score:200}:t);const oldLast=full.querySelector('li:last-child');renderHostRanks({...s,teams:reorder});
+  const reordered=full.querySelector('li')===oldLast&&oldLast.textContent.includes('200');
+  observer.disconnect();
+  return {unchanged,retained,reordered,teams:full.querySelectorAll('li').length,players:people.querySelectorAll('li').length,requests:window.hostCalls.length-before,teamCount:$('hostTeamCount').textContent,playerCount:$('hostPlayerCount').textContent};
+ });
+ expect(result).toEqual({unchanged:0,retained:true,reordered:true,teams:15,players:40,requests:0,teamCount:'3 из 15',playerCount:'3 из 40'});
+});
