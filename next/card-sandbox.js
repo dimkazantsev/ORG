@@ -9,7 +9,7 @@ window.QwizCardSandbox=(()=>{
  const names={locate:'Найти субъект',identify:'Угадать название',capital:'Административный центр',flag:'Флаг субъекта',silhouette:'Угадать по контуру',neighbour:'Соседи',detective:'Географический детектив',district:'Федеральный округ'};
  const secretGlyphs={red:'🔴',blue:'🔵',yellow:'🟡',green:'🟢',ru:'🇷🇺',cn:'🇨🇳',br:'🇧🇷',jp:'🇯🇵',fr:'🇫🇷',de:'🇩🇪',it:'🇮🇹',star:'⭐',shield:'🛡️',crown:'👑',eagle:'🦅',globe:'🌐',torch:'🔥',letter:'📜',dove:'🕊️',key:'🔑',seal:'📩'};
  const secretGlyph=value=>secretGlyphs[value]||'◆';
- const SECRET_READY_MS=10000,SECRET_DISPLAY_MS=9000;
+ const SECRET_DISPLAY_MS=9000; // The shared intro is the only rules stage.
  let session=null,seq=0,dataQueue=Promise.resolve();
  const devices={player:[390,844,'iPhone'],tablet:[820,1180,'iPad'],desktop:[1280,800,'Компьютер'],audience:[1280,720,'ТВ в аудитории']};
  function fitDevice(){
@@ -195,21 +195,20 @@ window.QwizCardSandbox=(()=>{
   const template=s.secretTemplate,code=s.secretCode||[];
   if(!template||!code.length)return '<div class="card-play-intro"><h3>'+(s.error?'Испытание недоступно':'Загружаем испытание…')+'</h3><p>'+esc(s.error||'Получаем выбранный шаблон из каталога 30 испытаний.')+'</p></div>';
   const showing=kind==='secret-show',answering=kind==='secret-answer',result=kind==='secret-result';
-  let index=-1,readySeconds=10;
+  let index=0;
   if(showing){
    if(!s.secretShowStart)s.secretShowStart=Date.now();
    const elapsed=Date.now()-s.secretShowStart;
    const symbolMs=SECRET_DISPLAY_MS/code.length;
-   if(elapsed>=SECRET_READY_MS)index=Math.floor((elapsed-SECRET_READY_MS)/symbolMs);
-   readySeconds=Math.max(1,Math.ceil((SECRET_READY_MS-elapsed)/1000));
-   const remaining=index<0?Math.min(1000,SECRET_READY_MS-elapsed):symbolMs-((elapsed-SECRET_READY_MS)%symbolMs);
+   index=Math.min(code.length-1,Math.floor(elapsed/symbolMs));
+   const remaining=symbolMs-(elapsed%symbolMs);
    clearTimeout(s.secretTimer);
    s.secretTimer=setTimeout(()=>{if(session===s&&s.step===1)paint()},Math.max(20,remaining+12));
   }
   const resultIcon=s.secretSubmitted?'m5 12 4 4 10-10':'M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z';
-  const glyph=showing&&index>=0&&index<code.length?secretGlyph(code[index]):answering?'🔒':result?'<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="'+resultIcon+'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>':readySeconds+' с';
-  const label=showing?(index<0?'ПРОЧИТАЙТЕ ПРАВИЛА':'ЗАПОМНИТЕ СИМВОЛ'):answering?'ВОССТАНОВИТЕ КОД':'РЕЗУЛЬТАТ';
-  const progress=showing?(index<0?'Запомните порядок символов. После показа повторите его и нажмите «Подтвердить».':(Math.min(code.length,index+1)+' / '+code.length)):
+  const glyph=showing?secretGlyph(code[index]):answering?'🔒':result?'<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="'+resultIcon+'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>':'✦';
+  const label=showing?'ЗАПОМНИТЕ СИМВОЛ':answering?'ВОССТАНОВИТЕ КОД':'РЕЗУЛЬТАТ';
+  const progress=showing?(Math.min(code.length,index+1)+' / '+code.length):
    answering?'Введите символы в показанном порядке':s.secretSubmitted?'Ответ подтверждён':'Ожидает подтверждения';
   let panel='';
   if(answering){
@@ -230,7 +229,7 @@ window.QwizCardSandbox=(()=>{
   }
   return '<section class="card-play-arcade card-play-secret"><div class="arcade-shell arcade-player" data-arcade-root="sequence_memory">'+
    '<p class="card-play-overline">'+esc(template.name)+' · уровень '+Number(template.level||1)+' · '+code.length+' символов</p>'+
-   '<div class="arcade-scene"><div class="arcade-secret-scene" data-secret-state="'+(showing?(index<0?'ready':'show'):answering?'answer':'result')+'"'+(result&&s.secretSubmitted?' data-secret-confirmed':'')+' role="status" aria-live="off">'+
+   '<div class="arcade-scene"><div class="arcade-secret-scene" data-secret-state="'+(showing?'show':answering?'answer':'result')+'"'+(result&&s.secretSubmitted?' data-secret-confirmed':'')+' role="status" aria-live="off">'+
    '<span class="arcade-secret-eyebrow">'+label+'</span><span class="arcade-secret-symbol">'+glyph+'</span>'+
    '<span class="arcade-secret-progress">'+progress+'</span></div></div>'+
    '<div class="arcade-secret-panel">'+panel+'</div></div></section>';
@@ -368,7 +367,7 @@ window.QwizCardSandbox=(()=>{
   const dialog=el('cardPlayDialog');if(!dialog?.open)return;
   const steps=stages(s);s.step=cap(s.step,0,steps.length-1);
   if(s.step===1&&steps[1]?.kind==='secret-show'&&s.secretShowStart&&s.secretCode?.length&&
-     Date.now()-s.secretShowStart>=SECRET_READY_MS+SECRET_DISPLAY_MS){s.step=2;}
+     Date.now()-s.secretShowStart>=SECRET_DISPLAY_MS){s.step=2;}
   clearTimeout(s.secretTimer);s.secretTimer=null;
   const current=steps[s.step];
   const visibleStep=s.step+':'+s.view;
