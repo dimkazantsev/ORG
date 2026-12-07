@@ -1607,7 +1607,7 @@ function renderLive(s){
  if(liveClockOn)QwizStage.updateClock(s,state.clockOffset,document,'liveTimer',false);
 $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
  $('livePlayers').textContent=(s.players||[]).length;$('liveTeams').textContent=(s.teams||[]).length;
- $('livePhase').textContent=QwizStage.phaseLabel(s.phase);
+ $('livePhase').textContent=s.phase==='intermission'?(s.activity?.title||QwizStage.phaseLabel(s.phase)):QwizStage.phaseLabel(s.phase);
  $('liveAnswers').textContent=s.answers_count||0;
  $('liveStart').hidden=false;$('liveStart').disabled=!['lobby','finished'].includes(s.phase);
  QwizStage.iconLabel($('liveStart'),s.phase==='finished'?'Повторить игру':'Начать',s.phase==='finished'?'refresh':'play');
@@ -1630,7 +1630,7 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
  if(s.phase!=='lobby')renderHostRanks(s);
  else hostRanks={room:s.room_id||s.code,teams:[],players:[],stamp:''};
  $('hostPreviewBack').hidden=['lobby','finished'].includes(s.phase);
- $('hostPreviewBack').disabled=!moderatorDeck||moderatorSlideSelected===0||!moderatorDeck.slides[0]||moderatorDeck.slides[0].kind==='empty';
+ $('hostPreviewBack').disabled=controlRequestBusy||!['question','result','countdown'].includes(s.phase)||Number(s.index)<1;
  renderTeamManager(s);
  if(projectorSettingsRoom!==s.code){
   resetHostRoomSettings();
@@ -1638,7 +1638,7 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
   void loadProjectorPreferences();
  }
  window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db,refreshModeratorArcadeSlide);
- if(controlRequestBusy)for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish'])disable(id,true);
+ if(controlRequestBusy)for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish','hostPreviewBack'])disable(id,true);
  if(['lobby','finished'].includes(s.phase))resetModeratorDeck();
  else void updateModeratorSlides(s);
 }
@@ -1830,7 +1830,7 @@ function moderatorSlideMarkup(slide,s,total,live){
  const metrics=live&&['team_stats','player_stats'].includes(slide.type)
    ?'<div class="moderator-slide-metrics">'+
     (slide.type==='player_stats'?(s.public_stats?.players||[]).slice(0,5).map(x=>'<div><span>'+esc(x.nickname||x.name||'Игрок')+'</span><b>'+Number(x.score||0)+'</b></div>').join(''):
-    (s.teams||[]).slice().sort((a,b)=>Number(b.score)-Number(a.score)).slice(0,5).map(x=>'<div><span>'+esc(x.name)+'</span><b>'+Number(x.score||0)+'</b></div>').join(''))+'</div>':'';
+    (s.teams||[]).slice().sort((a,b)=>Number(b.score)-Number(a.score)).map(x=>'<div><span>'+esc(x.name)+'</span><b>'+Number(x.score||0)+'</b></div>').join(''))+'</div>':'';
  const prompt=slide.prompt||'';
  return '<article class="moderator-slide is-current'+(map?' has-map':'')+'" data-kind="'+esc(slide.kind)+'">'+
    '<h4 tabindex="-1">'+esc(title||prompt||'Текущий этап')+'</h4>'+(prompt&&prompt!==title?'<p>'+QwizStage.promptContent(prompt)+'</p>':'')+
@@ -1842,7 +1842,7 @@ function chooseModeratorSlide(slot){
  const d=moderatorDeck;
  if(!d||!d.slides[slot]||d.slides[slot].kind==='empty')return;
  moderatorSlideSelected=slot;
- $('hostPreviewBack').disabled=slot===0||!d.slides[0]||d.slides[0].kind==='empty';
+ $('hostPreviewBack').disabled=controlRequestBusy||!['question','result','countdown'].includes(d.state.phase)||Number(d.state.index)<1;
  for(const [id,index] of [['hostSlidePrev',0],['hostSlideNext',2]]){
   $(id).setAttribute('aria-pressed',String(index===slot));
  }
@@ -1885,7 +1885,6 @@ async function updateModeratorSlides(s){
  moderatorDeckBusy=true;
  // A card from the last phase must not masquerade as the current question.
  $('moderatorSlides').hidden=true;
- $('hostPreviewBack').disabled=true;
  try{
   const deck=await rpc('qwiz_host_slide_deck',{p_code:s.code});
   if(state.roomCode!==s.code||moderatorDeckPending?.key!==key)return;
@@ -1940,7 +1939,7 @@ async function control(action){
  if(!state.room||controlRequestBusy)return;
  controlRequestBusy=true;
  const roomId=state.room.room_id,roomCode=state.roomCode,revision=state.room.control_revision;
- for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish'])disable(id,true);
+ for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish','hostPreviewBack'])disable(id,true);
  try{
   if(action==='finish'&&!confirm('Завершить игру?'))return;
   const completingGeography=action==='next'&&state.room.phase==='intermission'&&state.room.activity?.settings?.arcade_mode==='russia_map';
@@ -2258,7 +2257,7 @@ function wire(){
   const tile=event.target.closest('[data-host-slide]');
   if(tile)chooseModeratorSlide(Number(tile.dataset.hostSlide));
  });
- $('hostPreviewBack').onclick=()=>chooseModeratorSlide(0);
+ $('hostPreviewBack').onclick=()=>control('back');
  $('liveStart').onclick=()=>{if(state.room?.phase==='finished'){void repeatFinishedRoom();return;}projection();control('start')};$('liveReveal').onclick=()=>control('reveal');
  $('liveNext').onclick=()=>control('next');$('livePause').onclick=()=>control(state.room?.paused?'resume':'pause');$('liveFinish').onclick=()=>control('finish');
  $('hostProjectorSound').onclick=()=>updateProjectorPreferences({sound_enabled:!projectorPrefs.sound_enabled});

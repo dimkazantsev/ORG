@@ -601,3 +601,21 @@
 .round-score-list li strong{min-width:0;overflow-wrap:anywhere}
 input[type="checkbox"]{accent-color:#7545d1}
 @media(max-width:600px){.arcade-secret-choices{grid-template-columns:repeat(5,minmax(0,1fr));gap:6px!important}.arcade-secret-choices button{min-height:40px;font-size:clamp(18px,5vw,26px)!important}.round-results-grid{grid-template-columns:minmax(0,1fr)}#liveConsole #arcadeHostPanel .arcade-rank{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}}
+
+/* Native-control replacement: crisp check shape, keyboard focus, scalable on iOS. */
+.rich-choice input[type=checkbox],#liveConsole input[type=checkbox],.workspace input[type=checkbox]{
+ appearance:none;-webkit-appearance:none;display:inline-grid;place-content:center;flex:0 0 22px;width:22px;height:22px;
+ margin:0;border:1.5px solid #cfc3e6;border-radius:7px;background:#fff;vertical-align:middle;cursor:pointer;
+}
+.rich-choice input[type=checkbox]:checked,#liveConsole input[type=checkbox]:checked,.workspace input[type=checkbox]:checked{
+ background:#7545d1;border-color:#7545d1;
+}
+.rich-choice input[type=checkbox]:checked::after,#liveConsole input[type=checkbox]:checked::after,.workspace input[type=checkbox]:checked::after{
+ content:"";display:block;width:10px;height:6px;border:solid white;border-width:0 0 2px 2px;transform:rotate(-45deg) translateY(-1px);
+}
+.rich-choice input[type=checkbox]:focus-visible,#liveConsole input[type=checkbox]:focus-visible,.workspace input[type=checkbox]:focus-visible{
+ outline:3px solid #c7aefb;outline-offset:3px;
+}
+#livePhase{font-size:clamp(13px,1.8vw,23px);overflow-wrap:anywhere;line-height:1.2}
+.moderator-slide-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:7px}
+.moderator-slide-metrics>div{min-width:0;overflow-wrap:anywhere}

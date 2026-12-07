@@ -127,7 +127,8 @@ function dataState(room){
  // The answer RPC already returned accepted:true. A slower, pre-commit state
  // snapshot must not make that confirmed answer appear unsent on this phone.
  const ack=ctx.answerAck;
- if(ack&&room){
+ if(room&&ctx.room&&room.room_id===ctx.room.room_id&&(Number(room.index)<Number(ctx.room.index)||(room.phase==='countdown'&&ctx.room.phase!=='countdown'))){ctx.answerAck=null;ctx.pickedAnswer=null;ctx.gameRenderKey='';}
+ if(ctx.answerAck&&room&&ack){
   if(room.room_id===ack.room_id&&room.index===ack.index&&room.phase==='question')
    room={...room,has_answer:true};
   else if(room.room_id!==ack.room_id||room.index!==ack.index||room.phase!=='question')
@@ -642,9 +643,9 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  ((question.explanation||s.answer?.explanation)?'<p>'+esc(question.explanation||s.answer.explanation)+'</p>':'')+'</section>'+(question.flag_assembly?'':personalResults(s)):optsMarkup+'<p class="notice player-answer-confirmation'+(done?' success':'')+'" role="status" aria-live="polite">'+(done?'Ответ принят.':time===0?'Приём ответов завершён.':'')+'</p>')+'</div></div>';
  // Keep the same player mounted when the answer or timer state changes.
  const rutube=QwizStage.rutubeSegment(question.media_url);
- const sceneKey=s.phase==='question'&&(rutube||richKind==='audio'&&clip)
+ const sceneKey=s.phase==='question'&&(rutube||['audio','video'].includes(richKind)&&clip)
   ?JSON.stringify([s.room_id||s.code,s.index,question.media_url]):'';
- if(sceneKey&&sceneKey===el.dataset.cinemaKey&&el.querySelector('.player-prompt :is(.qwiz-rutube,.qwiz-question-audio)')){
+ if(sceneKey&&sceneKey===el.dataset.cinemaKey&&el.querySelector('.player-prompt :is(.qwiz-rutube,.qwiz-question-audio,video)')){
   const blocks=document.createElement('template');blocks.innerHTML=markup;
   for(const sel of ['.player-question-top','.player-responses'])
    el.querySelector(sel)?.replaceWith(blocks.content.querySelector(sel));
