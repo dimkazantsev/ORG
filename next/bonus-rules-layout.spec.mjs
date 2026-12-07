@@ -56,6 +56,9 @@ for(const w of [320,768,1440]){
   await rows.first().locator('summary').click();
   await expect(rows.first().locator('input:visible')).toHaveCount(0);
   await expect(page.locator('#teamLabBonusPositive')).toBeHidden();
+  await expect(page.locator('#buildBonuses .build-bonus-guide')).toHaveCount(0);
+  await expect(page.locator('#buildCheck #buildTeamSimulation #buildBonusGuide')).toHaveCount(1);
+  await expect(page.locator('#buildBonusGuide')).toHaveJSProperty('open',false);
   await expect(page.locator('[data-shared-bonus="arcade_score_points"]')).toHaveCount(0);
   await expect(page.locator('[data-shared-bonus="arcade_seconds"]')).toBeVisible();
   await rows.last().locator('summary').click();
