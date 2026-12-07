@@ -143,7 +143,7 @@ window.QwizStage=(()=>{
   let finished=false,started=false,resuming=false,ad=false,confirmedAd=false,last=null,anchor=null,elapsed=0,error=false,ready=false;
   let shownSince=null,shownTotal=0;
   function freeze(){if(shownSince!==null){shownTotal+=Math.max(0,performance.now()-shownSince)/1000;shownSince=null;}}
-  let phase='',watchdog=0,nudge=0,autoNudged=false,muted=null,soundRequested=false,soundRecovered=false;
+  let phase='',watchdog=0,nudge=0,stallTimer=0,autoNudged=false,muted=null,soundRequested=false,soundRecovered=false;
   const command=(type,data={})=>frame.contentWindow?.postMessage(JSON.stringify({type,data}),rutubeOrigin);
   function requestSound(){
    if(appleTouchMedia||!started||ad||resuming||finished||error||soundRequested||muted===false)return;
@@ -179,8 +179,21 @@ window.QwizStage=(()=>{
     kick();
    },5200);
   }
+  // A provider can stop delivering frames without emitting an error.
+  // Keep the authoritative room responsive; allow a deliberate retry.
+  function monitorFrames(){
+   clearTimeout(stallTimer);
+   stallTimer=setTimeout(()=>{
+    if(finished||ad||error||!started)return;
+    freeze();error=true;anchor=null;last=null;mode('waiting');
+    box.dataset.manualMedia='true';box.dataset.cinemaError='true';
+    command('player:showControls');
+    show('Воспроизведение остановилось. Попробуйте подключиться снова.','Повторить подключение');
+    settled();
+   },16000);
+  }
   function end(){
-   if(finished)return;
+   if(finished)return;clearTimeout(stallTimer);
    finished=true;clearTimeout(watchdog);clearTimeout(nudge);
    command('player:pause');frame.remove();mode('ended');
    show('Отрывок закончился.');settled();
@@ -189,12 +202,12 @@ window.QwizStage=(()=>{
   retry.addEventListener('click',()=>{
    if(ad||finished||started&&!resuming&&!error)return;
    if(ready&&!error&&!started){command('player:showControls');command('player:mute');command('player:play');monitor();return;}
-   clearTimeout(nudge);nudge=0;const next=frame.cloneNode(false);frame.replaceWith(next);frame=next;
+   clearTimeout(nudge);clearTimeout(stallTimer);nudge=0;const next=frame.cloneNode(false);frame.replaceWith(next);frame=next;
    started=false;resuming=false;last=null;anchor=null;elapsed=0;shownSince=null;shownTotal=0;error=false;delete box.dataset.cinemaError;ready=false;autoNudged=false;phase='';muted=null;soundRequested=false;soundRecovered=false;
    delete box.dataset.manualMedia;mode('waiting');show();monitor();
   },opts);
   const observer=new MutationObserver(()=>{
-   if(!box.isConnected){session.abort();clearTimeout(watchdog);clearTimeout(nudge);observer.disconnect();}
+   if(!box.isConnected){session.abort();clearTimeout(watchdog);clearTimeout(nudge);clearTimeout(stallTimer);observer.disconnect();}
   });
   observer.observe(document.body,{childList:true,subtree:true});
   window.addEventListener('message',event=>{
@@ -212,7 +225,7 @@ window.QwizStage=(()=>{
     }
    }
    if(type==='player:error'){
-    error=true;clearTimeout(watchdog);clearTimeout(nudge);mode('waiting');
+    error=true;clearTimeout(watchdog);clearTimeout(nudge);clearTimeout(stallTimer);mode('waiting');
     show('RUTUBE не смог воспроизвести этот отрывок.','Повторить подключение');box.dataset.cinemaError='true';settled();return;
    }
    if(type==='player:volumeChange'&&typeof data?.muted==='boolean'){muted=data.muted;box.dataset.audio=muted?'muted':'audible';}
@@ -221,7 +234,7 @@ window.QwizStage=(()=>{
    if(adStart||!started&&state==='advert'){
     confirmedAd ||= adStart;
     if(!ad){
-     ad=true;resuming=started;last=null;anchor=null;freeze();autoNudged=false;soundRequested=false;soundRecovered=false;
+     ad=true;resuming=started;last=null;anchor=null;freeze();clearTimeout(stallTimer);autoNudged=false;soundRequested=false;soundRecovered=false;
      mode('ad');show(started?'RUTUBE вставил рекламу. Отрывок продолжится.':'Реклама RUTUBE перед отрывком.');monitor();
     }
     return;
@@ -260,6 +273,7 @@ window.QwizStage=(()=>{
     }
     // Only advancing content between confirmed interruptions counts.
     if(shownSince===null)shownSince=performance.now();
+    if(prev===null||last>prev||!stallTimer)monitorFrames();
     if(anchor!==null&&last>anchor)elapsed+=last-anchor;
     anchor=last;
     // A provider timestamp can jump forward after ads. Never charge time that
