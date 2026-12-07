@@ -6,6 +6,10 @@ on:
       - 'next/workspace.css'
       - 'next/workspace.js'
       - 'next/stage.css'
+      - 'next/stage.js'
+      - 'next/presenter.js'
+      - 'next/app.js'
+      - 'next/question-preview.js'
       - 'next/host-console.spec.mjs'
       - 'next/host-arcade-reads.spec.mjs'
       - 'next/cinema-rutube.spec.mjs'
@@ -69,4 +73,4 @@ jobs:
       - name: Verify inline iOS controls in WebKit
         run: |
           python3 -m http.server 8092 --bind 127.0.0.1 >/tmp/qwiz-webkit.log 2>&1 &
-          npx playwright test next/cinema-rutube.spec.mjs --browser=webkit --grep "iOS allows" --workers=1 --reporter=line
+          npx playwright test next/cinema-rutube.spec.mjs --browser=webkit --grep "iOS allows|cinema stall|cinema resumes|native cinema" --workers=1 --reporter=line
