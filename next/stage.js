@@ -717,6 +717,8 @@ window.QwizStage=(()=>{
  }
  function roundPresentation(s){
   const a=s?.activity||{},mode=a.settings?.arcade_mode||a.settings?.queued_settings?.arcade_mode;
+  const arcadeTitles={blitz:'Русская рулетка',captain:'Дуэль капитанов',tug:'Тап-баттл',sequence_memory:'Секретный код'};
+  if(arcadeTitles[mode])return {title:arcadeTitles[mode],art:roundIconSvg(mode==='blitz'?'arcade_roulette':mode==='sequence_memory'?'arcade_secret':'arcade_'+mode)};
   const title=String(a.topic_name||(mode==='russia_map'?'География России':'')||s?.question?.topic||a.title||'Тематический раунд').trim();
   const generic=/^(?:раунд вопросов|новый раунд|следующий раунд|раунд)$/iu.test(title);
   const named=generic?'Тематический раунд':title;

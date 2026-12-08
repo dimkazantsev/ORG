@@ -1,9 +1,11 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
 const source=readFileSync(new URL('./stage.js',import.meta.url),'utf8');
 const start=source.indexOf(' const topicArt='),end=source.indexOf(' const uiPaths=',start);
-const ctx=vm.createContext({esc:s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))});
+const ctx=vm.createContext({roundIconSvg:key=>key,esc:s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))});
 vm.runInContext(source.slice(start,end)+';globalThis.cover=roundTopicCover;globalThis.presentation=roundPresentation;',ctx);
 const names=['Флаги мира','География России','Гимны государств — членов ООН','Достопримечательности России','Картины русских художников','Кино и мультфильмы','Лица и портреты','Политическое устройство России','Русские композиторы и музыканты','Русские писатели и поэты'];
 test('Every catalog topic has unique artwork',()=>{const keys=names.map(n=>ctx.cover(n).match(/data-topic-cover="([^"]+)"/)[1]);assert.equal(new Set(keys).size,names.length);assert.ok(!keys.includes('custom'));});
 test('Future topics get deterministic escaped covers and actual title',()=>{const n='Новая тема — научные открытия';const a=ctx.presentation({activity:{title:'Раунд вопросов',topic_name:n}});assert.equal(a.title,n);assert.match(a.art,/data-topic-cover="custom"/);assert.equal(a.art,ctx.cover(n));assert.notEqual(ctx.cover('Астрономия'),ctx.cover('Биология'));assert.ok(!ctx.cover('<script>alert(1)</script>').includes('<script>'));});
 test('Legacy snapshots prefer question topic, not generic round label',()=>{assert.equal(ctx.presentation({activity:{title:'Раунд вопросов'},question:{topic:'Кино и мультфильмы'}}).title,'Кино и мультфильмы');});
+
+test('Legacy arcade keeps its canonical title and artwork',()=>{const a=ctx.presentation({activity:{title:'Блиц-консенсус',settings:{queued_settings:{arcade_mode:'blitz'}}}});assert.equal(a.title,'Русская рулетка');assert.equal(a.art,'arcade_roulette');});

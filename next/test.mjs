@@ -481,9 +481,9 @@ test('Round intro icon follows the actual gameplay mechanic on phone and project
   assert.match(stage,new RegExp(key+":'<"),'Missing round artwork for '+key);
  }
  assert.match(stage,/function roundIconSvg\(key\)/);
- assert.match(phone,/const drawing=QwizStage\.roundIconSvg\(icon/);
- assert.match(phone,/QwizStage\.roundIconSvg\(icon/);
- assert.match(projector,/const art=QwizStage\.roundIconSvg\(icon\)/);
+ assert.match(phone,/QwizStage\.roundPresentation\(s\)/);
+ assert.match(phone,/QwizStage\.roundPresentation\(s\)/);
+ assert.match(projector,/QwizStage\.roundPresentation\(state\)/);
 });
 test('Lobby symbol and flag artwork have stable, centered visual bounds',()=>{
  const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
@@ -1189,7 +1189,7 @@ test('October 27 release: real flag assembly, source-scored questions, and no fa
  assert.match(app,/QwizStage\.assemblyItems\(/);
  assert.match(app,/data-submit-rich disabled>ОК/);
  assert.match(app,/qwiz_my_question_result/);
- assert.match(app,/const drawing=QwizStage\.roundIconSvg\(icon/);
+ assert.match(app,/QwizStage\.roundPresentation\(s\)/);
  assert.match(arcade,/classList\.add\('is-open','is-pending'\)/);
  assert.match(arcade,/Командные бонусы/);
  assert.doesNotMatch(arcade,/Командная мастерская|жетонов/);
@@ -1275,8 +1275,8 @@ test('Legacy blitz intros are canonical and stats never reuse previous round car
  const css=readFileSync(new URL('./player-layout.css',import.meta.url),'utf8');
  assert.match(intro,/game='blitz' THEN RETURN 'Блиц-консенсус'/);
  assert.match(app,/queued_settings\?\.arcade_mode/);
- assert.match(app,/const title=ARCADE_VISIBLE_NAMES\[mode\]/);
- assert.match(app,/const icon=mode==='blitz'\?'arcade_roulette'/);
+ assert.match(app,/QwizStage\.roundPresentation\(s\)/);
+ assert.match(stage,/blitz:'Русская рулетка'/);
  assert.match(stage,/key==='arcade_roulette'/);
  assert.match(app,/s\.activity\?\.settings\?\.round_card/);
  assert.match(app,/s\.round_results\?\.mode/);
