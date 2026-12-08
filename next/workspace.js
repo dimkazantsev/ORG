@@ -931,7 +931,7 @@ function inheritGeneral(c){
   if(Object.hasOwn(g,key))continue;
   const peers=state.cards.filter(x=>['lead_seconds','stats_seconds','sound'].includes(key)?x.type==='round'||!!x.settings?.arcade_mode:x.type==='round'&&!x.settings?.arcade_mode);
   const values=new Set(peers.map(x=>x.settings?.[key]??buildDefaults[key]));
-  if(values.size===1&&c.type==='round')c.settings[key]=[...values][0];
+  if(values.size===1&&(c.type==='round'||c.settings.arcade_mode&&['lead_seconds','stats_seconds','sound'].includes(key)))c.settings[key]=[...values][0];
  }
  return applyCommonToCard(c);
 }
@@ -1236,7 +1236,7 @@ function generalSettings(){
   control.dataset.initial=control.value;
  };
  for(const [id,key] of generalNumberFields)fill(id,key,['lead_seconds','stats_seconds'].includes(key)?rounds.concat(games):rounds);
- fill('generalSound','sound');
+ fill('generalSound','sound',rounds.concat(games));
  $('generalRoundCount').textContent=rounds.length;
  $('generalSettingsNotice').textContent='';
 }

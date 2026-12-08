@@ -69,3 +69,13 @@ test('Common fields are applied only to participating game types and use interse
 });
 
 test('Five seconds, one hour, and 5–100 percent are valid; no legacy 120-second cap',()=>{const cards=[card('tug'),card('sequence_memory'),card('captain'),card('blitz'),card('russia_map')];for(const seconds of [5,30,3600,86400]){assert.equal(api.applyShared(cards,{arcade_seconds:seconds,bonus_percent:5}),true);for(const c of cards)assert.equal(api.duration(c),seconds);}assert.equal(api.applyShared(cards,{bonus_percent:100}),true);for(const x of [0,4,101])assert.equal(api.applyShared(cards,{bonus_percent:x}),false);assert.equal(api.applyShared(cards,{arcade_seconds:4}),false);});
+
+test('Saved common settings override card defaults and respect supported game fields',()=>{
+ const common={arcade_seconds:37,arcade_score_points:7,bonus_percent:85,bonus_vote_seconds:null,adaptive_team_size:true};
+ const tap=card('tug',{arcade_seconds:45,bonus_vote_seconds:25});
+ const roulette=card('blitz',{arcade_seconds:60});
+ api.applyCommon(tap,common);api.applyCommon(roulette,common);
+ assert.equal(tap.settings.arcade_seconds,37);assert.equal(tap.settings.bonus_percent,85);assert.equal(tap.settings.adaptive_team_size,true);assert.equal(tap.settings.arcade_score_points,7);assert.equal(api.timing(tap),'auto');
+ assert.equal(roulette.settings.arcade_seconds,37);assert.equal(roulette.settings.arcade_score_points,undefined);assert.equal(roulette.settings.bonus_percent,undefined);
+ const next=card('tug');api.inherit([tap],next);assert.equal(next.settings.arcade_seconds,37);assert.equal(next.settings.bonus_percent,85);
+});

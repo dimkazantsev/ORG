@@ -172,14 +172,17 @@ test('Every non-final card can be duplicated with isolated settings and stable f
    settings:{flag_modes:['country'],geo_modes:['locate'],nested:{levels:[1,2]}}};
  const cards=[original,{type:'finale',title:'Финал',settings:{}}];
  let renders=0,announced='';
- const context={state:{cards},titles:{round:'Раунд вопросов'},
+ const helperStart=host.indexOf('function commonSettings(){');
+ const helperEnd=host.indexOf('function card(type){',helperStart);
+ const helpers=host.slice(helperStart,helperEnd);
+ const context={state:{cards},window:{},titles:{round:'Раунд вопросов'},
    gameTitle(c){return String(c.title||'').replace(/(?:\\s*[—–-]\\s*копия)+\\s*$/giu,'').trim()},
    renderCards(){renders++},
    msg(id,text){announced=text},
    motionPreference:{matches:true},
    $(id){assert.equal(id,'roundCards');return {querySelector(){return {scrollIntoView(){},focus(){}}}}}
  };
- runInNewContext(host.slice(start,end)+'duplicateCard(0);',context);
+ runInNewContext(helpers+host.slice(start,end)+'duplicateCard(0);',context);
  assert.equal(cards.length,3);
  assert.equal(cards[1].title,'Флаги');
  assert.equal(cards[2].type,'finale');
@@ -190,13 +193,20 @@ test('Every non-final card can be duplicated with isolated settings and stable f
  assert.deepEqual(original.settings.geo_modes,['locate']);
  assert.equal(renders,1);
  assert.match(announced,/Сохраните сборку/);
+ // Shared settings override a copied card without modifying the original.
+ context.state.commonSettings={general:{seconds:42,count:7},bonus:{}};
+ runInNewContext(helpers+host.slice(start,end)+'duplicateCard(0);',context);
+ assert.equal(cards[1].settings.seconds,42);
+ assert.equal(cards[1].settings.count,7);
+ assert.equal(original.settings.seconds,undefined);
+ cards.splice(1,1);
  // The singleton final card cannot be cloned.
- runInNewContext(host.slice(start,end)+'duplicateCard(2);',context);
+ runInNewContext(helpers+host.slice(start,end)+'duplicateCard(2);',context);
  assert.equal(cards.length,3);
  // Respect server-side limit of sixty cards.
  context.state.cards=Array.from({length:59},()=>({type:'round',title:'Вопросы',settings:{}}));
  context.state.cards.push({type:'finale',settings:{}});
- runInNewContext(host.slice(start,end)+'duplicateCard(0);',context);
+ runInNewContext(helpers+host.slice(start,end)+'duplicateCard(0);',context);
  assert.equal(context.state.cards.length,60);
  assert.match(announced,/лимит 60 карточек/);
 });

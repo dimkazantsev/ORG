@@ -122,17 +122,17 @@ window.QwizBonusSettings=(()=>{
    const challenge=mode(c)==='sequence_memory'?
     '<label>Испытание «Секретного кода»<select data-special-challenge>'+[...$('cardSecretChallenge').options].map(o=>
      '<option value="'+esc(o.value)+'"'+(String(c.settings.secret_challenge||0)===o.value?' selected':'')+'>'+esc(o.textContent)+'</option>').join('')+'</select></label>':'';
-   const adaptive=list.filter(hasBonus).length===1&&hasBonus(c)?'<label class="build-adaptive-toggle"><input type="checkbox" data-local-adaptive'+(c.settings.adaptive_team_size===true?' checked':'')+'> Подстраивать под размер команд</label><p class="small-help">'+esc(adaptiveHelp(mode(c)))+'</p>':'';
+   const adaptive=list.filter(hasBonus).length===1&&hasBonus(c)&&!Object.hasOwn(getCommon(),'adaptive_team_size')?'<label class="build-adaptive-toggle"><input type="checkbox" data-local-adaptive'+(c.settings.adaptive_team_size===true?' checked':'')+'> Подстраивать под размер команд</label><p class="small-help">'+esc(adaptiveHelp(mode(c)))+'</p>':'';
    return '<details class="build-bonus-row" data-bonus-mode="'+mode(c)+'" data-bonus-card="'+i+'"'+(open.has(c)?' open':'')+'><summary><strong>'+esc(title(c))+
     '</strong><span data-bonus-summary>'+esc(summary(c))+'</span></summary><div class="build-bonus-fields"><div class="bonus-field-grid">'+controls+challenge+adaptive+
     '</div>'+(mode(c)==='blitz'?'<div class="roulette-settings-note"><strong>Индивидуальная игра на выбывание</strong><span>10 секунд правил · 8 позиций · пропуск следующего раунда. Баллы и бонусное голосование не применяются.</span></div>':'')+(!controls&&!challenge&&!adaptive?'<p class="small-help">У этой карточки все параметры заданы выше.</p>':'')+'</div></details>';
   }).join(''):'<p class="empty">В этой сборке нет мини-игр. Их можно добавить во вкладке «Раунды».</p>';
   const toggle=$('buildAdaptiveTeamSize'),eligible=list.filter(hasBonus),n=eligible.filter(c=>c.settings.adaptive_team_size===true).length;
-  toggle.disabled=eligible.length<2;
+  toggle.disabled=eligible.length<2&&!Object.hasOwn(getCommon(),'adaptive_team_size');
   toggle.checked=n>0&&n===eligible.length;
   toggle.indeterminate=n>0&&n<eligible.length;
-  $('buildAdaptiveSettings').hidden=eligible.length<2;
-  $('buildVoteCurrent').textContent=common.some(g=>g.values.size>1)?'Разные значения сохранятся, если их не менять.':'Изменятся только отредактированные поля.';
+  $('buildAdaptiveSettings').hidden=eligible.length<2&&!Object.hasOwn(getCommon(),'adaptive_team_size');
+  $('buildVoteCurrent').textContent=common.some(g=>g.values.size>1)?'Разные значения сохранятся, если их не менять.':'Общие значения сохраняются для новых карточек этой сборки.';
   syncShared();
  }
  function syncShared(){
@@ -140,7 +140,7 @@ window.QwizBonusSettings=(()=>{
   const bad=pending.find(input=>input.validity.badInput||input.value!==''&&!input.validity.valid);
   $('buildVoteError').hidden=!bad;
   $('buildVoteError').textContent=bad?(bad.dataset.sharedBonus==='arcade_seconds'?'Введите целое число секунд от 5 в пределах технического диапазона.':'Допустимое значение: целое число от '+bad.min+' до '+bad.max+'.'):'';
-  $('buildApplyVote').disabled=!!bad||!pending.some(input=>input.value!=='');
+  $('buildApplyVote').disabled=!!bad||!pending.some(input=>input.value!==''||input.dataset.sharedBonus==='bonus_vote_seconds');
  }
  function bind(cards,changed,common=()=>({})){
   getCards=cards;onChange=changed;getCommon=common;
@@ -157,9 +157,9 @@ window.QwizBonusSettings=(()=>{
   });
   $('buildSharedBonusFields').addEventListener('input',e=>{e.target.dataset.touched='true';syncShared()});
   $('buildApplyVote').addEventListener('click',()=>{
-   const changes=Object.fromEntries([...$('buildSharedBonusFields').querySelectorAll('[data-touched]')].filter(x=>x.value!=='').map(x=>[x.dataset.sharedBonus,x.value]));
+   const changes=Object.fromEntries([...$('buildSharedBonusFields').querySelectorAll('[data-touched]')].filter(x=>x.value!==''||x.dataset.sharedBonus==='bonus_vote_seconds').map(x=>[x.dataset.sharedBonus,x.value||'auto']));
    if(!applyShared(getCards(),changes))return;
-   onChange(Object.fromEntries(Object.entries(changes).map(([k,v])=>[k,Number(v)])));render(getCards(),viewEsc,viewTitle);
+   onChange(Object.fromEntries(Object.entries(changes).map(([k,v])=>[k,v==='auto'?null:Number(v)])));render(getCards(),viewEsc,viewTitle);
   });
   $('buildBonusRows').addEventListener('input',e=>{
    const field=e.target,key=field.dataset.bonusKey,row=field.closest('[data-bonus-card]');
