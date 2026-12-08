@@ -51,6 +51,7 @@ window.QwizCardSandbox=(()=>{
  function isArcade(s){return ['tug','captain','blitz','sequence_memory'].includes(s.card.settings?.arcade_mode)}
  function stages(s){
   const c=s.card,settings=c.settings||{},mode=settings.arcade_mode;
+  if(mode==='noise')return [{kind:'noise-rules',label:'Правила'},{kind:'noise-measure',label:'Замер'},{kind:'noise-results',label:'Итоги'}];
   if(mode==='russia_map'){
    const steps=[{kind:'intro',label:'Правила'}];
    s.geoQuestions.forEach((q,i)=>{steps.push({kind:'geo-question',i,label:'Вопрос '+(i+1)});steps.push({kind:'geo-answer',i,label:'Ответ '+(i+1)})});
@@ -306,8 +307,9 @@ window.QwizCardSandbox=(()=>{
   const c=s.card;
   const isGeo=step.kind==='geo-question'||step.kind==='geo-answer';
   const isQuestion=step.kind==='question'||step.kind==='answer';
+  const noiseStep=step.kind.startsWith('noise-');
   const arcadeStep=step.kind.startsWith('roulette-')||['arcade','arcade-result','bonus','secret-show','secret-answer','secret-result','vote','captain-vote'].includes(step.kind);
-  if(!isGeo&&!isQuestion&&!arcadeStep&&!['intro','summary','generic'].includes(step.kind))return null;
+  if(!isGeo&&!isQuestion&&!arcadeStep&&!noiseStep&&!['intro','summary','generic'].includes(step.kind))return null;
   if(step.kind.startsWith('secret-')&&!s.secretCode?.length)return null;
   const i=step.i??0,raw=isQuestion?s.questions[i]:null,g=isGeo?s.geoQuestions[i]:null;
   if(isQuestion&&!raw||isGeo&&!g)return null;
@@ -342,7 +344,18 @@ window.QwizCardSandbox=(()=>{
   const geo=g?{active:!revealing,open:!revealing,finished:revealing,index:i,total:s.geoQuestions.length,
    remaining:30,score:0,correct:{id:g.correctId,text:g.correctText},question:g.playerQuestion,
    timed_out:revealing,last_answer:revealing?{correct:false,correct_region_id:g.correctId,correct_text:g.correctText}:null}:null;
-  const rpc=arcadeStep?arcadePreviewRpc(s,step,teams):null;
+  let rpc=arcadeStep?arcadePreviewRpc(s,step,teams):null;
+  if(noiseStep){
+   state.activity.settings={...state.activity.settings,noise_preview:true};
+   const mode=c.settings?.noise_mode==='devices'?'devices':'hall';
+   const seconds=Math.max(5,Math.min(120,Number(c.settings?.arcade_seconds)||20));
+   const elapsed=step.kind==='noise-rules'?1500:step.kind==='noise-measure'?21000:(mode==='hall'?24+2*seconds:22+seconds)*1000;
+   const start=new Date(Date.now()-elapsed).toISOString();
+   rpc=async name=>name==='qwiz_noise_snapshot'?{error:null,data:{
+    attempt:s.previewId,start,now:new Date().toISOString(),mode,seconds,teams:teams.map(({id,name})=>({id,name})),
+    rating:step.kind==='noise-results'?teams.map(({id,name},i)=>({id,name,score:i?80:92,valid:2,total:2})):null,
+   }}:{data:null,error:{message:'Предпросмотр не включает микрофон и не отправляет замеры'}};
+  }
   if(isGeo)state.activity.settings={...state.activity.settings,arcade_mode:'russia_map'};
   return {state,geo,geometry:isGeo?s.mapRegions:null,expected:Array.isArray(solution.order)?solution.order:solution.flag_assembly?raw.options:null,rpc};
  }

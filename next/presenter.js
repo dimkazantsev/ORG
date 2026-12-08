@@ -493,7 +493,7 @@ function applyProjectionSettings(settings){
  const state=questionAudioState;
  if(!settings)return;
  const sound=Boolean(settings.sound_enabled),volume=Number(settings.volume);
- const theme=sound&&Boolean(settings.music_enabled)&&!(state?.phase==='question'&&state.question?.kind==='audio');
+ const theme=!window.QwizNoiseRound?.isNoise(state)&&sound&&Boolean(settings.music_enabled)&&!(state?.phase==='question'&&state.question?.kind==='audio');
  if(theme){QwizStage.audio.startTheme()}else if(QwizStage.audio.themeWanted){QwizStage.audio.stopTheme()}
  if(Number.isFinite(volume))QwizStage.audio.setVolume(Math.max(0,Math.min(1,volume/100)));
  if(QwizStage.audio.enabled!==sound){
@@ -518,6 +518,7 @@ async function reportCinemaReady(mode){
 $('projectionMain').addEventListener('qwiz-cinema-ready',e=>{void reportCinemaReady(e.detail.mode);});
 function render(state){
  latestCinemaProjectionState=state;
+ if(!window.QwizNoiseRound?.isNoise(state))window.QwizNoiseRound?.stop('screen');
  const main=$('projectionMain');
  if(!cardPreview&&!main.dataset.cinemaManaged&&QwizStage.holdCinema(main,state.code,state.index,state.phase,()=>render(latestCinemaProjectionState)))return;
  if(state.phase==='question'&&state.cinema_wait_until)main.dataset.cinemaManaged='true';else delete main.dataset.cinemaManaged;
@@ -535,8 +536,9 @@ function render(state){
  $('projectionPlay').hidden=cardPreview||!state.code;$('projectionPlay').href=link(state.code);
  // Public display always has a single QR during lobby, including existing rooms.
  if(state.phase==='lobby'&&!state.team_lobby)state={...state,team_lobby:{mode:'legacy',confirmed:false,team_count:(state.lobby_teams||[]).length,captain_count:0,captains_ready:false}};
- const key=[state.code,state.phase,state.index,state.activity?.title,state.activity?.type,state.activity?.settings?.arcade_mode,state.team_lobby?.mode,state.team_lobby?.team_count,state.team_lobby?.confirmed,state.team_lobby?.captains_ready,state.team_lobby?.captain_count,state.question?.prompt,state.question?.kind,state.question?.media_url,state.cinema_mode==='frame',state.cinema_wait_until||'', ...(state.phase==='lobby'?(state.lobby_teams||[]).map(t=>[t.id,t.name,t.members??t.players].join('/')):[])].join(':');
+ const key=[state.code,state.phase,state.index,state.activity?.title,state.activity?.type,state.activity?.settings?.arcade_mode,state.activity?.settings?._noise_attempt,state.team_lobby?.mode,state.team_lobby?.team_count,state.team_lobby?.confirmed,state.team_lobby?.captains_ready,state.team_lobby?.captain_count,state.question?.prompt,state.question?.kind,state.question?.media_url,state.cinema_mode==='frame',state.cinema_wait_until||'', ...(state.phase==='lobby'?(state.lobby_teams||[]).map(t=>[t.id,t.name,t.members??t.players].join('/')):[])].join(':');
  if(key===ctx.renderKey){
+  if(window.QwizNoiseRound?.isNoise(state))window.QwizNoiseRound.mount('screen',main,state,ctx.client);
   syncQuestionAudio(state);
   if(state.phase==='intermission'&&state.activity?.type==='round_stats'&&$('projectorResultCountdown')){
    $('projectorResultCountdown').textContent=state.ends_at?seconds(state.ends_at):'—';
@@ -597,6 +599,7 @@ function render(state){
  if(state.phase==='countdown'){QwizStage.audio.music('round',state.code+':'+state.index,6500);roundIntroScene(state);scheduleFitProjection();return}
  if(state.phase==='intermission'){
   const activity=state.activity||{},type=activity.type||'break';
+  if(window.QwizNoiseRound?.isNoise(state)){QwizStage.audio.stop();window.QwizNoiseRound.mount('screen',main,state,ctx.client);scheduleFitProjection();return;}
   if(type==='round_stats'){automaticRoundStandings(state);scheduleFitProjection();return}
   if(type==='card_intro'){roundIntroScene(state);scheduleFitProjection();return}QwizStage.audio.music(type==='intro'?'intro':'round',state.code+':'+state.index+':'+type,type==='intro'?9000:12000);
   if(window.QwizGeo?.mountProjector($('projectionMain'),state,ctx.client)){scheduleFitProjection();return;}
@@ -731,14 +734,14 @@ window.addEventListener('resize',scheduleFitProjection,{passive:true});
   QwizStage.audio.enabled=false;QwizStage.audio.stop();
   window.QwizAudiencePreview=Object.freeze({
    show(snapshot,previewRpc=null){
-    window.QwizArcade?.stop('screen');window.QwizGeo?.stop('screen');
+    window.QwizArcade?.stop('screen');window.QwizGeo?.stop('screen');window.QwizNoiseRound?.stop('screen');
     ctx.client={rpc:async(name,args={})=>name==='qwiz_geo_projection'?{data:{active:true},error:null}:typeof previewRpc==='function'?previewRpc(name,args,true):{data:null,error:{message:'Только локальный просмотр'}}};
     ctx.renderKey='';
     render({...snapshot,screen_settings:snapshot.screen_settings||null});
    },
    clear(){
     ctx.renderKey='';clearTimeout(ctx.finalTimer);
-    window.QwizArcade?.stop('screen');window.QwizGeo?.stop('screen');
+    window.QwizArcade?.stop('screen');window.QwizGeo?.stop('screen');window.QwizNoiseRound?.stop('screen');
     ctx.client=null;$('projectionMain').replaceChildren();
    }
   });

@@ -1,0 +1,67 @@
+import {test,expect} from '@playwright/test';
+const origin=process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8080';
+for(const mode of ['hall','devices']){
+ test(`Шум и гам: ${mode}, студия, телефон и экран аудитории без захвата звука`,async({page})=>{
+  const errors=[],outputs=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('request',r=>{if(r.url().includes('.supabase.co'))outputs.push(r.url())});
+  await page.addInitScript(()=>{
+   window.micRequests=0;
+   if(navigator.mediaDevices)navigator.mediaDevices.getUserMedia=async()=>{window.micRequests++;throw new Error('Preview must not request audio');};
+  });
+  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'application/javascript',
+   body:"window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};"}));
+  await page.setViewportSize({width:1220,height:860});
+  await page.goto(origin+'/next/workspace.html');
+  await expect(page.locator('#workspaceLoading')).toBeHidden();
+  await page.evaluate(mode=>{
+   document.querySelector('#builderPage').hidden=false;newBuild();
+   state.cards[1].type='bonus';state.cards[1].title='Шум и гам';state.cards[1].icon='arcade_noise';
+   state.cards[1].settings={arcade_mode:'noise',noise_mode:mode,arcade_seconds:20};renderCards();
+  },mode);
+  await page.locator('[data-play-card="1"]').click();
+  const phone=page.frameLocator('#cardStudentFrame'),tv=page.frameLocator('#cardAudienceFrame');
+  await expect(phone.getByRole('heading',{name:'Шум и гам'})).toBeVisible();
+  await expect(phone.locator('[data-noise-phase]')).toContainText('ПРАВИЛА');
+  await expect(phone.locator('[data-noise-allow]')).toBeHidden();
+  await page.locator('#cardPlaySteps').selectOption('1');
+  await expect(phone.locator('[data-noise-phase]')).toContainText('ИДЁТ ЗАМЕР');
+  await expect(phone.locator('.noise-meter i')).toHaveCount(12);
+  if(mode==='hall')await page.locator('#cardPreviewDevice').screenshot({path:'visual-artifacts/noise-phone-preview.png',animations:'disabled'});
+  await expect(phone.locator('[data-noise-detail]')).toContainText(mode==='hall'?'Тестовая команда А':'Сохраняйте тишину');
+  await page.getByRole('button',{name:'ТВ в аудитории',exact:true}).click();
+  await expect(tv.locator('[data-noise-phase]')).toContainText('ИДЁТ ЗАМЕР');
+  await page.locator('#cardPlaySteps').selectOption('2');
+  await expect(tv.locator('[data-noise-ranks]')).toContainText('92%');
+  await expect(tv.locator('[data-noise-ranks]')).toContainText('80%');
+  const frames=page.frames();
+  for(const frame of frames)expect(await frame.evaluate(()=>window.micRequests)).toBe(0);
+  expect(errors).toEqual([]);expect(outputs).toEqual([]);
+ });
+}
+
+test('Browser opens a synthetic microphone only after consent, reports power and stops the track',async({browser})=>{
+ const context=await browser.newContext({permissions:['microphone']});
+ try{
+  const page=await context.newPage();
+  await page.goto(origin+'/next/card-sandbox.js');
+  await page.evaluate(()=>document.body.innerHTML='<button id="allow">Включить микрофон</button>');
+  await page.addScriptTag({url:origin+'/next/noise-mic.js'});
+  await page.evaluate(()=>{
+   window.fixture={frames:[],tracks:[],ctx:null,calls:0};
+   fixture.mic=QwizNoiseMic.create({media:{async getUserMedia(opts){
+    fixture.calls++;
+    if(opts.video!==false)throw new Error('Never capture video');
+    const ctx=new AudioContext(),osc=ctx.createOscillator(),volume=ctx.createGain(),out=ctx.createMediaStreamDestination();
+    fixture.ctx=ctx;volume.gain.value=.05;osc.connect(volume);volume.connect(out);osc.start();await ctx.resume();
+    fixture.tracks=out.stream.getTracks();return out.stream;
+   }},onSample:x=>fixture.frames.push(x)});
+   document.querySelector('#allow').addEventListener('click',()=>fixture.mic.start());
+  });
+  expect(await page.evaluate(()=>fixture.calls)).toBe(0);
+  await page.locator('#allow').click();
+  await expect.poll(()=>page.evaluate(()=>fixture.frames.length)).toBeGreaterThan(1);
+  expect(await page.evaluate(()=>fixture.frames.every(x=>x.power>0&&Object.keys(x).length===3))).toBe(true);
+  expect(await page.evaluate(()=>{fixture.mic.destroy();fixture.ctx.close();return fixture.tracks.every(t=>t.readyState==='ended');})).toBe(true);
+ }finally{await context.close();}
+});

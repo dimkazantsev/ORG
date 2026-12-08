@@ -511,6 +511,7 @@ function paintCaptainTimers(){
 }
 setInterval(paintCaptainTimers,1000);
 function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;const el=$('gameContent');
+ if(!window.QwizNoiseRound?.isNoise(s))window.QwizNoiseRound?.stop('player');
  if(!el.dataset.cinemaManaged&&QwizStage.holdCinema(el,s.room_id||s.code,s.index,s.phase,renderGame)){
   for(const btn of el.querySelectorAll('[data-answer],[data-submit-rich]'))btn.disabled=true;
   const note=el.querySelector('.player-answer-confirmation');if(note&&!note.classList.contains('success')&&note.textContent!=='Приём ответов завершён. Отрывок продолжается.')note.textContent='Приём ответов завершён. Отрывок продолжается.';
@@ -533,7 +534,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  const cue=s.phase+':'+s.index;if(cue!==ctx.gameCue){ctx.gameCue=cue;if(s.phase==='result')QwizStage.audio.play('reveal');else if(s.phase==='finished')QwizStage.audio.play(s.activity?.sound||'fanfare');else if(s.phase==='question')QwizStage.audio.play('pop')}
  $('playerTeamProgress').hidden=true;
  window.QwizArcade?.syncWallet(s,ctx);
- const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.roulette_skip,JSON.stringify(s.penalty||null),s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.question?.kind==='video'?!!s.ends_at:'',s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,s.phase==='lobby'?myTeam?.name:'',
+ const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?._noise_attempt,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.roulette_skip,JSON.stringify(s.penalty||null),s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.question?.kind==='video'?!!s.ends_at:'',s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,s.phase==='lobby'?myTeam?.name:'',
   s.phase==='lobby'&&s.team_lobby?.mode==='election'?JSON.stringify(s.team_lobby?.candidates||[]):''].join(':');
  if(ctx.gameRenderKey===renderKey)return;
  ctx.gameRenderKey=renderKey;
@@ -616,6 +617,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
   if(s.activity?.type==='card_intro'){
    el.innerHTML=roundIntroMarkup(s);text('playerStatus','Заставка следующей игры.');return;
   }
+  if(window.QwizNoiseRound?.isNoise(s)){QwizStage.audio.stop();window.QwizNoiseRound.mount('player',el,s,ctx.client);text('playerStatus','Замер шума · аудио не записывается');return;}
   if(window.QwizGeo?.mountPlayer(el,s,{client:ctx.client})){
      text('playerStatus','Карта России: индивидуальные задания сохраняются на сервере.');return;
    }
@@ -1086,7 +1088,7 @@ function initStudentPreview(){
  QwizStage.decorateControls();
  const answers=new Map();
  let room=null;
- const stop=()=>{window.QwizGeo?.stop('player');window.QwizArcade?.stop('player');QwizStage.cancelAssemblyDrag?.($('gameContent'));};
+ const stop=()=>{window.QwizNoiseRound?.stop('player');window.QwizGeo?.stop('player');window.QwizArcade?.stop('player');QwizStage.cancelAssemblyDrag?.($('gameContent'));};
  window.QwizStudentPreview=Object.freeze({
   show(state,geo=null,geometry=null,expected=null,previewRpc=null){
    stop();

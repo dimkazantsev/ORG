@@ -10,7 +10,7 @@ window.QwizBonusSettings=(()=>{
  const fixedTime=v=>/^\d+$/.test(String(v))&&valid(v,voteMin,voteMax);
  const allowed=v=>v==='auto'||fixedTime(v);
  const durationMax=2147480000;
- const durationRules={tug:[5,durationMax,45,0],blitz:[5,durationMax,60,0],captain:[5,durationMax,100,0],sequence_memory:[5,durationMax,45,0],rocket:[5,durationMax,45,0],russia_map:[5,durationMax,570,0]};
+ const durationRules={noise:[5,120,20,0],tug:[5,durationMax,45,0],blitz:[5,durationMax,60,0],captain:[5,durationMax,100,0],sequence_memory:[5,durationMax,45,0],rocket:[5,durationMax,45,0],russia_map:[5,durationMax,570,0]};
  const hasBonus=c=>['tug','captain','sequence_memory','rocket'].includes(mode(c));
  const duration=c=>{
   const [min,max,def,offset]=durationRules[mode(c)];

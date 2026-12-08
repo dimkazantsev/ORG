@@ -35,6 +35,7 @@ const cardSvgPaths={
  bonus:'<path d="m12 2 2.6 6.4L21 11l-6.4 2.6L12 20l-2.6-6.4L3 11l6.4-2.6L12 2Z"/>',
   arcade_rocket:'<path d="M4 16 2 11l6 3 1-5 3-3h4V3h4v4l2 2v3h-7v4l-3 3H7l-3-3Z"/><path d="M10 19v3m5-4v4M18 10h.01"/><path d="M20 22v-7m-2 4h4m-4-2-2-2m6 2 1-2"/>',
  arcade_blitz:'<circle cx="10.5" cy="13.5" r="7.5"/><path d="M8 2h5m-2.5 4V3m6.5 3.5 1.5-1.5"/><path d="m11.5 9-3 5h3l-1 4 4-6h-3Z"/>',
+  arcade_noise:'<path d="M3 11v2m4-5v8m5-13v18m5-15v12m4-7v2"/>',
   arcade_tug:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="m9.5 7.5 1-2m4 12 1.5 1.5M12 1v2M12 21v2M1 12h2m18 0h2"/><path d="M11 9v4l2 1"/>',
   arcade_captain:'<rect x="2.8" y="3.5" width="8.5" height="8.5" rx="1.7"/><rect x="12.7" y="3.5" width="8.5" height="8.5" rx="1.7"/><rect x="2.8" y="13" width="8.5" height="8.5" rx="1.7"/><rect x="12.7" y="13" width="8.5" height="8.5" rx="1.7"/><path d="m6 8 1.1 1.4L9 7m7.3 1 1.1 1.4L19.1 7m-9 10h4"/>',
  arcade_secret:'<rect x="4" y="9" width="16" height="12" rx="2"/><path d="M8 9V6a4 4 0 0 1 8 0v3m-4 5v3m-1-2h2"/>',
@@ -65,6 +66,7 @@ const gameTitle=c=>c?.type==='round'&&!c.settings?.arcade_mode&&state.topics.fin
 const titles={round:'Раунд вопросов',intro:'Начало игры',break:'Музыкальная пауза',team_stats:'Рейтинг команд',player_stats:'Статистика игроков',bonus:'Бонусная активность',duel:'Дуэль команд',finale:'Финал игры'};
 const buildDefaults=Object.freeze({count:5,seconds:30,answer_seconds:10,order:'random',offset:0,team_cap:null,player_cap:null,sound:'fanfare',lead_seconds:5,stats_seconds:7,bonus_percent:70,bonus_lead:15});
 const arcadeGames={
+ noise:{title:'Шум и гам',icon:'arcade_noise',seconds:20,help:'Правила, замер и итоги идут автоматически. Звук не записывается.'},
  blitz:{title:'Русская рулетка',icon:'arcade_blitz',seconds:60,help:'10 секунд правил. Каждый игрок выбирает номер 1–8. Сервер определяет от 1 до 7 проигрышных позиций. Красный результат означает пропуск одного следующего раунда, зелёный — продолжение игры.'},
  tug:{title:'Тап-баттл',icon:'arcade_tug',seconds:45,help:'Все участники нажимают большую 3D-кнопку. Сервер складывает число нажатий игроков в командный результат. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
  captain:{title:'Дуэль капитанов',icon:'arcade_captain',seconds:100,help:'Все капитаны одновременно ищут пары среди 12 плиток. Побеждает завершивший за наименьшее время; при равенстве выигрывает меньшее число ходов. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
@@ -1004,6 +1006,7 @@ function appendCard(type='round',arcadeMode=null){
 }
 function cardDesc(c){const settings=c.settings||{};
  if(settings.arcade_mode==='blitz')return '10 с правил · '+(settings.arcade_seconds||60)+' с ставок · 8 позиций · пропуск одного раунда';
+ if(settings.arcade_mode==='noise')return (settings.noise_mode==='devices'?'Среднее по игрокам':'В аудитории')+' · '+(settings.arcade_seconds||20)+' сек. замера';
  if(settings.arcade_mode==='russia_map')return 'География России · карта · '+(settings.geo_count||15)+' случайных субъектов каждому игроку · '+window.QwizBonusSettings.duration(c)+' сек. · '+(settings.seconds||30)+' сек. на вопрос · '+(settings.answer_seconds||10)+' сек. на ответ';
   if(settings.arcade_mode==='sequence_memory')return 'Последовательность символов · '+(settings.secret_challenge?'испытание №'+settings.secret_challenge:'случайное из 30')+' · все игроки · средний балл команды';
   if(arcadeGames[settings.arcade_mode])return 'Командная мини-игра · '+window.QwizBonusSettings.duration(c)+' секунд · командное голосование за усиления';
@@ -1129,6 +1132,8 @@ function editCard(i){state.editingCard=i;const c=state.cards[i],s=c.settings||{}
    $('cardGeoCount').value=s.geo_count||15;$('cardGeoSeconds').value=s.seconds||30;
    for(const item of all('#cardGeoModes input:not(:disabled)'))item.checked=Array.isArray(s.geo_modes)&&s.geo_modes.includes(item.value);}
  $('cardArcadeHelp').textContent=arcade?.help||'';
+ const noise=s.arcade_mode==='noise';$('cardNoiseSettings').hidden=!noise;$('cardNoiseDuration').disabled=!noise;
+ $('cardNoiseMode').value=s.noise_mode==='devices'?'devices':'hall';$('cardNoiseDuration').value=s.arcade_seconds||20;
   $('cardSecretCodeSettings').hidden=s.arcade_mode!=='sequence_memory';
   $('cardSecretChallenge').value=String(s.secret_challenge||0);
  $('cardCinemaMode').value=Object.hasOwn(cinemaModes,s.cinema_mode)?s.cinema_mode:'';
@@ -1206,6 +1211,7 @@ function saveCard(event){
   cinema_mode:c.type==='round'&&isCinemaName(topic?.name)?$('cardCinemaMode').value:undefined,
   flag_modes:flagQuestion?selected:[],
   geo_modes:mapMode?mapModes:(ordinaryGeo?geoSelected:[])};
+ if(s.arcade_mode==='noise'){nextSettings.noise_mode=$('cardNoiseMode').value;nextSettings.arcade_seconds=Math.max(5,Math.min(120,Number($('cardNoiseDuration').value)||20));nextSettings.sound='none';}
  if(s.arcade_mode==='sequence_memory')nextSettings.secret_challenge=Math.max(0,Math.min(30,Number($('cardSecretChallenge').value)||0));
  if(mapMode){
   nextSettings.geo_count=Math.max(1,Math.min(89,Number($('cardGeoCount').value)||15));
@@ -1226,7 +1232,7 @@ const generalNumberFields=[
 ];
 function generalSettings(){
  const rounds=state.cards.filter(c=>c.type==='round');
- const games=state.cards.filter(c=>c.type!=='round'&&arcadeGames[c.settings?.arcade_mode]);
+ const games=state.cards.filter(c=>c.type!=='round'&&c.settings?.arcade_mode!=='noise'&&arcadeGames[c.settings?.arcade_mode]);
  const fill=(id,key,cards=rounds)=>{
   const control=$(id),values=new Set(cards.map(c=>String(c.settings?.[key]??buildDefaults[key])));
   control.value=Object.hasOwn(commonSettings().general,key)?commonSettings().general[key]:values.size>1?'':values.size===1?[...values][0]:buildDefaults[key];
@@ -1471,7 +1477,7 @@ async function loadBuild(id){
 function validBuildActivity(card){
  if(card?.type==='round'&&card?.settings?.arcade_mode!=='russia_map')return true;
  if((card?.type==='round'||card?.type==='bonus'||card?.type==='duel')&&
-  ['blitz','captain','tug','sequence_memory','russia_map'].includes(card?.settings?.arcade_mode))return true;
+  ['blitz','captain','tug','sequence_memory','russia_map','noise'].includes(card?.settings?.arcade_mode))return true;
  return false;
 }
 let buildSaveToastTimer;
@@ -1702,7 +1708,7 @@ function showRoomDirectory({deliberate=false}={}){
  state.roomCode=null;state.room=null;state.hostRoomError=null;
  if(state.channel)state.db?.removeChannel?.(state.channel);
  state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
- window.QwizArcade?.stop('host');
+ window.QwizArcade?.stop('host');window.QwizNoiseRound?.stop('host');
  try{sessionStorage.removeItem('qwiz-host-room')}catch{}
  savePosition();
 }
@@ -1959,7 +1965,8 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
   projectorSettingsRoom=s.code;
   void loadProjectorPreferences();
  }
- window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db,refreshModeratorArcadeSlide);
+ if(window.QwizNoiseRound?.isNoise(s)){window.QwizArcade?.stop('host');QwizStage.audio.stop();window.QwizNoiseRound.mount('host',$('arcadeHostPanel'),s,state.db);}
+ else{window.QwizNoiseRound?.stop('host');window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db,refreshModeratorArcadeSlide);}
  if(controlRequestBusy)for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish','hostPreviewBack'])disable(id,true);
  if(['lobby','finished'].includes(s.phase))resetModeratorDeck();
  else void updateModeratorSlides(s);
