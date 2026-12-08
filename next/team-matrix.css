@@ -43,7 +43,7 @@
 #projectionMain .projection-activity:has(.team-matrix) .activity-emblem{display:none}
 #projectionMain .projection-activity:has(.team-matrix) h1{font-size:clamp(28px,4vw,75px);margin:0}
 #projectionMain>.projection-question-only:has(.projection-team-matrix){grid-template-rows:clamp(62px,10dvh,120px) minmax(0,1fr) auto!important}
-#projectionMain .projection-question-only>.projection-team-matrix{grid-row:3;min-width:0;width:100%;align-self:end;padding:3px 0;overflow:visible}
+#projectionMain .projection-question-only>.projection-team-matrix{grid-row:3;min-width:0;width:100%;align-self:end;padding:24px 0 3px;overflow:visible;box-sizing:border-box}
 #projectionMain .projection-team-matrix .projection-response-count{margin:0 0 3px!important;font-size:clamp(11px,1vw,20px);text-align:center}
 #projectionMain .team-matrix.is-compact{--matrix-gap:clamp(3px,.45vw,9px)}
 #projectionMain .team-matrix.is-compact .team-matrix-card{padding:clamp(3px,.45dvh,8px) clamp(5px,.6vw,12px);gap:2px;border-radius:8px}
@@ -53,3 +53,12 @@
 #projectionMain .team-matrix.is-compact .team-matrix-track{height:3px}
 @media(max-aspect-ratio:4/3){#projectionMain .team-matrix{--matrix-cols:var(--matrix-tall)}}
 @media(max-width:800px){#projectionMain .team-matrix{--matrix-cols:var(--matrix-tall)}#projectionMain .team-matrix-card{padding:4px 5px;gap:2px}#projectionMain .team-matrix-value b{font-size:15px}#projectionMain .team-matrix-name strong{font-size:11px}#projectionMain .team-matrix-value small{font-size:9px}#projectionMain .team-matrix-place{font-size:10px}}
+
+/* The old absolute answer-counter margins must not overlap the reserved grid band. */
+#projectionMain .projection-team-matrix .projection-response-count{position:static!important;inset:auto!important;line-height:1.2!important;padding:0!important;transform:none!important}
+#projectionMain .projection-question-only>.projection-team-matrix:has(.team-matrix[data-team-count="13"],.team-matrix[data-team-count="14"],.team-matrix[data-team-count="15"]){padding-top:18px}
+#projectionMain .arcade-projection[data-arcade-root="blitz"]:has(.team-matrix) .arcade-scene{display:none!important}
+#projectionMain .arcade-projection:has(.team-matrix) .arcade-ranks{display:block!important}
+#projectionMain .team-matrix.is-compact .team-matrix-card{flex-direction:row;flex-wrap:wrap;justify-content:space-between;align-items:center;column-gap:5px}
+#projectionMain .team-matrix.is-compact .team-matrix-name{flex:1 1 45%}
+#projectionMain .team-matrix.is-compact .team-matrix-track{flex:1 0 100%}
