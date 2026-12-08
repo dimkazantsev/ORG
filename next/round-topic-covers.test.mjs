@@ -11,3 +11,12 @@ test('Legacy snapshots prefer question topic, not generic round label',()=>{asse
 test('Legacy arcade keeps its canonical title and artwork',()=>{const a=ctx.presentation({activity:{title:'Блиц-консенсус',settings:{queued_settings:{arcade_mode:'blitz'}}}});assert.equal(a.title,'Русская рулетка');assert.equal(a.art,'arcade_roulette');});
 
 test('Topic icons share a clean square grid, no nested tiles or decorative elements',()=>{for(const n of [...names,'Новая тема']){const svg=ctx.cover(n);assert.match(svg,/viewBox="0 0 48 48"/);assert.match(svg,/class="topic-glyph"/);assert.match(svg,/aria-hidden="true" focusable="false"/);assert.ok(!/<defs|<filter|<animate|<image|<foreignObject|transform=/.test(svg));}assert.match(ctx.cover('Гимны государств — членов ООН'),/data-topic-cover="anthems"/);assert.match(ctx.cover('constructor'),/data-topic-cover="custom"/);});
+
+test('All catalog topics, including custom ones, use the new shared badge artwork',()=>{
+ for(const name of [...names,'Астрономия']){
+  const art=ctx.cover(name);
+  assert.match(art,/data-topic-art="twist"/);
+  assert.doesNotMatch(art,/#BDA3F1|#8050CF|<rect x="5" y="5"/);
+ }
+ assert.match(ctx.cover('Кино и мультфильмы'),/class="topic-ticket"/);
+});

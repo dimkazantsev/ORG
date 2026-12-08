@@ -4,6 +4,8 @@
    All gameplay actions stay in memory; questions are fetched once, read-only, on open. */
 window.QwizCardSandbox=(()=>{
  const el=id=>document.getElementById(id);
+ const previewRelease=document.querySelector('meta[name="qwiz-release"]')?.content||
+  new URL(document.currentScript?.src||location.href).searchParams.get('v');
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const icon=n=>window.QwizStage?.uiIcon(n)||'';
  const names={locate:'Найти субъект',identify:'Угадать название',capital:'Административный центр',flag:'Флаг субъекта',silhouette:'Угадать по контуру',neighbour:'Соседи',detective:'Географический детектив',district:'Федеральный округ'};
@@ -419,8 +421,12 @@ window.QwizCardSandbox=(()=>{
    screen.replaceChildren();
   }
   frame.onload=show;
-  if(!frame.getAttribute('src'))frame.src=audience?'./presenter.html?card-preview=1':'./index.html?card-preview=1';
-  else show();
+  if(!frame.getAttribute('src')){
+   const url=new URL(audience?'./presenter.html':'./index.html',location.href);
+   url.searchParams.set('card-preview','1');
+   if(previewRelease)url.searchParams.set('v',previewRelease);
+   frame.src=url.href;
+  }else show();
   return true;
  }
  function paint(){

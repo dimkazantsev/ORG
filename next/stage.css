@@ -314,3 +314,32 @@ html:fullscreen{overflow-y:auto}
 .host-rank-list.team-matrix .host-rank-name{width:100%}
 .moderator-slide-metrics>div>span,.moderator-live-team>span,.moderator-choice:not(.has-flag):not(.has-stripes)>span:not(.host-correct-label){flex:1 1 0%;min-width:0}
 .moderator-choice .host-correct-label,.moderator-slide-metrics>div>b,.moderator-live-team>strong{flex-shrink:0}
+
+/* One brand badge for the studio, embedded previews and live round intros. */
+:is(#gameContent .round-intro-symbol,#projectionMain .projection-intro-orbit,#roundCards .round-card .round-icon):has(> .round-topic-cover){
+ --topic-badge:var(--accent,#7040db);
+ display:grid;place-items:center;flex:none;aspect-ratio:1;box-sizing:border-box;
+ border:0;border-radius:26%;background:var(--topic-badge);color:#fff;
+ background-image:linear-gradient(138deg,#ffffff28 0 31%,transparent 31% 72%,#39128a25 72%);
+ box-shadow:0 8px 20px #5b2bc22b;
+ animation:none;transform:none;
+}
+#gameContent .round-intro-symbol:has(> .round-topic-cover){width:clamp(76px,15dvh,128px);height:auto}
+#projectionMain .projection-intro-orbit:has(> .round-topic-cover){width:clamp(96px,20dvh,168px);height:auto}
+#roundCards .round-card .round-icon:has(> .round-topic-cover){box-shadow:none}
+.round-topic-cover .topic-hole{fill:var(--topic-badge,#7040db);stroke:none}
+.round-topic-cover .topic-cut{stroke:var(--topic-badge,#7040db);stroke-width:1.8}
+.round-topic-cover .topic-detail{stroke:#e7d8ff;stroke-width:2.6}
+.round-topic-cover .topic-secondary{fill:#d6c4ff}
+:is(#gameContent .round-intro-symbol,#projectionMain .projection-intro-orbit,#roundCards .round-card .round-icon) > .round-topic-cover{
+ width:74%;height:74%;display:block;color:inherit;flex:none;filter:none;animation:none;
+}
+:is(#gameContent .round-intro-symbol,#projectionMain .projection-intro-orbit):has(> .round-topic-cover)::before,
+:is(#gameContent .round-intro-symbol,#projectionMain .projection-intro-orbit):has(> .round-topic-cover)::after{content:none}
+@media(forced-colors:active){
+ :is(#gameContent .round-intro-symbol,#projectionMain .projection-intro-orbit,#roundCards .round-card .round-icon):has(> .round-topic-cover){
+  forced-color-adjust:none;--topic-badge:Canvas;background:Canvas;color:CanvasText;border:1px solid CanvasText;
+ }
+ .round-topic-cover .topic-detail{stroke:CanvasText}
+ .round-topic-cover .topic-secondary{fill:CanvasText}
+}

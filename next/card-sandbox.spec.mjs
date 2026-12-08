@@ -706,3 +706,30 @@ test('Round introduction aligns its actual icon, text and timer on every partici
   expect(fit.length).toBe(5);for(const offset of fit)expect(offset).toBeLessThanOrEqual(2);
  }
 });
+
+test('Studio preview renders the new cinema badge on every device',async({page})=>{
+ await page.evaluate(()=>{
+  state.topics=[{id:'cinema',name:'Кино и мультфильмы'}];
+  state.cards[1].topic_id='cinema';
+  loadSandboxQuestions=async()=>[{id:'cinema-q',kind:'single',prompt:'Тестовый вопрос',options:['А','Б'],solution:{correct:0}}];
+  renderCards();
+ });
+ const badge='[data-topic-cover="cinema"][data-topic-art="twist"]';
+ await expect(page.locator('#roundCards .round-card').nth(1).locator(badge)).toBeVisible();
+ await page.locator('[data-play-card="1"]').click();
+ for(const device of ['iPhone','iPad','Компьютер','ТВ в аудитории']){
+  await page.getByRole('button',{name:device,exact:true}).click();
+  const frameId=device==='ТВ в аудитории'?'#cardAudienceFrame':'#cardStudentFrame';
+  await expect(page.locator(frameId)).toHaveAttribute('src',/[?&]v=[^&]+/);
+  const frame=page.frameLocator(frameId);
+  const mark=frame.locator(badge);
+  await expect(mark).toBeVisible();
+  await expect(frame.getByRole('heading',{name:'Кино и мультфильмы',exact:true})).toBeVisible();
+  const bounds=await mark.evaluate(svg=>{const r=svg.getBoundingClientRect();return [r.width,r.height,innerWidth]});
+  expect(bounds[0]).toBeGreaterThan(40);
+  expect(Math.abs(bounds[0]-bounds[1])).toBeLessThan(1);
+  expect(bounds[0]).toBeLessThan(bounds[2]/2);
+  expect(await mark.evaluate(svg=>getComputedStyle(svg.parentElement).backgroundColor)).toBe('rgb(112, 64, 219)');
+  if(device==='iPhone')await page.locator('#cardPreviewDevice').screenshot({path:'visual-artifacts/topic-cover-studio-phone.png',animations:'disabled'});
+ }
+});
