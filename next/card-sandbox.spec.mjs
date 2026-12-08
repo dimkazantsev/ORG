@@ -53,7 +53,7 @@ test('Intro and final show the exact participant renderer without Supabase or ro
  await page.locator('[data-card-close]').click();
  await page.locator('[data-play-card="2"]').click();
  await expect(student.locator('#gameContent .player-finale-screen h1')).toHaveText('Итоги всей игры');
- await expect(student.locator('#gameContent .player-final-results .player-leaderboard li')).toHaveCount(2);
+ await expect(student.locator('#gameContent .player-final-results .finale-rank-list[aria-label="Личный рейтинг"] li')).toHaveCount(2);
  await expect(page.locator('#cardPlaySteps option')).toHaveCount(1);
  expect(liveRequests).toEqual([]);
 });
