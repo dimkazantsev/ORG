@@ -1,0 +1,55 @@
+/* Projector only. Every team is rendered; wrap/center incomplete rows. */
+#projectionMain .team-matrix{--matrix-cols:var(--matrix-wide);--matrix-gap:clamp(5px,.7vw,14px);display:flex!important;flex-wrap:wrap;justify-content:center;align-content:center;align-items:stretch;gap:var(--matrix-gap);width:100%;max-width:none;min-width:0;overflow:visible;margin:0 auto;padding:0;box-sizing:border-box}
+#projectionMain .team-matrix-card{display:flex;flex-direction:column;justify-content:center;gap:clamp(3px,.5dvh,9px);box-sizing:border-box;width:calc((100% - (var(--matrix-cols) - 1)*var(--matrix-gap))/var(--matrix-cols));max-width:100%;min-width:0;padding:clamp(7px,1.1dvh,18px) clamp(8px,.9vw,22px);border:1px solid #e1d9ee;border-radius:clamp(9px,1vw,20px);background:#fff;color:#29243d;text-align:left;box-shadow:none;overflow:visible;animation:none;transition:none}
+#projectionMain .team-matrix[data-team-count="1"] .team-matrix-card{max-width:min(100%,620px)}
+#projectionMain .team-matrix-name{display:flex;align-items:center;gap:clamp(4px,.6vw,10px);min-width:0;line-height:1.13}
+#projectionMain .team-matrix-name strong{font-size:clamp(13px,min(1.45vw,2.6dvh),32px);font-weight:750;min-width:0;white-space:normal;overflow-wrap:anywhere;color:#29243d}
+#projectionMain .team-matrix-dot{width:.48em;height:.48em;flex:none;background:#9b82c4;border-radius:50%;font-size:clamp(15px,2vw,26px)}
+#projectionMain .team-matrix-place{flex:none;border-radius:7px;background:#eee9f7;color:#655486;min-width:1.7em;text-align:center;padding:.12em .25em;font-size:clamp(12px,1.35vw,24px);font-weight:800}
+#projectionMain .team-matrix-value{display:flex;justify-content:space-between;align-items:baseline;gap:5px;min-width:0;flex-wrap:wrap;line-height:1.15}
+#projectionMain .team-matrix-value b{font-weight:800;font-variant-numeric:tabular-nums;color:#7953c7;font-size:clamp(21px,min(2.5vw,4.2dvh),54px);overflow-wrap:anywhere}
+#projectionMain .team-matrix-value small{font-size:clamp(10px,min(1.1vw,1.8dvh),22px);color:#70677f;overflow-wrap:anywhere;min-width:0}
+#projectionMain .team-matrix-track{height:clamp(4px,.7dvh,10px);display:block;background:#e9e2f3;border-radius:999px;overflow:hidden;flex:none}
+#projectionMain .team-matrix-track i{display:block;height:100%;background:#9b7cd8;border-radius:inherit}
+#projectionMain .team-matrix-card.is-complete{background:#edf7f0;border-color:#b3d9c4}
+#projectionMain .team-matrix-card.is-complete .team-matrix-value b{color:#286e50}
+#projectionMain .team-matrix-card.is-complete .team-matrix-track i{background:#4e9b75}
+#projectionMain .team-matrix-card.is-leader{background:#f0eaff;border-color:#c7b2ef}
+#projectionMain .team-matrix-card.is-leader .team-matrix-place{color:#fff;background:#7953c7}
+#projectionMain .team-matrix-empty{margin:0;text-align:center;color:#70677f;font-size:clamp(13px,1.5vw,24px)}
+#projectionMain .arcade-projection:has(.team-matrix){width:100%!important;max-width:none!important;gap:clamp(4px,.8dvh,12px)!important;padding:0!important;min-height:0!important;overflow:visible!important}
+#projectionMain .arcade-projection:has(.team-matrix) .arcade-head h2{font-size:clamp(26px,min(4.2vw,6dvh),80px)!important;margin:0!important}
+#projectionMain .arcade-projection:has(.team-matrix) .arcade-lead{margin:0!important;font-size:clamp(13px,min(1.65vw,2.6dvh),30px)!important;line-height:1.2}
+#projectionMain .arcade-projection:has(.team-matrix) .arcade-scene{width:100%;max-width:none!important;height:clamp(65px,16dvh,240px)!important;min-height:0!important;margin:0 auto!important;padding:clamp(5px,.9dvh,14px)!important;display:grid;place-items:center}
+#projectionMain .arcade-projection:has(.team-matrix) .arcade-scene>:not(.arcade-projection-tap-button){max-height:100%;min-height:0}
+#projectionMain .arcade-projection:has(.team-matrix) .captain-hero{width:100%;height:100%;padding:0!important;display:grid;align-content:center;gap:4px}
+#projectionMain .arcade-projection:has(.team-matrix) .captain-hero-card{width:clamp(22px,4dvh,60px);height:clamp(28px,5dvh,75px)}
+#projectionMain .arcade-projection:has(.team-matrix) .captain-hero-card i{font-size:clamp(15px,3dvh,36px)}
+#projectionMain .arcade-projection:has(.team-matrix) .captain-hero-label{font-size:clamp(9px,1.5dvh,17px)}
+#projectionMain .arcade-projection:has(.team-matrix) .arcade-ranks{width:100%!important;max-width:none!important;overflow:visible!important;margin:0!important;padding:0!important}
+#projectionMain .arcade-projection:has(.team-matrix) .arcade-badges:empty,#projectionMain .arcade-projection:has(.team-matrix) .arcade-alert:empty{display:none!important}
+#projectionMain .arcade-projection:has(.team-matrix[data-team-count]:not([data-team-count="1"]):not([data-team-count="2"]):not([data-team-count="3"]):not([data-team-count="4"])) .arcade-scene{height:clamp(55px,12dvh,180px)!important}
+#projectionMain>.projection-round-results:has(.team-matrix),#projectionMain>.projection-finale-compact:has(.team-matrix),#projectionMain>.projection-activity:has(.team-matrix){width:100%!important;max-width:none!important;min-height:0!important;padding:0!important;margin:0!important;gap:clamp(4px,.8dvh,12px)!important}
+#projectionMain :is(.projection-round-results,.projection-finale-compact):has(.team-matrix) .projection-round-columns{grid-template-columns:minmax(0,1fr)!important;gap:clamp(4px,.7dvh,12px)!important}
+#projectionMain :is(.projection-round-results,.projection-finale-compact):has(.team-matrix) .projection-round-columns>section{padding:clamp(5px,.7dvh,12px)!important;min-width:0;overflow:visible!important}
+#projectionMain :is(.projection-round-results,.projection-finale-compact):has(.team-matrix) .projection-round-leaders{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:4px!important}
+#projectionMain :is(.projection-round-results,.projection-finale-compact):has(.team-matrix) .projection-round-leaders li{min-height:0!important;padding:5px!important;font-size:clamp(11px,1.15vw,24px)!important}
+#projectionMain :is(.projection-round-results,.projection-finale-compact):has(.team-matrix) .projection-round-columns h2{font-size:clamp(14px,1.6vw,29px)!important;margin:0 0 4px!important}
+#projectionMain .projection-finale-compact:has(.team-matrix) .finale-trophy{height:clamp(45px,8dvh,120px);width:auto}
+#projectionMain .projection-finale-compact:has(.team-matrix) .finale-heading h1,#projectionMain>.projection-round-results:has(.team-matrix) h1{font-size:clamp(26px,min(4vw,5dvh),72px)!important;line-height:1.1!important;margin:0!important}
+#projectionMain .projection-finale-compact:has(.team-matrix) .finale-summary>div{padding:5px 10px}
+#projectionMain .projection-finale-compact:has(.team-matrix) .finale-summary>div>i{width:32px;height:32px;font-size:18px}
+#projectionMain .projection-finale-compact:has(.team-matrix) .finale-summary strong{font-size:clamp(20px,2vw,42px)}
+#projectionMain .projection-activity:has(.team-matrix) .activity-emblem{display:none}
+#projectionMain .projection-activity:has(.team-matrix) h1{font-size:clamp(28px,4vw,75px);margin:0}
+#projectionMain>.projection-question-only:has(.projection-team-matrix){grid-template-rows:clamp(62px,10dvh,120px) minmax(0,1fr) auto!important}
+#projectionMain .projection-question-only>.projection-team-matrix{grid-row:3;min-width:0;width:100%;align-self:end;padding:3px 0;overflow:visible}
+#projectionMain .projection-team-matrix .projection-response-count{margin:0 0 3px!important;font-size:clamp(11px,1vw,20px);text-align:center}
+#projectionMain .team-matrix.is-compact{--matrix-gap:clamp(3px,.45vw,9px)}
+#projectionMain .team-matrix.is-compact .team-matrix-card{padding:clamp(3px,.45dvh,8px) clamp(5px,.6vw,12px);gap:2px;border-radius:8px}
+#projectionMain .team-matrix.is-compact .team-matrix-name strong{font-size:clamp(11px,1.15vw,25px)}
+#projectionMain .team-matrix.is-compact .team-matrix-value b{font-size:clamp(13px,1.45vw,32px)}
+#projectionMain .team-matrix.is-compact .team-matrix-value small{font-size:clamp(9px,.85vw,19px)}
+#projectionMain .team-matrix.is-compact .team-matrix-track{height:3px}
+@media(max-aspect-ratio:4/3){#projectionMain .team-matrix{--matrix-cols:var(--matrix-tall)}}
+@media(max-width:800px){#projectionMain .team-matrix{--matrix-cols:var(--matrix-tall)}#projectionMain .team-matrix-card{padding:4px 5px;gap:2px}#projectionMain .team-matrix-value b{font-size:15px}#projectionMain .team-matrix-name strong{font-size:11px}#projectionMain .team-matrix-value small{font-size:9px}#projectionMain .team-matrix-place{font-size:10px}}
