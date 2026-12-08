@@ -156,9 +156,9 @@ function automaticRoundStandings(state){
  const modeSubtitle=d.mode==='blitz'?'Русская рулетка · продолжение игры':d.mode==='captain'?'Дуэль капитанов · найденные пары':d.mode==='tug'?'Тап-баттл · нажатия команды':modeTitle;
  const teamNames=new Map((state.teams||[]).map(t=>[String(t.id),String(t.name||'')])); 
  const list=(rows,unit)=>!rows.length?'<p class="round-empty">Результаты пока недоступны</p>':'<ol class="projection-round-leaders">'+rows.slice(0,displayLimit).map((r,i)=>
- '<li class="'+(i===0?'is-leader':'')+'"><span>'+(i+1)+'</span><strong>'+escapeText(r.nickname||r.name||'Участник')+
+ '<li class="'+(QwizStage.explicitRank(r.rank,i)===1?'is-leader':'')+'"><span>'+QwizStage.explicitRank(r.rank,i)+'</span><strong>'+escapeText(r.nickname||r.name||'Участник')+
  (unit==='players'&&(r.team_name||teamNames.get(String(r.team_id||'')))?'<small class="projection-player-team">Команда: '+escapeText(r.team_name||teamNames.get(String(r.team_id)))+'</small>':'')+
- '</strong><b>'+
+ '</strong><b'+(String(Math.abs(Math.round(Number(r.score||0)))).length>=10?' class="is-long-score"':'')+'>'+
  Math.round(Number(r.score||0)).toLocaleString('ru-RU',{maximumFractionDigits:0})+'</b></li>').join('')+'</ol>'+
  (rows.length>displayLimit?'<p class="projection-rank-more">Ещё '+(rows.length-displayLimit)+' · в рейтинге</p>':'');
  $('projectionMain').innerHTML='<section class="projection-round-results" aria-label="Результаты завершённого раунда">'+
@@ -191,22 +191,6 @@ function finalShow(state){
  const limit=window.innerWidth<=800?3:window.innerHeight<900?4:6;
  // The finale uses the same score row for teams and players, without the
  // round-only habitat/score matrix. Keep all teams and preserve server rank.
- const list=(rows,isTeam=false)=>{
-  const rankOf=r=>Number(isTeam?(r.rank||r.position):r.position)||0;
-  const sorted=[...rows].sort((a,b)=>{
-   const ar=rankOf(a),br=rankOf(b);
-   if(ar>0&&br>0)return ar-br;
-   return (Number(b.score)||0)-(Number(a.score)||0);
-  });
-  if(!sorted.length)return '<p class="projection-final-empty">Результаты пока недоступны.</p>';
-  const visible=isTeam?sorted:sorted.slice(0,limit);
-  return '<ol class="finale-rank-list'+(isTeam&&visible.length>6?' is-dense':'')+'" aria-label="'+(isTeam?'Рейтинг команд':'Личный рейтинг')+'">'+visible.map((r,i)=>{
-   const place=rankOf(r)>0?rankOf(r):i+1;
-   const name=isTeam?(r.name||r.label||'Команда'):(r.nickname||r.name||'Участник');
-   const detail=isTeam?(r.boost?.title||''):'';
-   return '<li class="finale-rank-row'+(place===1?' is-leader':'')+'"><span class="finale-rank-place" aria-label="Место '+place+'">'+place+'</span><div class="finale-rank-name"><strong>'+escapeText(name)+'</strong>'+(detail?'<small>'+escapeText(detail)+'</small>':'')+'</div><b class="finale-rank-score">'+QwizStage.fmt(r.score)+'</b></li>';
-  }).join('')+'</ol>'+(sorted.length>visible.length?'<p class="projection-rank-more">Ещё '+(sorted.length-visible.length)+' · полный рейтинг на устройствах игроков</p>':'');
- };
  $('projectionMain').innerHTML='<section class="projection-finale projection-finale-compact" aria-label="Итоги всей игры">'+
   '<div class="finale-heading"><div><span class="projection-eyebrow">QWIZ-PARTY / ФИНАЛ</span><h1>'+escapeText(title)+
   '</h1><p>'+escapeText(state.title||'Квиз')+' · '+QwizStage.countLabel(teams.length,{one:'команда',few:'команды',many:'команд'})+' · '+QwizStage.countLabel(players.length,{one:'участник',few:'участника',many:'участников'})+'</p></div>'+
@@ -214,15 +198,15 @@ function finalShow(state){
   '<div class="finale-summary"><div><i aria-hidden="true">?</i><strong>'+stats.length+'</strong><span>'+({one:'вопрос',few:'вопроса',many:'вопросов'})[new Intl.PluralRules('ru').select(stats.length)]+'</span></div>'+
   '<div><i aria-hidden="true">♙</i><strong>'+answered+'</strong><span>'+({one:'ответ',few:'ответа',many:'ответов'})[new Intl.PluralRules('ru').select(answered)]+' участников</span></div>'+
   '<div><i aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></i><strong>'+accuracy+'%</strong><span>верных ответов</span></div></div>'+
-  '<div class="projection-round-columns finale-rank-columns'+(teams.length>6?' is-dense':'')+'"><section class="stage-team-results"><h2><span class="finale-heading-icon" aria-hidden="true">♛</span>Рейтинг команд</h2><p class="finale-panel-caption">Финальные результаты игры</p>'+list(teams,true)+'</section>'+
-  '<section class="stage-player-results"><h2><span class="finale-heading-icon" aria-hidden="true">♙</span>Личный рейтинг</h2><p class="finale-panel-caption">Финальные результаты участников</p>'+list(players)+'</section></div>'+
+  '<div class="projection-round-columns finale-rank-columns'+(teams.length>6?' is-dense':'')+'"><section class="stage-team-results"><h2><span class="finale-heading-icon" aria-hidden="true">♛</span>Рейтинг команд</h2><p class="finale-panel-caption">Финальные результаты игры</p>' +QwizStage.rankingList(teams,{isTeam:true,dense:true})+'</section>'+
+  '<section class="stage-player-results"><h2><span class="finale-heading-icon" aria-hidden="true">♙</span>Личный рейтинг</h2><p class="finale-panel-caption">Финальные результаты участников</p>' +QwizStage.rankingList(players,{limit})+'</section></div>'+
   '<p class="projection-final-footnote">Полная статистика игры доступна каждому участнику на его устройстве.</p>'+
   // Preserve the original detailed report for optional post-game review.
   // It is collapsed during the short, readable public finale.
   '<details class="projection-finale-report"><summary>Подробные итоги · все команды, игроки и вопросы</summary>'+
   '<div class="projection-finale-report-content"><section class="stage-team-results"><h2>Все команды</h2>'+
-   QwizStage.teams(teams,{full:true,ranked:true})+'</section>'+
-  '<section class="stage-player-results"><h2>Все участники</h2>'+QwizStage.leaderboard(players,80)+'</section>'+
+   QwizStage.rankingList(teams,{isTeam:true,dense:true,showTime:true})+'</section>'+
+  '<section class="stage-player-results"><h2>Все участники</h2>'+QwizStage.rankingList(players,{showCorrect:true})+'</section>'+
   (stats.length?questionStats(stats):'<p class="stage-empty">Нет статистики вопросов.</p>')+
   '</div></details></section>';
 }

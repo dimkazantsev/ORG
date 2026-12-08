@@ -154,7 +154,7 @@ test('Phone displays synchronized card introductions, round rankings and full fi
   await expect(page.locator('.round-results-grid .round-more-count')).toHaveCount(1);
   await page.evaluate(()=>{window.roundFixture.phase='finished';ctx.gameRenderKey='';renderGame()});
   await expect(page.locator('#gameContent .player-final-results')).toBeVisible();
-  await expect(page.locator('#gameContent .player-final-results .habitat-team')).toHaveCount(5);
+  await expect(page.locator('#gameContent .player-final-results .finale-rank-list[aria-label="Рейтинг команд"] li')).toHaveCount(5);
  }
 });
 
@@ -640,8 +640,8 @@ test('Question and game results stay separated across phone, tablet and desktop'
   });
   expect(noRoundOverlap,JSON.stringify({width,height})).toBe(true);
   await page.evaluate(()=>{ctx.room.phase='finished';renderGame()});
-  await expect(card.locator('.player-final-results .player-leaderboard li')).toHaveCount(10);
-  const last=card.locator('.player-final-results .player-leaderboard li').last();
+  await expect(card.locator('.player-final-results .finale-rank-list[aria-label="Личный рейтинг"] li')).toHaveCount(10);
+  const last=card.locator('.player-final-results .finale-rank-list[aria-label="Личный рейтинг"] li').last();
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
  }
