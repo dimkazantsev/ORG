@@ -1,0 +1,47 @@
+name: QWIZ-TWIST / Topic covers QA
+on:
+  push:
+    paths:
+      - 'next/stage.js'
+      - 'next/app.js'
+      - 'next/presenter.js'
+      - 'next/round-topic-covers.test.mjs'
+      - '.github/workflows/round-topic-cover-qa.yml'
+  workflow_dispatch:
+jobs:
+  covers:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check syntax and cover mapping
+        run: |
+          node --check next/stage.js
+          node --check next/app.js
+          node --check next/presenter.js
+          node --check next/workspace.js
+          node --check next/card-sandbox.js
+          node --test next/round-topic-covers.test.mjs
+      - name: Install browser
+        run: |
+          npm install --no-save @playwright/test@1.56.1
+          npx playwright install ${{ matrix.browser }} --with-deps
+      - name: Check projector and phone covers
+        run: |
+          mkdir -p visual-artifacts
+          python3 -m http.server 8080 --bind 127.0.0.1 >/tmp/qwiz-cover-server.log 2>&1 &
+          npx playwright test next/projection-fit.spec.mjs next/player-layout.spec.mjs --grep 'Topic cover and actual title' --browser=${{ matrix.browser }} --reporter=list --workers=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: topic-covers-${{ matrix.browser }}
+          path: visual-artifacts/topic-cover-*.png
+          if-no-files-found: ignore
