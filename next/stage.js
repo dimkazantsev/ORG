@@ -5,7 +5,7 @@ window.QwizStage=(()=>{
  const miniGameRules={
  tug:{title:'Тап-баттл',who:'Все участники каждой команды.',how:'После отсчёта быстро нажимайте кнопку «ЖМИ» на своём телефоне.',goal:'Наберите как можно больше нажатий. Если включён учёт размера команд, применяется поправка на состав.'},
  captain:{title:'Дуэль капитанов',who:'Играют капитаны. Остальные участники наблюдают за прогрессом.',how:'Открывайте по две плитки и находите одинаковые символы. Всего 12 плиток и 6 пар.',goal:'Найдите все пары быстрее соперников. При равном времени учитывается число ходов.'},
- sequence_memory:{title:'Секретный код',who:'Каждый участник играет за свою команду.',how:'Запомните порядок символов, затем воспроизведите его и нажмите «Подтвердить».',goal:'За точное восстановление кода начисляются очки. Команды сравниваются по результату.'},
+ sequence_memory:{title:'Секретный код',who:'Каждый участник играет за свою команду.',how:'После 5 секунд подготовки запомните порядок символов, затем воспроизведите его и нажмите «Подтвердить».',goal:'За точное восстановление кода начисляются очки. Команды сравниваются по результату.'},
  russia_map:{title:'Карта России',who:'Каждый участник выполняет свои задания.',how:'Читайте вопрос, выбирайте регион на карте или вариант ответа и подтверждайте выбор.',goal:'Правильно решите как можно больше заданий за время раунда.'},
  rocket:{title:'Дино-забег',who:'Участники выбранных команд.',how:'Следите за препятствиями и нажимайте кнопку прыжка вовремя.',goal:'Преодолейте как можно больше препятствий.'},
  blitz:{title:'Русская рулетка',who:'Все допущенные к раунду участники.',how:'После отсчёта выберите один номер от 1 до 8. Выбор можно изменить до конца ставок.',goal:'Зелёная позиция — продолжаете игру. Красная — пропускаете следующий раунд.'}
@@ -698,7 +698,7 @@ window.QwizStage=(()=>{
   updateMemory(root,s,offset);
   if(s.phase==='question'&&s.cinema_wait_until&&!s.ends_at){
    const number=root.querySelector('#'+id);if(number)number.textContent=String(duration(s));
-   const clock=root.querySelector('.stage-clock');if(clock){clock.classList.remove('is-urgent');const label=clock.querySelector('.clock-warning');if(label)label.textContent='Ожидаем начало отрывка';const bar=clock.querySelector('.clock-track');bar?.setAttribute('aria-valuenow',String(duration(s)));if(bar?.firstElementChild)bar.firstElementChild.style.transform='scaleX(1)';}
+   const clock=root.querySelector('.stage-clock');if(clock){clock.classList.remove('is-urgent');const label=clock.querySelector('.clock-warning');if(label)label.textContent='Отвечать уже можно · таймер от проектора';const bar=clock.querySelector('.clock-track');bar?.setAttribute('aria-valuenow',String(duration(s)));if(bar?.firstElementChild)bar.firstElementChild.style.transform='scaleX(1)';}
    return duration(s);
   }
   const ms=Math.max(0,Date.parse(s.ends_at)-Date.now()-offset)||0,left=Math.ceil(ms/1000),total=duration(s);

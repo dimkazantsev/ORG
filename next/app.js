@@ -198,7 +198,7 @@ function updateConnectionHealth(connected){
  if(ctx.connectionNotice){notice('gameNotice','');ctx.connectionNotice=false;}
  if(ctx.reconnectRequiresState)return; // Wait for the actual fresh room response.
  const room=ctx.room;
- const canAnswer=!$('gameContent').dataset.cinemaHold&&!!room&&room.phase==='question'&&!room.paused&&!room.has_answer&&room.eligible!==false&&!ctx.answerPending&&remaining(room.ends_at)>0;
+ const canAnswer=!$('gameContent').dataset.cinemaHold&&!!room&&room.phase==='question'&&!room.paused&&!room.has_answer&&room.eligible!==false&&!ctx.answerPending&&(remaining(room.ends_at)>0||cinemaAnswerOpen(room));
  if(room?.phase==='question')QwizStage.updateClock(room,ctx.clockOffset,document,'playerTimer',false);
  const memoryLocked=!!room?.question?.flag_memory&&Number.isFinite(Date.parse(room.question.memory_until))&&Date.parse(room.question.memory_until)>Date.now()+ctx.clockOffset;
  for(const input of qa(connectionControls)){
@@ -349,6 +349,7 @@ async function createRoom(event){event.preventDefault();busy($('createRoomButton
  ctx.roomCode=code;storage.set('host-room',code);renderQrPanels();await refreshRoom();renderRoom();notice('createRoomNotice','');
  }catch(error){notice('createRoomNotice',error.message,'error')}finally{busy($('createRoomButton'),false)}}
 function phaseText(phase){return QwizStage.phaseLabel(phase)}
+function cinemaAnswerOpen(s){return s?.phase==='question'&&s.question?.kind==='video'&&!!s.cinema_wait_until&&!s.ends_at&&Date.parse(s.cinema_wait_until)>Date.now()+ctx.clockOffset}
 function remaining(date){if(!date)return 0;return Math.max(0,Math.ceil((Date.parse(date)-Date.now()-ctx.clockOffset)/1000))}
 function teamMarkup(teams){return (teams||[]).slice().sort((a,b)=>b.score-a.score).map((t,i)=>'<div class="team-row"><div><span class="team-flag">'+(i+1)+'</span> <strong>'+esc(t.name)+'</strong> <small>· '+esc(t.players)+' чел.</small></div><b>'+esc(t.score)+'</b></div>').join('')||'<p class="muted">Команд пока нет.</p>'}
 function renderRoom(){if(ctx.mode!=='studio')return;const s=ctx.room;const has=!!(s&&ctx.roomCode);
@@ -438,7 +439,7 @@ function roundScorePanel(view,title,final=false,endsAt=null){
   if(mobile&&!isTeam&&ownIndex>=3)indices.push(ownIndex);
   return '<ol class="round-score-list'+(isTeam?' team-matrix" style="--matrix-cols:'+QwizStage.matrixCols(a.length):'')+'">'+indices.map(i=>{
     const x=a[i],self=x.id===myRef,place=QwizStage.explicitRank(x.rank,i);
-    return '<li class="'+(self?'is-mine':'')+(place===1?' is-leader':'')+'"><span class="round-rank">'+place+
+    return '<li class="'+(self?'is-mine':'')+(place===1?' is-leader':'')+(place<=3?' result-medal-'+place:'')+'"><span class="round-rank">'+place+
       '</span><strong>'+esc(x.nickname||x.name||'Участник')+(self?'<small class="round-own-label">'+(isTeam?'Ваша команда':'Вы')+'</small>':'')+'</strong><b>'+
       value(x,isTeam)+'</b></li>';
    }).join('')+'</ol>'+
@@ -531,7 +532,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  const cue=s.phase+':'+s.index;if(cue!==ctx.gameCue){ctx.gameCue=cue;if(s.phase==='result')QwizStage.audio.play('reveal');else if(s.phase==='finished')QwizStage.audio.play(s.activity?.sound||'fanfare');else if(s.phase==='question')QwizStage.audio.play('pop')}
  $('playerTeamProgress').hidden=true;
  window.QwizArcade?.syncWallet(s,ctx);
- const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.roulette_skip,s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,
+ const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.roulette_skip,s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.question?.kind==='video'?!!s.ends_at:'',s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,
   s.phase==='lobby'&&s.team_lobby?.mode==='election'?JSON.stringify(s.team_lobby?.candidates||[]):''].join(':');
  if(ctx.gameRenderKey===renderKey)return;
  ctx.gameRenderKey=renderKey;
@@ -638,7 +639,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  }
  if(!question){el.innerHTML='<p class="placeholder">Ожидаем вопрос.</p>';return}
  const time=remaining(s.ends_at);
- const done=!!s.has_answer;const eligible=s.eligible!==false;const locked=s.phase!=='question'||done||time===0||!eligible||!!s.paused;
+ const done=!!s.has_answer;const eligible=s.eligible!==false;const locked=s.phase!=='question'||done||(time===0&&!cinemaAnswerOpen(s))||!eligible||!!s.paused;
  const richKind=question.kind||'single';
  const richLocked=locked;
  const picked=ctx.pickedAnswer?.room_id===s.room_id&&ctx.pickedAnswer?.index===s.index
@@ -660,7 +661,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
      ?'<div class="result-flag-image"><img src="'+esc(s.answer.image_url)+'" alt="Правильный флаг государства" decoding="async"></div>'
      :'<h2>'+esc(s.answer?.text||gameRichResult(question).replace(/^Правильный ответ: /,''))+'</h2>')+
  (question.flag_assembly?'<p class="assembly-verdict" id="assemblyVerdict" role="status">Проверяем ваш ответ…</p>':'')+
- ((question.explanation||s.answer?.explanation)?'<p>'+esc(question.explanation||s.answer.explanation)+'</p>':'')+'</section>'+(question.flag_assembly?'':personalResults(s)):optsMarkup+'<p class="notice player-answer-confirmation'+(done?' success':'')+'" role="status" aria-live="polite">'+(done?'Ответ принят.':time===0?(s.cinema_wait_until&&!s.ends_at?'Ожидаем начало отрывка.':'Приём ответов завершён.') :'')+'</p>')+'</div></div>';
+ ((question.explanation||s.answer?.explanation)?'<p>'+esc(question.explanation||s.answer.explanation)+'</p>':'')+'</section>'+(question.flag_assembly?'':personalResults(s)):optsMarkup+'<p class="notice player-answer-confirmation'+(done?' success':'')+'" role="status" aria-live="polite">'+(done?'Ответ принят.':time===0&&!cinemaAnswerOpen(s)?'Приём ответов завершён.' :'')+'</p>')+'</div></div>';
  // Keep the same player mounted when the answer or timer state changes.
  const rutube=QwizStage.rutubeSegment(question.media_url);
  const sceneKey=s.phase==='question'&&(rutube||['audio','video'].includes(richKind)&&clip)
@@ -699,7 +700,7 @@ async function advance(action){const s=ctx.room;if(!s)return;busy($('host'+({sta
   await rpc('qwiz_party_control',{p_room:s.room_id,p_action:action});signal('phase');await refreshRoom();if(action==='finish')tab('results');
  }catch(e){notice('hostNotice',e.message,'error')}finally{for(const b of ['hostStart','hostReveal','hostNext','hostFinish'])busy($(b),false)}}
 async function assign(playerId,teamId){if(!ctx.room||ctx.room.phase!=='lobby')return;try{await rpc('org_next_assign',{p_room:ctx.room.room_id,p_player:playerId,p_team:teamId});signal('team');await refreshRoom()}catch(e){notice('hostNotice',e.message,'error')}}
-async function submitAnswer(choice){if($('gameContent').dataset.cinemaHold||ctx.room?.cinema_wait_until&&!ctx.room?.ends_at)return;if(ctx.mode!=='game'||!ctx.room||ctx.room.phase!=='question'||ctx.room.paused||ctx.room.has_answer||ctx.answerPending)return;if(!navigator.onLine){updateConnectionHealth(false);return}if(ctx.connectionStale)updateConnectionHealth(false);ctx.answerPending=true;
+async function submitAnswer(choice){if($('gameContent').dataset.cinemaHold||(!cinemaAnswerOpen(ctx.room)&&remaining(ctx.room?.ends_at)===0))return;if(ctx.mode!=='game'||!ctx.room||ctx.room.phase!=='question'||ctx.room.paused||ctx.room.has_answer||ctx.room.eligible===false||ctx.answerPending)return;if(!navigator.onLine){updateConnectionHealth(false);return}if(ctx.connectionStale)updateConnectionHealth(false);ctx.answerPending=true;
  ctx.pickedAnswer={room_id:ctx.room.room_id,index:ctx.room.index,choice};
  const buttons=qa('#gameContent [data-answer]');
  buttons.forEach(x=>{
@@ -735,7 +736,7 @@ async function submitAnswer(choice){if($('gameContent').dataset.cinemaHold||ctx.
    else notice('gameNotice',ctx.connectionStale?'Связь прервана. После восстановления проверьте ответ и отправьте его, если время ещё не вышло.':e.message,'error');
   }finally{ctx.answerPending=false;buttons.forEach(x=>busy(x,false));lockDisconnectedAnswers()}}
 async function submitRichAnswer(){
- if($('gameContent').dataset.cinemaHold)return;
+ if($('gameContent').dataset.cinemaHold||(!cinemaAnswerOpen(ctx.room)&&remaining(ctx.room?.ends_at)===0))return;
  const s=ctx.room,q=s?.question;if(!s||!q||s.phase!=='question'||s.paused||s.has_answer||s.eligible===false||ctx.answerPending)return;if(!navigator.onLine){updateConnectionHealth(false);return}if(ctx.connectionStale)updateConnectionHealth(false);
  const kind=q.kind||'single';let payload={};
  if(q.flag_assembly){
@@ -834,7 +835,7 @@ function updateClocks(){
  if(!['question','result'].includes(ctx.room?.phase))return;
  const seconds=QwizStage.updateClock(ctx.room,ctx.clockOffset,document,'playerTimer');text('hostTimer',seconds);
  lockDisconnectedAnswers();
- if(seconds===0&&! (ctx.room.cinema_wait_until&&!ctx.room.ends_at)){
+ if((seconds===0||ctx.room.cinema_wait_until&&!ctx.room.ends_at)&&!cinemaAnswerOpen(ctx.room)){
   QwizStage.cancelAssemblyDrag?.($('gameContent'));
   for(const button of qa('#gameContent [data-answer],#gameContent [data-submit-rich],#gameContent #richSpot'))button.disabled=true;
   scheduleDeadlineRefresh(700);
