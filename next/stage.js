@@ -244,6 +244,7 @@ window.QwizStage=(()=>{
    finished=true;clearTimeout(watchdog);clearTimeout(nudge);
    command('player:pause');frame.remove();mode('ended');
    show('Отрывок закончился.');settled();session.abort();observer.disconnect();
+   if(box.closest('[data-cinema-managed]')&&box.dataset.fallback)replaceCinema(box);
   }
   function armStartupFallback(){
    clearTimeout(startupTimer);
@@ -463,8 +464,9 @@ window.QwizStage=(()=>{
     video.addEventListener('error',fail,{once:true});
     video.addEventListener('timeupdate',()=>{
      if(video.currentTime>lastTime&&!video.paused){lastTime=video.currentTime;cinemaSignal(video,'video');arm(4000);}
+     if(video.currentTime>=sceneSeconds){clearTimeout(watchdog);video.pause();if(video.closest('[data-cinema-managed]'))replaceCinema(video);}
     });
-    video.addEventListener('ended',()=>clearTimeout(watchdog),{once:true});
+    video.addEventListener('ended',()=>{clearTimeout(watchdog);if(video.closest('[data-cinema-managed]'))replaceCinema(video);},{once:true});
     if(video.error)fail();
     video.addEventListener('canplay',start,{once:true});start();
    }
@@ -479,7 +481,7 @@ window.QwizStage=(()=>{
    if(marker){const observer=new ResizeObserver(()=>{if(picture.isConnected)fit();else observer.disconnect()});observer.observe(picture)}
   }
  }
- const duration=s=>s.phase==='question'&&s.cinema_wait_until?10:Number(s.duration||s.question?.duration)||Math.max(1,Math.ceil((Date.parse(s.ends_at)-Date.now())/1000))||30;
+ const duration=s=>Number(s.duration||s.question?.duration)||Math.max(1,Math.ceil((Date.parse(s.ends_at)-Date.now())/1000))||30;
  function clockMarkup(s,id='stageTimer'){return '<div class="stage-clock" data-phase="'+esc(s.phase)+'"><div class="clock-label">'+(s.phase==='result'?'Следующий этап через':'Время на ответ')+'</div><div class="clock-value"><strong id="'+id+'">0</strong><span>сек.</span></div><div class="clock-track" role="progressbar" aria-label="Оставшееся время" aria-valuemin="0" aria-valuemax="'+duration(s)+'"><span></span></div><span class="clock-warning" aria-live="polite"></span></div>'}
  const audio={context:null,enabled:(()=>{try{return localStorage.getItem('qwiz-audio-preference-v1')!=='off'}catch{return true}})(),volume:.45,voices:new Set(),lastTick:'',unlocking:null,activated:false,audioEpoch:0,shotBuffer:null,musicTimer:null,musicKey:'',themeTimer:null,themeWanted:false,themeStep:0,
   // Do not create or resume Web Audio before a trusted user action. Safari can
@@ -699,9 +701,9 @@ window.QwizStage=(()=>{
  function updateClock(s,offset=0,root=document,id='stageTimer',withSound=true){
   updateMemory(root,s,offset);
   if(s.phase==='question'&&s.cinema_wait_until&&!s.ends_at){
-   const number=root.querySelector('#'+id);if(number)number.textContent='10';
-   const clock=root.querySelector('.stage-clock');if(clock){clock.classList.remove('is-urgent');const label=clock.querySelector('.clock-warning');if(label)label.textContent='Ожидаем начало отрывка';const bar=clock.querySelector('.clock-track');bar?.setAttribute('aria-valuenow','10');if(bar?.firstElementChild)bar.firstElementChild.style.transform='scaleX(1)';}
-   return 10;
+   const number=root.querySelector('#'+id);if(number)number.textContent=String(duration(s));
+   const clock=root.querySelector('.stage-clock');if(clock){clock.classList.remove('is-urgent');const label=clock.querySelector('.clock-warning');if(label)label.textContent='Ожидаем начало отрывка';const bar=clock.querySelector('.clock-track');bar?.setAttribute('aria-valuenow',String(duration(s)));if(bar?.firstElementChild)bar.firstElementChild.style.transform='scaleX(1)';}
+   return duration(s);
   }
   const ms=Math.max(0,Date.parse(s.ends_at)-Date.now()-offset)||0,left=Math.ceil(ms/1000),total=duration(s);
   const number=root.querySelector('#'+id);if(number)number.textContent=left;

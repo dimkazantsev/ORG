@@ -245,7 +245,7 @@ function projectionAssemblyPalette(question){
 }
 function questionScene(state){
  const q=state.question;
- const media=q.kind==='video'?(state.phase!=='question'?'':QwizStage.videoMarkup(q.media_url,'projection-video',q.illustration_url,state.cinema_mode==='frame')):
+ const media=q.kind==='video'?(state.phase!=='question'?'':QwizStage.videoMarkup(q.media_url,'projection-video',q.illustration_url,state.cinema_mode==='frame'||(!cardPreview&&query.get('embedded')==='1'))):
   q.kind==='audio'?QwizStage.audioMarkup(q.media_url,'projection-audio'):'';
  // Projector displays choice pictures during the question without answer markers.
  // Server reveals the correct answer only after the result phase begins.
@@ -463,7 +463,7 @@ let cinemaReadyPending=null;
 async function reportCinemaReady(mode){
  const s=latestCinemaProjectionState;
  if(cardPreview||new URLSearchParams(location.search).get('embedded')==='1'||!ctx.client||s?.phase!=='question'||!s.cinema_wait_until||s.paused)return;
- if(mode==='video'&&s.ends_at||mode==='frame'&&s.ends_at&&s.cinema_mode==='frame')return;
+ if((mode==='video'||mode==='skip')&&s.ends_at||mode==='frame'&&s.ends_at&&s.cinema_mode==='frame')return;
  const key=JSON.stringify([s.code,s.index,s.cinema_wait_until,mode]);
  if(cinemaReadyPending===key)return;cinemaReadyPending=key;
  try{

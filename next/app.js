@@ -649,7 +649,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  if(richKind==='hotspot'&&s.phase==='question'){interactive=optsMarkup.match(/<button type="button" id="richSpot"[\s\S]*?<\/button>/)?.[0]||'';optsMarkup=optsMarkup.replace(interactive,'').replace(/<p class="muted-small">[\s\S]*?<\/p>/,'')}
  const hint=s.phase==='question'?(optsMarkup.match(/^<p class="muted-small">[\s\S]*?<\/p>/)?.[0]||''):'';
  if(hint)optsMarkup=optsMarkup.slice(hint.length);
- const clip=richKind==='video'?(s.phase!=='question'?'':QwizStage.videoMarkup(question.media_url,'rich-media',question.illustration_url,s.cinema_mode==='frame')):
+ const clip=richKind==='video'?(s.phase!=='question'?'':QwizStage.videoMarkup(null,'rich-media',question.illustration_url,true)):
   richKind==='audio'?QwizStage.audioMarkup(question.media_url,'rich-media'):'';
  const media=clip||QwizStage.rutubeSegment(question.media_url)?'':QwizStage.illustration(question,s.answer,interactive);
  const markup='<div class="player-question-top"><span class="eyebrow">Вопрос '+(s.index+1)+' / '+s.total+'</span>'+QwizStage.clockMarkup(s,'playerTimer')+'</div><div class="player-question-layout"><div class="player-prompt">'+media+'<h1>'+QwizStage.promptContent(question.prompt)+'</h1>'+clip+hint+'</div><div class="player-responses">'+
@@ -665,7 +665,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  // Keep the same player mounted when the answer or timer state changes.
  const rutube=QwizStage.rutubeSegment(question.media_url);
  const sceneKey=s.phase==='question'&&(rutube||['audio','video'].includes(richKind)&&clip)
-  ?JSON.stringify([s.room_id||s.code,s.index,question.media_url,s.cinema_mode==='frame',s.cinema_wait_until||'']):'';
+  ?JSON.stringify([s.room_id||s.code,s.index,richKind==='video'?question.illustration_url:question.media_url]):'';
  if(sceneKey&&sceneKey===el.dataset.cinemaKey&&el.querySelector('.player-prompt :is(.qwiz-rutube,.qwiz-question-audio,.qwiz-cinema-fallback,video)')){
   const blocks=document.createElement('template');blocks.innerHTML=markup;
   for(const sel of ['.player-question-top','.player-responses'])
