@@ -103,3 +103,24 @@
 /* Scores remain readable and complete even when the value exceeds the column. */
 #projectionMain>.projection-round-results .projection-round-leaders li>b{display:block;justify-self:stretch;width:100%;box-sizing:border-box;white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important;letter-spacing:normal;min-width:0;max-width:100%;text-align:right}
 #projectionMain>.projection-round-results .projection-round-leaders li>b.is-long-score{font-size:.76em!important;line-height:1.25}
+
+/* Round-only finish styling: medal hierarchy, calm lavender, compact dense teams. */
+.round-results-page,.projection-round-results{--result-gold:#8a5a12;--result-silver:#4a5e78;--result-bronze:#945035}
+.round-results-page>h1,.projection-round-results>h1{background:linear-gradient(110deg,#5631a8,#8054d7);background-clip:text;-webkit-background-clip:text;color:transparent}
+.round-results-page>.eyebrow,.projection-round-results>.projection-eyebrow{align-self:center;background:#ede5ff;padding:5px 12px;border-radius:999px;line-height:1.2}
+.round-results-page .round-results-grid>section,#projectionMain>.projection-round-results .projection-round-columns>section{border-color:#ded5f2;background:linear-gradient(145deg,#fff 65%,#f8f5ff);box-shadow:0 4px 14px #44316b09}
+.round-results-page .round-score-list.team-matrix,#projectionMain>.projection-round-results .team-matrix-results{display:grid!important;grid-template-columns:repeat(var(--matrix-cols,3),minmax(0,1fr));gap:7px!important;align-items:stretch}
+.round-results-page .round-score-list.team-matrix>li,#projectionMain>.projection-round-results .team-matrix-card{width:auto!important;max-width:none!important;min-width:0;box-sizing:border-box;background:#fff;border:1px solid #e5dff2;box-shadow:inset 0 3px 0 #d8caef}
+.round-results-page .round-score-list.team-matrix>li.is-leader,#projectionMain>.projection-round-results .team-matrix-card.is-leader{background:linear-gradient(150deg,#fff8e6,#fff);border-color:#e7c77a;box-shadow:inset 0 3px 0 #d4a346}
+.round-results-page .round-score-list li.result-medal-1 .round-rank,#projectionMain>.projection-round-results :is(.team-matrix-card,.projection-round-leaders li).is-leader>span:first-child{background:#f6df9e;color:var(--result-gold)}
+.round-results-page .round-score-list li.result-medal-2 .round-rank,#projectionMain>.projection-round-results :is(.team-matrix-card,.projection-round-leaders li):nth-child(2):not(.is-leader)>span:first-child{background:#e0e9f4;color:var(--result-silver)}
+.round-results-page .round-score-list li.result-medal-3 .round-rank,#projectionMain>.projection-round-results :is(.team-matrix-card,.projection-round-leaders li):nth-child(3):not(.is-leader)>span:first-child{background:#f5dfd3;color:var(--result-bronze)}
+.round-results-page .round-score-list.team-matrix>li>strong,#projectionMain>.projection-round-results .team-matrix-name{overflow-wrap:anywhere;white-space:normal;line-height:1.15;min-width:0}
+.round-results-page .round-score-list.team-matrix>li>b,#projectionMain>.projection-round-results .team-matrix-score{color:#5734a3;font-weight:850;letter-spacing:-.025em}
+.round-results-page .round-results-next,#projectionMain>.projection-round-results>p:last-child{background:linear-gradient(100deg,#f0e8ff,#e9edff);border:1px solid #e2d8f9}
+@media(max-width:680px){
+ .round-results-page .round-score-list.team-matrix,#projectionMain>.projection-round-results .team-matrix-results{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ .round-results-page .round-score-list.team-matrix:has(>li:only-child),#projectionMain>.projection-round-results .team-matrix-results:has(>li:only-child){grid-template-columns:minmax(0,1fr)!important}
+ .player-compact #gameView .round-results-page .round-score-list.team-matrix>li{padding:8px!important;min-height:74px!important}
+}
+@media(min-width:681px) and (max-width:900px){.round-results-page .round-score-list.team-matrix,#projectionMain>.projection-round-results .team-matrix-results{grid-template-columns:repeat(3,minmax(0,1fr))!important}}

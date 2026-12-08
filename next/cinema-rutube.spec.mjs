@@ -82,6 +82,8 @@ test('student sees a stable still, never loads RUTUBE, and reveals results immed
  await page.goto(origin+'/next/');
  await page.evaluate(src=>{ctx.mode='game';ctx.room={phase:'question',code:'A0000001',room_id:'test',index:0,total:2,duration:30,ends_at:new Date(Date.now()+30000).toISOString(),teams:[],question:{kind:'video',prompt:'Из какого фильма отрывок?',options:['А','Б','В','Г'],media_url:src+'?t=28&stopTime=38',illustration_url:'https://example.com/frame.jpg'}};renderGame();},embed);
  await expect(page.locator('#gameContent .qwiz-cinema-fallback img')).toBeVisible();
+ await page.evaluate(()=>{ctx.room.ends_at=null;ctx.room.cinema_wait_until=new Date(Date.now()+35000).toISOString();renderGame()});
+ await expect(page.locator('#gameContent [data-answer]').first()).toBeEnabled();
  await page.evaluate(()=>{window.firstStill=document.querySelector('#gameContent .qwiz-cinema-fallback img');ctx.room.has_answer=true;renderGame();});
  expect(await page.evaluate(()=>window.firstStill===document.querySelector('#gameContent .qwiz-cinema-fallback img'))).toBe(true);
  await expect(page.locator('.player-answer-confirmation')).toHaveText('Ответ принят.');

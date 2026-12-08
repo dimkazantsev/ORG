@@ -42,7 +42,7 @@ window.QwizSecretCode=(()=>{
   }else{delete center.dataset.symbolFrame;center.textContent=data.phase==='answer'?'🔒':'✦';}
   tick(tr);
   progress.textContent=data.phase==='show'?data.index+' / '+data.length:
-    data.phase==='prepare'?'Первый символ появится через несколько секунд':
+    data.phase==='prepare'?'Первый символ — после отсчёта':
     data.phase==='ready'?'Запомните порядок символов, затем воспроизведите его и нажмите «Подтвердить».':
     data.phase==='answer'?'Воспроизведите показанный код':
     'Ответили '+Number(data.answer_count||0)+' участников';
