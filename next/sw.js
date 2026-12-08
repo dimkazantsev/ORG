@@ -1,6 +1,6 @@
 /* QWIZ-TWIST PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-20261209-audio-captain-fit-v160';
+const VERSION='qwiz-pwa-shell-20261209-audio-captain-fit-v161';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const FRAMES=VERSION+'-frames';

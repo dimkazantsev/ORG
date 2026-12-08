@@ -23,7 +23,7 @@ window.QwizStage=(()=>{
  // Keep full labels, shrinking only when their actual available width requires it.
  const fitSelector=".team-matrix-name,.habitat-team>strong,.team-confirm-card strong,.my-team-identity strong,.team-board-heading strong,.projection-ready-team strong,.host-rank-label,.host-rank-name:not(:has(.host-rank-label)),.team-card-head h4,.moderator-slide-metrics>div>span,.moderator-choice:not(.has-flag):not(.has-stripes)>span:not(.host-correct-label),#playerTeamName,.my-team-identity strong,.finale-rank-name>strong,.round-score-list>li>strong,.team-row>div>strong,.projection-answer-text,.option>span:last-child:not(.letter),.rich-choice>span:last-child:not(.letter),.projection-option>span:last-child:not(.letter),.card-play-answer>span:last-child:not(.card-play-letter),.flag-choice-label,.arcade-rank-name,.geo-choice-label,.arcade-choices button>span:last-child:not(.arcade-choice-letter),.moderator-live-team>span,.moderator-option-text,.card-play-choice,.projection-ranking li>strong,.start-team-list strong";
  const fitCache=new WeakMap();
- const fitContext=document.createElement('canvas').getContext('2d');
+ const fitContext=document.createElement?.('canvas')?.getContext?.('2d')||null;
  let fitFrame=0;
  function fitLabels(){
   fitFrame=0;if(!fitContext)return;
@@ -59,7 +59,7 @@ window.QwizStage=(()=>{
   window.addEventListener('resize',scheduleLabelFit,{passive:true});
   document.fonts?.ready.then(()=>{for(const el of document.querySelectorAll(fitSelector))fitCache.delete(el);scheduleLabelFit()});
  }
- if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initLabelFit,{once:true});else initLabelFit();
+ if(fitContext){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initLabelFit,{once:true});else initLabelFit();}
  const fmt=n=>Math.round(Number(n)||0).toLocaleString('ru-RU',{maximumFractionDigits:0});
  const capitalize=value=>{const text=String(value??'');return text.charAt(0).toLocaleUpperCase('ru-RU')+text.slice(1)};
  const countLabel=(value,forms)=>Number(value||0).toLocaleString('ru-RU')+' '+forms[new Intl.PluralRules('ru').select(Number(value)||0)];

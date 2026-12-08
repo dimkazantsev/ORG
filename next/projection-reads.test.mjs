@@ -19,7 +19,7 @@ function fixture(src=source){
   document:doc,navigator:{onLine:true},window:{addEventListener:(event,fn)=>{events[event]=fn;}},
   setTimeout:schedule,clearTimeout:id=>nodes.delete(id),
   setInterval(fn,ms){const tick=()=>{fn();schedule(tick,ms);};schedule(tick,ms);},
-  updateProjectorClock(){return deadlines;},showError(){},clearError(){},render(){}};
+  updateProjectorClock(){return deadlines;},syncQuestionAudio(){},showError(){},clearError(){},render(){}};
  const sync=src.slice(src.indexOf('async function refresh('),src.indexOf('function subscribe()'));
  const init=src.slice(src.indexOf('// Realtime phase broadcasts remain immediate'),src.indexOf("window.addEventListener('resize'"));
  const api=runInNewContext(sync+'\nfunction install(){\n'+init+'\n({refresh,scheduleProjectionRefresh,install});',env);
