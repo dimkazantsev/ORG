@@ -1963,3 +1963,9 @@ body:fullscreen .projection-shell{height:100dvh}
 #projectionMain .finale-rank-score{white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important}
 
 #projectionMain .projection-question-only .projection-question-flow>.qwiz-cinema-fallback.projection-video{width:min(100%,680px);max-height:32dvh;align-self:center}#projectionMain .projection-question-only:not(.is-result) .projection-question-flow>figure.flag-media-frame{width:min(100%,620px)!important}#projectionMain .projection-question-only:not(.is-result) .projection-question-flow>figure.flag-media-frame .question-picture>img.question-art{max-width:100%;object-fit:contain}
+
+/* Cinema still rounds only: a larger uncropped image, with the same fixed clock and answer track. */
+@media(min-width:701px){
+ #projectionMain .projection-question-only.is-cinema-still .projection-question-flow:has(>figure.question-frame){grid-template-rows:clamp(95px,14dvh,155px) minmax(0,min(34dvh,420px)) minmax(0,1fr)}
+ #projectionMain .projection-question-only.is-cinema-still .projection-question-flow>figure.question-frame.flag-media-frame{width:min(100%,780px)!important}
+}

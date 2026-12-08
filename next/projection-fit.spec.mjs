@@ -588,6 +588,7 @@ for(const [width,height] of [[1024,768],[1280,720],[1920,1080],[3840,2160]]){
     for(const card of el.children){const b=card.getBoundingClientRect();let row=rows.find(r=>Math.abs(r.top-b.top)<2);if(!row){row={top:b.top,left:b.left,right:b.right,bottom:b.bottom};rows.push(row)}else{row.right=b.right;row.bottom=Math.max(row.bottom,b.bottom)}}
     const widths=Array.from(el.children,card=>card.getBoundingClientRect().width);const panel=el.closest('section'),other=panel?.nextElementSibling;return {centered:rows.every(r=>Math.abs((r.left+r.right-bounds.left-bounds.right)/2)<4),fits:rows.every(r=>r.top>=main.top-4&&r.bottom<=main.bottom+4&&r.left>=main.left-4&&r.right<=main.right+4),rows:rows.length,equalWidths:Math.max(...widths)-Math.min(...widths)<2,soloBounded:widths[0]<bounds.width*.85,panelRatio:other?panel.getBoundingClientRect().width/other.getBoundingClientRect().width:0};
    });
+   expect(await matrix.evaluate(el=>parseFloat(getComputedStyle(el).rowGap)),'card spacing: '+n).toBeGreaterThanOrEqual(10);
    expect(geometry.centered,'centered: '+n).toBeTruthy();
    expect(geometry.fits,'visible: '+n).toBeTruthy();
    expect(geometry.rows,'rows: '+n).toBe(Math.ceil(n/[0,1,2,3,2,3,3,4,4,3,5,4,4,5,5,5][n]));
@@ -648,4 +649,25 @@ test('Detailed finale and matrix preserve server ranks and complete lists',async
  await expect(report.locator('.stage-player-results .finale-rank-row')).toHaveCount(40);
  await expect(report.locator('.stage-team-results .finale-rank-place').last()).toHaveText('3');
  await expect(report.locator('.stage-player-results .finale-rank-place').last()).toHaveText('40');
+});
+
+test('Cinema stills are larger than ordinary pictures without hiding options',async({page})=>{
+ const imageUrl='https://assets.example.test/movie-still.svg';
+ await page.route(imageUrl,route=>route.fulfill({status:200,contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720"><rect width="1280" height="720" fill="#8260ad"/></svg>'}));
+ for(const [width,height] of [[1280,720],[1920,1080]]){
+  await page.setViewportSize({width,height});
+  const sizes=[];
+  for(const topic of ['Общие вопросы','Кино и мультфильмы']){
+   await page.evaluate(({topic,imageUrl})=>{
+    ctx.renderKey='';render({code:'A1B2C3D4',phase:'question',index:0,total:10,ends_at:new Date(Date.now()+60000).toISOString(),question:{kind:'single',topic,prompt:'Из какого фильма этот кадр?',illustration_url:imageUrl,options:['Первый','Второй','Третий','Четвёртый']},teams:[],players:[],screen_settings:{sound_enabled:false,volume:0}});
+   },{topic,imageUrl});
+   const scene=page.locator('.projection-question-only');
+   await expect.poll(()=>scene.getAttribute('data-fitted-zoom')).not.toBeNull();
+   const img=scene.locator('.question-frame img');await expect(img).toBeVisible();await img.evaluate(e=>e.decode());
+   await expect(scene.locator('.projection-option')).toHaveCount(4);
+   const g=await scene.evaluate(el=>{const b=el.querySelector('.question-frame img').getBoundingClientRect(),v=el.querySelector('.projection-question-viewport').getBoundingClientRect(),o=[...el.querySelectorAll('.projection-option')].map(x=>x.getBoundingClientRect());return {height:b.height,contain:b.top>=v.top-3&&b.bottom<=v.bottom+3&&b.left>=v.left-3&&b.right<=v.right+3,options:o.every(x=>x.top>=b.bottom-3&&x.bottom<=v.bottom+3&&x.left>=v.left-3&&x.right<=v.right+3)}});
+   expect(g.contain).toBe(true);expect(g.options).toBe(true);sizes.push(g.height);
+  }
+  expect(sizes[1]).toBeGreaterThan(sizes[0]*1.08);
+ }
 });

@@ -109,7 +109,7 @@
 .round-results-page>h1,.projection-round-results>h1{background:linear-gradient(110deg,#5631a8,#8054d7);background-clip:text;-webkit-background-clip:text;color:transparent}
 .round-results-page>.eyebrow,.projection-round-results>.projection-eyebrow{align-self:center;background:#ede5ff;padding:5px 12px;border-radius:999px;line-height:1.2}
 .round-results-page .round-results-grid>section,#projectionMain>.projection-round-results .projection-round-columns>section{border-color:#ded5f2;background:linear-gradient(145deg,#fff 65%,#f8f5ff);box-shadow:0 4px 14px #44316b09}
-.round-results-page .round-score-list.team-matrix,#projectionMain>.projection-round-results .team-matrix-results{display:flex!important;--matrix-gap:7px;gap:var(--matrix-gap)!important;align-items:stretch}
+.round-results-page .round-score-list.team-matrix,#projectionMain>.projection-round-results .team-matrix-results{display:flex!important;--matrix-gap:clamp(10px,.8vw,16px);gap:var(--matrix-gap)!important;align-items:stretch}
 .round-results-page .round-score-list.team-matrix>li,#projectionMain>.projection-round-results .team-matrix-card{min-width:0;box-sizing:border-box;background:#fff;border:1px solid #e5dff2;box-shadow:inset 0 3px 0 #d8caef}
 .round-results-page .round-score-list.team-matrix>li.is-leader,#projectionMain>.projection-round-results .team-matrix-card.is-leader{background:linear-gradient(150deg,#fff8e6,#fff);border-color:#e7c77a;box-shadow:inset 0 3px 0 #d4a346}
 .round-results-page .round-score-list li.result-medal-1 .round-rank,#projectionMain>.projection-round-results :is(.team-matrix-card,.projection-round-leaders li).is-leader>span:first-child{background:#f6df9e;color:var(--result-gold)}
@@ -126,3 +126,7 @@
 
 
 @media(max-width:680px){.round-results-page .round-score-list.team-matrix>li,#projectionMain>.projection-round-results .team-matrix-results>li{--matrix-effective-cols:min(var(--matrix-cols,1),2)}}
+
+/* Breathe between cards, not inside them. The shared flex basis uses --matrix-gap,
+   so all 1–15 team layouts keep their original column count and centering. */
+.round-results-page .round-score-list:not(.team-matrix),#projectionMain>.projection-round-results .projection-round-leaders{gap:8px!important}
