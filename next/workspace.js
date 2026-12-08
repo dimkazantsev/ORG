@@ -238,18 +238,157 @@ const cinemaModes={frames:'Стоп-кадры',clips:'10-секундные о�
 const isCinemaName=name=>name===cinemaTopic||name==='Стоп-кадр: кино и мультфильмы';
 const isCinemaTopic=id=>!!id&&state.topics.some(t=>t.id===id&&isCinemaName(t.name));
 const isCinemaQuestion=q=>q?.solution?.cinema===true&&['single','video'].includes(q.kind);
-function cinemaEditorMode(enabled){
- const label=$('editMechanicLabel'),select=$('editKind');
- if(enabled){
-  select.replaceChildren(createOption('cinema','Кадр, фрагмент или текст'));
-  $('editMechanicTitle').textContent='Формат киновопроса';
- }else if(select.options.length<=1){
-  select.replaceChildren(...flagModes.map(([id,title,ready])=>{
-   const option=createOption(id,title+(ready?'':' · в разработке'));option.disabled=!ready;return option;
-  }));
-  $('editMechanicTitle').textContent='Механика «Флаги мира»';
+const generalGroups=[
+ ['Выбор ответа',[['single','Один правильный ответ'],['multi','Несколько правильных ответов'],['boolean','Верно / неверно'],['poll','Опрос без правильного ответа']]],
+ ['Ответ участника',[['text','Открытый текстовый ответ'],['number','Число'],['estimate','Число с допустимой погрешностью'],['date','Дата'],['riddle','Загадка'],['puzzle','Головоломка'],['blitz','Блиц-вопрос']]],
+ ['Логика и последовательность',[['match','Сопоставление пар'],['order','Упорядочивание'],['sequence','Последовательность']]],
+ ['Медиа и визуальные задания',[['image','Изображение / картина'],['portrait','Портрет'],['audio','Аудио / музыка'],['video','Видео'],['map','Карта / схема'],['hotspot','Точка на изображении']]]
+];
+const generalKinds=new Set(generalGroups.flatMap(([,items])=>items.map(([key])=>key)));
+const generalChoice=new Set(['single','multi','boolean','poll','image','portrait','audio','video','map']);
+const generalMedia=new Set(['image','portrait','audio','video','map','hotspot']);
+const generalOrder=new Set(['match','order','sequence']);
+const generalMode=kind=>'general:'+kind;
+const isGeneralMode=mode=>mode.startsWith('general:')&&generalKinds.has(mode.slice(8));
+function defaultQuestionMode(topic){
+ if(isFlagTopic(topic))return 'country';
+ if(isCinemaTopic(topic))return 'cinema';
+ const name=state.topics.find(t=>t.id===topic)?.name||'';
+ if(/гимн|музык|композитор/i.test(name))return generalMode('audio');
+ if(/портрет|лица и/i.test(name))return generalMode('portrait');
+ if(/картин|достопримечатель/i.test(name))return generalMode('image');
+ return generalMode('single');
+}
+function configureQuestionModes(){
+ const select=$('editKind');
+ const group=(label,items)=>{const g=document.createElement('optgroup');g.label=label;items.forEach(([id,title])=>g.append(createOption(id,title)));return g};
+ select.replaceChildren(...generalGroups.map(([label,items])=>group(label,items.map(([id,title])=>[generalMode(id),title]))),
+ group('Кино и мультфильмы',[['cinema','Кадр или 10-секундный отрывок']]),
+ group('Специальные механики флагов',flagModes.filter(x=>x[2])));
+ $('editMechanicTitle').textContent='Тип задания';
+}
+function generalHttps(value){
+ try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password}catch{return false}
+}
+function generalAnswerEditor(kind,question){
+ const sol=question?.solution||{}, opts=question?.options||[];
+ const root=$('answerEditor');
+ const choice=generalChoice.has(kind), ordered=generalOrder.has(kind), media=generalMedia.has(kind);
+ const count=kind==='boolean'?2:opts.length|| (ordered?3:4);
+ const max=ordered?12:6;
+ const row=(i,value='',second='')=>{
+  const checked=kind==='multi'?sol.correct_indices?.includes(i):sol.correct===i;
+  const mark=choice&&kind!=='poll'?'<label class="qe-mark"><input type="'+(kind==='multi'?'checkbox':'radio')+'" name="qeCorrect" data-qe-correct '+(checked?'checked':'')+'><span class="sr-only">Правильный ответ '+(i+1)+'</span></label>':'';
+  return '<div class="qe-option">'+mark+'<span class="qe-letter">'+(ordered?i+1:String.fromCharCode(65+i))+'</span>'+
+   '<input data-bank-option aria-label="'+(kind==='match'?'Левая часть пары ':'Вариант ')+(i+1)+'" maxlength="'+(choice?3000:200)+'" required value="'+esc(value)+'" placeholder="'+(kind==='match'?'Понятие':ordered?'Элемент':'Текст ответа')+'" '+(kind==='boolean'?'readonly':'')+'>'+
+   (kind==='match'?'<input data-qe-pair aria-label="Правая часть пары '+(i+1)+'" maxlength="200" required value="'+esc(second)+'" placeholder="Соответствие">':'')+
+   (ordered?'<div class="qe-move"><button type="button" data-qe-up aria-label="Выше">↑</button><button type="button" data-qe-down aria-label="Ниже">↓</button></div>':'')+
+   (kind!=='boolean'?'<button type="button" data-qe-remove aria-label="Удалить вариант">×</button>':'')+'</div>';
+ };
+ const rows=Array.from({length:count},(_,i)=>{
+  const raw=String(opts[i]??(kind==='boolean'?['Верно','Неверно'][i]:''));
+  const [a,...b]=kind==='match'?raw.split('='):[raw];
+  return row(i,a, b.join('='));
+ }).join('');
+ const hint=kind==='multi'?'Отметьте все правильные варианты.':kind==='poll'?'Ответы собираются без начисления баллов.':kind==='match'?'Заполните уникальные пары: понятие и соответствие.':ordered?'Расположите элементы в правильном порядке. В игре они перемешиваются.':'Отметьте правильный вариант кружком. Порядок в игре перемешивается.';
+ root.innerHTML=(choice||ordered?'<section class="qe-section"><div class="qe-section-head"><h3>Ответы</h3><span id="qeCount"></span></div><p class="small-help">'+hint+'</p><div id="qeOptions">'+rows+'</div>'+
+  (kind!=='boolean'?'<button type="button" class="secondary-button qe-add" id="qeAdd">+ Добавить '+(kind==='match'?'пару':'вариант')+'</button>':'')+'</section>':'')+
+  (!choice&&!ordered&&kind!=='hotspot'?'<section class="qe-section"><h3>Правильный ответ</h3><label>Ответ<input id="qeAnswer" maxlength="200" required value="'+esc(sol.answer??'')+'" placeholder="'+(['number','estimate'].includes(kind)?'Например, 42':kind==='date'?'Например, 12.04.1961':'Точный ответ')+'"></label>'+
+   (['number','estimate'].includes(kind)?'<label>Допустимая абсолютная погрешность<input id="qeTolerance" type="number" min="0" max="1000000" step="any" required value="'+esc(sol.tolerance??0)+'"></label>':'<label>Допустимые альтернативы<textarea id="qeAlternatives" rows="3" placeholder="Каждый вариант с новой строки">'+esc((sol.alternatives||[]).join('\n'))+'</textarea></label>')+'</section>':'')+
+  (media?'<section class="qe-section"><h3>Медиафайл</h3><label>HTTPS-ссылка<input id="bankMedia" type="url" required value="'+esc(sol.media_url||'')+'" placeholder="https://…"></label><p class="small-help">'+(kind==='audio'?'Прямая ссылка на аудиофайл.':kind==='video'?'Прямая ссылка на MP4 или WebM.':'Прямая ссылка на изображение.')+'</p><button type="button" class="secondary-button" id="qeMediaPreview">Проверить медиа</button><div id="qeMediaDisplay" class="qe-media-display" hidden></div>'+
+  (kind==='hotspot'?'<p class="small-help">Нажмите на загруженное изображение или задайте координаты в процентах.</p><div class="qe-coords"><label>X, %<input id="qeX" type="number" min="0" max="100" step="any" required value="'+esc(sol.x??50)+'"></label><label>Y, %<input id="qeY" type="number" min="0" max="100" step="any" required value="'+esc(sol.y??50)+'"></label><label>Радиус, %<input id="qeRadius" type="number" min="0.1" max="100" step="any" required value="'+esc(sol.radius??10)+'"></label></div>':'')+'</section>':'')+
+  '<details class="qe-section qe-sources" '+(sol.source_urls?.length?'open':'')+'><summary>Источники и права на материалы</summary><label>Ссылки, по одной на строку<textarea id="qeSources" rows="2" placeholder="https://…">'+esc((sol.source_urls||[]).join('\n'))+'</textarea></label></details>';
+ const list=$('qeOptions');
+ function updateRows(){
+  if(!list)return;
+  const rs=Array.from(list.children);
+  rs.forEach((r,i)=>{
+   r.querySelector('.qe-letter').textContent=ordered?i+1:String.fromCharCode(65+i);
+   const input=r.querySelector('[data-bank-option]');input.setAttribute('aria-label',(kind==='match'?'Левая часть пары ':'Вариант ')+(i+1));
+   const pair=r.querySelector('[data-qe-pair]');if(pair)pair.setAttribute('aria-label','Правая часть пары '+(i+1));
+   const mark=r.querySelector('.qe-mark span');if(mark)mark.textContent='Правильный ответ '+(i+1);
+   const remove=r.querySelector('[data-qe-remove]');if(remove)remove.disabled=rs.length<=2;
+   const up=r.querySelector('[data-qe-up]'),down=r.querySelector('[data-qe-down]');if(up)up.disabled=i===0;if(down)down.disabled=i===rs.length-1;
+  });
+  $('qeCount').textContent=rs.length+' / '+(kind==='boolean'?2:max);
+  if($('qeAdd'))$('qeAdd').disabled=rs.length>=max;
  }
- label.querySelector('.small-help').hidden=enabled;
+ if(list){
+  updateRows();
+  if($('qeAdd'))$('qeAdd').onclick=()=>{if(list.children.length>=max)return;list.insertAdjacentHTML('beforeend',row(list.children.length));const last=list.lastElementChild;const mark=last.querySelector('[data-qe-correct]');if(mark)mark.checked=false;updateRows();last.querySelector('input[data-bank-option]').focus()};
+  list.onclick=e=>{const button=e.target.closest('button'),r=button?.closest('.qe-option');if(!r)return;
+   if(button.hasAttribute('data-qe-remove')&&list.children.length>2)r.remove();
+   else if(button.hasAttribute('data-qe-up')&&r.previousElementSibling)list.insertBefore(r,r.previousElementSibling);
+   else if(button.hasAttribute('data-qe-down')&&r.nextElementSibling)list.insertBefore(r.nextElementSibling,r);
+   updateRows();
+  };
+ }
+ if(media){
+  $('qeMediaPreview').onclick=()=>{
+   const url=$('bankMedia').value.trim(),out=$('qeMediaDisplay');out.replaceChildren();out.hidden=false;
+   if(!generalHttps(url)){out.textContent='Укажите корректную HTTPS-ссылку.';return}
+   const el=document.createElement(kind==='audio'?'audio':kind==='video'?'video':'img');
+   el.src=url;if(el.tagName==='IMG'){el.alt='Предпросмотр изображения';if(kind==='hotspot'){el.addEventListener('click',e=>{const r=el.getBoundingClientRect();$('qeX').value=((e.clientX-r.left)/r.width*100).toFixed(2);$('qeY').value=((e.clientY-r.top)/r.height*100).toFixed(2);drawSpot()});}}else{el.controls=true;el.preload='metadata';el.playsInline=true}
+   el.addEventListener('error',()=>{out.textContent='Медиа не загрузилось. Проверьте прямую ссылку и доступ.'});
+   out.append(el);
+   if(kind==='hotspot'){const marker=document.createElement('span');marker.id='qeSpotMarker';out.append(marker);el.addEventListener('load',drawSpot);for(const id of ['qeX','qeY','qeRadius'])$(id).oninput=drawSpot;drawSpot()}
+  };
+  $('bankMedia').oninput=()=>{$('qeMediaDisplay').replaceChildren();$('qeMediaDisplay').hidden=true};
+ }
+ function drawSpot(){const m=$('qeSpotMarker');if(!m)return;const x=Number($('qeX').value),y=Number($('qeY').value),r=Number($('qeRadius').value);m.style.left=x+'%';m.style.top=y+'%';m.style.width=r*2+'%';m.style.height=r*2+'%'}
+ $('editIllustration').closest('label').hidden=kind==='hotspot';
+}
+function generalQuestionPayload(kind,question){
+ const fail=message=>{throw Error(message)};
+ const uniq=items=>new Set(items.map(x=>x.trim().toLocaleLowerCase('ru-RU'))).size===items.length;
+ const cleanLines=id=>($(id)?.value||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const solution={...(question?.solution||{})};
+ let options=[];
+ if(generalChoice.has(kind)||generalOrder.has(kind)){
+  const rows=all('.qe-option',$('answerEditor'));
+  const left=rows.map(r=>r.querySelector('[data-bank-option]').value.trim());
+  if(left.length<2||left.length>(generalOrder.has(kind)?12:6)||left.some(x=>!x)||!uniq(left))fail('Заполните все варианты. Ответы не должны повторяться.');
+  if(kind==='match'){
+   const right=rows.map(r=>r.querySelector('[data-qe-pair]').value.trim());
+   if(right.some(x=>!x)||!uniq(right)||[...left,...right].some(x=>x.includes('=')))fail('Заполните уникальные пары без знака =.');
+   options=left.map((x,i)=>x+'='+right[i]);solution.matches=right;
+  }else options=left;
+  if(kind==='order'||kind==='sequence')solution.order=options;
+  if(generalChoice.has(kind)&&kind!=='poll'){
+   const checked=rows.map((r,i)=>r.querySelector('[data-qe-correct]')?.checked?i:-1).filter(i=>i>=0);
+   if(!checked.length)fail('Отметьте правильный ответ.');
+   if(kind==='multi')solution.correct_indices=checked;
+   else solution.correct=checked[0];
+  }
+ }else if(kind!=='hotspot'){
+  const answer=$('qeAnswer').value.trim();if(!answer)fail('Укажите правильный ответ.');
+  if(['number','estimate'].includes(kind)){
+   if(!/^-?\d+([.,]\d+)?$/.test(answer)||!Number.isFinite(Number(answer.replace(',','.'))))fail('Введите корректное число.');
+   const tolerance=Number($('qeTolerance').value);if(!Number.isFinite(tolerance)||tolerance<0||tolerance>1000000)fail('Погрешность должна быть от 0 до 1 000 000.');
+   solution.tolerance=tolerance;solution.answer=answer.replace(',','.');
+  }else{solution.answer=answer;const alternatives=cleanLines('qeAlternatives');if(alternatives.some(x=>x.length>200))fail('Альтернативный ответ не должен быть длиннее 200 символов.');if(alternatives.length)solution.alternatives=[...new Set(alternatives)];else delete solution.alternatives}
+ }
+ if(generalMedia.has(kind)){
+  const url=$('bankMedia').value.trim();if(!generalHttps(url))fail('Укажите корректную HTTPS-ссылку на медиафайл.');
+  solution.media_url=url;
+ }
+ if(kind==='hotspot'){
+  for(const [key,id,min,max] of [['x','qeX',0,100],['y','qeY',0,100],['radius','qeRadius',0.1,100]]){const v=Number($(id).value);if(!$(id).value||!Number.isFinite(v)||v<min||v>max)fail('Проверьте координаты и радиус.');solution[key]=v}
+ }
+ if(!$('editIllustration').closest('label').hidden){
+  const url=$('editIllustration').value.trim();if(url&&!generalHttps(url))fail('Для иллюстрации нужна корректная HTTPS-ссылка.');if(url)solution.illustration_url=url;else delete solution.illustration_url;
+ }
+ const sources=cleanLines('qeSources');if(sources.some(x=>!generalHttps(x)))fail('Источники должны быть корректными HTTPS-ссылками.');if(sources.length)solution.source_urls=sources;else delete solution.source_urls;
+ const prompt=$('editPrompt').value.trim();if(prompt.length<4)fail('Текст вопроса должен содержать не менее четырёх символов.');
+ return {id:state.editingQuestion||undefined,kind,topic_id:$('editTopic').value||null,prompt,options,solution,difficulty:Number($('editDifficulty').value),explanation:$('editExplanation').value.trim()};
+}
+async function saveGeneralQuestion(kind){
+ let payload;
+ try{payload=generalQuestionPayload(kind,state.questions.find(q=>q.id===state.editingQuestion)||editingBankRecord)}
+ catch(e){msg('questionSaveMessage',e.message,true);return}
+ disable('questionSubmit',true);
+ try{await studio('question_save',payload);$('questionDialog').close();await loadQuestions()}
+ catch(e){msg('questionSaveMessage',e.message,true)}finally{disable('questionSubmit',false)}
 }
 
 function isGeoTopic(id=$('bankTopic')?.value){return !!id&&state.topics.some(t=>t.id===id&&t.name==='География России')}
@@ -396,6 +535,7 @@ async function saveTopic(e){e.preventDefault();
  }catch(err){msg('topicNotice',err.message,true)}
 }
 function answerEditor(mode,question){
+ if(isGeneralMode(mode)){generalAnswerEditor(mode.slice(8),question);return}
  const opts=question?.options||[],sol=question?.solution||{};
  $('editIllustration').closest('label').hidden=mode==='memory';
  if(mode==='cinema'){
@@ -468,7 +608,7 @@ function answerEditor(mode,question){
 }
 // Questions use one action pair, regardless of kind, theme or review tags.
 function syncQuestionPublishing(){
- const hide=!!editingBankRecord||!isFlagTopic($('editTopic').value)||$('editKind').value==='cinema';
+ const hide=!!editingBankRecord||!isFlagTopic($('editTopic').value)||!flagModes.some(([id])=>id===$('editKind').value);
  $('editPublishRow').hidden=hide;
  $('editPublish').disabled=hide;
 }
@@ -476,17 +616,19 @@ function editQuestion(id=null,previewed=null){
  const question=previewed?.id===id?previewed:(state.questions.find(q=>q.id===id)||null);
  if(id&&!question)return;
  const flagEditor=flagModes.some(([key,,ready])=>ready&&key===question?.solution?.flag_mode);
- const cinema=isCinemaQuestion(question)||(!question&&isCinemaTopic($('bankTopic').value));
- editingBankRecord=question&&!cinema&&!flagEditor?question:null;
- const topic=question?.topic_id||(cinema?$('bankTopic').value:state.topics.find(t=>t.name==='Флаги мира')?.id)||'';
- cinemaEditorMode(cinema);
+ const cinema=isCinemaQuestion(question);
+ const generic=question&&!cinema&&!flagEditor&&generalKinds.has(question.kind)&&!question.solution?.geo_mode&&!question.solution?.flag_mode&&
+  (!generalChoice.has(question.kind)||((question.options||[]).length>=2&&(question.options||[]).every(x=>typeof x==='string')));
+ editingBankRecord=question&&!cinema&&!flagEditor&&!generic?question:null;
+ const topic=question?question.topic_id||'':$('bankTopic').value||(state.topics.length===1?state.topics[0].id:'');
+ configureQuestionModes();
  state.editingQuestion=question?.id||null;
  $('questionDialogTitle').textContent=question?'Редактирование вопроса':'Создание вопроса';
- $('editKind').value=cinema?'cinema':flagEditor?question.solution.flag_mode:'country';
- $('editKind').disabled=!!editingBankRecord;
+ $('editKind').value=cinema?'cinema':flagEditor?question.solution.flag_mode:generic?generalMode(question.kind):defaultQuestionMode(topic);
+ $('editKind').disabled=!!question;
  $('editMechanicLabel').hidden=!!editingBankRecord;
  $('editTopic').value=topic;
- $('editTopic').disabled=!!editingBankRecord;
+ $('editTopic').disabled=!!question;
  $('editPrompt').value=question?.prompt||'';
  $('editIllustration').value=question?.solution?.illustration_url||'';
  $('editExplanation').value=question?.explanation||'';
@@ -553,6 +695,7 @@ async function saveQuestion(event){
  const mode=$('editKind').value;
  const isUrl=value=>/^https:\/\/[^/?#]+\/\S+$/i.test(value);
  if(editingBankRecord)return saveBankRecord(editingBankRecord,isUrl);
+ if(isGeneralMode(mode))return saveGeneralQuestion(mode.slice(8));
  if(mode==='cinema'){
   const topic=$('editTopic').value,clip=$('cinemaClip').value.trim(),source=$('cinemaSource').value.trim();
   const illustration=$('editIllustration').value.trim(),correct=Number($('cinemaCorrect').value);
@@ -2221,10 +2364,9 @@ function wire(){
  };
  $('editKind').onchange=()=>{answerEditor($('editKind').value,null);syncQuestionPublishing()};
  $('editTopic').onchange=()=>{
-  const cinema=isCinemaTopic($('editTopic').value);
-  if(cinema!==($('editKind').value==='cinema')){
-   cinemaEditorMode(cinema);$('editKind').value=cinema?'cinema':'country';answerEditor($('editKind').value,null);
-  }
+  if(state.editingQuestion)return;
+  const mode=defaultQuestionMode($('editTopic').value);
+  if(mode!==$('editKind').value){$('editKind').value=mode;answerEditor(mode,null)}
   syncQuestionPublishing();
  };
  $('questionForm').onsubmit=saveQuestion;
@@ -2388,13 +2530,8 @@ async function init(){
  initTeamLab();
  wire();
  fillSelect($('bankMode'),flagModes.map(([id,title])=>[id,title]),'Все механики');
- const select=$('editKind');
- select.replaceChildren();
- for(const [id,label,ready] of flagModes){
-  const option=createOption(id,label+(ready?'':' · в разработке'));
-  option.disabled=!ready;select.add(option);
- }
- select.value='country';
+ configureQuestionModes();
+ $('editKind').value=generalMode('single');
 
  if(!window.supabase?.createClient){
   connection('error','Не удалось подключиться');

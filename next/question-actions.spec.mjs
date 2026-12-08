@@ -123,3 +123,23 @@ test('Question preview contains long content and video without clipping on small
   await expect(page.locator('.brand-preview small')).toHaveText('Предпросмотр');
  }
 });
+
+
+test('Universal question editor follows selected topic and saves different supported answer structures',async({page})=>{
+ await page.context().route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'}));
+ await page.goto((process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8080')+'/next/workspace.html');
+ await expect(page.locator('#workspaceLoading')).toBeHidden();
+ await page.evaluate(()=>{state.topics=[{id:'flags',name:'Флаги мира'},{id:'history',name:'История'},{id:'music',name:'Музыка'}];updateSelectors();window.saved=[];studio=async(action,data)=>{if(action==='question_save')window.saved.push(data);return action==='questions'?{items:[],total:0}:{id:'test'}};document.querySelector('#bankTopic').value='history'});
+ async function open(kind){await page.locator('#newQuestion').click();await expect(page.locator('#editTopic')).toHaveValue('history');await page.locator('#editKind').selectOption('general:'+kind);await page.locator('#editPrompt').fill('Тестовый вопрос');}
+ async function save(){await page.locator('#questionSubmit').click();await expect(page.locator('#questionDialog')).toBeHidden();}
+ await open('single');await page.locator('#qeAdd').click();for(let i=0;i<5;i++)await page.locator('[data-bank-option]').nth(i).fill('Ответ '+i);await page.locator('[data-qe-correct]').nth(3).check();await save();
+ await open('multi');for(let i=0;i<4;i++)await page.locator('[data-bank-option]').nth(i).fill('Ответ '+i);await page.locator('[data-qe-correct]').nth(0).check();await page.locator('[data-qe-correct]').nth(2).check();await save();
+ await open('match');for(let i=0;i<3;i++){await page.locator('[data-bank-option]').nth(i).fill('Понятие '+i);await page.locator('[data-qe-pair]').nth(i).fill('Определение '+i)}await save();
+ await open('estimate');await page.locator('#qeAnswer').fill('12,5');await page.locator('#qeTolerance').fill('0.5');await save();
+ await open('hotspot');await page.locator('#bankMedia').fill('https://example.org/map.png');await page.locator('#qeX').fill('42');await save();
+ const saved=await page.evaluate(()=>window.saved);
+ expect(saved.map(x=>x.kind)).toEqual(['single','multi','match','estimate','hotspot']);
+ expect(saved[0]).toMatchObject({topic_id:'history',solution:{correct:3}});expect(saved[0].options).toHaveLength(5);
+ expect(saved[1].solution.correct_indices).toEqual([0,2]);expect(saved[2].options[0]).toBe('Понятие 0=Определение 0');expect(saved[3].solution).toMatchObject({answer:'12.5',tolerance:0.5});expect(saved[4].solution).toMatchObject({x:42,y:50,radius:10});
+ await open('single');for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:800});expect(await page.locator('#questionDialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true)}
+});

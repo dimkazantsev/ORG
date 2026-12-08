@@ -201,3 +201,6 @@
 
 ### TeamMatrix — итоги команд (2026-12-08)
 Все командные результаты (1–15 команд) отображаются без сокращения списка. Матрица: 1 команда — 1 колонка, 2–4 — 2, 5–9 — 3, 10–12 — 4, 13–15 — 5; неполные ряды центрируются. На узких личных экранах число колонок уменьшается, допускается вертикальная прокрутка. На общем экране подгоняется вся сцена; сокращаться могут только индивидуальные лидеры, не команды. Не добавлять RPC для построения матрицы.
+
+### Universal question editor (2026-12-08)
+Create questions using the selected topic and explicit question type, never force Flags of the World when other topics exist. Expose only types supported by scoring and compilation: choice (2–6), multiple, true/false, poll, text/date/number/estimate, riddle/puzzle/blitz, matching/order/sequence (2–12), image/portrait/audio/video/map/hotspot. Preserve special flag/cinema editors and imported record metadata; auction is not exposed until playable. Existing question type and topic are locked to avoid corrupting curated catalogs. Validate before the existing question_save RPC. No new server requests for editing or local media preview.

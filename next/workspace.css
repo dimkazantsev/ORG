@@ -3040,3 +3040,32 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 .host-rank-list.team-matrix>.host-rank-row strong{text-align:center!important;font-size:16px;overflow-wrap:anywhere}
 .host-rank-list.team-matrix .host-rank-name{font-size:12px;max-width:100%;overflow-wrap:anywhere}
 .host-rank-list.team-matrix .host-rank-pos{margin:auto}
+
+/* Universal question editor — existing Lavender tokens, responsive form. */
+#questionDialog{width:min(780px,calc(100vw - 24px));max-width:780px}
+#questionDialog [hidden]{display:none!important}
+#questionDialog .qe-body{gap:14px}
+#questionDialog .qe-section{display:grid;gap:10px;min-width:0;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--surface,#fff)}
+#questionDialog .qe-section h3{font-size:15px;margin:0;color:var(--ink,#382b54)}
+#questionDialog .qe-section-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#qeCount{font-size:12px;color:var(--muted,#736887)}
+#questionDialog .qe-two,#questionDialog .qe-coords{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#questionDialog .qe-coords{grid-template-columns:repeat(3,minmax(0,1fr))}
+#questionDialog #qeOptions,#questionDialog #answerEditor{display:grid;gap:8px;min-width:0}
+#questionDialog .qe-option{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px;background:var(--bg,#f8f5fd);border:1px solid var(--line);border-radius:11px}
+#questionDialog .qe-option:has(input[data-qe-correct]:checked){border-color:var(--accent,#7040db);background:var(--accent-soft,#f1eaff)}
+#questionDialog .qe-option>input{flex:1 1 110px;width:0;min-width:0;margin:0}
+#questionDialog .qe-letter{flex:0 0 24px;text-align:center;font-size:12px;font-weight:800}
+#questionDialog .qe-mark{display:grid;place-items:center;width:34px;min-width:34px;height:44px;margin:0}
+#questionDialog .qe-mark input{accent-color:var(--accent,#7040db);width:19px;height:19px;min-height:0;margin:0}
+#questionDialog .qe-option button{width:44px;height:44px;flex:0 0 44px;border:1px solid var(--line);background:var(--surface,#fff);border-radius:9px;font-size:19px;cursor:pointer;color:var(--accent,#7040db)}
+#questionDialog .qe-option button:disabled{opacity:.35;cursor:default}
+#questionDialog .qe-move{display:flex;gap:4px}
+#questionDialog .qe-add{justify-self:start;min-height:44px}
+#questionDialog .qe-sources summary{font-weight:700;cursor:pointer}
+#questionDialog .qe-media-display{position:relative;justify-self:center;width:fit-content;max-width:100%;overflow:hidden;border-radius:10px;background:var(--bg,#f8f5fd)}
+#questionDialog .qe-media-display img,#questionDialog .qe-media-display video{display:block;max-width:100%;max-height:320px;width:auto;height:auto}
+#questionDialog .qe-media-display audio{max-width:100%;width:280px}
+#questionDialog #qeSpotMarker{position:absolute;transform:translate(-50%,-50%);border:2px solid #7040db;border-radius:50%;background:#7040db30;pointer-events:none}
+#questionDialog .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:560px){#questionDialog{width:calc(100vw - 12px)}#questionDialog .qe-two{grid-template-columns:1fr}#questionDialog .qe-section{padding:10px}#questionDialog .qe-option:has([data-qe-pair])>input{flex-basis:calc(50% - 20px)}#questionDialog .qe-option:has(.qe-move)>input{flex-basis:calc(100% - 45px)}}
