@@ -21,12 +21,6 @@
     "seconds": 25
   },
   {
-    "id": "3290c9c3-c0f5-44b4-b466-bbd5f9122f80",
-    "title": "Три богатыря и свет клином",
-    "url": "https://rutube.ru/play/embed/70ec7ad14c3425fdf0a608a5ca4473a9?t=20&stopTime=30",
-    "error": "TimeoutExpired: Command '['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '25', '-i', 'https://bl.rutube.ru/route/70ec7ad14c3425fdf0a608a5ca4"
-  },
-  {
     "id": "3415c22a-169f-49f2-b667-21054f277af7",
     "title": "12 стульев",
     "url": "https://rutube.ru/play/embed/0e92eaa932ae8b0e834861d18d2c0b7e?t=31&stopTime=41",
@@ -34,29 +28,11 @@
     "seconds": 36
   },
   {
-    "id": "348f56ec-a02f-464e-a103-f965d23f9f48",
-    "title": "Раба любви",
-    "url": "https://rutube.ru/play/embed/24e32833173a2cbce5a9c63e70e2979e?t=44&stopTime=54",
-    "error": "TimeoutExpired: Command '['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '49', '-i', 'https://bl.rutube.ru/route/24e32833173a2cbce5a9c63e70e"
-  },
-  {
-    "id": "39d9cfc7-c4a9-4bcc-803a-3d0aeaca5b14",
-    "title": "Золотой телёнок",
-    "url": "https://rutube.ru/play/embed/4417b0827260b5070bb8083e175b5fb8?t=31&stopTime=41",
-    "error": "TimeoutExpired: Command '['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '36', '-i', 'https://bl.rutube.ru/route/4417b0827260b5070bb8083e175"
-  },
-  {
     "id": "3a0438db-cdc1-4059-82ae-5d4d58fb3eb4",
     "title": "Добро пожаловать, или Посторонним вход воспрещён",
     "url": "https://rutube.ru/play/embed/5d8e34eb80b0f47add50274764acffee?t=49&stopTime=59",
     "file": "c100-fallback-3a0438db-cdc1-4059-82ae-5d4d58fb3eb4.jpg",
     "seconds": 54
-  },
-  {
-    "id": "3cb634af-577f-4fc9-8c11-4695dc932166",
-    "title": "Подкидыш",
-    "url": "https://rutube.ru/play/embed/69ab98a09f7d2c368b63cb1cdaec32e7?t=29&stopTime=39",
-    "error": "TimeoutExpired: Command '['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '34', '-i', 'https://bl.rutube.ru/route/69ab98a09f7d2c368b63cb1cdae"
   },
   {
     "id": "428db752-7d1a-4af1-acb7-32d36b4898d7",
@@ -73,12 +49,6 @@
     "seconds": 62
   },
   {
-    "id": "454c61de-cb67-4746-986d-d2b5c2318b15",
-    "title": "Сказочный патруль",
-    "url": "https://rutube.ru/play/embed/ee169055e3c70b3634deb965bf794737?t=8&stopTime=18",
-    "error": "TimeoutExpired: Command '['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '13', '-i', 'https://bl.rutube.ru/route/ee169055e3c70b3634deb965bf7"
-  },
-  {
     "id": "62f49afc-172c-42eb-a1de-f267b42fa5cd",
     "title": "Мама",
     "url": "https://rutube.ru/play/embed/14fde0828544dfc747423531eeba5761?t=51&stopTime=61",
@@ -93,29 +63,11 @@
     "seconds": 38
   },
   {
-    "id": "6dc417fb-6e32-4d45-ad56-a0d3000ca7a9",
-    "title": "Каток",
-    "url": "https://dimkazantsev.github.io/ORG/next/media/cinema/clip-03.webm",
-    "error": "ValueError: Frame extraction failed"
-  },
-  {
     "id": "6ef67929-a96f-4d4f-b7fc-725fc205ac4c",
     "title": "Геройчики",
     "url": "https://rutube.ru/play/embed/20e0586bde04e6c6338bfb68b54d149d?t=12&stopTime=22",
     "file": "c100-fallback-6ef67929-a96f-4d4f-b7fc-725fc205ac4c.jpg",
     "seconds": 17
-  },
-  {
-    "id": "733544f4-3d64-4b6b-8428-c576d3fe3964",
-    "title": "Почта",
-    "url": "https://dimkazantsev.github.io/ORG/next/media/cinema/clip-04.webm",
-    "error": "ValueError: Frame extraction failed"
-  },
-  {
-    "id": "7a682d66-dfe5-46d2-a6d3-4c56188e9c39",
-    "title": "Тегеран-43",
-    "url": "https://rutube.ru/play/embed/c81bce6c979d548582a86c66bca38e01?t=116&stopTime=126",
-    "error": "TimeoutExpired: Command '['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '121', '-i', 'https://bl.rutube.ru/route/c81bce6c979d548582a86c66bc"
   },
   {
     "id": "7bc351a1-22ad-4b53-b5bb-8da184946e33",
@@ -174,23 +126,11 @@
     "seconds": 43
   },
   {
-    "id": "a5ac7633-4690-4b0b-af05-9cd0493f1c68",
-    "title": "Крошки",
-    "url": "https://rutube.ru/play/embed/345b10afcefa1ac9f70e1761194ded60?t=8&stopTime=18",
-    "error": "TimeoutExpired: Command '['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '13', '-i', 'https://bl.rutube.ru/route/345b10afcefa1ac9f70e1761194"
-  },
-  {
     "id": "a8de90fa-b4ff-4433-a0a6-808ab40d566e",
     "title": "Человек с бульвара Капуцинов",
     "url": "https://rutube.ru/play/embed/301b6c3f3ab05a2cbf859668057ff599?t=114&stopTime=124",
     "file": "c100-fallback-a8de90fa-b4ff-4433-a0a6-808ab40d566e.jpg",
     "seconds": 119
-  },
-  {
-    "id": "c466ddd2-9458-4661-9dc6-e5627edcd0b9",
-    "title": "Ганзель и Гретель: Миссия «Спящая красавица»",
-    "url": "https://rutube.ru/play/embed/6f55ac4449fa5ae1a5d600dadc0ee691?t=12&stopTime=22",
-    "error": "TimeoutExpired: Command '['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '17', '-i', 'https://bl.rutube.ru/route/6f55ac4449fa5ae1a5d600dadc0"
   },
   {
     "id": "c80f8248-093e-4382-80fb-1fe98e35ec98",
@@ -277,22 +217,94 @@
     "seconds": 49
   },
   {
-    "id": "f0039fae-fc9d-4534-9da1-90abbda4aecb",
-    "title": "Сказочный патруль",
-    "url": "https://rutube.ru/play/embed/adbb9d140a2011495e1d72fce8133d7d?t=8&stopTime=18",
-    "error": "TimeoutExpired: Command '['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '13', '-i', 'https://bl.rutube.ru/route/adbb9d140a2011495e1d72fce81"
-  },
-  {
-    "id": "f2c409c8-4279-4e80-9063-025d126fde90",
-    "title": "Гусарская баллада",
-    "url": "https://rutube.ru/play/embed/49d2682a196927011a2b2abb6069f30b?t=97&stopTime=107",
-    "error": "TimeoutExpired: Command '['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '102', '-i', 'https://bl.rutube.ru/route/49d2682a196927011a2b2abb60"
-  },
-  {
     "id": "fd9b5e81-883a-472c-ac75-df92bf15f305",
     "title": "Город Зеро",
     "url": "https://rutube.ru/play/embed/2b7952ca351fe9a0fe53302f1178f398?t=111&stopTime=121",
     "file": "c100-fallback-fd9b5e81-883a-472c-ac75-df92bf15f305.jpg",
     "seconds": 116
+  },
+  {
+    "id": "3290c9c3-c0f5-44b4-b466-bbd5f9122f80",
+    "title": "Три богатыря и свет клином",
+    "url": "https://rutube.ru/play/embed/70ec7ad14c3425fdf0a608a5ca4473a9?t=20&stopTime=30",
+    "file": "c100-fallback-3290c9c3-c0f5-44b4-b466-bbd5f9122f80.jpg",
+    "seconds": 25
+  },
+  {
+    "id": "348f56ec-a02f-464e-a103-f965d23f9f48",
+    "title": "Раба любви",
+    "url": "https://rutube.ru/play/embed/24e32833173a2cbce5a9c63e70e2979e?t=44&stopTime=54",
+    "file": "c100-fallback-348f56ec-a02f-464e-a103-f965d23f9f48.jpg",
+    "seconds": 49
+  },
+  {
+    "id": "39d9cfc7-c4a9-4bcc-803a-3d0aeaca5b14",
+    "title": "Золотой телёнок",
+    "url": "https://rutube.ru/play/embed/4417b0827260b5070bb8083e175b5fb8?t=31&stopTime=41",
+    "file": "c100-fallback-39d9cfc7-c4a9-4bcc-803a-3d0aeaca5b14.jpg",
+    "seconds": 36
+  },
+  {
+    "id": "3cb634af-577f-4fc9-8c11-4695dc932166",
+    "title": "Подкидыш",
+    "url": "https://rutube.ru/play/embed/69ab98a09f7d2c368b63cb1cdaec32e7?t=29&stopTime=39",
+    "file": "c100-fallback-3cb634af-577f-4fc9-8c11-4695dc932166.jpg",
+    "seconds": 34
+  },
+  {
+    "id": "454c61de-cb67-4746-986d-d2b5c2318b15",
+    "title": "Сказочный патруль",
+    "url": "https://rutube.ru/play/embed/ee169055e3c70b3634deb965bf794737?t=8&stopTime=18",
+    "file": "c100-fallback-454c61de-cb67-4746-986d-d2b5c2318b15.jpg",
+    "seconds": 13
+  },
+  {
+    "id": "6dc417fb-6e32-4d45-ad56-a0d3000ca7a9",
+    "title": "Каток",
+    "url": "https://dimkazantsev.github.io/ORG/next/media/cinema/clip-03.webm",
+    "file": "c100-fallback-6dc417fb-6e32-4d45-ad56-a0d3000ca7a9.jpg",
+    "seconds": 2
+  },
+  {
+    "id": "733544f4-3d64-4b6b-8428-c576d3fe3964",
+    "title": "Почта",
+    "url": "https://dimkazantsev.github.io/ORG/next/media/cinema/clip-04.webm",
+    "file": "c100-fallback-733544f4-3d64-4b6b-8428-c576d3fe3964.jpg",
+    "seconds": 2
+  },
+  {
+    "id": "7a682d66-dfe5-46d2-a6d3-4c56188e9c39",
+    "title": "Тегеран-43",
+    "url": "https://rutube.ru/play/embed/c81bce6c979d548582a86c66bca38e01?t=116&stopTime=126",
+    "file": "c100-fallback-7a682d66-dfe5-46d2-a6d3-4c56188e9c39.jpg",
+    "seconds": 121
+  },
+  {
+    "id": "a5ac7633-4690-4b0b-af05-9cd0493f1c68",
+    "title": "Крошки",
+    "url": "https://rutube.ru/play/embed/345b10afcefa1ac9f70e1761194ded60?t=8&stopTime=18",
+    "file": "c100-fallback-a5ac7633-4690-4b0b-af05-9cd0493f1c68.jpg",
+    "seconds": 13
+  },
+  {
+    "id": "c466ddd2-9458-4661-9dc6-e5627edcd0b9",
+    "title": "Ганзель и Гретель: Миссия «Спящая красавица»",
+    "url": "https://rutube.ru/play/embed/6f55ac4449fa5ae1a5d600dadc0ee691?t=12&stopTime=22",
+    "file": "c100-fallback-c466ddd2-9458-4661-9dc6-e5627edcd0b9.jpg",
+    "seconds": 17
+  },
+  {
+    "id": "f0039fae-fc9d-4534-9da1-90abbda4aecb",
+    "title": "Сказочный патруль",
+    "url": "https://rutube.ru/play/embed/adbb9d140a2011495e1d72fce8133d7d?t=8&stopTime=18",
+    "file": "c100-fallback-f0039fae-fc9d-4534-9da1-90abbda4aecb.jpg",
+    "seconds": 13
+  },
+  {
+    "id": "f2c409c8-4279-4e80-9063-025d126fde90",
+    "title": "Гусарская баллада",
+    "url": "https://rutube.ru/play/embed/49d2682a196927011a2b2abb6069f30b?t=97&stopTime=107",
+    "file": "c100-fallback-f2c409c8-4279-4e80-9063-025d126fde90.jpg",
+    "seconds": 102
   }
 ]
