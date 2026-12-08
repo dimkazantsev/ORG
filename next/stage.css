@@ -291,3 +291,8 @@ html:fullscreen{overflow-y:auto}
 .team-matrix-score{color:#6940c6}
 
 .finale-rank-score{white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important}
+
+/* Round artwork replaces active roster; completed scoreboards remain unchanged. */
+.arcade-ranks[hidden]{display:none!important}.round-live-art{display:grid;place-items:center;width:min(100%,480px);margin:8px auto;min-height:0}.round-live-art svg{width:100%;height:auto;max-height:34vh;object-fit:contain}.moderator-slide .round-live-art svg{max-height:18vh}.qwiz-cinema-fallback{margin-inline:auto}.qwiz-cinema-fallback img{object-fit:contain}
+
+#gameView .question-frame.flag-media-frame{width:min(620px,100%)}

@@ -6,7 +6,7 @@ const mockSdk=async(page)=>page.route('https://cdn.jsdelivr.net/**',route=>route
 }));
 
 for(const [width,height] of [[390,844],[1280,720]]){
- test('Projector shows static ЖМИ and separated team rankings at '+width+'x'+height,async({page})=>{
+ test('Projector shows static ЖМИ without live rankings at '+width+'x'+height,async({page})=>{
   await page.setViewportSize({width,height});
   await page.goto(ORIGIN+'arcade-qa-fixture.html');
   await page.evaluate(()=>window.mountProjectorGame('tug',false));
@@ -14,9 +14,10 @@ for(const [width,height] of [[390,844],[1280,720]]){
   const button=scene.locator('.arcade-projection-tap-button');
   await expect(button).toBeVisible();
   await expect(button).toHaveText('ЖМИ');
-  await expect(scene.locator('.arcade-rank')).toHaveCount(2);
-  await expect(scene).toContainText('Команда победителей');
-  await expect(scene).toContainText('Команда соперников');
+  await expect(scene.locator('.arcade-rank')).toHaveCount(0);
+  await expect(scene.locator('[data-arcade-ranks]')).toBeHidden();
+  await expect(scene).not.toContainText('Команда победителей');
+  await expect(scene).not.toContainText('Команда соперников');
   const visual=await button.evaluate(el=>({
    pointer:getComputedStyle(el).pointerEvents, width:el.getBoundingClientRect().width,
    rect:el.getBoundingClientRect().toJSON(),panel:el.closest('.arcade-scene').getBoundingClientRect().toJSON()

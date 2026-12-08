@@ -370,3 +370,5 @@ button.option:hover:not(:disabled){background:var(--accent-soft);border-color:va
 @media(max-width:380px){.header-link span{display:none}.profile-link,.header-link{min-width:44px;min-height:44px}.header-end{gap:4px}}
 
 
+
+#gameView .rich-media.qwiz-cinema-fallback{width:min(760px,100%);max-height:min(38vh,350px)}

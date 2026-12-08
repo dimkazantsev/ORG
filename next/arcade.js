@@ -3,7 +3,7 @@
 window.QwizArcade=(()=>{
  const META={
   blitz:{title:'Блиц-консенсус',desc:'Сначала голосует каждый участник. Затем капитан видит мнения команды и выбирает окончательный ответ.',cta:'ГОЛОСОВАТЬ'},
-  tug:{title:'Тап-баттл',desc:'Все участники нажимают кнопку одновременно. На табло видны реальные тапы. Если преподаватель включил учёт размера команд, результат сравнивается с поправкой на состав.',cta:'ЖМИ'},
+  tug:{title:'Тап-баттл',desc:'Все участники нажимают кнопку одновременно. Итоги появятся после завершения. Если преподаватель включил учёт размера команд, результат сравнивается с поправкой на состав.',cta:'ЖМИ'},
   captain:{title:'Дуэль капитанов',desc:'Открывайте по две плитки и собирайте пары. Быстрее всех!',cta:'ОТКРЫТЬ ПЛИТКУ'},
    sequence_memory:{title:'Секретный код',desc:'Запомните последовательность символов и воспроизведите весь порядок. Каждый участник играет за свою команду.',cta:'ПОДТВЕРДИТЬ'}
  };
@@ -487,7 +487,9 @@ window.QwizArcade=(()=>{
   const valid=v.running&&now<end,claim=v.mode==='blitz'&&now<capture;
   const list=tr.root.querySelector('[data-arcade-ranks]');if(list){
    const finished=!v.running||Boolean(v.awarded_at)||Boolean(v.vote);
-   const markup=finished&&v.mode!=='blitz'&&window.QwizStage?.teamMatrix?window.QwizStage.teamMatrix(v.teams,{value:t=>{
+   const hideLive=!finished&&v.mode!=='blitz';
+   list.hidden=hideLive;
+   const markup=hideLive?'':finished&&v.mode!=='blitz'&&window.QwizStage?.teamMatrix?window.QwizStage.teamMatrix(v.teams,{value:t=>{
     const d=(v.extra?.players||[]).find(p=>p.team_id===t.id);
     return v.mode==='captain'?(Number(d?.pairs||0)+'/6 пар'+(d?.completed_ms!=null?' · '+Math.ceil(d.completed_ms/1000)+' с':'')):v.mode==='tug'?Number(t.taps??t.points??0).toLocaleString('ru-RU')+' тапов':v.mode==='sequence_memory'?Number(t.points||0).toLocaleString('ru-RU')+' / 10':Number(t.points||0).toLocaleString('ru-RU');
    }}):rankMarkup(v);
@@ -598,7 +600,7 @@ window.QwizArcade=(()=>{
    !v.running?'Соревнование завершено.':
    v.mode==='blitz'?'':
    v.mode==='captain'||v.mode==='sequence_memory'&&valid?'':
-   !valid?'Время вышло. Ведущий продолжит игру.':'Идёт командная битва! Показатели обновляются автоматически.';
+   !valid?'Время вышло. Ведущий продолжит игру.':'Раунд идёт. Итоги появятся после завершения.';
   if(!tr.alertOverride||Date.now()>tr.alertOverride)showMessage(tr,status);
   tick(tr);
  }

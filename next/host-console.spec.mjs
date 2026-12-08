@@ -434,10 +434,10 @@ test('Teacher rankings patch only changed rows for 15 teams and 40 participants'
 });
 
 
-test('Roulette waits for the moderator and starts exactly once via the checked control',async({page})=>{
+test('Roulette starts automatically with optional checked Next control',async({page})=>{
  await boot(page);
  await page.evaluate(()=>{
-  const waiting={...window.roomFixture,phase:'intermission',ends_at:null,activity:{type:'card_intro',title:'Русская рулетка',settings:{queued_kind:'bonus',queued_settings:{arcade_mode:'blitz'}}},control_revision:'roulette-ready'};
+  const waiting={...window.roomFixture,phase:'intermission',ends_at:new Date(Date.now()+10000).toISOString(),activity:{type:'card_intro',title:'Русская рулетка',settings:{queued_kind:'bonus',queued_settings:{arcade_mode:'blitz'}}},control_revision:'roulette-ready'};
   const old=state.db.rpc;window.rouletteStarts=[];
   state.db.rpc=async(name,args)=>{
    if(name==='qwiz_party_control_checked'){window.rouletteStarts.push(args);window.roomFixture={...waiting,activity:{type:'bonus',title:'Русская рулетка',settings:{arcade_mode:'blitz'}},control_revision:'roulette-running'};return {data:{phase:'intermission'}};}
@@ -447,11 +447,11 @@ test('Roulette waits for the moderator and starts exactly once via the checked c
   };
   window.roomFixture=waiting;state.room=waiting;renderLive(waiting);
  });
- await expect(page.locator('#liveNext')).toHaveText('Запустить испытание');
+ await expect(page.locator('#liveNext')).toHaveText('Далее');
  await expect(page.locator('#liveNext')).toBeEnabled();
- await expect(page.locator('#livePause')).toBeDisabled();
- await expect(page.locator('#liveQuestion')).toContainText('ожидает запуска');
- await expect(page.locator('#hostSlideContent [data-roulette-awaiting-start]')).toBeVisible();
+ await expect(page.locator('#livePause')).toBeEnabled();
+ await expect(page.locator('#liveQuestion')).toContainText('автоматически');
+ await expect(page.locator('#hostSlideContent [data-mini-rules="blitz"]')).toBeVisible();
  await page.locator('#liveNext').click();
  await expect(page.locator('#liveNext')).toHaveText('Далее');
  expect(await page.evaluate(()=>window.rouletteStarts)).toEqual([{p_room:'sample-room',p_action:'next',p_revision:'roulette-ready'}]);
