@@ -107,7 +107,7 @@ globalThis.QwizNoiseRound=(()=>{
   else if(st.phase==='results')detail=d.cancelled?'Замер отменён после паузы.':'Процент времени в пределах тихого фона.';
   text(v.detail,detail);
   if(v.preview&&st.phase==='measure'){
-   for(const [i,bar] of v.bars.entries()){bar.style.setProperty('--level',.18+(i*7%11)/20);bar.classList.toggle('is-loud',i===7);}
+   for(const [i,bar] of v.bars.entries()){bar.style.setProperty('--level',i===7?.8:.15+(i*7%11)/40);bar.classList.toggle('is-loud',i===7);}
   }
   v.allow.hidden=v.preview||paused||d.cancelled||v.role==='screen'||v.role==='host'&&d.mode!=='hall'||!['rules','permission'].includes(st.phase)||!!v.mic;
   text(v.status,v.preview?'Демонстрация · микрофон отключён':v.note||statuses[v.micState]||'');
