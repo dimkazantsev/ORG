@@ -72,19 +72,18 @@ test('Question expiry reveals the answer and advances to the next server questio
  await page.clock.fastForward(5600);await expect(page.locator('.question-step')).toContainText('Вопрос 3');
  await expect(page.locator('.projection-answer-reveal')).toHaveCount(0);
 });
-test('Finale keeps all participants counted but displays a readable top six on the projector',async({page})=>{
+test('Finale shows all fifteen teams and three individual leaders on the projector',async({page})=>{
  await page.setViewportSize({width:1440,height:1000});await projector(page,state('finished'));
  const finale=page.locator('.projection-finale-compact');
  await expect(finale).toBeVisible();
  await expect(finale).toContainText('15 команд · 40 участников');
  await expect(finale.locator('.finale-summary')).toContainText('8');
- await expect(finale.locator('.projection-round-columns .stage-team-results li')).toHaveCount(6);
- await expect(finale.locator('.projection-round-columns .stage-player-results li')).toHaveCount(6);
- await expect(finale.locator('.projection-round-columns .stage-team-results li').first()).toContainText('Несгибаемые');
+ await expect(finale.locator('.projection-round-columns .stage-team-results .team-matrix-card')).toHaveCount(15);
+ await expect(finale.locator('.projection-round-columns .stage-player-results li')).toHaveCount(3);
+ await expect(finale.locator('.projection-round-columns .stage-team-results .team-matrix-card').first()).toContainText('Несгибаемые');
  await expect(finale.locator('.projection-round-columns .stage-player-results li').first()).toContainText('Участник 1');
- await expect(finale.locator('.projection-rank-more')).toHaveCount(2);
- await expect(finale.locator('.projection-rank-more').first()).toContainText('Ещё 9');
- await expect(finale.locator('.projection-rank-more').last()).toContainText('Ещё 34');
+ await expect(finale.locator('.projection-rank-more')).toHaveCount(1);
+ await expect(finale.locator('.projection-rank-more').last()).toContainText('Ещё 37');
  const report=finale.locator('.projection-finale-report');
  await expect(report).not.toHaveAttribute('open');
  await expect(finale.locator('.projection-answer-reveal')).toHaveCount(0);
