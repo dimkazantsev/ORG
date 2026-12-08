@@ -66,7 +66,7 @@
 .roulette-game.roulette-reveal .roulette-verdict{overflow-wrap:anywhere;min-width:0}
 
 @media(min-width:621px) and (max-width:800px){
- #projectionMain>.projection-round-results .projection-round-columns{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ #projectionMain>.projection-round-results .projection-round-columns{--matrix-gap:7px}
 }
 
 /* Give all teams priority over the individual highlights. */
@@ -109,8 +109,8 @@
 .round-results-page>h1,.projection-round-results>h1{background:linear-gradient(110deg,#5631a8,#8054d7);background-clip:text;-webkit-background-clip:text;color:transparent}
 .round-results-page>.eyebrow,.projection-round-results>.projection-eyebrow{align-self:center;background:#ede5ff;padding:5px 12px;border-radius:999px;line-height:1.2}
 .round-results-page .round-results-grid>section,#projectionMain>.projection-round-results .projection-round-columns>section{border-color:#ded5f2;background:linear-gradient(145deg,#fff 65%,#f8f5ff);box-shadow:0 4px 14px #44316b09}
-.round-results-page .round-score-list.team-matrix,#projectionMain>.projection-round-results .team-matrix-results{display:grid!important;grid-template-columns:repeat(var(--matrix-cols,3),minmax(0,1fr));gap:7px!important;align-items:stretch}
-.round-results-page .round-score-list.team-matrix>li,#projectionMain>.projection-round-results .team-matrix-card{width:auto!important;max-width:none!important;min-width:0;box-sizing:border-box;background:#fff;border:1px solid #e5dff2;box-shadow:inset 0 3px 0 #d8caef}
+.round-results-page .round-score-list.team-matrix,#projectionMain>.projection-round-results .team-matrix-results{display:flex!important;--matrix-gap:7px;gap:var(--matrix-gap)!important;align-items:stretch}
+.round-results-page .round-score-list.team-matrix>li,#projectionMain>.projection-round-results .team-matrix-card{min-width:0;box-sizing:border-box;background:#fff;border:1px solid #e5dff2;box-shadow:inset 0 3px 0 #d8caef}
 .round-results-page .round-score-list.team-matrix>li.is-leader,#projectionMain>.projection-round-results .team-matrix-card.is-leader{background:linear-gradient(150deg,#fff8e6,#fff);border-color:#e7c77a;box-shadow:inset 0 3px 0 #d4a346}
 .round-results-page .round-score-list li.result-medal-1 .round-rank,#projectionMain>.projection-round-results :is(.team-matrix-card,.projection-round-leaders li).is-leader>span:first-child{background:#f6df9e;color:var(--result-gold)}
 .round-results-page .round-score-list li.result-medal-2 .round-rank,#projectionMain>.projection-round-results :is(.team-matrix-card,.projection-round-leaders li):nth-child(2):not(.is-leader)>span:first-child{background:#e0e9f4;color:var(--result-silver)}
@@ -120,7 +120,9 @@
 .round-results-page .round-results-next,#projectionMain>.projection-round-results>p:last-child{background:linear-gradient(100deg,#f0e8ff,#e9edff);border:1px solid #e2d8f9}
 @media(max-width:680px){
  .round-results-page .round-score-list.team-matrix,#projectionMain>.projection-round-results .team-matrix-results{grid-template-columns:repeat(2,minmax(0,1fr))!important}
- .round-results-page .round-score-list.team-matrix:has(>li:only-child),#projectionMain>.projection-round-results .team-matrix-results:has(>li:only-child){grid-template-columns:minmax(0,1fr)!important}
+ .round-results-page .round-score-list.team-matrix:has(>li:only-child),#projectionMain>.projection-round-results .team-matrix-results:has(>li:only-child){--matrix-cols:1}
  .player-compact #gameView .round-results-page .round-score-list.team-matrix>li{padding:8px!important;min-height:74px!important}
 }
-@media(min-width:681px) and (max-width:900px){.round-results-page .round-score-list.team-matrix,#projectionMain>.projection-round-results .team-matrix-results{grid-template-columns:repeat(3,minmax(0,1fr))!important}}
+
+
+@media(max-width:680px){.round-results-page .round-score-list.team-matrix>li,#projectionMain>.projection-round-results .team-matrix-results>li{--matrix-effective-cols:min(var(--matrix-cols,1),2)}}

@@ -80,11 +80,14 @@ test('student sees a stable still, never loads RUTUBE, and reveals results immed
  await page.route('https://example.com/frame.jpg',r=>r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="purple"/></svg>'}));
  await page.context().route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'}));
  await page.goto(origin+'/next/');
- await page.evaluate(src=>{ctx.mode='game';ctx.room={phase:'question',code:'A0000001',room_id:'test',index:0,total:2,duration:30,ends_at:new Date(Date.now()+30000).toISOString(),teams:[],question:{kind:'video',prompt:'Из какого фильма отрывок?',options:['А','Б','В','Г'],media_url:src+'?t=28&stopTime=38',illustration_url:'https://example.com/frame.jpg'}};renderGame();},embed);
+ await page.evaluate(src=>{showScreen('game');ctx.room={phase:'question',code:'A0000001',room_id:'test',index:0,total:2,duration:30,ends_at:new Date(Date.now()+30000).toISOString(),teams:[],question:{kind:'video',prompt:'Из какого фильма отрывок?',options:['А','Б','В','Г'],media_url:src+'?t=28&stopTime=38',illustration_url:'https://example.com/frame.jpg'}};renderGame();},embed);
  await expect(page.locator('#gameContent .qwiz-cinema-fallback img')).toBeVisible();
  await page.evaluate(()=>{ctx.room.ends_at=null;ctx.room.cinema_wait_until=new Date(Date.now()+35000).toISOString();renderGame()});
  await expect(page.locator('#gameContent [data-answer]').first()).toBeEnabled();
- await page.evaluate(()=>{window.firstStill=document.querySelector('#gameContent .qwiz-cinema-fallback img');ctx.room.has_answer=true;renderGame();});
+ await page.evaluate(()=>{window.firstStill=document.querySelector('#gameContent .qwiz-cinema-fallback img');window.sentEarly=null;sendAnswerOnce=async(name,payload)=>{window.sentEarly={name,payload};return {accepted:true}};refreshRoom=async()=>{};});
+ await page.locator('#gameContent [data-answer]').first().click();
+ await expect.poll(()=>page.evaluate(()=>window.sentEarly)).toEqual({name:'qwiz_submit_answer',payload:{p_room:'test',p_payload:{index:0}}});
+ await expect(page.locator('#gameContent [data-answer]').first()).toBeDisabled();
  expect(await page.evaluate(()=>window.firstStill===document.querySelector('#gameContent .qwiz-cinema-fallback img'))).toBe(true);
  await expect(page.locator('.player-answer-confirmation')).toHaveText('Ответ принят.');
  await page.evaluate(()=>{ctx.room.phase='result';ctx.room.answer={text:'А'};renderGame()});
