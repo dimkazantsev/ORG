@@ -45,19 +45,62 @@ globalThis.QwizNoiseRound=(()=>{
   const v=views.get(role);if(!v)return;
   views.delete(role);v.closed=true;clearTimeout(v.poll);clearInterval(v.ticker);v.mic?.destroy();
  }
- function markup(){return '<section class="noise-round" aria-label="Шум и гам"><header class="noise-head"><div><p class="noise-kicker">Командное испытание</p><h2>Шум и гам</h2><p class="noise-mode" data-noise-mode></p></div><div class="noise-clockbox"><span>Осталось</span><strong class="noise-clock" data-noise-clock>—</strong></div></header><div class="noise-progress" data-noise-progress aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="noise-body"><p class="noise-phase" data-noise-phase role="status">Подключаем игру</p><h3 data-noise-title>Синхронизация</h3><p class="noise-detail" data-noise-detail></p><p class="noise-hint" data-noise-hint></p><div class="noise-visual" data-noise-visual hidden><div class="noise-meter-label"><span data-noise-meter-label>Локальный уровень</span><span>Порог</span></div><div class="noise-meter" aria-hidden="true">'+Array.from({length:12},()=>'<i></i>').join('')+'</div><p class="noise-live" data-noise-live></p></div><button class="noise-allow" type="button" data-noise-allow hidden>Включить микрофон</button><p class="noise-status" data-noise-status role="status" hidden></p><div class="noise-ranks" data-noise-ranks hidden></div></div></section>';}
- function text(node,value){if(node.textContent!==value)node.textContent=value;}
+ const micIcon='<svg viewBox="0 0 96 96" fill="none" aria-hidden="true"><rect x="35" y="12" width="26" height="44" rx="13" fill="#e8dfff" stroke="currentColor" stroke-width="3"/><path d="M25 44v3a23 23 0 0 0 46 0v-3M48 70v14m-14 0h28" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M13 38v13m70-13v13" stroke="#b28ef2" stroke-width="3" stroke-linecap="round"/></svg>';
+ const controls=()=>'<button class="noise-allow primary" type="button" data-noise-allow hidden>Включить микрофон</button><p class="arcade-alert noise-status" data-noise-status role="status" hidden></p>';
+ function setupRules(role,d,phase){
+  const hall=d.mode==='hall',p=presentation(role,d,{phase});
+  if(phase==='rules')return {rules:{title:'Шум и гам',rows:[
+    ['Кто играет',hall?'Команды по очереди. Зачётный микрофон у преподавателя.':'Все участники одновременно.'],
+    ['Что делать','Сохраняйте тишину. На замер — '+d.seconds+' сек.'+(hall?' Остальные команды не шумят.':' Не трогайте телефон.')],
+    ['Каков результат',hall?'Побеждает команда с наибольшей долей времени в тишине.':'Побеждает команда с наибольшим средним процентом тишины. Нужны замеры 80% состава.']
+   ]},clockLabel:'ДО ПОДГОТОВКИ',eyebrow:'КВИЗ-ПРИЗ · ПРАВИЛА ИГРЫ',foot:'После отсчёта — настройка микрофона.'};
+  if(phase==='permission')return {rules:{title:'Настройка микрофона',rows:[
+    ['Микрофон',p.detail],['Доступ',canConsent(role,d.mode,phase)?'Нажмите кнопку и разрешите доступ в браузере.':'Дождитесь подключения.'],['Далее','3 секунды тихого фона для калибровки. Аудио не записывается.']
+   ]},clockLabel:'ДО КАЛИБРОВКИ',eyebrow:'КВИЗ-ПРИЗ · ПОДГОТОВКА',foot:'Калибровка начнётся автоматически.'};
+  return {rules:{title:'Калибровка микрофона',rows:[
+    ['Тишина','Не разговаривайте и не перемещайте устройства.'],['Тихий фон','Определяем относительный порог тишины.'],['Далее','Замер начнётся автоматически.']
+   ]},clockLabel:'ДО НАЧАЛА',eyebrow:'КВИЗ-ПРИЗ · КАЛИБРОВКА',foot:'Сохраняйте тишину до конца игры.'};
+ }
+ function markup(role='player'){return '<section class="noise-round arcade-shell arcade-'+role+(role==='screen'?' arcade-projection':'')+'" aria-label="Шум и гам"><header class="arcade-head"><div><span class="arcade-kicker">КВИЗ-ПРИЗ · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>Шум и гам</h2></div><span class="arcade-countdown"><strong data-noise-clock>—</strong><small> сек.</small></span></header><p class="arcade-lead noise-mode" data-noise-mode></p><div class="arcade-scene noise-scene"><div class="noise-symbol">'+micIcon+'</div><span class="arcade-kicker noise-phase" data-noise-phase role="status">СИНХРОНИЗАЦИЯ</span><h3 data-noise-title>Подключаем игру</h3><p class="noise-detail" data-noise-detail></p><p class="noise-hint" data-noise-hint></p><div class="noise-visual" data-noise-visual hidden><div class="noise-meter-label"><span data-noise-meter-label>Локальный уровень</span><span>Порог</span></div><div class="noise-meter" aria-hidden="true">'+Array.from({length:12},()=>'<i></i>').join('')+'</div><p class="noise-live" data-noise-live></p></div></div>'+controls()+'</section>';}
+ function resultsMarkup(role){
+  const screen=role==='screen';
+  return '<section class="noise-round '+(screen?'projection-round-results':'round-results-page is-arcade')+'" aria-label="Итоги мини-игры"><span class="'+(screen?'projection-eyebrow':'eyebrow')+'" data-noise-phase>ИТОГИ</span><h1 data-noise-title>Итоги мини-игры</h1><p class="round-results-note">Шум и гам · процент тишины</p><div class="round-self-summary noise-self" data-noise-self hidden></div><div class="'+(screen?'projection-round-columns':'round-results-grid')+' noise-result-columns"><section aria-label="Результаты команд"><h2>Команды <small>· % тишины</small></h2><div data-noise-ranks></div></section></div><p class="'+(screen?'':'round-results-next')+'">Следующий этап через <strong data-noise-clock>—</strong> сек.</p></section>';
+ }
+ function text(node,value){if(node&&node.textContent!==value)node.textContent=value;}
+ function hidden(node,value){if(node)node.hidden=value;}
+ function bind(v){
+  const $=x=>v.root.querySelector('[data-noise-'+x+']');
+  for(const k of ['clock','mode','phase','title','detail','hint','visual','live','allow','status','ranks','self'])v[k]=$(k);
+  v.meterLabel=$('meter-label');v.bars=[...v.root.querySelectorAll('.noise-meter i')];
+  v.allow?.addEventListener('click',()=>void consent(v));
+ }
+ function scene(v,key,d){
+  if(v.scene===key)return;
+  const template=document.createElement('template');
+  if(['rules','permission','calibration'].includes(key)){
+   const opts=setupRules(v.role,d,key);
+   template.innerHTML=QwizStage.miniRulesMarkup('noise',0,'',opts);
+   const root=template.content.firstElementChild;
+   root.classList.add('noise-round');
+   root.querySelector('.mini-rules-timer strong').setAttribute('data-noise-clock','');
+   root.querySelector('.mini-rules-title>span').setAttribute('data-noise-phase','');
+   root.querySelector('.mini-rules-title h1').setAttribute('data-noise-title','');
+   root.insertAdjacentHTML('beforeend',controls());
+  }else template.innerHTML=key==='results'?resultsMarkup(v.role):markup(v.role);
+  const next=template.content.firstElementChild;next.dataset.role=v.role;
+  v.root.replaceWith(next);v.root=next;v.scene=key;v.ranking=undefined;bind(v);
+  if(v.role==='screen')document.dispatchEvent(new Event('qwiz-noise-layout'));
+ }
  function mount(role,el,s,client){
   if(!isNoise(s)||!el||!client){stop(role);return false;}
   const marker=s.activity.settings._noise_attempt||'pending';let v=views.get(role);
   if(v?.el===el&&v.marker===marker&&v.code===s.code&&el.contains(v.root)){v.pauseHint=!!s.paused;v.teamId=s.me?.team_id;return true;}
-  stop(role);el.hidden=false;el.innerHTML=markup();
-  const root=el.firstElementChild,$=x=>root.querySelector('[data-noise-'+x+']');
+  stop(role);el.hidden=false;el.innerHTML=markup(role);
+  const root=el.firstElementChild;
   root.dataset.role=role;
   v={role,el,root,marker,preview:!!s.activity.settings.noise_preview,code:s.code,teamId:s.me?.team_id,
-   clock:$('clock'),mode:$('mode'),progress:$('progress'),phase:$('phase'),title:$('title'),detail:$('detail'),hint:$('hint'),visual:$('visual'),meterLabel:$('meter-label'),live:$('live'),allow:$('allow'),status:$('status'),ranks:$('ranks'),
-   bars:[...root.querySelectorAll('.noise-meter i')],levels:[],micState:'off',sent:new Set(),nextSend:new Map(),closed:false,offset:0,source:crypto.randomUUID(),client,pauseHint:!!s.paused};
-  views.set(role,v);v.allow.addEventListener('click',()=>void consent(v));
+   scene:'live',levels:[],micState:'off',sent:new Set(),nextSend:new Map(),closed:false,offset:0,source:crypto.randomUUID(),client,pauseHint:!!s.paused};
+  views.set(role,v);bind(v);
   v.ticker=setInterval(()=>paint(v),100);void poll(v);return true;
  }
  async function request(v,method,data){
@@ -99,7 +142,7 @@ globalThis.QwizNoiseRound=(()=>{
    if(data){
     v.offset=Date.parse(data.now)-(t0+Date.now())/2;if(!Number.isFinite(v.offset))v.offset=0;
     if(!v.snapshot||v.snapshot.attempt!==data.attempt||v.snapshot.start!==data.start){
-     if(v.snapshot){v.mic?.destroy();v.mic=null;v.micState='off';v.sent.clear();v.nextSend.clear();v.claimed=false;v.note='';v.lastPhase=null;v.ranking=undefined;resetMeter(v);}
+     if(v.snapshot){v.scene=null;v.mic?.destroy();v.mic=null;v.micState='off';v.sent.clear();v.nextSend.clear();v.claimed=false;v.note='';v.lastPhase=null;v.ranking=undefined;resetMeter(v);}
      v.schedule=QwizNoiseScore.timeline(Date.parse(data.start),data.mode,data.teams.map(t=>t.id),data.seconds);
      v.capture=QwizNoiseCapture.create(v.schedule);
     }
@@ -120,45 +163,52 @@ globalThis.QwizNoiseRound=(()=>{
  }
  function renderRanks(v,d){
   const key=JSON.stringify([d.cancelled,d.rating,v.teamId]);if(v.ranking===key)return;v.ranking=key;
-  const rows=rankRows(d.rating);v.ranks.innerHTML=d.cancelled?'<p class="noise-empty">Зачёт отменён. Рейтинг не рассчитывается.</p>':!Array.isArray(d.rating)?'<p class="noise-empty">Ожидаем подтверждения результатов сервером.</p>':!rows.length?'<p class="noise-empty">Нет команд для зачёта.</p>':rows.map(t=>{
-   const own=v.role==='player'&&String(t.id)===String(v.teamId),valid=t.score!==null,coverage=d.mode==='devices'&&Number.isFinite(Number(t.valid))&&Number.isFinite(Number(t.total))?' · '+Number(t.valid)+' из '+Number(t.total)+' замеров':'';
-   return '<div class="noise-rank'+(t.place===1?' is-leader':'')+(own?' is-mine':'')+'"><span class="noise-place">'+(t.place??'—')+'</span><div class="noise-team"><strong>'+esc(t.name)+'</strong><small>'+esc((own?'Ваша команда':t.place===1?'Лидер':valid?'Зачёт':'Нет зачёта')+coverage)+'</small></div><strong class="noise-score">'+(valid?t.score.toLocaleString('ru-RU',{maximumFractionDigits:1})+'%':'—')+'</strong>'+(valid?'<div class="noise-rank-track" aria-hidden="true"><i style="--score:'+t.score+'%"></i></div>':'')+'</div>';
-  }).join('');
+  const rows=rankRows(d.rating),score=t=>t?.score==null?'—':t.score.toLocaleString('ru-RU',{maximumFractionDigits:1})+'%';
+  const mine=rows.find(t=>String(t.id)===String(v.teamId));
+  if(v.self){v.self.hidden=v.role!=='player'||!mine||d.cancelled;
+   v.self.innerHTML=v.self.hidden?'':'<div><span>ВАША КОМАНДА · '+esc(mine.name)+'</span><strong>'+score(mine)+'</strong><small>'+(mine.place==null?'Нет зачёта':mine.place+' место')+'</small></div>';
+  }
+  v.ranks.innerHTML=d.cancelled?'<p class="round-empty">Зачёт отменён. Рейтинг не рассчитывается.</p>':!Array.isArray(d.rating)?'<p class="round-empty">Ожидаем подтверждения результатов сервером.</p>':!rows.length?'<p class="round-empty">Нет команд для зачёта.</p>':'<ol class="'+(v.role==='screen'?'projection-round-leaders':'round-score-list')+' noise-result-list">'+rows.map(t=>{
+   const own=v.role==='player'&&String(t.id)===String(v.teamId),valid=t.score!==null,coverage=d.mode==='devices'&&t.valid!=null&&t.total!=null&&Number.isFinite(Number(t.valid))&&Number.isFinite(Number(t.total))?Number(t.valid)+' из '+Number(t.total)+' замеров':'';
+   return '<li class="noise-rank'+(t.place===1?' is-leader':'')+(own?' is-mine':'')+(t.place&&t.place<=3?' result-medal-'+t.place:'')+'"><span class="round-rank">'+(t.place??'—')+'</span><strong>'+esc(t.name)+(own?'<small class="round-own-label">Ваша команда</small>':'')+(!valid||coverage?'<small class="noise-coverage">'+esc([!valid?'Нет зачёта':'',coverage].filter(Boolean).join(' · '))+'</small>':'')+'</strong><b>'+score(t)+'</b></li>';
+  }).join('')+'</ol>';
+  if(v.role==='screen')document.dispatchEvent(new Event('qwiz-noise-layout'));
  }
  function paint(v){
   if(v.closed||!v.root.isConnected){stop(v.role);return;}
-  if(!v.snapshot||v.missing){text(v.phase,v.error?'НЕТ СВЯЗИ':v.missing&&v.snapshot?'ЭТАП ЗАВЕРШЁН':'СИНХРОНИЗАЦИЯ');text(v.title,v.error?'Восстанавливаем связь':v.missing&&v.snapshot?'Ожидаем следующий этап':'Подключаем игру');text(v.clock,'—');v.allow.hidden=true;v.visual.hidden=true;v.ranks.hidden=true;v.status.hidden=true;text(v.detail,'');text(v.hint,'');return;}
+  if(!v.snapshot||v.missing){scene(v,'live');text(v.phase,v.error?'НЕТ СВЯЗИ':v.missing&&v.snapshot?'ЭТАП ЗАВЕРШЁН':'СИНХРОНИЗАЦИЯ');text(v.title,v.error?'Восстанавливаем связь':v.missing&&v.snapshot?'Ожидаем следующий этап':'Подключаем игру');text(v.clock,'—');hidden(v.allow,true);hidden(v.visual,true);hidden(v.ranks,true);hidden(v.status,true);text(v.detail,'');text(v.hint,'');return;}
   const d=v.snapshot,st=phase(v),now=serverNow(v),paused=d.paused||v.pauseHint;
   const ending=['results','done'].includes(st.phase),blocked=paused||d.cancelled;
+  scene(v,ending&&!paused?'results':!blocked&&['rules','permission','calibration'].includes(st.phase)?st.phase:'live',d);
   v.root.dataset.phase=st.phase;v.root.dataset.paused=String(paused);
   if(blocked){v.mic?.stop();v.capture.invalidate(now);}
   if(v.lastPhase!==st.phase||v.lastSlot!==st.slot?.index){resetMeter(v);v.lastPhase=st.phase;v.lastSlot=st.slot?.index;}
   if(v.micState==='requesting'&&!canConsent(v.role,d.mode,st.phase)){v.mic?.stop();v.note='Время подготовки истекло. Замер не начат.';}
   const p=presentation(v.role,d,st,v.teamId);
-  text(v.mode,p.mode);text(v.phase,paused?'ПАУЗА':d.cancelled?'ЗАМЕР ОТМЕНЁН':captions[st.phase]);
-  text(v.clock,paused||d.cancelled||st.phase==='done'?'—':Math.max(0,Math.ceil((st.end-now)/1000))+' с');
-  text(v.title,paused?'Игра на паузе':d.cancelled?'Нет зачёта':p.title);
+  text(v.mode,p.mode);
+  const setup=['rules','permission','calibration'].includes(v.scene);
+  text(v.phase,paused?'ПАУЗА':d.cancelled?'ЗАМЕР ОТМЕНЁН':setup?'КВИЗ-ПРИЗ · '+captions[st.phase]+(st.phase==='rules'?' ИГРЫ':''):ending?'МИНИ-ИГРА ЗАВЕРШЕНА':captions[st.phase]);
+  text(v.clock,paused||d.cancelled||st.phase==='done'?'—':String(Math.max(0,Math.ceil((st.end-now)/1000))));
+  if(!setup)text(v.title,paused?'Игра на паузе':d.cancelled?'Нет зачёта':ending?'Итоги мини-игры':p.title);
   text(v.detail,paused?'Замер прерван. Дождитесь продолжения игры.':d.cancelled?'Результаты этой попытки не засчитываются.':p.detail);
   text(v.hint,blocked?'':p.hint);
-  const progress=st.phase==='change'?3:st.phase==='settle'||st.phase==='done'?4:steps.indexOf(st.phase);
-  [...v.progress.children].forEach((x,i)=>{x.classList.toggle('is-complete',i<progress);x.classList.toggle('is-current',i===progress);});
   const showMeter=!blocked&&st.phase==='measure'&&(v.preview||v.micState==='ready');
-  v.visual.hidden=!showMeter;
+  hidden(v.visual,!showMeter);
   text(v.meterLabel,v.preview?'Демонстрация':d.mode==='hall'&&v.role==='host'&&v.claimed?'Зачётный микрофон':'Локальный уровень');
   if(v.preview&&showMeter){
    for(const [i,bar] of v.bars.entries()){bar.style.setProperty('--level',i===7?.8:.15+(i*7%11)/40);bar.classList.toggle('is-loud',i===7);}
    text(v.live,'Пример уровня относительно порога');
   }
-  v.allow.hidden=v.preview||blocked||v.error||!!v.mic||!canConsent(v.role,d.mode,st.phase);
+  hidden(v.allow,v.preview||blocked||v.error||!!v.mic||!canConsent(v.role,d.mode,st.phase));
   text(v.allow,d.mode==='hall'&&v.role==='player'?'Включить личный индикатор':'Включить микрофон');
   const micStatus=d.mode==='hall'&&v.role==='player'&&['denied','unavailable','hidden','interrupted'].includes(v.micState)?'Личный индикатор недоступен. На командный зачёт это не влияет.':statuses[v.micState];
   const status=v.preview?'Предпросмотр · микрофон отключён':v.error?'Связь прервана. Восстанавливаем синхронизацию.':v.note||micStatus||(!blocked&&!ending&&st.phase==='measure'&&v.role==='screen'?'Результаты появятся после замера.':'');
-  text(v.status,status);v.status.hidden=!status;
+  text(v.status,status);hidden(v.status,!status);
   if(!blocked&&!v.preview&&v.role!=='screen'&&v.mic){
    for(const slot of v.schedule.slots)if(now>=slot.end+300&&now<slot.end+1700)void submit(v,slot);
    if(now>=(v.schedule.slots.at(-1)?.end??v.schedule.measurement)+550&&v.micState!=='off')v.mic.stop();
   }
-  v.ranks.hidden=!ending||paused;if(ending&&!paused)renderRanks(v,d);
+  hidden(v.ranks,!ending||paused);if(ending&&!paused&&v.ranks)renderRanks(v,d);
  }
  return Object.freeze({isNoise,mount,stop,markup,presentation,rankRows,canConsent});
 })();

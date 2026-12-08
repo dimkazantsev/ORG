@@ -10,10 +10,10 @@ window.QwizStage=(()=>{
  rocket:{title:'Дино-забег',who:'Участники выбранных команд.',how:'Следите за препятствиями и нажимайте кнопку прыжка вовремя.',goal:'Преодолейте как можно больше препятствий.'},
  blitz:{title:'Русская рулетка',who:'Все допущенные к раунду участники.',how:'После отсчёта выберите один номер от 1 до 8. Выбор можно изменить до конца ставок.',goal:'Зелёная позиция — продолжаете игру. Красная — пропускаете следующий раунд.'}
  };
- function miniRulesList(mode){const r=miniGameRules[mode];if(!r)return '';return '<dl class="mini-rules-list">'+[['Кто играет',r.who],['Что делать',r.how],['Каков результат',r.goal]].map(([label,value],i)=>'<div><span aria-hidden="true">0'+(i+1)+'</span><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>';}
- function miniRulesMarkup(mode,seconds=10,clockId=''){
-  const r=miniGameRules[mode];if(!r)return '';
-  return '<section class="mini-rules" data-mini-rules="'+esc(mode)+'" aria-label="Правила игры"><div class="mini-rules-timer" data-round-intro-count><span>ДО НАЧАЛА</span><strong'+(clockId?' id="'+esc(clockId)+'"':'')+'>'+Math.max(0,Number(seconds)||0)+'</strong><small>секунд</small></div><div class="mini-rules-title"><span>КВИЗ-ПРИЗ · ПРАВИЛА ИГРЫ</span><h1>'+esc(r.title)+'</h1></div>'+miniRulesList(mode)+'<p class="mini-rules-foot">Игра начнётся автоматически после отсчёта.</p></section>';
+ function miniRulesList(mode,override){const r=override||miniGameRules[mode];if(!r)return '';return '<dl class="mini-rules-list">'+(r.rows||[['Кто играет',r.who],['Что делать',r.how],['Каков результат',r.goal]]).map(([label,value],i)=>'<div><span aria-hidden="true">0'+(i+1)+'</span><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>';}
+ function miniRulesMarkup(mode,seconds=10,clockId='',options={}){
+  const r=options.rules||miniGameRules[mode];if(!r)return '';
+  return '<section class="mini-rules" data-mini-rules="'+esc(mode)+'" aria-label="'+esc(options.label||'Правила игры')+'"><div class="mini-rules-timer" data-round-intro-count><span>'+esc(options.clockLabel||'ДО НАЧАЛА')+'</span><strong'+(clockId?' id="'+esc(clockId)+'"':'')+'>'+Math.max(0,Number(seconds)||0)+'</strong><small>секунд</small></div><div class="mini-rules-title"><span>'+esc(options.eyebrow||'КВИЗ-ПРИЗ · ПРАВИЛА ИГРЫ')+'</span><h1>'+esc(r.title)+'</h1></div>'+miniRulesList(mode,r)+'<p class="mini-rules-foot">'+esc(options.foot||'Игра начнётся автоматически после отсчёта.')+'</p></section>';
  }
  const literaturePrefix='Кто написал этот отрывок?\n\n';
  const isLiteraturePrompt=p=>typeof p==='string'&&p.startsWith(literaturePrefix)&&p.length>literaturePrefix.length;

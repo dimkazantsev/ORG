@@ -350,7 +350,7 @@ window.QwizCardSandbox=(()=>{
    const mode=c.settings?.noise_mode==='devices'?'devices':'hall';
    const seconds=Math.max(5,Math.min(120,Number(c.settings?.arcade_seconds)||20));
    const now=Date.now(),schedule=QwizNoiseScore.timeline(0,mode,teams.map(t=>t.id),seconds);
-   const elapsed=({ 'noise-rules':1500,'noise-permission':schedule.permission+1000,'noise-calibration':schedule.calibration+1000,'noise-measure':schedule.measurement+1000,'noise-settle':schedule.settle+500,'noise-results':schedule.results+500 })[step.kind]??1500;
+   const elapsed=({ 'noise-rules':0,'noise-permission':schedule.permission,'noise-calibration':schedule.calibration,'noise-measure':schedule.measurement+1000,'noise-settle':schedule.settle+500,'noise-results':schedule.results+500 })[step.kind]??1500;
    const start=new Date(now-elapsed).toISOString();
    rpc=async name=>name==='qwiz_noise_snapshot'?{error:null,data:{
     attempt:s.previewId,start,now:new Date(now).toISOString(),mode,seconds,teams:teams.map(({id,name})=>({id,name})),

@@ -4,6 +4,10 @@ on:
     paths:
       - 'next/noise-*'
       - 'next/card-sandbox.js'
+      - 'next/stage.js'
+      - 'next/stage.css'
+      - 'next/round-results.css'
+      - 'next/arcade.css'
       - 'next/migrations/*noise*'
       - '.github/workflows/noise-qa.yml'
   workflow_dispatch:
@@ -27,7 +31,7 @@ jobs:
         run: |
           mkdir -p visual-artifacts
           python3 -m http.server 8080 --bind 127.0.0.1 >/tmp/noise-http.log 2>&1 &
-          npx playwright test next/noise-preview.spec.mjs --workers=1 --reporter=line
+          npx playwright test next/noise-preview.spec.mjs next/mini-rules.spec.mjs --workers=1 --reporter=line
       - uses: actions/upload-artifact@v4
         if: always()
         with:

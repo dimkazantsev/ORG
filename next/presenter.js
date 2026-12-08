@@ -728,6 +728,7 @@ async function init(){
  window.addEventListener('online',()=>refresh());
 }
 window.addEventListener('resize',scheduleFitProjection,{passive:true});
+ document.addEventListener('qwiz-noise-layout',scheduleFitProjection);
  document.addEventListener('load',e=>{if(e.target?.closest?.('#projectionMain'))scheduleFitProjection()},true);
  function initAudiencePreview(){
   // Match the real audience page, including TV overscan and footer.
