@@ -1275,3 +1275,24 @@ test('Legacy blitz intros are canonical and stats never reuse previous round car
  assert.match(css,/\.round-results-next\{[\s\S]*?position:relative!important/);
  assert.match(css,/overflow-y:auto!important/);
 });
+
+test('Projector team matrix preserves all 1–15 teams, escapes names and distinguishes missing scores',()=>{
+ const sandbox={};runInNewContext(readFileSync(new URL('./team-matrix.js',import.meta.url),'utf8'),sandbox);
+ const m=sandbox.QwizTeamMatrix;
+ for(let n=1;n<=15;n++){
+  const teams=Array.from({length:n},(_,i)=>({id:'t'+i,name:'Команда '+i,score:i,answered:i%3,members:3}));
+  for(const rows of [m.scores(teams),m.answers(teams),m.arcade({mode:'captain',teams,extra:{players:[]}}),m.arcade({mode:'tug',teams})]){
+   const html=m.markup(rows);assert.equal((html.match(/data-matrix-team=/g)||[]).length,n);assert.match(html,new RegExp('data-team-count="'+n+'"'));
+  }
+ }
+ const rows=m.scores([{id:'1',name:'<script>',score:12}],[{id:'1',name:'<script>'},{id:'2',name:'Без данных',score:50}]);
+ const html=m.markup(rows,{ranked:true});assert.ok(!html.includes('<script>'));assert.match(html,/&lt;script&gt;/);assert.match(html,/Нет данных/);assert.equal(rows.find(t=>t.id==='2').value,'—');
+});
+
+test('TeamMatrix uses only verified totals and does not hide missing consensus teams',()=>{
+ const sandbox={};runInNewContext(readFileSync(new URL('./team-matrix.js',import.meta.url),'utf8'),sandbox);
+ const m=sandbox.QwizTeamMatrix;
+ assert.equal(m.answers([{id:'1',name:'А',answered:2}])[0].value,'2');
+ const rows=m.arcade({mode:'blitz',teams:[{id:'1',name:'А'}]});
+ assert.equal(rows.length,1);assert.equal(rows[0].value,'—');assert.equal(rows[0].missing,true);
+});

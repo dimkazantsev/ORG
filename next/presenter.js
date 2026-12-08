@@ -151,7 +151,7 @@ function automaticRoundStandings(state){
  '<span>'+(reward.tone==='harm'?'Против команды ':'Для команды ')+escapeText(reward.target)+'</span></div>':'';
  // On a short 720p projector display the leading rows at a readable scale.
  // All participants retain their complete individual scoreboard on their own device.
- const displayLimit=window.innerWidth<=800?3:window.innerHeight<600?3:window.innerHeight<900?5:8;
+ const displayLimit=3; // individual leaders only; every team uses the matrix
  const modeTitle=QwizStage.miniGameRules[d.mode]?.title;
  const modeSubtitle=d.mode==='blitz'?'Русская рулетка · продолжение игры':d.mode==='captain'?'Дуэль капитанов · найденные пары':d.mode==='tug'?'Тап-баттл · нажатия команды':modeTitle;
  const teamNames=new Map((state.teams||[]).map(t=>[String(t.id),String(t.name||'')])); 
@@ -164,7 +164,7 @@ function automaticRoundStandings(state){
  $('projectionMain').innerHTML='<section class="projection-round-results" aria-label="Результаты завершённого раунда">'+
  '<span class="projection-eyebrow">'+(modeTitle?'МИНИ-ИГРА ЗАВЕРШЕНА':'КОМАНДНЫЙ И ЛИЧНЫЙ РЕЙТИНГ')+'</span><h1>'+(modeTitle?'Итоги мини-игры':'Итоги раунда')+'</h1>'+
  (modeSubtitle?'<p class="round-results-note">'+escapeText(modeSubtitle)+'</p>':'')+rewardBanner+
- '<div class="projection-round-columns"><section aria-label="Результаты команд"><h2>Команды <small>· '+escapeText(d.team_unit||'очки')+'</small></h2>'+list(teams,'teams')+'</section>'+
+ '<div class="projection-round-columns"><section aria-label="Результаты команд"><h2>Команды <small>· '+escapeText(d.team_unit||'очки')+'</small></h2>'+QwizTeamMatrix.markup(QwizTeamMatrix.scores(teams,state.teams||[]),{ranked:true,label:'Все команды'})+'</section>'+
  '<section aria-label="Результаты участников"><h2>Участники <small>· '+escapeText(d.player_unit||'баллы')+'</small></h2>'+list(players,'players')+'</section></div>'+
  '<p>Следующий этап через <strong id="projectorResultCountdown">'+(state.ends_at?seconds(state.ends_at):'—')+'</strong> сек.</p></section>';
 }
@@ -187,7 +187,7 @@ function finalShow(state){
  const title=state.activity?.title&&state.activity.title!=='Финал игры'?state.activity.title:'Вот это была игра!';
  // Never squeeze an entire 40-player roster into a brief projector finale.
  // The full results remain on participant devices; the public screen highlights leaders.
- const limit=window.innerWidth<=800?3:window.innerHeight<900?4:6;
+ const limit=3; // individual leaders only
  const ranked=rows=>[...rows].sort((a,b)=>{
   const ar=Number(a.position),br=Number(b.position);
   if(ar>0&&br>0)return ar-br;
@@ -206,7 +206,7 @@ function finalShow(state){
   '<div class="finale-summary"><div><i aria-hidden="true">?</i><strong>'+stats.length+'</strong><span>'+({one:'вопрос',few:'вопроса',many:'вопросов'})[new Intl.PluralRules('ru').select(stats.length)]+'</span></div>'+
   '<div><i aria-hidden="true">♙</i><strong>'+answered+'</strong><span>'+({one:'ответ',few:'ответа',many:'ответов'})[new Intl.PluralRules('ru').select(answered)]+' участников</span></div>'+
   '<div><i aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></i><strong>'+accuracy+'%</strong><span>верных ответов</span></div></div>'+
-  '<div class="projection-round-columns"><section class="stage-team-results"><h2><span class="finale-heading-icon">♛</span>Рейтинг команд</h2><p class="finale-panel-caption">Финальные результаты игры</p>'+list(teams)+'</section>'+
+  '<div class="projection-round-columns"><section class="stage-team-results"><h2><span class="finale-heading-icon">♛</span>Рейтинг команд</h2><p class="finale-panel-caption">Финальные результаты игры</p>'+QwizTeamMatrix.markup(QwizTeamMatrix.scores(teams),{ranked:true,label:'Все команды'})+'</section>'+
   '<section class="stage-player-results"><h2><span class="finale-heading-icon">♙</span>Личный рейтинг</h2><p class="finale-panel-caption">Финальные результаты участников</p>'+list(players)+'</section></div>'+
   '<p class="projection-final-footnote">Полная статистика игры доступна каждому участнику на его устройстве.</p>'+
   // Preserve the original detailed report for optional post-game review.
@@ -309,9 +309,9 @@ function questionScene(state){
    '<h1>'+QwizStage.promptContent(q.prompt)+'</h1>'+frame+media+assemblyColors+
    '<div class="projection-question-outcome">'+(finished?reveal:publicChoices)+'</div>'+
   '</div></div>'+
-  (!finished?'<div class="projection-response-count" id="teamAnswerCount">'+
+  '<div class="projection-team-matrix">'+(!finished?'<div class="projection-response-count" id="teamAnswerCount">'+
     (typeof QwizStage.countLabel==='function'?QwizStage.countLabel((state.teams||[]).reduce((n,t)=>n+Number(t.answered||0),0),{one:'ответ',few:'ответа',many:'ответов'}):((state.teams||[]).reduce((n,t)=>n+Number(t.answered||0),0))+' ответов')+' получено</div>':'')+
-  '</section>';
+  '<div data-question-team-matrix></div></div></section>';
 }
  // Keep the visible scene inside the actual TV/projector viewport.
  let fitQueued=false;
@@ -363,7 +363,7 @@ function questionScene(state){
   const main=$('projectionMain'),scene=main?.firstElementChild;
   if(!main||!scene||main.clientHeight<100||main.clientWidth<100)return;
   if(scene.matches('.lobby-cinematic')){scene.style.zoom='1';return;}
-  if(scene.matches('.projection-round-results')&&window.innerWidth<=800){
+  if(scene.matches('.projection-round-results')&&window.innerWidth<=800&&!scene.querySelector('.team-matrix')){
    scene.style.zoom='1';scene.style.flexShrink='0';scene.dataset.fittedZoom='1';return;
   }
   if(scene.matches('.projection-lobby.has-team-entry')){
@@ -418,7 +418,7 @@ function questionScene(state){
   scene.style.flexShrink='0';
   scene.style.maxHeight='none';
   scene.style.marginTop='0';scene.style.marginBottom='0';
-  const isRoundResults=scene.matches('.projection-round-results');
+  const isRoundResults=scene.matches('.projection-round-results')||!!scene.querySelector('.team-matrix');
   const mainStyle=isRoundResults?getComputedStyle(main):null;
   const padding=(a,b)=>mainStyle?(parseFloat(mainStyle[a])||0)+(parseFloat(mainStyle[b])||0):0;
   const availW=Math.max(100,main.clientWidth-12-padding('paddingLeft','paddingRight')),
@@ -467,6 +467,10 @@ function applyProjectionSettings(settings){
  }
 }
 let latestCinemaProjectionState=null;
+function patchQuestionMatrix(state){
+ const host=$('projectionMain')?.querySelector('[data-question-team-matrix]');
+ if(host)QwizTeamMatrix.paint(host,QwizTeamMatrix.answers(state.teams||[],state.phase==='result'),{ranked:state.phase==='result',compact:true,label:'Все команды'});
+}
 function render(state){
  latestCinemaProjectionState=state;
  const main=$('projectionMain');
@@ -491,6 +495,7 @@ function render(state){
   }
   if(state.phase==='lobby'){if($('projectionTeamBoard'))QwizTeams.board($('projectionTeamBoard'),state.lobby_teams||[],state.code);scheduleFitProjection();}
   if(state.phase==='question'){QwizStage.patchTeams($('projectionMain'),state.teams);if($('teamAnswerCount'))$('teamAnswerCount').textContent=(typeof QwizStage.countLabel==='function'?QwizStage.countLabel((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0),{one:'ответ',few:'ответа',many:'ответов'}):((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0))+' ответов')+' получено'}
+  if(state.phase==='question'||state.phase==='result')patchQuestionMatrix(state);
   if(!state.paused)updateProjectorClock(state);return;
  }
  ctx.renderKey=key;const previous=ctx.lastPhase;ctx.lastPhase=state.phase;QwizStage.audio.stopMusic();
@@ -564,8 +569,8 @@ function render(state){
      '</section>';
     scheduleFitProjection();return;
    }
-  const extras=type==='team_stats'?QwizStage.teams(state.teams,{full:true,ranked:true}):type==='player_stats'?QwizStage.leaderboard(state.players,20):'';
-  $('projectionMain').innerHTML='<section class="projection-activity" data-type="'+escapeText(type)+'"><span class="projection-eyebrow">QWIZ-PARTY · ПРОДОЛЖАЕМ ИГРУ</span><div class="activity-emblem" aria-hidden="true">✦</div><h1>'+escapeText(activity.title||'Дополнительная активность')+'</h1><p>Следующий этап начнётся автоматически.</p>'+extras+'</section>';return;
+  const extras=type==='team_stats'?QwizTeamMatrix.markup(QwizTeamMatrix.scores(state.teams||[]),{ranked:true,label:'Все команды'}):type==='player_stats'?QwizStage.leaderboard(state.players,20):'';
+  $('projectionMain').innerHTML='<section class="projection-activity" data-type="'+escapeText(type)+'"><span class="projection-eyebrow">QWIZ-PARTY · ПРОДОЛЖАЕМ ИГРУ</span><div class="activity-emblem" aria-hidden="true">✦</div><h1>'+escapeText(activity.title||'Дополнительная активность')+'</h1><p>Следующий этап начнётся автоматически.</p>'+extras+'</section>';scheduleFitProjection();return;
  }
  if(!state.question){
   // Keep the last meaningful scene while a transient server snapshot is incomplete.
@@ -574,7 +579,7 @@ function render(state){
   return;
  }
  if(state.phase==='result')tone('reveal');else if(previous!=='question'||ctx.previousQuestion!==state.index)tone('pop');ctx.previousQuestion=state.index;
- main.innerHTML=questionScene(state);
+ main.innerHTML=questionScene(state);patchQuestionMatrix(state);
  if(state.phase==='question')QwizStage.stampCinema(main,state.code,state.index);
  // Keep new content invisible for the two-frame geometry fitter. No flash at
  // unmeasured scale; the clock remains visible and anchored throughout.
@@ -670,6 +675,7 @@ async function init(){
  window.addEventListener('online',()=>refresh());
 }
 window.addEventListener('resize',scheduleFitProjection,{passive:true});
+ document.addEventListener('qwiz-team-matrix-change',scheduleFitProjection);
  document.addEventListener('load',e=>{if(e.target?.closest?.('#projectionMain'))scheduleFitProjection()},true);
  function initAudiencePreview(){
   document.body.classList.add('projection-embedded');

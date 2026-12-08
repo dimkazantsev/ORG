@@ -485,7 +485,12 @@ window.QwizArcade=(()=>{
 
  function paint(tr){const v=tr.view;if(!v?.mode||tr.closed)return;if(v.roulette){paintRoulette(tr);return;}if(tr.mode==='blitz'&&!tr.root.querySelector('[data-arcade-root]'))tr.root.innerHTML=rootMarkup(tr.mode,tr.kind);const now=currentTime(tr),capture=Date.parse(v.capture_until||'')||0,end=Date.parse(v.ends_at||'')||0;
   const valid=v.running&&now<end,claim=v.mode==='blitz'&&now<capture;
-  const list=tr.root.querySelector('[data-arcade-ranks]');if(list)list.innerHTML=rankMarkup(v);
+  const list=tr.root.querySelector('[data-arcade-ranks]');if(list){
+   if(tr.kind==='screen'&&window.QwizTeamMatrix){
+    const rows=window.QwizTeamMatrix.arcade(v,tr.matrixRoster||[]);
+    window.QwizTeamMatrix.paint(list,rows,{ranked:!!v.awarded_at||!v.running,label:'Все команды'});
+   }else list.innerHTML=rankMarkup(v);
+  }
 
   const mine=v.mine||{},myTeam=mine.team_id,leader=(v.teams||[]).find(t=>t.place===1&&Number(t.points)>0),canAnswer=v.mode==='blitz'&&valid&&!claim&&v.blitz_eligible_team===myTeam&&v.answer_correct!==true&&v.question;
   if(v.mode==='blitz')renderConsensus(tr,v);
@@ -855,7 +860,7 @@ window.QwizArcade=(()=>{
   finally{tr.answerBusy=false}
  }
  function mountPlayer(el,s,ctx){if(!isArcade(s.activity))return false;activate('player',el,s.code,s.room_id,ctx.client,s.activity.settings.arcade_mode);return true;}
- function mountProjector(el,s,client){if(!isArcade(s.activity))return false;activate('screen',el,s.code,null,client,s.activity.settings.arcade_mode);return true;}
+ function mountProjector(el,s,client){if(!isArcade(s.activity))return false;activate('screen',el,s.code,null,client,s.activity.settings.arcade_mode);if(ui.screen)ui.screen.matrixRoster=s.teams||[];return true;}
  function mountHost(el,s,client,observe){if(!el)return;if(s.phase==='intermission'&&isArcade(s.activity)){el.hidden=false;activate('host',el,s.code,s.room_id,client,s.activity.settings.arcade_mode,observe)}else{el.hidden=true;stop('host')}}
  // The moderator's slide and arcade panel share the authenticated host transport.
  // null means there is no matching transport; a null view is still loading.

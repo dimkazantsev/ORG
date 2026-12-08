@@ -241,14 +241,14 @@ test('Final audience screen shows readable leaders instead of shrinking all 40 p
     activity:{title:'Финал игры'},screen_settings:{sound_enabled:false,volume:0}});
   },{teams,players});
   await page.waitForTimeout(250);
-  const limit=width<=800?3:height<900?4:6;
+  const limit=3; // only personal leaderboard is abbreviated; all teams are visible
   await expect(page.locator('.projection-finale-compact')).toBeVisible();
-  await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-team-results li')).toHaveCount(limit);
+  await expect(page.locator('.projection-finale-compact .stage-team-results .team-matrix-card')).toHaveCount(15);
   await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-player-results li')).toHaveCount(limit);
-  await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-team-results li').first()).toContainText('Команда 1');
+  await expect(page.locator('.projection-finale-compact .stage-team-results .team-matrix-card').first()).toContainText('Команда 1');
   await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-player-results li').first()).toContainText('Игрок 1');
   await expect(page.locator('.projection-finale-compact .finale-summary')).toContainText('50%');
-  await expect(page.locator('.projection-finale-compact .projection-rank-more')).toHaveCount(2);
+  await expect(page.locator('.projection-finale-compact .projection-rank-more')).toHaveCount(1);
   const box=await page.evaluate(()=>{
    const stage=document.getElementById('projectionMain').getBoundingClientRect();
    const scene=document.querySelector('.projection-finale-compact').getBoundingClientRect();
@@ -334,7 +334,7 @@ test('Competitive mini-games fit screen and Blitz Consensus prioritizes readable
   },mode);
   if(mode==='tug')await expect(page.locator('.arcade-projection-tap-button')).toBeVisible();
   else if(mode==='captain')await expect(page.locator('.arcade-memory-hero')).toBeVisible();
-  else {await expect(page.locator('.arcade-projection[data-arcade-root="blitz"]')).toBeVisible();await expect(page.locator('.consensus-progress')).toBeVisible();await expect(page.locator('.consensus-hero')).toBeHidden();}
+  else {await expect(page.locator('.arcade-projection[data-arcade-root="blitz"]')).toBeVisible();await expect(page.locator('.team-matrix')).toBeVisible();await expect(page.locator('.team-matrix-card')).toHaveCount(1);await expect(page.locator('.consensus-hero')).toBeHidden();}
   await expect(page.locator('[data-arcade-clock]')).toContainText('с');
  }
  await page.evaluate(()=>QwizArcade.stop('screen'));
@@ -568,4 +568,31 @@ test('Blitz Consensus: all players vote, captain decides with team tally, projec
  await expect.poll(()=>page.evaluate(()=>window.__consensusQa.votes.length)).toBe(2);
  expect(await page.evaluate(()=>window.__consensusQa.votes[1].p_phase)).toBe('final');
  await page.evaluate(()=>{QwizArcade.stop('player');document.getElementById('consensusQaFixture').remove()});
+});
+
+test('TeamMatrix fits every team from 1 to 15 on 4 classroom resolutions without clipping',async({page})=>{
+ test.setTimeout(120000);
+ for(const [width,height] of [[1024,768],[1280,720],[1920,1080],[3840,2160]]){
+  await page.setViewportSize({width,height});
+  for(let n=1;n<=15;n++){
+   const teams=Array.from({length:n},(_,i)=>({id:'t'+i,position:i+1,name:'Команда '+(i+1)+(i===n-1?' с длинным названием':''),score:120-i,answered:i%3,members:3}));
+   for(const phase of ['question','result','round_stats','finished']){
+    await page.evaluate(({teams,phase})=>{
+     ctx.renderKey='';
+     const state={code:'A1B2C3D4',title:'Квиз',phase:phase==='round_stats'?'intermission':phase,index:5,total:12,
+       ends_at:new Date(Date.now()+60000).toISOString(),teams,players:Array.from({length:40},(_,i)=>({nickname:'Игрок '+(i+1),score:100-i,position:i+1})),
+       question:{kind:'single',prompt:'Выберите правильный ответ на вопрос.',options:['Первый','Второй','Третий','Четвёртый']},answer:{indices:[0],text:'Первый'},
+       activity:phase==='round_stats'?{type:'round_stats',title:'Итоги раунда'}:{title:'Квиз'},
+       round_results:{team_unit:'баллы',player_unit:'баллы',teams},screen_settings:{sound_enabled:false,volume:0}};
+     state.round_results.players=state.players;render(state);fitProjectionScene();
+    },{teams,phase});
+    const geometry=await page.evaluate(()=>{const root=document.getElementById('projectionMain'),rect=root.getBoundingClientRect();
+     const nodes=[...root.querySelectorAll('.team-matrix-card')];const boxes=nodes.map(n=>n.getBoundingClientRect());
+     return {count:nodes.length,clipped:boxes.filter(b=>b.width<1||b.height<1||b.top<rect.top-2||b.bottom>rect.bottom+2||b.left<rect.left-2||b.right>rect.right+2).length,
+      overlap:boxes.some((a,i)=>boxes.slice(i+1).some(b=>a.left<b.right-1&&a.right>b.left+1&&a.top<b.bottom-1&&a.bottom>b.top+1))};
+    });
+    expect(geometry,phase+' '+n+' teams '+width+'×'+height).toEqual({count:n,clipped:0,overlap:false});
+   }
+  }
+ }
 });
