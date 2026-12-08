@@ -194,9 +194,9 @@ test('Two-stage penalty vote opens a red majority choice then lets players choos
   await expect(page.locator('[data-boost-choice="sabotage"]')).toBeVisible();
   await page.locator('[data-boost-choice="sabotage"]').click();
   await expect(page.locator('[data-boost-choice]')).toHaveCount(3);
-  await expect(page.locator('[data-boost-choice="fog"]')).toBeVisible();
-  await expect(page.locator('[data-boost-choice="storm"]')).toBeVisible();
-  await expect(page.locator('[data-boost-choice="drain"]')).toBeVisible();
+  await expect(page.locator('[data-boost-choice="time_fog"]')).toBeVisible();
+  await expect(page.locator('[data-boost-choice="blind_zone"]')).toBeVisible();
+  await expect(page.locator('[data-boost-choice="resource_intercept"]')).toBeVisible();
   // The second-stage choices must fit inside the live modal BEFORE selection.
   const bounds=await page.locator('dialog.arcade-boost-dialog[open] .arcade-vote-effects').boundingBox();
   expect(bounds).not.toBeNull();
@@ -204,8 +204,8 @@ test('Two-stage penalty vote opens a red majority choice then lets players choos
   expect(bounds.y).toBeGreaterThanOrEqual(0);
   expect(bounds.x+bounds.width).toBeLessThanOrEqual(width+2);
   expect(bounds.y+bounds.height).toBeLessThanOrEqual(height+2);
-  await page.locator('[data-boost-choice="storm"]').click();
-  await expect.poll(()=>page.evaluate(()=>window.penaltyCalls)).toEqual(['sabotage','storm']);
+  await page.locator('[data-boost-choice="blind_zone"]').click();
+  await expect.poll(()=>page.evaluate(()=>window.penaltyCalls)).toEqual(['sabotage','blind_zone']);
   // The accepted vote intentionally closes its modal immediately.
   await expect(page.locator('dialog.arcade-boost-dialog[open]')).toHaveCount(0);
  }
@@ -735,4 +735,14 @@ for(const [width,height] of [[320,568],[390,844],[430,932],[768,1024],[1280,720]
  await page.evaluate(()=>{ctx.room.team_lobby.captains_ready=true;ctx.room.team_lobby.can_vote=false;renderGame()});
  await expect(ballot.locator('h1')).toHaveText('Капитаны избраны');await expect(ballot.locator('form')).toHaveCount(0);await check();
  await page.screenshot({path:'visual-artifacts/captain-election-'+width+'x'+height+'-complete.png'});
+});
+
+
+test('Blind zone leaves exactly the two server-selected options and keeps them frozen after rerender',async({page})=>{
+ await page.setViewportSize({width:390,height:844});await setup(page);await question(page,{kind:'single',prompt:'Выберите ответ',options:['А','Б','В','Г']});
+ await page.evaluate(()=>{ctx.room.penalty={kind:'blind_zone',allowed_indices:[1,3],remaining:3};ctx.gameRenderKey='';renderGame()});
+ const answers=page.locator('#gameContent [data-answer]');await expect(answers).toHaveCount(4);
+ await expect(answers.nth(0)).toBeDisabled();await expect(answers.nth(2)).toBeDisabled();await expect(answers.nth(1)).toBeEnabled();await expect(answers.nth(3)).toBeEnabled();
+ await page.evaluate(()=>{ctx.gameRenderKey='';renderGame()});await expect(answers.nth(0)).toBeDisabled();await expect(answers.nth(3)).toBeEnabled();
+ await expect(page.locator('#gameContent')).toContainText('Слепая зона');
 });

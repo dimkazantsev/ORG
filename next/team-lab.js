@@ -9,7 +9,7 @@ window.QwizTeamLab=(()=>{
  const sample=a=>a[Math.floor(Math.random()*a.length)];
  const shuffle=a=>{const out=a.slice();for(let i=out.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[out[i],out[j]]=[out[j],out[i]]}return out};
  const modes={tug:'Тап-баттл',captain:'Мэмори капитанов',blitz:'Блиц-консенсус'};
- const effects={headstart:['Фора +12',12],teamwork:['Командный рывок',9],momentum:['Импульс +15%',null],fog:['Туман соперника −5',-5],storm:['Штормовой заслон −8',-8],drain:['Энергетический отток −12',-12]};
+ const effects={headstart:['Фора +12',12],teamwork:['Командный рывок',9],momentum:['Импульс +15%',null],time_fog:['Туман времени',0],blind_zone:['Слепая зона',0],resource_intercept:['Перехват ресурсов',null]};
  let adapter=null,run=null,busy=false,serial=0,initialized=false,reloading=false,loadErrorText='';
  const team=i=>run.teams[i];
  const label=(k)=>effects[k]?.[0]||k;
@@ -135,15 +135,27 @@ window.QwizTeamLab=(()=>{
  function resetActivity(event){
   run.answer=new Set();run.submitted=false;run.feedback='';run.arcadeResult=null;
   run.taps=[0,0];run.matches=[0,0];run.blitzChoices=[null,null];
-  run.pendingVote=null;run.strategy=null;run.boost=null;run.strategyVotes=[];run.optionVotes=[];
+  run.pendingVote=null;run.strategy=null;run.boost=null;run.strategyVotes=[];run.optionVotes=[];run.questionPenalty=null;
   if(event?.kind==='question'&&run.pendingEffect){
    const effect=run.pendingEffect;run.pendingEffect=null;
    const t=team(effect.target),before=t.score;
+   if(['time_fog','blind_zone'].includes(effect.key)){
+    run.activePenalty={...effect,remaining:3};log(t.name+' · '+label(effect.key)+' · следующие 3 подходящих вопроса');
+   }else{
    const amount=effect.key==='momentum'?Math.min(30,Math.max(5,Math.round(before*.15))):
-     effect.key==='teamwork'?Math.min(24,3*t.members):effects[effect.key]?.[1]||0;
+     effect.key==='teamwork'?Math.min(24,3*t.members):effect.key==='resource_intercept'?-Math.min(10,Math.floor(before/10)):effects[effect.key]?.[1]||0;
    t.score=Math.max(0,before+amount);
    const actual=t.score-before;
+   if(effect.key==='resource_intercept')team(1-effect.target).score-=actual;
    log('Перед вопросом: '+t.name+' · '+label(effect.key)+' · '+(actual>=0?'+':'')+actual+' очков');
+   }
+  }
+  if(event?.kind==='question'&&run.activePenalty?.remaining>0){
+   const effect=run.activePenalty;
+   if(effect.key==='time_fog'||(!event.multi&&event.options.length>=2)){
+    run.questionPenalty={...effect,allowed:effect.key==='blind_zone'?shuffle(event.options.map(o=>o.id)).slice(0,2):null};
+    if(--effect.remaining===0)run.activePenalty=null;
+   }
   }
  }
  function log(text){run.log.unshift(text);run.log=run.log.slice(0,14)}
@@ -166,13 +178,13 @@ window.QwizTeamLab=(()=>{
   const flag=e.flag&&/^[\w.-]{1,140}$/.test(e.flag)?'<img class="team-lab-figure" src="https://raw.githubusercontent.com/russian-flags/regions/3c411c7b305c678c49798cc610538c66108adbde/assets/'+encodeURIComponent(e.flag)+'/index.svg" alt="Флаг региона">':'';
   const clues=e.clues?.length?'<div class="team-lab-clues">'+e.clues.map(s=>'<span>'+esc(s)+'</span>').join('')+'</div>':'';
   const options=e.options.map((o,i)=>{
-   const selected=run.answer.has(o.id),right=correct.has(o.id);
+   const selected=run.answer.has(o.id),right=correct.has(o.id),frozen=!run.submitted&&run.questionPenalty?.target===0&&run.questionPenalty.allowed&&!run.questionPenalty.allowed.includes(o.id);
    const style=run.submitted?(right?' is-correct':selected?' is-wrong':''):selected?' is-picked':'';
-   return '<button type="button" class="team-lab-answer'+style+'" data-lab-answer="'+esc(o.id)+'"'+(run.submitted?' disabled':'')+' aria-pressed="'+selected+'">'+
+   return '<button type="button" class="team-lab-answer'+style+'" data-lab-answer="'+esc(o.id)+'"'+(run.submitted||frozen?' disabled':'')+' aria-pressed="'+selected+'">'+
     '<span class="team-lab-letter">'+String.fromCharCode(65+i)+'</span><span class="team-lab-option">'+scoreOption(o)+'</span></button>';
   }).join('');
   return '<div class="team-lab-prompt"><span class="team-lab-eyebrow">'+esc(e.title)+' · '+(e.multi?'НЕСКОЛЬКО ОТВЕТОВ':'ОДИН ОТВЕТ')+'</span><h4>'+esc(e.prompt)+'</h4>'+clues+media+flag+'</div>'+
-   '<div class="team-lab-options">'+options+'</div>'+
+   (run.questionPenalty?'<p class="team-lab-help">'+esc(team(run.questionPenalty.target).name)+' · '+esc(label(run.questionPenalty.key))+(run.questionPenalty.key==='time_fog'?' · время × 0,75 (в локальном тесте таймер не запускается)':' · два случайных ответа')+'</p>':'')+'<div class="team-lab-options">'+options+'</div>'+
    (run.submitted?'<p class="team-lab-feedback" role="status">'+esc(run.feedback)+(e.explanation?' '+esc(e.explanation):'')+'</p>':
     '<button type="button" class="team-lab-primary" data-lab-submit '+(!run.answer.size?'disabled':'')+'>Ответить за трёх игроков</button>');
  }
@@ -208,7 +220,7 @@ window.QwizTeamLab=(()=>{
     (bot?'<button type="button" class="team-lab-primary" data-lab-bot-vote="strategy">Показать голоса случайной команды</button>':
     '<div class="team-lab-strategies"><button type="button" data-lab-strategy="support">Усилить себя</button><button type="button" data-lab-strategy="sabotage">Ослабить соперника</button></div>')+
     tally(run.strategyVotes,['support','sabotage'])+info;
-  const opts=run.strategy==='sabotage'?['fog','storm','drain']:['headstart','teamwork','momentum'];
+  const opts=run.strategy==='sabotage'?['time_fog','blind_zone','resource_intercept']:['headstart','teamwork','momentum'];
   return '<div class="team-lab-prompt"><span class="team-lab-eyebrow">БОНУС · ЭТАП 2 / 2</span><h4>'+
     esc(run.strategy==='support'?'Выберите конкретное усиление':'Выберите конкретный штраф')+'</h4><p>Решение первого этапа: '+
     esc(names(run.strategy))+' — '+run.strategyVotes.filter(x=>x===run.strategy).length+'/3 голосов.</p></div>'+
@@ -253,7 +265,7 @@ window.QwizTeamLab=(()=>{
  function submitAnswer(){
   const e=active();if(!e||e.kind!=='question'||run.submitted||!run.answer.size)return;
   const solution=new Set(e.correct),teacherCorrect=solution.size===run.answer.size&&[...solution].every(k=>run.answer.has(k));
-  const options=e.options.map(x=>x.id);
+  const options=run.questionPenalty?.target===1&&run.questionPenalty.allowed?run.questionPenalty.allowed:e.options.map(x=>x.id);
   const each=Array.from({length:3},()=>{const selected=e.multi?shuffle(options).slice(0,solution.size):[sample(options)];return selected.length===solution.size&&selected.every(k=>solution.has(k))});
   const botCorrect=each.filter(Boolean).length;
   const points=[teacherCorrect?30:0,botCorrect*10];
@@ -307,7 +319,7 @@ window.QwizTeamLab=(()=>{
  function remember(){
   if(!run)return;
   run.moments.push({index:run.index,phase:run.phase,scores:run.teams.map(t=>t.score),
-   log:run.log.slice(),pendingEffect:run.pendingEffect?{...run.pendingEffect}:null,
+   log:run.log.slice(),pendingEffect:run.pendingEffect?{...run.pendingEffect}:null,activePenalty:run.activePenalty?{...run.activePenalty}:null,questionPenalty:run.questionPenalty?{...run.questionPenalty}:null,
    answer:[...run.answer],submitted:run.submitted,feedback:run.feedback,
    taps:run.taps.slice(),matches:run.matches.slice(),blitzChoices:run.blitzChoices.slice(),
    arcadeResult:run.arcadeResult?{...run.arcadeResult}:null,strategy:run.strategy,strategyVotes:run.strategyVotes.slice(),optionVotes:run.optionVotes.slice()});
@@ -315,7 +327,7 @@ window.QwizTeamLab=(()=>{
  function previous(){
   if(!run?.moments.length)return;
   const x=run.moments.pop();
-  run.index=x.index;run.phase=x.phase;run.log=x.log;run.pendingEffect=x.pendingEffect;
+  run.index=x.index;run.phase=x.phase;run.log=x.log;run.pendingEffect=x.pendingEffect;run.activePenalty=x.activePenalty;run.questionPenalty=x.questionPenalty;
   run.teams.forEach((t,i)=>t.score=x.scores[i]);run.answer=new Set(x.answer);
   run.submitted=x.submitted;run.feedback=x.feedback;run.taps=x.taps;run.matches=x.matches;
   run.blitzChoices=x.blitzChoices;run.arcadeResult=x.arcadeResult;run.strategy=x.strategy;run.strategyVotes=x.strategyVotes||[];run.optionVotes=x.optionVotes||[];
@@ -338,7 +350,7 @@ window.QwizTeamLab=(()=>{
  }
  function setEffect(key){
   const result=run.arcadeResult;if(!result||!effects[key])return;
-  const winner=result.winner,penalty=['fog','storm','drain'].includes(key);
+  const winner=result.winner,penalty=['time_fog','blind_zone','resource_intercept'].includes(key);
   remember();if(!run.optionVotes.length)run.optionVotes=[key,key,key];run.pendingEffect={target:penalty?1-winner:winner,key};
   log(team(winner).name+' выбирает '+label(key)+' → '+team(run.pendingEffect.target).name+'. Эффект ожидает следующий вопрос.');
   run.phase='play';
@@ -350,6 +362,7 @@ window.QwizTeamLab=(()=>{
   const item=active();
   if(b.hasAttribute('data-lab-answer')&&!run.submitted&&item?.kind==='question'){
    const id=b.dataset.labAnswer;
+   if(run.questionPenalty?.target===0&&run.questionPenalty.allowed&&!run.questionPenalty.allowed.includes(id))return;
    if(!item.multi)run.answer.clear();
    if(item.multi&&run.answer.has(id))run.answer.delete(id);else run.answer.add(id);
    draw();
@@ -373,7 +386,7 @@ window.QwizTeamLab=(()=>{
     if(!run.strategy){log('Три голоса разделились: без большинства по стратегии бонус не получен.');run.phase='play';run.index++;resetActivity(active())}
     draw();
    }else if(b.dataset.labBotVote==='option'&&run.strategy){
-    const opts=run.strategy==='support'?['headstart','teamwork','momentum']:['fog','storm','drain'];
+    const opts=run.strategy==='support'?['headstart','teamwork','momentum']:['time_fog','blind_zone','resource_intercept'];
     const votes=Array.from({length:3},()=>sample(opts));run.optionVotes=votes;
     const majority=opts.find(choice=>votes.filter(x=>x===choice).length>=2);
     if(!majority){log('Соперник не собрал большинство по эффекту: баллы без изменений.');run.phase='play';run.index++;resetActivity(active());draw()}
@@ -381,7 +394,7 @@ window.QwizTeamLab=(()=>{
    }
   }else if(b.hasAttribute('data-lab-boost')&&run.phase==='bonus'){
    const key=b.dataset.labBoost;if(!effects[key])return;
-   if((run.strategy==='sabotage')!==['fog','storm','drain'].includes(key))return;
+   if((run.strategy==='sabotage')!==['time_fog','blind_zone','resource_intercept'].includes(key))return;
    setEffect(key);
   }
  }
@@ -438,6 +451,7 @@ window.QwizTeamLab=(()=>{
   const delta=window.QwizBonusExplorer?.calc(key,before,members);
   if(!Number.isFinite(delta))return {ok:false,message:'Формула эффекта недоступна.'};
   team(target).score=Math.max(0,before+delta);
+  if(key==='resource_intercept')team(1-target).score+=before-team(target).score;
   log('ДЕМОНСТРАЦИЯ (не игровой раунд): '+team(target).name+' · '+label(key)+' · '+(delta>0?'+':'')+delta+' очков · '+before+' → '+team(target).score);
   stats();return {ok:true,before,delta,after:team(target).score};
  }

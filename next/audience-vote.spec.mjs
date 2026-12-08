@@ -34,11 +34,11 @@ test('Audience vote advances to a separate effect screen, never hides on all vot
  await page.evaluate(()=>window.mountProjectionVote('strategy'));
  const screen=page.locator('#projectionMain [data-arcade-vote-screen]');
  await expect(screen).toBeVisible();
- await page.evaluate(()=>window.updateProjectionVote('option','sabotage',{fog:4,storm:0,drain:0}));
+ await page.evaluate(()=>window.updateProjectionVote('option','sabotage',{time_fog:4,blind_zone:0,resource_intercept:0}));
  await expect(screen.locator('.arcade-projection-vote-step')).toHaveText('ЭТАП 2 ИЗ 2');
  await expect(screen.locator('.arcade-projection-vote-option')).toHaveCount(3);
  await expect(screen).toContainText('Какое ограничение получит соперник?');
- await expect(screen.locator('[data-projection-vote-count="fog"]')).toHaveText('4');
+ await expect(screen.locator('[data-projection-vote-count="time_fog"]')).toHaveText('4');
  await expect(screen).toBeVisible();
  await expect(page.locator('#projectionMain .arcade-shell')).toBeHidden();
  await page.evaluate(()=>{

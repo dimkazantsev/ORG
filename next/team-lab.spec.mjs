@@ -118,7 +118,7 @@ test('Six current bonuses and penalties appear without a saved build and without
  await expect(page.locator('#teamLabBonusPositive .team-lab-catalog-card')).toHaveCount(3);
  await expect(page.locator('#teamLabBonusNegative .team-lab-catalog-card')).toHaveCount(3);
  await expect(page.locator('#teamLabBonusExplorer')).toContainText('Фора');
- await expect(page.locator('#teamLabBonusExplorer')).toContainText('Энергетический отток');
+ await expect(page.locator('#teamLabBonusExplorer')).toContainText('Перехват ресурсов');
  await expect(page.locator('#teamLabBonusExplorer')).not.toContainText('Дино-забег');
 });
 
@@ -149,12 +149,12 @@ test('Penalty preview never goes below zero and actual score changes only after 
  await page.locator('#teamLabMode').selectOption('bonus');
  await page.locator('#teamLabStart').click();
  await page.locator('[data-demo-strategy="sabotage"]').click();
- await page.locator('[data-demo-option="drain"]').click();
+ await page.locator('[data-demo-option="resource_intercept"]').click();
  await expect(page.locator('.team-lab-demo-timeline')).toContainText('0');
  await expect(page.locator('#teamLabBotScore')).toHaveText('0');
  await page.locator('[data-demo-apply]').click();
  await expect(page.locator('#teamLabBotScore')).toHaveText('0');
- await expect(page.locator('#teamLabHistory')).toContainText('Энергетический отток');
+ await expect(page.locator('#teamLabHistory')).toContainText('Перехват ресурсов');
 });
 
 test('Bonus laboratory remains available after every game step is completed',async({page})=>{
@@ -255,14 +255,14 @@ test('Penalty is capped by target score and reversible using Back',async({page})
  await page.locator('[data-lab-resolve]').click();
  await page.locator('#teamLabNext').click();
  await page.locator('[data-lab-strategy="sabotage"]').click();
- await page.locator('[data-lab-boost="drain"]').click();
+ await page.locator('[data-lab-boost="resource_intercept"]').click();
  const scores=Q=>page.locator(Q).textContent().then(Number);
  const bot=await scores('#teamLabBotScore');
  expect(bot).toBeGreaterThanOrEqual(0);
  await page.locator('#teamLabPrev').click();
- await expect(page.locator('[data-lab-boost="drain"]')).toBeVisible();
- await page.locator('[data-lab-boost="fog"]').click();
- await expect(page.locator('#teamLabHistory')).toContainText('Туман соперника −5');
+ await expect(page.locator('[data-lab-boost="resource_intercept"]')).toBeVisible();
+ await page.locator('[data-lab-boost="time_fog"]').click();
+ await expect(page.locator('#teamLabHistory')).toContainText('Туман времени');
 });
 test('Without a future ordinary question no fake bonus stage is offered',async({page})=>{
  await page.evaluate(()=>{

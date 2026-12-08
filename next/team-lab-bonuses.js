@@ -101,7 +101,7 @@ window.QwizBonusExplorer=(()=>{
      '<span aria-hidden="true">→</span><div><small>ПОСЛЕ</small><b>'+trial.after+'</b></div></div>')+
      '<p class="team-lab-demo-detail">Расчёт: '+html(effect.formula)+'. '+html(effect.detail)+'</p>'+
      '<p class="team-lab-demo-note">В настоящей комнате эффект возникает после двух голосований большинства победившей команды и применяется в следующем обычном раунде с вопросами. Здесь — моментальный локальный расчёт для проверки.</p>'+
-     (['time_fog','blind_zone','resource_intercept'].includes(trial.effect)?'<p class="team-lab-demo-note">Симуляция показывает правило; применение к живым вопросам и перевод между командами выполняет сервер.</p>':trial.applied?'<div class="team-lab-feedback" role="status">Тестовый счёт изменён на '+(trial.delta>0?'+':'')+trial.delta+(window.QwizTeamLab?.snapshot?.()?'; в журнале зафиксирован эффект.':'.')+'</div>':
+     (['time_fog','blind_zone'].includes(trial.effect)?'<p class="team-lab-demo-note">Симуляция показывает правило; применение к живым вопросам и перевод между командами выполняет сервер.</p>':trial.applied?'<div class="team-lab-feedback" role="status">Тестовый счёт изменён на '+(trial.delta>0?'+':'')+trial.delta+(window.QwizTeamLab?.snapshot?.()?'; в журнале зафиксирован эффект.':'.')+'</div>':
        '<button class="team-lab-primary" type="button" data-demo-apply>Применить к тестовому счёту</button>'):
     '<h4>Эффект не получен</h4><p class="team-lab-demo-note">Голоса распределились без строгого большинства. В настоящей игре бонус не начисляется.</p>')+
     '<div class="team-lab-demo-votes-summary" aria-label="Итоги голосований">'+
@@ -171,6 +171,7 @@ window.QwizBonusExplorer=(()=>{
     }else{
      const before=quickScores[trial.target],delta=value(trial.effect,before,trial.members[trial.target]);
      quickScores[trial.target]=Math.max(0,before+delta);
+     if(trial.effect==='resource_intercept')quickScores[1-trial.target]+=before-quickScores[trial.target];
      trial.applied=true;trial.before=before;trial.delta=delta;trial.after=quickScores[trial.target];
      byId('teamLabBonusFeedback').textContent='Отдельный локальный счёт: преподаватель '+quickScores[0]+' · соперники '+quickScores[1]+'. Сборка не требуется.';
     }
