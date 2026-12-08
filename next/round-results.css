@@ -68,3 +68,11 @@
 @media(min-width:621px) and (max-width:800px){
  #projectionMain>.projection-round-results .projection-round-columns{grid-template-columns:repeat(2,minmax(0,1fr))!important}
 }
+
+/* Give all teams priority over the individual highlights. */
+#projectionMain :is(.projection-round-results,.projection-finale-compact) .projection-round-columns:has(.team-matrix){grid-template-columns:minmax(0,3fr) minmax(0,1fr)!important;align-items:start!important}
+#projectionMain :is(.projection-round-results,.projection-finale-compact) .projection-round-columns>section:has(.team-matrix){overflow:visible!important;max-height:none!important;min-width:0}
+#projectionMain :is(.projection-round-results,.projection-finale-compact) .team-matrix-card{min-height:clamp(68px,10dvh,142px);padding:clamp(6px,.9dvh,13px)}
+#projectionMain :is(.projection-round-results,.projection-finale-compact) .projection-round-columns>section:not(:has(.team-matrix)) .projection-round-leaders li{grid-template-columns:clamp(19px,2vw,30px) minmax(0,1fr)!important;gap:3px!important}
+#projectionMain :is(.projection-round-results,.projection-finale-compact) .projection-round-columns>section:not(:has(.team-matrix)) .projection-round-leaders li>b{grid-column:2;text-align:left;overflow-wrap:anywhere;max-width:100%}
+@media(max-width:800px){#projectionMain :is(.projection-round-results,.projection-finale-compact) .projection-round-columns:has(.team-matrix){grid-template-columns:minmax(0,1fr)!important}}

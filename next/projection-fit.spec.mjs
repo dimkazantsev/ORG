@@ -243,12 +243,12 @@ test('Final audience screen shows readable leaders instead of shrinking all 40 p
   await page.waitForTimeout(250);
   const limit=width<=800?3:height<900?4:6;
   await expect(page.locator('.projection-finale-compact')).toBeVisible();
-  await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-team-results li')).toHaveCount(limit);
+  await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-team-results li')).toHaveCount(15);
   await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-player-results li')).toHaveCount(limit);
   await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-team-results li').first()).toContainText('Команда 1');
   await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-player-results li').first()).toContainText('Игрок 1');
   await expect(page.locator('.projection-finale-compact .finale-summary')).toContainText('50%');
-  await expect(page.locator('.projection-finale-compact .projection-rank-more')).toHaveCount(2);
+  await expect(page.locator('.projection-finale-compact .projection-rank-more')).toHaveCount(1);
   const box=await page.evaluate(()=>{
    const stage=document.getElementById('projectionMain').getBoundingClientRect();
    const scene=document.querySelector('.projection-finale-compact').getBoundingClientRect();
@@ -569,3 +569,28 @@ test('Blitz Consensus: all players vote, captain decides with team tally, projec
  expect(await page.evaluate(()=>window.__consensusQa.votes[1].p_phase)).toBe('final');
  await page.evaluate(()=>{QwizArcade.stop('player');document.getElementById('consensusQaFixture').remove()});
 });
+
+
+for(const [width,height] of [[1024,768],[1280,720],[1920,1080],[3840,2160]]){
+ test('Team matrix fits all counts at '+width+'x'+height,async({page})=>{
+  await page.setViewportSize({width,height});
+  for(let n=1;n<=15;n++){
+   await page.evaluate(n=>{
+    const teams=Array.from({length:n},(_,i)=>({id:'t'+i,name:'Команда '+(i+1)+' · участники',score:123456-i}));
+    const players=Array.from({length:40},(_,i)=>({nickname:'Участник '+(i+1),score:100-i}));
+    ctx.renderKey='';render({code:'A1B2C3D4',phase:'intermission',index:4,total:10,title:'Тест',activity:{type:'round_stats',title:'Итоги раунда'},round_results:{teams,players},teams,players,ends_at:new Date(Date.now()+60000).toISOString(),screen_settings:{sound_enabled:false,volume:0}});
+   },n);
+   const matrix=page.locator('#projectionMain .team-matrix');
+   await expect(matrix.locator('li')).toHaveCount(n);
+   await expect.poll(()=>page.evaluate(()=>Number(document.querySelector('#projectionMain').firstElementChild.dataset.fittedZoom)),{timeout:12000}).toBeGreaterThan(0);
+   const geometry=await matrix.evaluate(el=>{
+    const bounds=el.getBoundingClientRect(),main=el.closest('#projectionMain').getBoundingClientRect(),rows=[];
+    for(const card of el.children){const b=card.getBoundingClientRect();let row=rows.find(r=>Math.abs(r.top-b.top)<2);if(!row){row={top:b.top,left:b.left,right:b.right,bottom:b.bottom};rows.push(row)}else{row.right=b.right;row.bottom=Math.max(row.bottom,b.bottom)}}
+    return {centered:rows.every(r=>Math.abs((r.left+r.right-bounds.left-bounds.right)/2)<4),fits:rows.every(r=>r.top>=main.top-4&&r.bottom<=main.bottom+4&&r.left>=main.left-4&&r.right<=main.right+4),rows:rows.length};
+   });
+   expect(geometry.centered,'centered: '+n).toBeTruthy();
+   expect(geometry.fits,'visible: '+n).toBeTruthy();
+   expect(geometry.rows,'rows: '+n).toBe(Math.ceil(n/(n<=1?1:n<=4?2:n<=9?3:n<=12?4:5)));
+  }
+ });
+}
