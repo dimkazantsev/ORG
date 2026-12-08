@@ -373,10 +373,11 @@ function flagOptionHtml(value,index){
 function flagOptionAnswer(value){return typeof value==='object'?value?.label||'Флаг':String(value??'—')}
 function gameRichMarkup(q,locked){
  const kind=q.kind||'single', options=q.options||[], disabled=locked?' disabled':'';
+ const frozenAt=i=>q._phase==='question'&&Array.isArray(q._allowedIndices)&&!q._allowedIndices.includes(i);
  const select=(values,cls,first='Выберите')=>'<select class="'+cls+'"'+disabled+'><option value="">'+first+'</option>'+
    values.map((v,i)=>'<option value="'+i+'">'+esc(v)+'</option>').join('')+'</select>';
  if(q.flag_assembly)return QwizStage.assemblyMarkup(q,locked)+'<button class="btn btn-dark rich-send assembly-submit" type="button" data-submit-rich disabled>ОК</button>';
- if(kind==='multi')return '<p class="muted-small">Выберите все правильные варианты, затем подтвердите выбор.</p><div class="rich-choices">'+options.map((v,i)=>'<label class="rich-choice"><input type="checkbox" data-multi="'+i+'"'+disabled+'><span class="letter">'+String.fromCharCode(65+i)+'</span><span>'+flagOptionHtml(v,i)+'</span></label>').join('')+'</div>'+
+ if(kind==='multi')return '<p class="muted-small">Выберите все правильные варианты, затем подтвердите выбор.</p><div class="rich-choices">'+options.map((v,i)=>'<label class="rich-choice'+(frozenAt(i)?' is-penalty-frozen':'')+'"><input type="checkbox" data-multi="'+i+'"'+(frozenAt(i)?' disabled data-penalty-frozen="true"':disabled)+'><span class="letter">'+String.fromCharCode(65+i)+'</span><span>'+flagOptionHtml(v,i)+'</span></label>').join('')+'</div>'+
   '<button class="btn btn-dark rich-send" type="button" data-submit-rich'+disabled+'>Подтвердить выбранные варианты →</button>';
  if(kind==='match')return '<div class="rich-rows">'+options.map((v,i)=>'<label class="rich-row"><span>'+esc(v)+'</span>'+select(q.match_choices||[],'rich-match','Соответствие')+'</label>').join('')+'</div>'+
  '<button class="btn btn-dark rich-send" type="button" data-submit-rich'+disabled+'>Проверить соответствия →</button>';
@@ -534,7 +535,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  const cue=s.phase+':'+s.index;if(cue!==ctx.gameCue){ctx.gameCue=cue;if(s.phase==='result')QwizStage.audio.play('reveal');else if(s.phase==='finished')QwizStage.audio.play(s.activity?.sound||'fanfare');else if(s.phase==='question')QwizStage.audio.play('pop')}
  $('playerTeamProgress').hidden=true;
  window.QwizArcade?.syncWallet(s,ctx);
- const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.roulette_skip,s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.question?.kind==='video'?!!s.ends_at:'',s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,s.phase==='lobby'?myTeam?.name:'',
+ const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.roulette_skip,JSON.stringify(s.penalty||null),s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.question?.kind==='video'?!!s.ends_at:'',s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,s.phase==='lobby'?myTeam?.name:'',
   s.phase==='lobby'&&s.team_lobby?.mode==='election'?JSON.stringify(s.team_lobby?.candidates||[]):''].join(':');
  if(ctx.gameRenderKey===renderKey)return;
  ctx.gameRenderKey=renderKey;
@@ -740,7 +741,7 @@ async function submitAnswer(choice){if(Array.isArray(ctx.room?.penalty?.allowed_
    await refreshRoom(false);
    if(ctx.room?.has_answer)notice('gameNotice','');
    else notice('gameNotice',ctx.connectionStale?'Связь прервана. После восстановления проверьте ответ и отправьте его, если время ещё не вышло.':e.message,'error');
-  }finally{ctx.answerPending=false;buttons.forEach(x=>busy(x,false));lockDisconnectedAnswers()}}
+  }finally{ctx.answerPending=false;buttons.forEach(x=>{busy(x,false);if(x.dataset.penaltyFrozen==='true'||ctx.room?.has_answer||(!cinemaAnswerOpen(ctx.room)&&remaining(ctx.room?.ends_at)===0))x.disabled=true;});lockDisconnectedAnswers()}}
 async function submitRichAnswer(){
  if($('gameContent').dataset.cinemaHold||(!cinemaAnswerOpen(ctx.room)&&remaining(ctx.room?.ends_at)===0))return;
  const s=ctx.room,q=s?.question;if(!s||!q||s.phase!=='question'||s.paused||s.has_answer||s.eligible===false||ctx.answerPending)return;if(!navigator.onLine){updateConnectionHealth(false);return}if(ctx.connectionStale)updateConnectionHealth(false);
@@ -752,7 +753,8 @@ async function submitRichAnswer(){
   payload={items};
  }else if(kind==='multi'){
   const indices=qa('#gameContent [data-multi]').filter(x=>x.checked).map(x=>Number(x.dataset.multi));
-  if(!indices.length){notice('gameNotice','Отметьте хотя бы один вариант.','error');return}payload={indices};
+  if(!indices.length){notice('gameNotice','Отметьте хотя бы один вариант.','error');return}
+  if(Array.isArray(s.penalty?.allowed_indices)&&indices.some(i=>!s.penalty.allowed_indices.includes(i)))return;payload={indices};
  }else if(kind==='match'){
   const rows=qa('#gameContent select.rich-match'),items=rows.map(x=>x.value===''?null:q.match_choices[Number(x.value)]);
   if(items.some(x=>x===null)){notice('gameNotice','Заполните все соответствия.','error');return}

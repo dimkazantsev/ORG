@@ -733,3 +733,5 @@
 /* Team-specific sabotage: disabled options remain in their original positions. */
 #gameContent .option.is-penalty-frozen{opacity:.48;filter:grayscale(.85);cursor:not-allowed;pointer-events:none;}
 #gameContent .player-penalty{display:grid;gap:3px;padding:10px 12px;margin:0 0 8px;border:1px solid #dfd4f1;border-radius:12px;background:#f5f0fb;color:#553789;font-size:13px;overflow-wrap:anywhere;}
+
+#gameContent .rich-choice.is-penalty-frozen{opacity:.48;filter:grayscale(.85);cursor:not-allowed;pointer-events:none;}

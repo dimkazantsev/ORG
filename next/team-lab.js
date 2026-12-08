@@ -152,7 +152,7 @@ window.QwizTeamLab=(()=>{
   }
   if(event?.kind==='question'&&run.activePenalty?.remaining>0){
    const effect=run.activePenalty;
-   if(effect.key==='time_fog'||(!event.multi&&event.options.length>=2)){
+   if(effect.key==='time_fog'||event.options.length>=2){
     run.questionPenalty={...effect,allowed:effect.key==='blind_zone'?shuffle(event.options.map(o=>o.id)).slice(0,2):null};
     if(--effect.remaining===0)run.activePenalty=null;
    }

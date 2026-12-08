@@ -746,3 +746,10 @@ test('Blind zone leaves exactly the two server-selected options and keeps them f
  await page.evaluate(()=>{ctx.gameRenderKey='';renderGame()});await expect(answers.nth(0)).toBeDisabled();await expect(answers.nth(3)).toBeEnabled();
  await expect(page.locator('#gameContent')).toContainText('Слепая зона');
 });
+
+
+test('Blind zone freezes exactly the two unavailable checkboxes in a multi-answer question',async({page})=>{
+ await page.setViewportSize({width:390,height:844});await setup(page);await question(page,{kind:'multi',prompt:'Выберите ответы',options:['А','Б','В','Г']});
+ await page.evaluate(()=>{ctx.room.penalty={kind:'blind_zone',allowed_indices:[0,2],remaining:2};renderGame()});
+ const answers=page.locator('#gameContent [data-multi]');await expect(answers).toHaveCount(4);await expect(answers.nth(0)).toBeEnabled();await expect(answers.nth(1)).toBeDisabled();await expect(answers.nth(2)).toBeEnabled();await expect(answers.nth(3)).toBeDisabled();
+});
