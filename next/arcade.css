@@ -1,4 +1,4 @@
-/* QWIZ-TWIST / Team Arcade. Lavender design tokens, no bitmap icons. */
+/* КВИЗ-ПРИЗ / Team Arcade. Lavender design tokens, no bitmap icons. */
 .arcade-palette-heading{margin:15px 0 10px}
 .arcade-palette{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
 .arcade-palette button{display:flex;align-items:center;justify-content:flex-start;gap:9px;background:#f9f7ff;border:1px solid #ded9f1;padding:13px 12px;color:#302a47;font-weight:750;min-height:54px}
@@ -245,7 +245,7 @@
 }
 
 
-/* QWIZ-TWIST / Four layered 3D arcade worlds. Russia map remains unchanged. */
+/* КВИЗ-ПРИЗ / Four layered 3D arcade worlds. Russia map remains unchanged. */
 .arcade-scene:has(.arcade-3d-world){padding:0!important;overflow:hidden;isolation:isolate;border-radius:24px}
 .arcade-3d-world{--arcade-depth:0px;position:relative;display:grid;place-items:center;
  width:100%;min-height:clamp(175px,28dvh,330px);
@@ -722,7 +722,7 @@
 }
 
 
-/* QWIZ-TWIST release: compact, responsive captain Memory. */
+/* КВИЗ-ПРИЗ release: compact, responsive captain Memory. */
 #gameContent .arcade-player[data-arcade-root="captain"]{
  display:flex;flex-direction:column;gap:9px;min-height:0;width:100%;
 }
@@ -1239,7 +1239,7 @@
 }
 
 
-/* QWIZ-TWIST · premium tactile Tap-battle, existing lilac/fuchsia palette.
+/* КВИЗ-ПРИЗ · premium tactile Tap-battle, existing lilac/fuchsia palette.
    Pseudo-elements only: no new DOM, request, canvas or work on every tap. */
 .arcade-player[data-arcade-root="tug"] .arcade-tap-stage{
   background:

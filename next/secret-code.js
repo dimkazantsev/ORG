@@ -1,5 +1,5 @@
 'use strict';
-/* QWIZ-TWIST / Секретный код: the server controls symbols, time and score.
+/* КВИЗ-ПРИЗ / Секретный код: the server controls symbols, time and score.
    One read per visible symbol, one write per completed answer. */
 window.QwizSecretCode=(()=>{
  const symbols={red:'🔴',blue:'🔵',yellow:'🟡',green:'🟢',ru:'🇷🇺',cn:'🇨🇳',br:'🇧🇷',

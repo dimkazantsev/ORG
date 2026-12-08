@@ -1,5 +1,5 @@
 'use strict';
-// QWIZ-TWIST Studio: server-owned sessions; no scoring/answer keys in public displays.
+// КВИЗ-ПРИЗ Studio: server-owned sessions; no scoring/answer keys in public displays.
 const SUPABASE_URL='https://vwsoergltegncrretxnz.supabase.co';
 const SUPABASE_KEY='sb_publishable_7R9F_vBvgg2AsfgRJyRIsQ_j2nljGKI';
 const $=id=>document.getElementById(id);
@@ -2330,7 +2330,7 @@ let audienceWindow=null;
 function projection(){const u=new URL('./presenter.html',location.href);if(state.roomCode)u.searchParams.set('room',state.roomCode);if(state.room?.cinema_control_key)u.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);
   try{if(audienceWindow&&!audienceWindow.closed){audienceWindow.location.href=u.toString();audienceWindow.focus();return true}
    audienceWindow=window.open(u.toString(),'qwiz_party_public_screen','width=1280,height=760,resizable=yes,scrollbars=yes');
-   if(!audienceWindow){msg('liveMessage','Браузер заблокировал отдельный экран. Разрешите всплывающие окна для QWIZ-TWIST.',true);return false}
+   if(!audienceWindow){msg('liveMessage','Браузер заблокировал отдельный экран. Разрешите всплывающие окна для КВИЗ-ПРИЗ.',true);return false}
    audienceWindow.opener=null;return true
   }catch(e){msg('liveMessage','Не удалось открыть экран аудитории: '+e.message,true);return false}}
 let copyRoomTimer=null,copyRoomSerial=0;

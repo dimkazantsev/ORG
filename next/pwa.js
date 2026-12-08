@@ -93,6 +93,6 @@
    };
    document.addEventListener('visibilitychange',check);
    window.addEventListener('pageshow',check);
-  }).catch(err=>console.warn('QWIZ-TWIST: offline resources unavailable',err));
+  }).catch(err=>console.warn('КВИЗ-ПРИЗ: offline resources unavailable',err));
  });
 })();

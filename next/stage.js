@@ -13,7 +13,7 @@ window.QwizStage=(()=>{
  function miniRulesList(mode){const r=miniGameRules[mode];if(!r)return '';return '<dl class="mini-rules-list">'+[['Кто играет',r.who],['Что делать',r.how],['Каков результат',r.goal]].map(([label,value],i)=>'<div><span aria-hidden="true">0'+(i+1)+'</span><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>';}
  function miniRulesMarkup(mode,seconds=10,clockId=''){
   const r=miniGameRules[mode];if(!r)return '';
-  return '<section class="mini-rules" data-mini-rules="'+esc(mode)+'" aria-label="Правила игры"><div class="mini-rules-timer" data-round-intro-count><span>ДО НАЧАЛА</span><strong'+(clockId?' id="'+esc(clockId)+'"':'')+'>'+Math.max(0,Number(seconds)||0)+'</strong><small>секунд</small></div><div class="mini-rules-title"><span>QWIZ-TWIST · ПРАВИЛА ИГРЫ</span><h1>'+esc(r.title)+'</h1></div>'+miniRulesList(mode)+'<p class="mini-rules-foot">Игра начнётся автоматически после отсчёта.</p></section>';
+  return '<section class="mini-rules" data-mini-rules="'+esc(mode)+'" aria-label="Правила игры"><div class="mini-rules-timer" data-round-intro-count><span>ДО НАЧАЛА</span><strong'+(clockId?' id="'+esc(clockId)+'"':'')+'>'+Math.max(0,Number(seconds)||0)+'</strong><small>секунд</small></div><div class="mini-rules-title"><span>КВИЗ-ПРИЗ · ПРАВИЛА ИГРЫ</span><h1>'+esc(r.title)+'</h1></div>'+miniRulesList(mode)+'<p class="mini-rules-foot">Игра начнётся автоматически после отсчёта.</p></section>';
  }
  const literaturePrefix='Кто написал этот отрывок?\n\n';
  const isLiteraturePrompt=p=>typeof p==='string'&&p.startsWith(literaturePrefix)&&p.length>literaturePrefix.length;

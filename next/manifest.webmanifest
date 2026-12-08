@@ -1,7 +1,7 @@
 {
   "id": "/ORG/next/",
-  "name": "QWIZ-TWIST — командная викторина",
-  "short_name": "QWIZ-TWIST",
+  "name": "КВИЗ-ПРИЗ — командная викторина",
+  "short_name": "КВИЗ-ПРИЗ",
   "description": "Командная викторина для занятий",
   "lang": "ru",
   "start_url": "./",

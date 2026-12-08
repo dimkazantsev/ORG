@@ -1,4 +1,4 @@
-name: QWIZ-TWIST / Topic covers QA
+name: КВИЗ-ПРИЗ / Topic covers QA
 on:
   push:
     paths:

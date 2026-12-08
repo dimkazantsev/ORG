@@ -1,5 +1,5 @@
 
-/* QWIZ-TWIST 2026-10-30: a single presentation layout for transitions,
+/* КВИЗ-ПРИЗ 2026-10-30: a single presentation layout for transitions,
    captain selection, scoreboards, bonuses and mini-games. */
 #projectionMain{min-width:0;min-height:0;overflow:hidden}
 #projectionMain :is(.projection-round-results,.projection-activity,.arcade-shell,.arcade-vote-projection){
@@ -408,7 +408,7 @@
  #projectionMain>.shared-game-start .start-subtitle{font-size:clamp(17px,2.6dvh,28px)!important}
 }
 
-/* QWIZ-TWIST · Lavender studio controls / tactile tap, 2026-12-07.
+/* КВИЗ-ПРИЗ · Lavender studio controls / tactile tap, 2026-12-07.
    Visual-only: the existing controls, event handlers and RPCs remain intact. */
 .arcade-player[data-arcade-root="tug"] .arcade-tap-stage{
  background:radial-gradient(ellipse at 50% 42%,#f7f2ff 0%,#e9defd 58%,#d8c6f5 100%);

@@ -1,4 +1,4 @@
-name: QWIZ-TWIST / Captain election visual QA
+name: КВИЗ-ПРИЗ / Captain election visual QA
 on:
   push:
     paths:

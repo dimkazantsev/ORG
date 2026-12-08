@@ -692,7 +692,7 @@ test('Captain QR keeps the preceding scene background and a centered square on c
  for(const [width,height] of [[320,568],[390,844],[430,932]]){
   await page.setViewportSize({width,height});await setup(page);
   await page.evaluate(()=>{
-   ctx.room={code:'ABCDEF12',room_id:'room',title:'QWIZ-TWIST',phase:'lobby',index:-1,total:12,me:{id:'player',team_id:'team-a'},team_lobby:{mode:'captain',captains_ready:false,my_captain:true,team_count:1,captain_count:1,team_members:[]},teams:[{id:'team-a',name:'Очень длинное название команды исследователей',position:1,players:1}],public_stats:{teams:[],players:[]}};
+   ctx.room={code:'ABCDEF12',room_id:'room',title:'КВИЗ-ПРИЗ',phase:'lobby',index:-1,total:12,me:{id:'player',team_id:'team-a'},team_lobby:{mode:'captain',captains_ready:false,my_captain:true,team_count:1,captain_count:1,team_members:[]},teams:[{id:'team-a',name:'Очень длинное название команды исследователей',position:1,players:1}],public_stats:{teams:[],players:[]}};
    ctx.gameRenderKey='';showScreen('game');renderGame();
   });
   const scene=page.locator('#gameContent>.player-team-building');
@@ -710,7 +710,7 @@ test('Captain QR keeps the preceding scene background and a centered square on c
 for(const [width,height] of [[320,568],[390,844],[430,932],[768,1024],[1280,720]])test('Captain election geometry and vote at '+width+'x'+height,async({page})=>{
  await page.setViewportSize({width,height});await setup(page);
  await page.evaluate(()=>{
-  ctx.room={code:'ABCDEF12',room_id:'room',title:'QWIZ-TWIST',phase:'lobby',index:-1,total:12,me:{id:'p',team_id:'t'},team_lobby:{mode:'election',confirmed:true,can_vote:true,captains_ready:false,team_count:4,captain_count:1,candidates:[{id:'p',name:'Александр Константинович'},{id:'q',name:'Александра Максимилиановна Константинопольская-СверхдлиннаяФамилия'}]},teams:[{id:'t',name:'Исследователи невероятно длинных междисциплинарных названий команд',position:1,players:2}],public_stats:{teams:[],players:[]}};
+  ctx.room={code:'ABCDEF12',room_id:'room',title:'КВИЗ-ПРИЗ',phase:'lobby',index:-1,total:12,me:{id:'p',team_id:'t'},team_lobby:{mode:'election',confirmed:true,can_vote:true,captains_ready:false,team_count:4,captain_count:1,candidates:[{id:'p',name:'Александр Константинович'},{id:'q',name:'Александра Максимилиановна Константинопольская-СверхдлиннаяФамилия'}]},teams:[{id:'t',name:'Исследователи невероятно длинных междисциплинарных названий команд',position:1,players:2}],public_stats:{teams:[],players:[]}};
   window.QwizLobbyAction=(action,args)=>{if(action==='elect'){ctx.room.team_lobby.my_vote=args.player_id;renderGame()}};
   ctx.gameRenderKey='';showScreen('game');renderGame();
  });

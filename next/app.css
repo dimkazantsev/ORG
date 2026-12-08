@@ -1,4 +1,4 @@
-/* QWIZ-TWIST · Lavender · app layouts and states. */
+/* КВИЗ-ПРИЗ · Lavender · app layouts and states. */
 *,*::before,*::after{box-sizing:border-box}
 html{min-width:320px;scroll-behavior:smooth}
 body{margin:0;background:var(--bg);color:var(--ink);line-height:1.5;font-size:15px}

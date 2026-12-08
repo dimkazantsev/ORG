@@ -149,7 +149,7 @@ html:fullscreen{overflow-y:auto}
 /* Time-gated memory elements must obey their hidden state over grid/flex rules. */
 [data-memory-study][hidden],[data-memory-answer][hidden]{display:none!important}
 
-/* QWIZ-TWIST: shared safe score formatting for every participant result panel. */
+/* КВИЗ-ПРИЗ: shared safe score formatting for every participant result panel. */
 .round-results-page,.round-results-grid,.round-results-grid>section,.round-self-summary,.round-self-summary>div,
 .round-score-list,.round-score-list li,.personal-results,.player-final-metrics{min-width:0;max-width:100%;box-sizing:border-box}
 .round-score-list li{display:grid;grid-template-columns:minmax(24px,auto) minmax(0,1fr) minmax(0,auto);align-items:center;gap:clamp(7px,1.4vw,16px)}

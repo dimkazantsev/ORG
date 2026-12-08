@@ -599,8 +599,8 @@ test('No client-side fabricated correct answers or scores',()=>{
  assert.match(js,/qwiz_submit_answer/);
 });
 
-test('QWIZ-TWIST brand, QR library, presenter-only route and 15 teams',()=>{
- assert.match(html,/QWIZ-TWIST/);
+test('КВИЗ-ПРИЗ brand, QR library, presenter-only route and 15 teams',()=>{
+ assert.match(html,/КВИЗ-ПРИЗ/);
  assert.match(html,/vendor\/qrcode\.min\.js/);
  assert.match(html,/id="homeQr"/);
  assert.match(html,/id="qrDialog"/);
@@ -641,7 +641,7 @@ test('Teacher studio, profile, and public screen parse as independent applicatio
   const css=readFileSync(new URL('./'+name+'.css',import.meta.url),'utf8');
   assert.doesNotThrow(()=>new Function(js),'Invalid '+name+'.js');
   assert.ok(html.length>800&&css.length>1000,'Missing application shell or stylesheet');
-  assert.match(html,/QWIZ-TWIST/);
+  assert.match(html,/КВИЗ-ПРИЗ/);
   assert.match(css,/@media\(/);
  }
 });
@@ -720,7 +720,7 @@ test('Standalone memory blueprint uses existing project design and contains exac
  assert.equal(plan.name,'Секретный код');
  assert.equal(plan.gameType,'standalone_arcade');
  assert.equal(plan.mode,'sequence_memory');
- assert.match(plan.visualStyle,/Reuse existing QWIZ-TWIST/);
+ assert.match(plan.visualStyle,/Reuse existing КВИЗ-ПРИЗ/);
  assert.equal(plan.levels.length,5);
  const all=plan.levels.flatMap(level=>level.items);
  assert.equal(all.length,30);
