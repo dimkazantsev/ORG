@@ -475,7 +475,7 @@ async function reportCinemaReady(mode){
  const key=JSON.stringify([s.code,s.index,s.cinema_wait_until,mode]);
  if(cinemaReadyPending===key)return;cinemaReadyPending=key;
  try{
-  const {data,error}=await ctx.client.rpc('qwiz_cinema_ready',{p_code:s.code,p_index:s.index,p_expected:s.cinema_wait_until,p_mode:mode});
+  const {data,error}=await ctx.client.rpc('qwiz_cinema_ready',{p_code:s.code,p_index:s.index,p_expected:s.cinema_wait_until,p_mode:mode,p_key:new URLSearchParams(location.hash.slice(1)).get('cinema')||null});
   if(error)throw error;
   if(data)await refresh();
  }catch{if(cinemaReadyPending===key)cinemaReadyPending=null;}

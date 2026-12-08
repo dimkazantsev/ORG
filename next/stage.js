@@ -242,8 +242,8 @@ window.QwizStage=(()=>{
     }
    }
    if(type==='player:error'){
-    error=true;clearTimeout(watchdog);clearTimeout(nudge);clearTimeout(stallTimer);box.dataset.cinemaError='true';settled();session.abort();observer.disconnect();
-    if(box.hasAttribute('data-fallback')&&(box.dataset.fallback||box.closest('[data-cinema-managed]'))){replaceCinema(box);return;}
+    error=true;clearTimeout(watchdog);clearTimeout(nudge);clearTimeout(stallTimer);box.dataset.cinemaError='true';settled();
+    if(box.hasAttribute('data-fallback')&&(box.dataset.fallback||box.closest('[data-cinema-managed]'))){session.abort();observer.disconnect();replaceCinema(box);return;}
     mode('waiting');show('RUTUBE не смог воспроизвести этот отрывок.','Повторить подключение');return;
    }
    if(type==='player:volumeChange'&&typeof data?.muted==='boolean'){muted=data.muted;box.dataset.audio=muted?'muted':'audible';}

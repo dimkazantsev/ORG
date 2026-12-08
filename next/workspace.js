@@ -1663,7 +1663,7 @@ async function launch(forceNew=false){if(launchRequestBusy)return;launchRequestB
  const created=forceNew?await rpc('qwiz_prepare_room_mode',{...args,p_force_new:true}):await rpc('qwiz_prepare_room',args);
  if(!created?.code)throw Error('Сервер не подтвердил создание комнаты. Повторите попытку.');
  msg('launchMessage','Комната '+created.code+(created.reused?' уже подготовлена — открываем существующую, без дубликата.':' создана.')+' Вопросов: '+created.total_questions+'. Пригласите участников и затем начните игру.');
- await loadRooms();await selectRoom(created.code);if(audienceWindow&&!audienceWindow.closed){const url=new URL('./presenter.html',location.href);url.searchParams.set('room',created.code);audienceWindow.location.href=url.toString()}}
+ await loadRooms();await selectRoom(created.code);if(audienceWindow&&!audienceWindow.closed){const url=new URL('./presenter.html',location.href);url.searchParams.set('room',created.code);if(state.room?.cinema_control_key)url.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);audienceWindow.location.href=url.toString()}}
  catch(e){msg('launchMessage',e.message,true)}finally{launchRequestBusy=false;disable('launchButton',false);disable('restartLaunchButton',false)}}
 let roomEventTimer=null;
 function scheduleRoomRefresh(){
@@ -2255,7 +2255,7 @@ async function repeatFinishedRoom(){
   await loadRooms();await selectRoom(created.code);
   if(audienceWindow&&!audienceWindow.closed){
    const url=new URL('./presenter.html',location.href);
-   url.searchParams.set('room',created.code);audienceWindow.location.href=url.toString();
+   url.searchParams.set('room',created.code);if(state.room?.cinema_control_key)url.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);audienceWindow.location.href=url.toString();
   }
   msg('liveMessage',(created.reused?'Пустая комната ': 'Новая игра ')+created.code+(created.reused?' уже была подготовлена; повторная копия не создана.':' подготовлена.')+' Подключите участников по QR-коду и нажмите «Начать».');
  }catch(error){msg('liveMessage','Не удалось повторить игру: '+error.message,true)}
@@ -2311,7 +2311,7 @@ async function control(action){
  }
 }
 let audienceWindow=null;
-function projection(){const u=new URL('./presenter.html',location.href);if(state.roomCode)u.searchParams.set('room',state.roomCode);
+function projection(){const u=new URL('./presenter.html',location.href);if(state.roomCode)u.searchParams.set('room',state.roomCode);if(state.room?.cinema_control_key)u.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);
   try{if(audienceWindow&&!audienceWindow.closed){audienceWindow.location.href=u.toString();audienceWindow.focus();return true}
    audienceWindow=window.open(u.toString(),'qwiz_party_public_screen','width=1280,height=760,resizable=yes,scrollbars=yes');
    if(!audienceWindow){msg('liveMessage','Браузер заблокировал отдельный экран. Разрешите всплывающие окна для QWIZ-PARTY.',true);return false}

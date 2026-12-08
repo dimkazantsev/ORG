@@ -1043,7 +1043,7 @@ async function copyQrLink(code=ctx.room?.code||storage.get('host-room')||null){
 async function openPresenterWindow(){
  const code=ctx.room?.code||ctx.roomCode;
  if(!code){notice('presenterNotice','Сначала создайте комнату.','error');return}
- const url=new URL('./presenter.html',location.href);url.searchParams.set('room',code);
+ const url=new URL('./presenter.html',location.href);url.searchParams.set('room',code);if(ctx.room?.host&&ctx.room?.cinema_control_key)url.hash='cinema='+encodeURIComponent(ctx.room.cinema_control_key);
  const popup=window.open(url.toString(),'qwiz_party_projector',
   'popup=yes,width=1280,height=760,menubar=no,toolbar=no,location=no,status=no');
  if(!popup){
