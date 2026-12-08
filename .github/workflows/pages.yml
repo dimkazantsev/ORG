@@ -25,8 +25,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --test next/test.mjs next/host-sync.test.mjs next/question-bank.test.mjs next/last-opened-build.test.mjs next/sandbox-question-load.test.mjs next/bonus-rules-threshold.test.mjs next/night-perf.test.mjs next/host-arcade-reads.test.mjs next/projection-reads.test.mjs next/round-topic-covers.test.mjs
-          for js in next/app.js next/workspace.js next/presenter.js next/profile.js next/stage.js next/arcade.js next/russia-geo.js; do
+          node --test next/test.mjs next/host-sync.test.mjs next/question-bank.test.mjs next/last-opened-build.test.mjs next/sandbox-question-load.test.mjs next/bonus-rules-threshold.test.mjs next/night-perf.test.mjs next/host-arcade-reads.test.mjs next/projection-reads.test.mjs next/round-topic-covers.test.mjs next/noise-score.test.mjs next/noise-mic.test.mjs next/noise-view.test.mjs
+          for js in next/app.js next/workspace.js next/presenter.js next/profile.js next/stage.js next/arcade.js next/russia-geo.js next/noise-round.js next/noise-score.js next/noise-capture.js next/noise-mic.js next/noise-meter-worklet.js next/card-sandbox.js; do
             node --check "$js"
           done
           test -s index.html

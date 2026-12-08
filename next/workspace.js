@@ -66,7 +66,7 @@ const gameTitle=c=>c?.type==='round'&&!c.settings?.arcade_mode&&state.topics.fin
 const titles={round:'Раунд вопросов',intro:'Начало игры',break:'Музыкальная пауза',team_stats:'Рейтинг команд',player_stats:'Статистика игроков',bonus:'Бонусная активность',duel:'Дуэль команд',finale:'Финал игры'};
 const buildDefaults=Object.freeze({count:5,seconds:30,answer_seconds:10,order:'random',offset:0,team_cap:null,player_cap:null,sound:'fanfare',lead_seconds:5,stats_seconds:7,bonus_percent:70,bonus_lead:15});
 const arcadeGames={
- noise:{title:'Шум и гам',icon:'arcade_noise',seconds:20,help:'Правила, замер и итоги идут автоматически. Звук не записывается.'},
+ noise:{title:'Шум и гам',icon:'arcade_noise',seconds:20,help:'Соревнование на тишину. Правила, подготовка, калибровка, замер и итоги идут автоматически. Аудио не записывается.'},
  blitz:{title:'Русская рулетка',icon:'arcade_blitz',seconds:60,help:'10 секунд правил. Каждый игрок выбирает номер 1–8. Сервер определяет от 1 до 7 проигрышных позиций. Красный результат означает пропуск одного следующего раунда, зелёный — продолжение игры.'},
  tug:{title:'Тап-баттл',icon:'arcade_tug',seconds:45,help:'Все участники нажимают большую 3D-кнопку. Сервер складывает число нажатий игроков в командный результат. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
  captain:{title:'Дуэль капитанов',icon:'arcade_captain',seconds:100,help:'Все капитаны одновременно ищут пары среди 12 плиток. Побеждает завершивший за наименьшее время; при равенстве выигрывает меньшее число ходов. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
@@ -1138,8 +1138,10 @@ function editCard(i){state.editingCard=i;const c=state.cards[i],s=c.settings||{}
   $('cardSecretChallenge').value=String(s.secret_challenge||0);
  $('cardCinemaMode').value=Object.hasOwn(cinemaModes,s.cinema_mode)?s.cinema_mode:'';
  $('cardTeamCap').value=s.team_cap||'';$('cardPlayerCap').value=s.player_cap||'';
- $('cardSound').value=s.sound||'fanfare';
+ $('cardSound').value=noise?'none':s.sound||'fanfare';
  for(const [id,key] of [['cardCount','count'],['cardSeconds','seconds'],['cardAnswerSeconds','answer_seconds'],['cardSound','sound']]){$(id).disabled=Object.hasOwn(commonSettings().general,key);$(id).title=$(id).disabled?'Задано в общих настройках сборки':''}
+ if(noise){$('cardSound').disabled=true;$('cardSound').title='Звук отключён на время замера';}
+ $('cardSoundPreview').disabled=noise;
  const selected=Array.isArray(s.flag_modes)?s.flag_modes:[];
  for(const el of all('#cardGeoQuestionModes [data-geo-question-mode]'))el.checked=Array.isArray(s.geo_modes)&&s.geo_modes.includes(el.value);
  $('cardFlagModes').innerHTML=flagModes.map(([id,name,ready])=>'<label class="check-row flag-mode-item '+(!ready?'unavailable':'')+'"><input type="checkbox" data-card-mode="'+esc(id)+'" '+(selected.includes(id)&&ready?'checked ':'')+(ready?'':'disabled ')+'><span>'+esc(name)+(ready?'':' · скоро')+'</span></label>').join('');
@@ -1951,7 +1953,7 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
    s.phase==='lobby'?'Начните игру, когда команды подключатся.':'';
  $('liveControlsHint').hidden=!['finished','lobby'].includes(s.phase);
  $('liveQuestion').textContent=s.phase==='intermission'?(s.activity?.title||'Дополнительная активность')+
-  ' · следующий этап откроется автоматически (можно перейти вручную)':
+  (window.QwizNoiseRound?.isNoise(s)?' · автоматический замер и итоги. Пауза прерывает зачёт.':' · следующий этап откроется автоматически (можно перейти вручную)'):
   s.phase==='countdown'?'Серверный обратный отсчёт: 5 секунд':
   s.question?s.question.prompt+' · '+(s.index+1)+' / '+s.total:
   s.phase==='finished'?'Игра завершена. Итоги на экране аудитории.':'Ожидание начала игры.';
