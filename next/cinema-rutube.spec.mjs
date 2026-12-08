@@ -75,56 +75,20 @@ test('accepts only valid exact segments on the official embed domain',async({pag
  expect(valid).toEqual([false,false,true,true]);
  expect(await page.evaluate(src=>QwizStage.rutubeSegment(src.replace('rutube.ru','rutube.ru.example.com')+'?t=20'),embed)).toBeNull();
 });
-test('student keeps the clip when the room timer reveals results during a RUTUBE ad',async({page})=>{
+test('student sees a stable still, never loads RUTUBE, and reveals results immediately',async({page})=>{
  const requests=[];await mockPlayer(page,requests);
- await page.addInitScript(()=>{Object.defineProperty(navigator,'userActivation',{get:()=>({hasBeenActive:false})});});
- await page.context().route('https://cdn.jsdelivr.net/**',route=>route.fulfill({
-  contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'
- }));
+ await page.route('https://example.com/frame.jpg',r=>r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="purple"/></svg>'}));
+ await page.context().route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'}));
  await page.goto(origin+'/next/');
- await page.clock.install();
- await page.evaluate(src=>{
-  ctx.mode='game';
-  ctx.room={phase:'question',code:'A0000001',room_id:'test',index:0,total:2,ends_at:new Date(Date.now()+30000).toISOString(),
-   teams:[],question:{kind:'video',prompt:'Из какого фильма отрывок?',options:['А','Б','В','Г'],media_url:src+'?t=28&stopTime=38'}};
-  renderGame();
- },embed);
- await expect(page.locator('.qwiz-rutube iframe')).toHaveCount(1);
- await expect.poll(()=>requests.length).toBe(1);
- const frame=page.frames().find(f=>f.url().startsWith(embed))||await page.waitForEvent('framenavigated',f=>f.url().startsWith(embed));
- expect(new URL(requests[0]).searchParams.get('autostartmute')).toBe('false');
- expect(await page.evaluate(()=>navigator.userActivation.hasBeenActive)).toBe(false);
- await frame.evaluate(()=>{movieEvent('player:volumeChange',{muted:true,volume:1});movieEvent('player:playStart',{});movieEvent('player:currentTime',{time:28.1})});
- await expect.poll(()=>frame.evaluate(()=>commands.filter(x=>x==='player:unMute'))).toEqual(['player:unMute']);
- await frame.evaluate(()=>movieEvent('player:volumeChange',{muted:false,volume:1}));
- await expect(page.locator('.qwiz-rutube')).toHaveAttribute('data-audio','audible');
- await page.evaluate(()=>{ctx.room.has_answer=true;renderGame()});
- await expect(page.locator('.qwiz-rutube iframe')).toHaveCount(1);
+ await page.evaluate(src=>{ctx.mode='game';ctx.room={phase:'question',code:'A0000001',room_id:'test',index:0,total:2,duration:30,ends_at:new Date(Date.now()+30000).toISOString(),teams:[],question:{kind:'video',prompt:'Из какого фильма отрывок?',options:['А','Б','В','Г'],media_url:src+'?t=28&stopTime=38',illustration_url:'https://example.com/frame.jpg'}};renderGame();},embed);
+ await expect(page.locator('#gameContent .qwiz-cinema-fallback img')).toBeVisible();
+ await page.evaluate(()=>{window.firstStill=document.querySelector('#gameContent .qwiz-cinema-fallback img');ctx.room.has_answer=true;renderGame();});
+ expect(await page.evaluate(()=>window.firstStill===document.querySelector('#gameContent .qwiz-cinema-fallback img'))).toBe(true);
  await expect(page.locator('.player-answer-confirmation')).toHaveText('Ответ принят.');
- expect(requests).toHaveLength(1);
- const signal=(type,data)=>frame.evaluate(x=>movieEvent(...x),[type,data]);
- await signal('player:rollState',{state:'play'});
- await expect(page.locator('.qwiz-rutube')).toHaveAttribute('data-playback','ad');
  await page.evaluate(()=>{ctx.room.phase='result';ctx.room.answer={text:'А'};renderGame()});
- await expect(page.locator('.qwiz-rutube iframe')).toHaveCount(1);
- await expect(page.locator('.player-answer')).toHaveCount(0);
- await page.clock.fastForward(15000);
- await signal('player:rollState',{state:'complete'});
- await signal('player:playStart',{});
- await signal('player:currentTime',{time:28.1});
- const count=page.locator('.rutube-countdown');
- await expect(count).toHaveText('10');
- for(let i=1;i<=9;i++){
-  await page.clock.runFor(1000);
-  await signal('player:currentTime',{time:28.1+i});
-  await expect(count).toHaveText(String(10-i));
- }
- await expect(page.locator('.player-answer')).toHaveCount(0);
- await page.clock.runFor(1000);
- await signal('player:currentTime',{time:38.1});
- await expect(page.locator('.qwiz-rutube iframe')).toHaveCount(0);
  await expect(page.locator('.player-answer')).toContainText('А');
- expect(requests).toHaveLength(1);
+ await expect(page.locator('#gameContent iframe,#gameContent video')).toHaveCount(0);
+ expect(requests).toEqual([]);
 });
 
 test('keeps the spoiler covered and reconnects only on demand after a provider error',async({page})=>{
@@ -300,35 +264,20 @@ test('the classroom projector keeps one iframe through results but obeys the nex
 });
 
 for(const [width,height] of [[320,568],[390,844],[472,857],[680,390]])
-test(`mobile video keeps 16:9 during a RUTUBE ad at ${width}×${height}`,async({page})=>{
+test(`mobile still and answer options fit at ${width}×${height}`,async({page})=>{
  await page.setViewportSize({width,height});
- await mockPlayer(page,[]);
- await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',
-  body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'}));
+ const requests=[];await mockPlayer(page,requests);
+ await page.route('https://example.com/frame.jpg',r=>r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="purple"/></svg>'}));
+ await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'}));
  await page.goto(origin+'/next/');
- await page.evaluate(src=>{
-  showScreen('game');
-  ctx.room={phase:'question',code:'A0000001',room_id:'test',index:0,total:2,ends_at:new Date(Date.now()+30000).toISOString(),
-   teams:[],question:{kind:'video',prompt:'Из какого фильма этот отрывок?',options:['Война и мир','Сталкер','Калина красная','Человек с бульвара Капуцинов'],media_url:src+'?t=28&stopTime=38'}};
-  renderGame();
- },embed);
+ await page.evaluate(src=>{showScreen('game');ctx.room={phase:'question',code:'A0000001',room_id:'test',index:0,total:2,duration:30,ends_at:new Date(Date.now()+30000).toISOString(),teams:[],question:{kind:'video',prompt:'Из какого фильма этот отрывок?',options:['Война и мир','Сталкер','Калина красная','Человек с бульвара Капуцинов'],media_url:src+'?t=28&stopTime=38',illustration_url:'https://example.com/frame.jpg'}};renderGame();},embed);
  await expect(page.locator('html')).toHaveClass(/player-compact/);
- const iframe=page.locator('.rutube-screen iframe');
- await expect(iframe).toBeVisible();
- const before=await iframe.boundingBox();
- const frame=page.frameLocator('.rutube-screen iframe');
- await frame.locator('body').evaluate(()=>movieEvent('player:rollState',{state:'play'}));
- await expect(page.locator('.rutube-feedback')).toBeVisible();
- const ad=await iframe.boundingBox(),status=await page.locator('.rutube-feedback').boundingBox();
- expect(Math.abs(ad.width/ad.height-16/9)).toBeLessThan(0.015);
- expect(ad.height).toBeGreaterThan(125);
- expect(ad.height).toBe(before.height);
- expect(status.y).toBeGreaterThanOrEqual(ad.y+ad.height-1);
- expect(ad.x+ad.width).toBeLessThanOrEqual(width);
+ const still=page.locator('#gameContent .qwiz-cinema-fallback img');await expect(still).toBeVisible();
+ const box=await still.boundingBox();expect(box.width).toBeGreaterThan(0);expect(box.height).toBeGreaterThan(0);expect(box.x+box.width).toBeLessThanOrEqual(width+1);
+ await expect(page.locator('#gameContent iframe,#gameContent video')).toHaveCount(0);
  await expect(page.locator('#gameContent .option')).toHaveCount(4);
- const last=page.locator('#gameContent .option').last();
- await last.scrollIntoViewIfNeeded();
- await expect(last).toBeInViewport();
+ const last=page.locator('#gameContent .option').last();await last.scrollIntoViewIfNeeded();await expect(last).toBeInViewport();
+ expect(requests).toEqual([]);
 });
 
 test('iOS allows a real tap on the embedded player and starts muted',async({page})=>{
