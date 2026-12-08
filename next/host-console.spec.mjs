@@ -430,3 +430,27 @@ test('Teacher rankings patch only changed rows for 15 teams and 40 participants'
  });
  expect(result).toEqual({unchanged:0,retained:true,reordered:true,teams:15,players:40,requests:0,teamCount:'15',playerCount:'3 из 40'});
 });
+
+
+test('Roulette waits for the moderator and starts exactly once via the checked control',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>{
+  const waiting={...window.roomFixture,phase:'intermission',ends_at:null,activity:{type:'card_intro',title:'Русская рулетка',settings:{queued_kind:'bonus',queued_settings:{arcade_mode:'blitz'}}},control_revision:'roulette-ready'};
+  const old=state.db.rpc;window.rouletteStarts=[];
+  state.db.rpc=async(name,args)=>{
+   if(name==='qwiz_party_control_checked'){window.rouletteStarts.push(args);window.roomFixture={...waiting,activity:{type:'bonus',title:'Русская рулетка',settings:{arcade_mode:'blitz'}},control_revision:'roulette-running'};return {data:{phase:'intermission'}};}
+   if(name==='qwiz_party_state')return {data:window.roomFixture};
+   if(name==='qwiz_host_slide_deck')return {data:{total:12,slides:[{kind:'activity',title:'Previous'},{kind:'activity',title:'Русская рулетка',mode:'blitz'},{kind:'activity',title:'Next'}]}};
+   return old(name,args);
+  };
+  window.roomFixture=waiting;state.room=waiting;renderLive(waiting);
+ });
+ await expect(page.locator('#liveNext')).toHaveText('Запустить испытание');
+ await expect(page.locator('#liveNext')).toBeEnabled();
+ await expect(page.locator('#livePause')).toBeDisabled();
+ await expect(page.locator('#liveQuestion')).toContainText('ожидает запуска');
+ await expect(page.locator('#hostSlideContent [data-roulette-awaiting-start]')).toBeVisible();
+ await page.locator('#liveNext').click();
+ await expect(page.locator('#liveNext')).toHaveText('Далее');
+ expect(await page.evaluate(()=>window.rouletteStarts)).toEqual([{p_room:'sample-room',p_action:'next',p_revision:'roulette-ready'}]);
+});

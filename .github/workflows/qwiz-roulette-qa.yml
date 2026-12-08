@@ -1,7 +1,7 @@
 name: QWIZ-PARTY / Roulette QA
 on:
   push:
-    branches: ["qwiz/roulette-core-20261207", "main"]
+    branches: ["qwiz/roulette-core-20261207", "fix/roulette-manual-start-20261208", "main"]
     paths:
       - "next/roulette*"
       - "next/arcade.js"
@@ -11,6 +11,10 @@ on:
       - "next/card-sandbox.spec.mjs"
       - "next/workspace.css"
       - "next/workspace.html"
+      - "next/workspace.js"
+      - "next/presenter.js"
+      - "next/stage.js"
+      - "next/host-console.spec.mjs"
       - "next/bonus-rules*"
       - ".github/workflows/qwiz-roulette-qa.yml"
   workflow_dispatch:
@@ -34,6 +38,7 @@ jobs:
           npx playwright install chromium --with-deps
           python3 -m http.server 8080 --bind 127.0.0.1 >/tmp/qwiz-roulette.log 2>&1 &
           npx playwright test next/roulette-ui.spec.mjs --workers=1 --reporter=line
+          npx playwright test next/host-console.spec.mjs --grep "Roulette waits for the moderator" --workers=1 --reporter=line
           npx playwright test next/card-sandbox.spec.mjs --grep "Compact demo stages|Roulette preview shows" --workers=1 --reporter=line
       - name: Keep preview screenshots
         if: always()

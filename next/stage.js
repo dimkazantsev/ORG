@@ -15,6 +15,10 @@ window.QwizStage=(()=>{
   const r=miniGameRules[mode];if(!r)return '';
   return '<section class="mini-rules" data-mini-rules="'+esc(mode)+'" aria-label="Правила игры"><div class="mini-rules-timer" data-round-intro-count><span>ДО НАЧАЛА</span><strong'+(clockId?' id="'+esc(clockId)+'"':'')+'>'+Math.max(0,Number(seconds)||0)+'</strong><small>секунд</small></div><div class="mini-rules-title"><span>QWIZ-PARTY · ПРАВИЛА ИГРЫ</span><h1>'+esc(r.title)+'</h1></div>'+miniRulesList(mode)+'<p class="mini-rules-foot">Игра начнётся автоматически после отсчёта.</p></section>';
  }
+ const rouletteAwaitingStart=s=>s?.phase==='intermission'&&s.activity?.type==='card_intro'&&(s.activity?.settings?.queued_settings?.arcade_mode||s.activity?.settings?.arcade_mode)==='blitz';
+ function rouletteWaitingMarkup(host=false){
+  return '<section class="mini-rules" data-roulette-awaiting-start="true" aria-label="Ожидание запуска"><div class="mini-rules-title"><span>QWIZ-PARTY · ОЖИДАНИЕ ЗАПУСКА</span><h1>Русская рулетка</h1></div><p class="mini-rules-foot">'+(host?'Нажмите «Запустить испытание». После запуска у всех будет 10 секунд на чтение правил.':'Ожидайте запуска модератором. Правила появятся на всех экранах одновременно.')+'</p></section>';
+ }
  const literaturePrefix='Кто написал этот отрывок?\n\n';
  const isLiteraturePrompt=p=>typeof p==='string'&&p.startsWith(literaturePrefix)&&p.length>literaturePrefix.length;
  const promptContent=p=>isLiteraturePrompt(p)
@@ -953,5 +957,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{miniGameRules,miniRulesMarkup,miniRulesList,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,teamTile,teams,matrixCols,teamMatrix,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{miniGameRules,miniRulesMarkup,miniRulesList,rouletteAwaitingStart,rouletteWaitingMarkup,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,teamTile,teams,matrixCols,teamMatrix,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();
