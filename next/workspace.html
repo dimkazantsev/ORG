@@ -5,10 +5,10 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=choice-system-20261208-v1">
-<link rel="stylesheet" href="./workspace.css?v=universal-editor-20261208-v2"><link rel="stylesheet" href="./team-lab.css?v=random-voters-20261207-v1">
+<link rel="stylesheet" href="./workspace.css?v=room-recovery-20261208-v1"><link rel="stylesheet" href="./team-lab.css?v=random-voters-20261207-v1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="./stage.css?v=team-matrix-20261208-v2"><script defer src="./stage.js?v=team-matrix-20261208-v2"></script>
-<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=universal-editor-20261208-v2"></script>
+<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=room-recovery-20261208-v1"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
 <link rel="stylesheet" href="./teams.css?v=room-fauna-20261206-v1"><script defer src="./avatar-art.js?v=fox-animation-20261206-v2"></script><script defer src="./teams.js?v=room-fauna-20261206-v1"></script><script defer src="./workspace-teams.js?v=team-hover-hints-20261206-v1"></script><script defer src="./team-lab-bonuses.js?v=random-voters-20261207-v1"></script><script defer src="./bonus-rules.js?v=collapsed-adaptive-20261207-v1"></script><script defer src="./team-lab.js?v=tap-zhmi-20261208-v1"></script>
 <link rel="stylesheet" href="./arcade.css?v=tap-zhmi-20261208-v1"><script defer src="./arcade.js?v=team-matrix-20261208-v2"></script><script defer src="./secret-code.js?v=secret-pacing-20261208-v1"></script>
@@ -291,6 +291,7 @@
  <label>Название занятия<input id="launchTitle" placeholder="Например, Семинар № 4"></label>
 
  <button type="button" class="primary-button" id="launchButton">Создать комнату</button></div>
+ <div class="launch-recovery"><p class="small-help">При запуске предыдущие комнаты закроются автоматически. Ответы и результаты сохранятся в архиве.</p><button type="button" class="secondary-button" id="restartLaunchButton">Создать заново</button></div>
 
  <section class="launch-plan" id="launchPlan" hidden aria-label="План запуска выбранной сборки">
   <div class="launch-plan-heading"><div><h3>Что запустится в этой игре</h3>

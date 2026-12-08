@@ -3097,3 +3097,5 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
 .qe-preview-swatches span{flex:1}
 .qe-preview-canvas[data-device=phone] .qe-preview-choices{grid-template-columns:1fr}
 @media(max-width:560px){#questionDialog .qe-footer{gap:6px}#questionDialog .qe-footer .message{flex-basis:100%;order:-1}.qe-preview-controls .check-row{flex-basis:100%}}
+
+.launch-recovery{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px}.launch-recovery .small-help{flex:1 1 220px;margin:0}.launch-recovery button{white-space:normal;flex:0 0 auto;max-width:100%}

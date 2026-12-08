@@ -1638,12 +1638,14 @@ async function previewLaunchBuild(){
  }
 }
 let launchRequestBusy=false;
-async function launch(){if(launchRequestBusy)return;launchRequestBusy=true;disable('launchButton',true);msg('launchMessage','');
+async function launch(forceNew=false){if(launchRequestBusy)return;launchRequestBusy=true;disable('launchButton',true);disable('restartLaunchButton',true);msg('launchMessage','');
  try{if(!$('launchBuild').value)throw Error('Выберите сборку.');
- const created=await rpc('qwiz_prepare_room',{p_build:$('launchBuild').value,p_title:$('launchTitle').value.trim()||null,p_teams:1});
+ const args={p_build:$('launchBuild').value,p_title:$('launchTitle').value.trim()||null,p_teams:1};
+ const created=forceNew?await rpc('qwiz_prepare_room_mode',{...args,p_force_new:true}):await rpc('qwiz_prepare_room',args);
+ if(!created?.code)throw Error('Сервер не подтвердил создание комнаты. Повторите попытку.');
  msg('launchMessage','Комната '+created.code+(created.reused?' уже подготовлена — открываем существующую, без дубликата.':' создана.')+' Вопросов: '+created.total_questions+'. Пригласите участников и затем начните игру.');
  await loadRooms();await selectRoom(created.code);if(audienceWindow&&!audienceWindow.closed){const url=new URL('./presenter.html',location.href);url.searchParams.set('room',created.code);audienceWindow.location.href=url.toString()}}
- catch(e){msg('launchMessage',e.message,true)}finally{launchRequestBusy=false;disable('launchButton',false)}}
+ catch(e){msg('launchMessage',e.message,true)}finally{launchRequestBusy=false;disable('launchButton',false);disable('restartLaunchButton',false)}}
 let roomEventTimer=null;
 function scheduleRoomRefresh(){
  if(roomEventTimer)clearTimeout(roomEventTimer);
@@ -2552,7 +2554,7 @@ function wire(){
  $('savedBuilds').onclick=e=>{const copy=e.target.closest('[data-copy-build]');if(copy){void copySavedBuild(copy);return}
   const d=e.target.closest('[data-delete-build]');if(d){deleteBuild(d.dataset.deleteBuild);return}
   const b=e.target.closest('[data-load-build]');if(b&&!$('saveBuild').disabled){if(b.dataset.loadBuild===state.buildId&&state.cards.length){$('resumeBuildDraft').click();return}if(!mayReplaceBuild())return;state.editorTab='rounds';void loadBuild(b.dataset.loadBuild).then(opened=>{if(opened)$('showBuildLibrary').focus({preventScroll:true})})}};
- $('launchButton').onclick=launch;$('reloadRooms').onclick=loadRooms;
+ $('launchButton').onclick=()=>launch(false);$('restartLaunchButton').onclick=()=>launch(true);$('reloadRooms').onclick=loadRooms;
  $('launchBuild').addEventListener('change',()=>void previewLaunchBuild());
  $('launchPlanEdit').onclick=()=>{if($('launchBuild').value&&mayReplaceBuild())void loadBuild($('launchBuild').value)};
  // Team setup handlers are owned by workspace-teams.js; no duplicate listeners here.
