@@ -1,0 +1,65 @@
+'use strict';
+/* Pure timing and scoring for «Шум и гам». Does not access the microphone or network. */
+globalThis.QwizNoiseScore=(()=>{
+ const rulesMs=10000,permissionMs=7000,calibrationMs=3000,gapMs=2000,settleMs=2000,resultsMs=8000;
+ const frameMs=200,quietRatio=10**(3/10);
+ function timeline(start,mode,teamIds,seconds){
+  if(!Number.isFinite(start)||!['devices','hall'].includes(mode))throw new TypeError('Bad schedule');
+  const duration=Math.max(5,Math.min(120,Number.isFinite(seconds)?Math.round(seconds):20))*1000;
+  const permission=start+rulesMs,calibration=permission+permissionMs,measurement=calibration+calibrationMs;
+  const teams=mode==='hall'?[...new Set(teamIds)]:[null];
+  const slots=teams.map((team,index)=>{
+   const start=measurement+index*(duration+gapMs);
+   return {team,index,start,end:start+duration,expected:duration/frameMs};
+  });
+  const settle=slots.at(-1)?.end??measurement,results=settle+settleMs;
+  return {start,mode,permission,calibration,measurement,slots,settle,results,done:results+resultsMs};
+ }
+ function phaseAt(schedule,now){
+  if(now<schedule.start)return {phase:'waiting',end:schedule.start};
+  if(now<schedule.permission)return {phase:'rules',end:schedule.permission};
+  if(now<schedule.calibration)return {phase:'permission',end:schedule.calibration};
+  if(now<schedule.measurement)return {phase:'calibration',end:schedule.measurement};
+  for(const slot of schedule.slots){
+   if(now<slot.start)return {phase:'change',end:slot.start,slot};
+   if(now<slot.end)return {phase:'measure',end:slot.end,slot};
+  }
+  if(now<schedule.results)return {phase:'settle',end:schedule.results};
+  if(now<schedule.done)return {phase:'results',end:schedule.done};
+  return {phase:'done',end:schedule.done};
+ }
+ function power(frame){
+  if(!frame.length)return NaN;
+  // Remove DC offset. This is relative digital power, not a sound-pressure reading.
+  let sum=0,squares=0;
+  for(const x of frame){if(!Number.isFinite(x))return NaN;sum+=x;squares+=x*x;}
+  return Math.max(0,squares/frame.length-(sum/frame.length)**2);
+ }
+ function calibrate(frames){
+  const samples=frames.filter(x=>Number.isFinite(x)&&x>1e-10&&x<.25).sort((a,b)=>a-b);
+  if(samples.length<12)return null;
+  const p=q=>samples[Math.round(q*(samples.length-1))];
+  if(p(.9)>p(.2)*4)return null;
+  return {base:p(.5),threshold:p(.5)*quietRatio};
+ }
+ function personal({quiet,observed},expected){
+  if(![quiet,observed,expected].every(Number.isSafeInteger)||expected<=0||quiet<0||
+     quiet>observed||observed>expected||observed*10<expected*9)return null;
+  return quiet*100/expected;
+ }
+ function standings(teams,scores){
+  const rows=teams.map(({id,members},order)=>{
+   const roster=[...new Set(members)];
+   const valid=roster.flatMap(p=>Object.hasOwn(scores,p)&&Number.isFinite(scores[p])&&scores[p]>=0&&scores[p]<=100?[scores[p]]:[]);
+   return {id,order,total:roster.length,measured:valid.length,score:roster.length&&valid.length*5>=roster.length*4?
+    Math.round(10*valid.reduce((a,b)=>a+b,0)/valid.length)/10:null};
+  }).sort((a,b)=>(b.score??-1)-(a.score??-1)||a.order-b.order);
+  let prior=null,place=null;
+  return rows.map(({order,...row},index)=>{
+   if(row.score!==prior)place=row.score===null?null:index+1;
+   prior=row.score;
+   return {...row,place};
+  });
+ }
+ return Object.freeze({frameMs,timeline,phaseAt,power,calibrate,personal,standings});
+})();
