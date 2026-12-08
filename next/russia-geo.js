@@ -370,12 +370,12 @@
   stop('screen');
   const t={root,client,kind:'screen',closed:false};sessions.set(key,t);
   root.innerHTML='<section class="geo-projector"><span class="geo-kicker">ГЕОГРАФИЧЕСКИЙ РАУНД</span><h1>'+esc(s.activity?.title||'Карта России')+'</h1><p>У каждого игрока — индивидуальная карта и случайные задания.</p>'+
-   '<div class="geo-projector-stats"><div><strong id="geoProjCount">—</strong><span>субъектов на игрока</span></div><div><strong id="geoProjPlayers">0</strong><span>в игре</span></div><div><strong id="geoProjAnswered">0</strong><span>ответов</span></div><div><strong id="geoProjTime">—</strong><span>секунд осталось</span></div></div>'+
+   '<div class="round-live-art" aria-hidden="true"><svg viewBox="0 0 240 160" fill="none"><circle cx="120" cy="80" r="65" fill="#e8ddfc"/><path d="M120 20C93 20 72 41 72 67c0 35 48 74 48 74s48-39 48-74c0-26-21-47-48-47Z" fill="#9c73e8" stroke="#6a39bd" stroke-width="4"/><circle cx="120" cy="67" r="19" fill="#fff"/></svg></div>'+
    '<p>Найдите регион, столицу, флаг, контур или соседа на своём телефоне. Ответы на общий экран не выводятся.</p></section>';
   const update=async()=>{if(t.closed||!t.root.isConnected)return;
    const {data,error}=await client.rpc('qwiz_geo_projection',{p_code:s.code});if(error||!data?.active)return;
    const set=(id,x)=>{const n=document.getElementById(id);if(n)n.textContent=x};
-   set('geoProjCount',data.count);set('geoProjPlayers',data.players);set('geoProjAnswered',data.answered);set('geoProjTime',data.remaining);
+   // Public scene stays still; authoritative room transitions remain server-driven.
   };
   update();t.interval=setInterval(update,3500);return true;
  }

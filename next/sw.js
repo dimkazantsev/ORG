@@ -1,8 +1,9 @@
 /* QWIZ-PARTY PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-20261208-cinema-projector-v152';
+const VERSION='qwiz-pwa-shell-20261208-round-scenes-v153';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
+const FRAMES=VERSION+'-frames';
 const SDK='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
 const ROOT=new URL('./',self.registration.scope);
 const SHELL=['./','./index.html','./workspace.html','./presenter.html','./profile.html','./manifest.webmanifest','./pwa.js','./pwa-icon.svg','../favicon.svg','./assets/manrope-variable.woff2','./theme.css','./stage.css','./stage.js','./app.js','./app.css','./arcade.js','./secret-code.js','./arcade.css','./qa-polish.css','./round-results.css','./card-sandbox.js','./card-geo-preview.js','./memory-challenges.plan.json','./player-layout.js','./player-layout.css','./russia-geo.js','./russia-geo.css','./lobby.css','./motion.css','./teams.js','./teams.css','./avatar-art.js','./workspace.js','./workspace.css','./workspace-teams.js','./team-lab.js','./team-lab-bonuses.js','./bonus-rules.js','./team-lab.css','./presenter.js','./presenter.css','./profile.js','./profile.css','./vendor/qrcode.min.js'];
@@ -44,6 +45,10 @@ self.addEventListener('fetch',event=>{
  }
  if(url.origin!==self.location.origin)return; // all API/auth/other CDN traffic is network-only
  if(!url.pathname.startsWith(ROOT.pathname))return;
+ // Cache only public local cinema stills, never video or answers. Bound the cache.
+ if(!req.headers.has('range')&&req.destination==='image'&&url.pathname.startsWith(new URL('./media/cinema/',ROOT).pathname)&&/\.(?:jpe?g|webp|png)$/i.test(url.pathname)){
+  event.respondWith((async()=>{const c=await caches.open(FRAMES);const hit=await c.match(req);if(hit)return hit;const res=await fetch(req);if(res.ok&&res.type==='basic'){try{await c.put(req,res.clone());const keys=await c.keys();await Promise.all(keys.slice(0,Math.max(0,keys.length-32)).map(k=>c.delete(k)));}catch{}}return res;})());return;
+ }
  // Native media must use HTTP byte ranges; Cache.put rejects partial 206 responses.
  if(req.headers.has('range')||req.destination==='video'||url.pathname.startsWith(new URL('./media/cinema/',ROOT).pathname)||url.pathname.startsWith(new URL('./assets/music-v1/',ROOT).pathname))return;
  if(url.pathname.includes('/rest/')||url.pathname.includes('/auth/')||url.pathname.includes('/realtime/'))return;

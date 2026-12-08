@@ -1934,18 +1934,17 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
  $('liveStart').hidden=false;$('liveStart').disabled=!['lobby','finished'].includes(s.phase);
  QwizStage.iconLabel($('liveStart'),s.phase==='finished'?'Повторить игру':'Начать',s.phase==='finished'?'refresh':'play');
  $('liveStart').setAttribute('aria-label',s.phase==='finished'?'Создать новую сессию той же игры, сохранив историю':'Начать текущую игру');
- const rouletteWaiting=QwizStage.rouletteAwaitingStart(s);
- $('livePause').hidden=false;$('livePause').disabled=rouletteWaiting||!['countdown','question','result','intermission'].includes(s.phase);QwizStage.iconLabel($('livePause'),s.paused?'Продолжить':'Пауза',s.paused?'play':'pause');$('livePause').setAttribute('aria-pressed',String(!!s.paused));
+ $('livePause').hidden=false;$('livePause').disabled=!['countdown','question','result','intermission'].includes(s.phase);QwizStage.iconLabel($('livePause'),s.paused?'Продолжить':'Пауза',s.paused?'play':'pause');$('livePause').setAttribute('aria-pressed',String(!!s.paused));
  $('liveNext').hidden=false;$('liveNext').disabled=!['countdown','question','result','intermission'].includes(s.phase);const geoPlaying=s.phase==='intermission'&&s.activity?.settings?.arcade_mode==='russia_map';
  const introPlaying=s.phase==='intermission'&&s.activity?.type==='card_intro';
- QwizStage.iconLabel($('liveNext'),geoPlaying?'Следующий вопрос':introPlaying?'Запустить испытание':s.phase==='question'&&s.question?.kind==='video'?'Следующий отрывок':'Далее',rouletteWaiting?'play':'forward');$('liveReveal').hidden=true;$('liveFinish').hidden=false;$('liveFinish').disabled=['lobby','finished'].includes(s.phase);
+ QwizStage.iconLabel($('liveNext'),geoPlaying?'Следующий вопрос':introPlaying?'Далее':s.phase==='question'&&s.question?.kind==='video'?'Следующий отрывок':'Далее','forward');$('liveReveal').hidden=true;$('liveFinish').hidden=false;$('liveFinish').disabled=['lobby','finished'].includes(s.phase);
  $('liveConsole').classList.toggle('is-finished',s.phase==='finished');
  $('liveConsole').dataset.hostPhase=s.phase;
  $('liveControlsHint').textContent=s.phase==='finished'?
    'Начните новую сессию той же сборки. Предыдущая игра и результаты сохранятся.':
    s.phase==='lobby'?'Начните игру, когда команды подключатся.':'';
  $('liveControlsHint').hidden=!['finished','lobby'].includes(s.phase);
- $('liveQuestion').textContent=rouletteWaiting?'Русская рулетка · ожидает запуска модератором':s.phase==='intermission'?(s.activity?.title||'Дополнительная активность')+
+ $('liveQuestion').textContent=s.phase==='intermission'?(s.activity?.title||'Дополнительная активность')+
   ' · следующий этап откроется автоматически (можно перейти вручную)':
   s.phase==='countdown'?'Серверный обратный отсчёт: 5 секунд':
   s.question?s.question.prompt+' · '+(s.index+1)+' / '+s.total:
@@ -2128,7 +2127,6 @@ async function updateModeratorLiveStats(s){
 }
 function moderatorSlideMarkup(slide,s,total,live){
  if(!slide||slide.kind==='empty')return '';
- if(live&&QwizStage.rouletteAwaitingStart(s))return '<article class="moderator-slide is-current host-rules-slide" data-kind="activity">'+QwizStage.rouletteWaitingMarkup(true)+'</article>';
  if(live&&s.phase==='intermission'&&s.activity?.type==='card_intro'&&QwizStage.miniGameRules[slide.mode]){
   const sec=Math.max(0,Math.ceil((Date.parse(s.ends_at)-Date.now()-state.clockOffset)/1000))||0;
   return '<article class="moderator-slide is-current host-rules-slide" data-kind="activity">'+QwizStage.miniRulesMarkup(slide.mode,sec,'hostRulesClock')+'</article>';
@@ -2150,7 +2148,7 @@ function moderatorSlideMarkup(slide,s,total,live){
  const map=live&&slide.mode==='russia_map';
  const mode=slide.mode&&slide.mode!=='russia_map';
  const status=live&&s.phase==='intermission'&&(map||mode)
-   ?'<div class="moderator-slide-live" role="status"><span>Загружаем показатели раунда…</span></div>':'';
+   ?'<div class="round-live-art" aria-hidden="true">'+(window.QwizArcade?.previewArt?.(slide.mode)||QwizStage.roundIconSvg(slide.mode==='russia_map'?'map':'flag'))+'</div><p>Раунд идёт · итоги появятся после завершения</p>':'';
  const roundStats=live&&s.phase==='intermission'&&s.activity?.type==='round_stats';
  const roundRows=s.round_results||{};
  const rankRows=(rows,label)=>'<section class="moderator-round-rank"><h5>'+label+'</h5><div class="moderator-slide-metrics">'+(rows||[]).map((x,i)=>'<div><span>'+esc((i+1)+'. '+(x.nickname||x.name||'Участник'))+'</span><b>'+Number(x.score||0).toLocaleString('ru-RU')+'</b></div>').join('')+'</div></section>';
@@ -2695,7 +2693,7 @@ async function init(){
   }else await loadQuestions();
   restoringView=false;savePosition();
   state.roomTimer=setInterval(()=>{if(state.roomCode&&!document.hidden&&navigator.onLine)refreshLive()},4500);
-  setInterval(()=>{if(!state.room||document.hidden)return;const s=state.room;if(s.phase==='intermission'&&s.activity?.type==='card_intro'&&!QwizStage.rouletteAwaitingStart(s)&&!s.paused){const left=Math.max(0,Math.ceil((Date.parse(s.ends_at)-Date.now()-state.clockOffset)/1000))||0;const clock=$('hostRulesClock');if(clock)clock.textContent=left;if(left===0&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}}if(['question','result'].includes(s.phase)&&!s.paused){const left=QwizStage.updateClock(s,state.clockOffset,document,'liveTimer');if(left===0&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}}else if(s.phase==='countdown'&&!s.paused&&Date.parse(s.ends_at)<=Date.now()+state.clockOffset&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}},250);
+  setInterval(()=>{if(!state.room||document.hidden)return;const s=state.room;if(s.phase==='intermission'&&s.activity?.type==='card_intro'&&!s.paused){const left=Math.max(0,Math.ceil((Date.parse(s.ends_at)-Date.now()-state.clockOffset)/1000))||0;const clock=$('hostRulesClock');if(clock)clock.textContent=left;if(left===0&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}}if(['question','result'].includes(s.phase)&&!s.paused){const left=QwizStage.updateClock(s,state.clockOffset,document,'liveTimer');if(left===0&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}}else if(s.phase==='countdown'&&!s.paused&&Date.parse(s.ends_at)<=Date.now()+state.clockOffset&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}},250);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.roomCode)refreshLive()});
   window.addEventListener('online',()=>{if(state.roomCode)refreshLive()});
   }catch(e){

@@ -1961,3 +1961,5 @@ body:fullscreen .projection-shell{height:100dvh}
 }
 
 #projectionMain .finale-rank-score{white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important}
+
+#projectionMain .projection-question-only .projection-question-flow>.qwiz-cinema-fallback.projection-video{width:min(100%,680px);max-height:32dvh;align-self:center}#projectionMain .projection-question-only:not(.is-result) .projection-question-flow>figure.flag-media-frame{width:min(100%,620px)!important}#projectionMain .projection-question-only:not(.is-result) .projection-question-flow>figure.flag-media-frame .question-picture>img.question-art{max-width:100%;object-fit:contain}
