@@ -671,3 +671,5 @@ test('Cinema stills are larger than ordinary pictures without hiding options',as
   expect(sizes[1]).toBeGreaterThan(sizes[0]*1.08);
  }
 });
+
+ test('Topic cover and actual title fit the projector',async({page})=>{await page.setViewportSize({width:1280,height:720});for(const title of ['Кино и мультфильмы','Новая тема — длинное название пользовательского тематического раунда о научных открытиях']){await page.evaluate(topic=>{ctx.renderKey='';render({code:'A1B2C3D4',phase:'countdown',index:0,total:5,activity:{type:'round_intro',title:'Раунд вопросов',topic_name:topic},ends_at:new Date(Date.now()+60000).toISOString(),teams:[],players:[],screen_settings:{sound_enabled:false,volume:0}})},title);await expect(page.locator('.projection-intro-card h1')).toHaveText(title);await expect(page.locator('.round-topic-cover')).toBeVisible();await expect.poll(()=>page.evaluate(()=>Number(document.querySelector('.projection-intro-card')?.dataset.fittedZoom))).toBeGreaterThan(0);const b=await page.locator('.projection-intro-card').boundingBox();expect(b.y+b.height).toBeLessThanOrEqual(722);}});

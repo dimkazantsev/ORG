@@ -469,9 +469,7 @@ function roundScorePanel(view,title,final=false,endsAt=null){
 function roundIntroMarkup(s){
  const mode=s.activity?.settings?.arcade_mode||s.activity?.settings?.queued_settings?.arcade_mode;
  if(QwizStage.miniGameRules[mode])return QwizStage.miniRulesMarkup(mode,remaining(s.ends_at),'playerCountdown');
- const title=ARCADE_VISIBLE_NAMES[mode]||s.activity?.title||'Следующий раунд';
- const icon=mode==='blitz'?'arcade_roulette':(s.activity?.icon||s.activity?.settings?.queued_icon);
- const drawing=QwizStage.roundIconSvg(icon||'flag');
+ const {title,art:drawing}=QwizStage.roundPresentation(s);
  return '<section class="game-empty round-intro" aria-label="Представление раунда"><div class="round-intro-sparks" aria-hidden="true"><i></i><i></i><i></i></div>'+
  '<div class="round-intro-symbol" aria-hidden="true">'+drawing+'</div><div class="eyebrow">СЛЕДУЮЩИЙ РАУНД</div>'+
  '<h1>'+esc(title)+'</h1><p>Подготовьтесь к новому испытанию</p>'+

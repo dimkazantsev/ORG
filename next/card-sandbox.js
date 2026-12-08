@@ -314,6 +314,7 @@ window.QwizCardSandbox=(()=>{
   const final=c.type==='finale';
   const phase=final?'finished':step.kind==='question'?'question':step.kind==='answer'?'result':'intermission';
   const activity={...c,type:isGeo?'round':step.kind==='summary'?'round_stats':step.kind==='intro'&&c.type!=='intro'?'card_intro':c.type};
+  if(c.type==='round'&&!c.settings?.arcade_mode&&s.topic)activity.topic_name=s.topic;
   if(step.kind==='summary'&&!final)activity.settings={}; // The live renderer checks active mini-games first.
   const solution=raw?.solution||{};
   const order=raw?displayed(raw,s):[];

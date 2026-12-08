@@ -689,6 +689,39 @@ window.QwizStage=(()=>{
   return '<svg class="round-art-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
     (roundArtPaths[key]||roundArtPaths.flag)+'</svg>';
  }
+ const topicArt={
+  'флаги мира':['flags','<path d="M8 21V3m0 2c5-3 8 2 13-1v11c-5 3-8-2-13 1M3 20V8m0 1 3-1"/>'],
+  'география россии':['geography','<path d="M2 9 5 6l4 1 3-4 3 3 4-1 3 4-2 4 1 3-5 1-2 3-4-3-4 1-1-4-3-2z"/><circle cx="12" cy="11" r="2"/>'],
+  'гимны государств — членов оон':['anthems','<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 5-5 13 0 18m0-18c5 5 5 13 0 18M14 8v8m0-8 5-1v7"/><circle cx="12" cy="16" r="2"/><circle cx="17" cy="14" r="2"/>'],
+  'достопримечательности россии':['landmarks','<path d="m2 8 10-5 10 5zM3 20h18M5 17V9m5 8V9m4 8V9m5 8V9M2 22h20"/>'],
+  'картины русских художников':['paintings','<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m5 17 5-6 4 4 3-3 2 5z"/><circle cx="16" cy="8" r="2"/>'],
+  'кино и мультфильмы':['cinema','<rect x="3" y="8" width="18" height="13" rx="2"/><path d="M3 8 20 3l1 5M8 6l3 2m3-4 3 2m-6 6 5 3-5 3z"/>'],
+  'лица и портреты':['portraits','<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="9" r="3"/><path d="M6 19v-2a6 6 0 0 1 12 0v2"/>'],
+  'политическое устройство россии':['politics','<path d="M12 3v18M4 6h16M6 6l-4 8h8L6 6Zm12 0-4 8h8l-4-8ZM7 21h10"/>'],
+  'русские композиторы и музыканты':['music','<path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/>'],
+  'русские писатели и поэты':['literature','<path d="M12 5C8 2 4 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-1-7-2-10 1v15M5 8l4 1m-4 3 4 1m6-4 4-1m-4 5 4-1"/>']
+ };
+ function roundTopicCover(title){
+  const name=String(title||'Тематический раунд').trim()||'Тематический раунд';
+  const normalized=name.toLocaleLowerCase('ru-RU').replace(/\s*[-–—]\s*/g,' — ').replace(/\s+/g,' ');
+  const known=topicArt[normalized];
+  const initials=(name.match(/[\p{L}\p{N}]+/gu)||['?']).slice(0,2).map(w=>Array.from(w)[0]).join('').toLocaleUpperCase('ru-RU');
+  // No remote images or answer content: deterministic illustration for every future topic.
+  let hash=0;for(const ch of name)hash=(Math.imul(hash,31)+ch.codePointAt(0))>>>0;
+  const hue=252+hash%34;
+  const center=known?'<g transform="translate(42 34) scale(3.17)" fill="none" stroke="#7544c8" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">'+known[1]+'</g>':'<text x="80" y="83" text-anchor="middle" dominant-baseline="middle" font-family="system-ui,sans-serif" font-size="43" font-weight="750" fill="hsl('+hue+' 52% 44%)">'+esc(initials)+'</text>';
+  return '<svg class="round-topic-cover" data-topic-cover="'+(known?known[0]:'custom')+'" viewBox="0 0 160 144" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'+
+   '<rect x="9" y="9" width="142" height="126" rx="30" fill="hsl('+hue+' 75% 96%)" stroke="hsl('+hue+' 45% 85%)"/>'+
+   '<circle cx="80" cy="72" r="50" fill="#fff" fill-opacity=".74"/><path d="M19 43h12m-6-6v12M132 103h10m-5-5v10" stroke="#b89ae9" stroke-width="2" stroke-linecap="round"/>'+
+   '<circle cx="133" cy="29" r="5" fill="#d9c5fa"/><circle cx="27" cy="114" r="4" fill="#d9c5fa"/>'+center+'</svg>';
+ }
+ function roundPresentation(s){
+  const a=s?.activity||{},mode=a.settings?.arcade_mode||a.settings?.queued_settings?.arcade_mode;
+  const title=String(a.topic_name||(mode==='russia_map'?'География России':'')||s?.question?.topic||a.title||'Тематический раунд').trim();
+  const generic=/^(?:раунд вопросов|новый раунд|следующий раунд|раунд)$/iu.test(title);
+  const named=generic?'Тематический раунд':title;
+  return {title:named,art:roundTopicCover(named)};
+ }
  const uiPaths={
   volume:'<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15 9a5 5 0 0 1 0 6M18 6a9 9 0 0 1 0 12"/>',
   muted:'<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="m16 9 5 6m0-6-5 6"/>',
@@ -1009,5 +1042,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{miniGameRules,miniRulesMarkup,miniRulesList,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,teamTile,teams,matrixCols,teamMatrix,rankingList,explicitRank,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{miniGameRules,miniRulesMarkup,miniRulesList,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,roundTopicCover,roundPresentation,teamTile,teams,matrixCols,teamMatrix,rankingList,explicitRank,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();

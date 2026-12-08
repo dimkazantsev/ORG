@@ -60,7 +60,7 @@ const legacyArcadeTitles={'Командная тапалка':'Тап-баттл
 // Saved legacy duplicates may contain several appended suffixes. Display
 // the original title, but do not rename user-defined descriptive titles.
 const cleanCardTitle=value=>String(value||'').replace(/(?:\s*[—–-]\s*копия(?:\s*№?\d+)?|\s*\(\s*копия(?:\s*№?\d+)?\s*\))+\s*$/giu,'').trim();
-const gameTitle=c=>c?.settings?.arcade_mode==='blitz'?'Русская рулетка':cleanCardTitle(arcadeGames[c?.settings?.arcade_mode]?.title&&legacyArcadeTitles[c.title]
+const gameTitle=c=>c?.type==='round'&&!c.settings?.arcade_mode&&state.topics.find(t=>t.id===c.topic_id)?.name?state.topics.find(t=>t.id===c.topic_id).name:c?.settings?.arcade_mode==='blitz'?'Русская рулетка':cleanCardTitle(arcadeGames[c?.settings?.arcade_mode]?.title&&legacyArcadeTitles[c.title]
  ?arcadeGames[c.settings.arcade_mode].title:c.title)||titles[c?.type]||'Карточка';
 const titles={round:'Раунд вопросов',intro:'Начало игры',break:'Музыкальная пауза',team_stats:'Рейтинг команд',player_stats:'Статистика игроков',bonus:'Бонусная активность',duel:'Дуэль команд',finale:'Финал игры'};
 const buildDefaults=Object.freeze({count:5,seconds:30,answer_seconds:10,order:'random',offset:0,team_cap:null,player_cap:null,sound:'fanfare',lead_seconds:5,stats_seconds:7,bonus_percent:70,bonus_lead:15});
@@ -1015,7 +1015,7 @@ function cardDesc(c){const settings=c.settings||{};
  if(c.type==='finale')return 'Итог всей игры: результаты команд и каждого игрока · автоматически';
  return 'Дополнительная активность · настройки в карточке'}
 function renderCards(){state.cards=state.cards.filter(c=>c.settings?.arcade_mode!=='rocket');ensureFinale();if(!state.cards.includes(state.selectedCard))state.selectedCard=null;$('roundCards').innerHTML=state.cards.map((c,i)=>{
- const final=c.type==='finale',emblem=final?'<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M15 7h18v13c0 13-18 13-18 0V7ZM15 11H7v6c0 7 8 10 12 8M33 11h8v6c0 7-8 10-12 8M24 30v10M16 41h16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>':cardIconSvg(c.type,arcadeGames[c.settings?.arcade_mode]?.icon||(c.settings?.arcade_mode==='russia_map'?'map':c.icon));
+ const final=c.type==='finale',emblem=final?'<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M15 7h18v13c0 13-18 13-18 0V7ZM15 11H7v6c0 7 8 10 12 8M33 11h8v6c0 7-8 10-12 8M24 30v10M16 41h16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>':c.type==='round'&&!c.settings?.arcade_mode&&c.topic_id?QwizStage.roundTopicCover(gameTitle(c)):cardIconSvg(c.type,arcadeGames[c.settings?.arcade_mode]?.icon||(c.settings?.arcade_mode==='russia_map'?'map':c.icon));
  const title=esc(gameTitle(c)),desc=esc(cardDesc(c)),mode=c.settings?.arcade_mode;
  const shortDesc=final?'Итоги команд и игроков':c.type==='intro'?'Заставка перед первым раундом':mode==='russia_map'?
   esc((c.settings.geo_count||15)+' субъектов · '+(c.settings.seconds||30)+' с на выбор · '+(c.settings.answer_seconds||10)+' с на ответ'):

@@ -1969,3 +1969,8 @@ body:fullscreen .projection-shell{height:100dvh}
  #projectionMain .projection-question-only.is-cinema-still .projection-question-flow:has(>figure.question-frame){grid-template-rows:clamp(95px,14dvh,155px) minmax(0,min(34dvh,420px)) minmax(0,1fr)}
  #projectionMain .projection-question-only.is-cinema-still .projection-question-flow>figure.question-frame.flag-media-frame{width:min(100%,780px)!important}
 }
+
+/* Shared thematic cover; keep full title and countdown inside the projection. */
+#projectionMain .projection-intro-card .projection-intro-orbit.is-topic-cover{width:clamp(120px,25dvh,285px);aspect-ratio:160/144;background:none;border:0;box-shadow:none;animation:none}
+#projectionMain .projection-intro-orbit.is-topic-cover .round-topic-cover{width:100%;height:100%;display:block}
+#projectionMain .projection-intro-card h1{max-width:100%;text-wrap:balance;overflow-wrap:anywhere;min-width:0;font-size:clamp(28px,min(5.5vw,8dvh),105px)}
