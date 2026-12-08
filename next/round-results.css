@@ -73,7 +73,7 @@
 #projectionMain :is(.projection-round-results,.projection-finale-compact) .projection-round-columns:has(.team-matrix){grid-template-columns:minmax(0,2fr) minmax(0,1fr)!important;align-items:start!important}
 #projectionMain :is(.projection-round-results,.projection-finale-compact) .projection-round-columns>section:has(.team-matrix){overflow:visible!important;max-height:none!important;min-width:0}
 #projectionMain :is(.projection-round-results,.projection-finale-compact) .team-matrix-card{min-height:clamp(68px,10dvh,142px);padding:clamp(6px,.9dvh,13px)}
-#projectionMain>.projection-round-results .projection-round-leaders li{grid-template-columns:clamp(24px,2vw,32px) minmax(0,1fr) minmax(0,40%)!important;gap:6px!important;border:1px solid #e8e0f4;border-radius:12px!important;background:#fff}
+#projectionMain>.projection-round-results .projection-round-leaders li{grid-template-columns:clamp(24px,2vw,32px) minmax(0,1fr) minmax(0,48%)!important;gap:6px!important;border:1px solid #e8e0f4;border-radius:12px!important;background:#fff}
 #projectionMain>.projection-round-results .projection-round-leaders li.is-leader{background:#f0e9fc;border-color:#d9c7f4}
 #projectionMain>.projection-round-results .projection-round-leaders li>b{grid-column:auto;text-align:right;overflow-wrap:anywhere;max-width:100%}
 @media(max-width:800px){#projectionMain :is(.projection-round-results,.projection-finale-compact) .projection-round-columns:has(.team-matrix){grid-template-columns:minmax(0,1fr)!important}}
@@ -99,3 +99,7 @@
 
 .round-results-page .round-score-list:not(.team-matrix)>li{background:#fff;border:1px solid #e8e0f4;border-radius:12px!important}
 .round-results-page .round-score-list:not(.team-matrix)>li.is-leader,.round-results-page .round-score-list.team-matrix>li.is-leader{background:#f0e9fc;border-color:#d9c7f4}
+
+/* Scores remain readable and complete even when the value exceeds the column. */
+#projectionMain>.projection-round-results .projection-round-leaders li>b{display:block;justify-self:stretch;width:100%;box-sizing:border-box;white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important;letter-spacing:normal;min-width:0;max-width:100%;text-align:right}
+#projectionMain>.projection-round-results .projection-round-leaders li>b.is-long-score{font-size:.76em!important;line-height:1.25}

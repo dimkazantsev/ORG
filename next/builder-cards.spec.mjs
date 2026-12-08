@@ -706,7 +706,7 @@ test('Duplicating a saved build preserves its settings and leaves the open draft
    window.copyFixture.calls.push({action,input});
    if(action==='build_get'){
     await new Promise(resolve=>window.copyFixture.release=resolve);
-    return {error:null,data:{build:{id:source,title:'ОРГ',description:'Описание игры'},cards}};
+    return {error:null,data:{build:{id:source,title:'ОРГ',description:'Описание игры',common_settings:{general:{time_seconds:25},bonus:{enabled:false}}},cards}};
    }
    if(action==='build_save')return {error:null,data:{id:window.copyFixture.newId,cards:cards.length}};
    throw Error('Unexpected request '+action);
@@ -730,7 +730,7 @@ test('Duplicating a saved build preserves its settings and leaves the open draft
  });
  expect(result.calls.map(c=>c.action)).toEqual(['build_get','build_save']);
  expect(result.calls[0].input.id).toBe('00000000-0000-4000-8000-000000000201');
- expect(result.calls[1].input).toEqual({title:'ОРГ (копия 2)',description:'Описание игры',cards:result.originalCards.map(({id,...card})=>card)});
+ expect(result.calls[1].input).toEqual({title:'ОРГ (копия 2)',description:'Описание игры',common_settings:{general:{time_seconds:25},bonus:{enabled:false}},cards:result.originalCards.map(({id,...card})=>card)});
  expect(result.unchanged).toBe(true);
  expect(result.launchId).toBe('00000000-0000-4000-8000-000000000203');
 });

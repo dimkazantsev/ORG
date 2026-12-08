@@ -158,7 +158,7 @@ function automaticRoundStandings(state){
  const list=(rows,unit)=>!rows.length?'<p class="round-empty">Результаты пока недоступны</p>':'<ol class="projection-round-leaders">'+rows.slice(0,displayLimit).map((r,i)=>
  '<li class="'+(QwizStage.explicitRank(r.rank,i)===1?'is-leader':'')+'"><span>'+QwizStage.explicitRank(r.rank,i)+'</span><strong>'+escapeText(r.nickname||r.name||'Участник')+
  (unit==='players'&&(r.team_name||teamNames.get(String(r.team_id||'')))?'<small class="projection-player-team">Команда: '+escapeText(r.team_name||teamNames.get(String(r.team_id)))+'</small>':'')+
- '</strong><b>'+
+ '</strong><b'+(String(Math.abs(Math.round(Number(r.score||0)))).length>=10?' class="is-long-score"':'')+'>'+
  Math.round(Number(r.score||0)).toLocaleString('ru-RU',{maximumFractionDigits:0})+'</b></li>').join('')+'</ol>'+
  (rows.length>displayLimit?'<p class="projection-rank-more">Ещё '+(rows.length-displayLimit)+' · в рейтинге</p>':'');
  $('projectionMain').innerHTML='<section class="projection-round-results" aria-label="Результаты завершённого раунда">'+

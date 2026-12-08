@@ -1959,3 +1959,5 @@ body:fullscreen .projection-shell{height:100dvh}
  #projectionMain>.projection-finale-compact{margin-block:0;flex:none;max-height:none;overflow:visible;border-radius:18px}
  #projectionMain .finale-rank-row{grid-template-columns:28px minmax(0,1fr) minmax(0,auto);font-size:14px;min-height:44px}
 }
+
+#projectionMain .finale-rank-score{white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important}

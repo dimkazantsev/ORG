@@ -289,3 +289,5 @@ html:fullscreen{overflow-y:auto}
 .team-matrix-results>.team-matrix-card.is-leader{background:#f0e9fc;border-color:#d9c7f4}
 .team-matrix-rank{background:#f0edf5;color:#675c7c}
 .team-matrix-score{color:#6940c6}
+
+.finale-rank-score{white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important}
