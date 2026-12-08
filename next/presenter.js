@@ -256,6 +256,7 @@ function questionScene(state){
  // Real media, assembly and masked flags retain their full question art.
  const hasVisual=Boolean(q.media_url||q.illustration_url||q.flag_visual?.type||q.flag_assembly)&&!QwizStage.rutubeSegment(q.media_url);
  const frame=media||selectingFlag||hideFiller||q.flag_assembly||!hasVisual?'':QwizStage.illustration(q,state.phase==='result'?state.answer:null);
+ const cinemaStill=q.kind==='single'&&Boolean(frame)&&[q.topic,q.round_title].some(t=>/^(?:Стоп-кадр:\s*)?Кино и мультфильмы$/iu.test(String(t||'').trim()));
  const assemblyColors=''; // Swatches are the actual answer choices; no duplicate text palette.
  const top='<div class="projection-topline"><div><span class="projection-count">'+escapeText(q.round_title||q.topic||'Раунд вопросов')+
   '</span><p class="question-step">Вопрос '+(state.index+1)+' <span>/ '+state.total+'</span></p></div>'+
@@ -295,7 +296,7 @@ function questionScene(state){
   :'<div class="projection-question-instruction">'+
    (state.phase==='result'?'Время ответа завершено. Разбор появится на общем экране.':
     'Ответьте на задание на своём устройстве.')+'</div>';
- return '<section class="projection-question projection-question-only'+(state.phase==='result'?' is-result':'')+'">'+top+
+ return '<section class="projection-question projection-question-only'+(cinemaStill?' is-cinema-still':'')+(state.phase==='result'?' is-result':'')+'">'+top+
   '<div class="projection-question-viewport"><div class="projection-question-flow">'+
    '<h1>'+QwizStage.promptContent(q.prompt)+'</h1>'+frame+media+assemblyColors+
    '<div class="projection-question-outcome">'+(finished?reveal:publicChoices)+'</div>'+
