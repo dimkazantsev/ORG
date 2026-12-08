@@ -74,7 +74,12 @@ async function init(){
  wire();drawAvatars('registerAvatars',s.registrationAvatar);
  if(!window.supabase?.createClient){message('authMessage','Нет соединения с игрой.',true);showAuth();return}
  s.db=window.supabase.createClient(PROFILE_SUPABASE_URL,KEY);
- try{await ensureAnon();if(new URLSearchParams(location.search).has('pair')){showAuth();await claimPair()}else await reload();
+ try{
+  const {data,error}=await s.db.auth.getSession();if(error)throw Error(error.message);
+  const user=data?.session?.user;let isolated=false;
+  try{isolated=!!localStorage.getItem('qwiz-player-auth-v1')}catch{}
+  if(isolated||user&&user.is_anonymous!==true&&(user.is_anonymous===false||user.email))s.db=window.supabase.createClient(PROFILE_SUPABASE_URL,KEY,{auth:{storageKey:'qwiz-player-auth-v1'}});
+  await ensureAnon();if(new URLSearchParams(location.search).has('pair')){showAuth();await claimPair()}else await reload();
  }catch(error){showAuth();message('authMessage',error.message,true)}
 }
 window.addEventListener('DOMContentLoaded',init);

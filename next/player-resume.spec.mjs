@@ -144,3 +144,33 @@ test('captain ballot renders only own team candidates and skips repeated vote',a
  await expect(ballot).toBeHidden();
  await expect(page.locator('.player-captain-election h1')).toHaveText('Капитаны избраны');
 });
+
+test('teacher account remains signed in but joining and captain claim use isolated anonymous JWT',async({page,context})=>{
+ await context.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'application/javascript',body:`
+ window.testCalls=[];
+ const teacher={user:{id:'owner',email:'teacher@example.org',is_anonymous:false}};
+ const student={user:{id:'guest',is_anonymous:true}};
+ window.supabase={createClient:(url,key,opts)=>{
+  const isolated=opts?.auth?.storageKey==='qwiz-player-auth-v1';
+  let session=isolated?(localStorage.getItem('qwiz-player-auth-v1')?student:null):teacher;
+  return {auth:{getSession:async()=>({data:{session}}),signInAnonymously:async()=>{session=student;localStorage.setItem('qwiz-player-auth-v1','test');return {data:{session}}}},
+   rpc:async(name,args)=>{window.testCalls.push({name,isolated});if(name==='org_quiz_is_admin_check')return {data:!isolated};
+    if(name==='qwiz_student_identity')return {data:{registered:false}};
+    if(name==='qwiz_party_state')return {data:{code:'ABCDEF12',room_id:'room',title:'Игра',phase:'lobby',index:-1,total:1,host:!isolated,me:{id:'guest-player'},teams:[],team_lobby:{mode:'captain',can_claim:true,captains_ready:false,captain_count:0,team_count:4}}};
+    if(name==='qwiz_lobby_action'&&!isolated)return {error:{message:'Роль капитана доступна только участникам'}};
+    return {data:{ok:true}};},
+   channel:name=>({topic:'realtime:'+name,on(){return this},subscribe(){return this},send:async()=>{}}),removeChannel(){}};
+ }};
+ `}));
+ await page.goto(base+'?room='+code);
+ await page.locator('#joinName').fill('Тестовый участник');
+ await page.locator('#joinButton').click();
+ await expect(page.locator('[data-claim-captain]')).toBeVisible();
+ await page.locator('[data-claim-captain]').click();
+ await expect.poll(()=>page.evaluate(()=>window.testCalls.some(x=>x.name==='qwiz_lobby_action'&&x.isolated))).toBe(true);
+ expect(await page.evaluate(()=>window.testCalls.filter(x=>['org_next_join','qwiz_join_team','qwiz_party_state','qwiz_lobby_action'].includes(x.name)).every(x=>x.isolated))).toBe(true);
+ expect(await page.evaluate(async()=> (await ctx.teacherClient.auth.getSession()).data.session.user.id)).toBe('owner');
+ await page.reload();
+ await expect(page.locator('#gameView')).toBeVisible();
+ expect(await page.evaluate(()=>ctx.room.host)).toBe(false);
+});

@@ -120,7 +120,23 @@ async function sendAnswerOnce(name,params){
   return res?.data;
  }finally{clearTimeout(timer);}
 }
-async function ensureAuth(){const {data:{session},error}=await ctx.client.auth.getSession();if(error)throw Error(error.message);if(session)return session;const r=await ctx.client.auth.signInAnonymously();if(r.error)throw Error(r.error.message);return r.data.session}
+// Player RPCs must never carry the owner's teacher JWT. Keep old anonymous
+// memberships on their original identity; use a separate persisted session
+// whenever the default auth storage belongs to a signed-in teacher.
+const PLAYER_AUTH_KEY='qwiz-player-auth-v1';
+const namedSession=s=>!!s?.user&&(s.user.is_anonymous===false||!!s.user.email)&&s.user.is_anonymous!==true;
+function hasIsolatedPlayer(){try{return !!localStorage.getItem(PLAYER_AUTH_KEY)}catch{return false}}
+async function authSession(client){const {data,error}=await client.auth.getSession();if(error)throw Error(error.message);return data?.session||null}
+async function selectPlayerClient(primary,create=false){
+ const isolated=namedSession(primary)||hasIsolatedPlayer()||!!ctx.isolatedPlayerClient;
+ const client=isolated?(ctx.isolatedPlayerClient??=window.supabase.createClient(URL_SUPABASE,KEY_SUPABASE,{auth:{storageKey:PLAYER_AUTH_KEY}})):ctx.teacherClient;
+ let session=isolated?await authSession(client):primary;
+ if(namedSession(session))throw Error('Не удалось отделить сессию участника. Войдите повторно.');
+ if(!session&&create){const r=await client.auth.signInAnonymously();if(r.error)throw Error(r.error.message);session=r.data.session;if(!session||namedSession(session))throw Error('Не удалось создать сессию участника.')}
+ return {client,session};
+}
+function usePlayerClient(client){if(ctx.client!==client){if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.client=client}}
+async function ensureAuth(){const primary=await authSession(ctx.teacherClient);const {client,session}=await selectPlayerClient(primary,true);usePlayerClient(client);return session}
 function dataState(room){
  if(room?.activity)room={...room,activity:playerArcadeActivity(room.activity)};
  if(room?.server_now)ctx.clockOffset=Date.parse(room.server_now)-Date.now();
@@ -236,7 +252,7 @@ async function refreshRoom(showError=true,{queueIfChecking=true}={}){
     // A slow response from room A must never overwrite room B after a switch.
     if(code!==ctx.roomCode){ctx.refreshQueued=Boolean(ctx.roomCode);continue;}
     if(connectionEpoch!==ctx.connectionEpoch){ctx.refreshQueued=true;continue;}
-    if(ctx.playerRoomUser&&!data.me?.id){
+    if(ctx.playerRoomUser&&(data.host===true||!data.me?.id)){
       exitUnavailablePlayerRoom(code);
       break;
     }
@@ -288,9 +304,10 @@ async function joinRoom(event){event.preventDefault();const button=$('joinButton
   notice('joinNotice','');
  }catch(error){notice('joinNotice',error.message,'error')}finally{busy(button,false)}}
 async function login(event){event.preventDefault();busy($('loginButton'),true);notice('loginNotice','Проверка доступа…');
- try{const {data,error}=await ctx.client.auth.signInWithPassword({email:$('loginEmail').value.trim(),password:$('loginPassword').value});if(error)throw Error(error.message);
-  const isAdmin=await rpc('org_quiz_is_admin_check');
-  if(!isAdmin){await ctx.client.auth.signOut();throw Error('У этой учётной записи нет прав преподавателя.')}
+ try{const {data,error}=await ctx.teacherClient.auth.signInWithPassword({email:$('loginEmail').value.trim(),password:$('loginPassword').value});if(error)throw Error(error.message);
+  const check=await ctx.teacherClient.rpc('org_quiz_is_admin_check');if(check.error)throw Error(check.error.message);
+  const isAdmin=check.data;
+  if(!isAdmin){await ctx.teacherClient.auth.signOut();throw Error('У этой учётной записи нет прав преподавателя.')}
   $('loginPassword').value='';teacherSession(data.session);await enterStudio();
  }catch(error){notice('loginNotice',error.message,'error')}finally{busy($('loginButton'),false)}}
 async function enterStudio(){location.assign(new URL('./workspace.html',location.href).toString());return;
@@ -298,7 +315,7 @@ async function enterStudio(){location.assign(new URL('./workspace.html',location
 showScreen('studio');tab('library');await loadCatalog();
  const code=storage.get('host-room');if(code){ctx.roomCode=code;await refreshRoom(false);if(ctx.room)tab('room')}}
 async function logout(){if(!ctx.client)return;busy($('changeTeacherAccount'),true);
- try{const {error}=await ctx.client.auth.signOut({scope:'local'});if(error)throw error;teacherSession(null);cleanupRoom();storage.del('host-room');showScreen('home');setRole('host');$('loginEmail').focus();notice('loginNotice','Можно войти в другой аккаунт.','success')}
+ try{const {error}=await ctx.teacherClient.auth.signOut({scope:'local'});if(error)throw error;teacherSession(null);cleanupRoom();storage.del('host-room');showScreen('home');setRole('host');$('loginEmail').focus();notice('loginNotice','Можно войти в другой аккаунт.','success')}
  catch(error){notice('loginNotice',error.message,'error')}
  finally{busy($('changeTeacherAccount'),false)}
 }
@@ -475,6 +492,7 @@ function sharedGameStartMarkup(s){
 let lobbyActionBusy=false;
 window.QwizLobbyAction=async (action,input={})=>{
  if(lobbyActionBusy||!ctx.room?.room_id||!ctx.client)return;
+ if(ctx.room.host===true){notice('gameNotice','Войдите повторно как участник, а не как преподаватель.','error');return;}
  lobbyActionBusy=true;
  try{
   const {error}=await ctx.client.rpc('qwiz_lobby_action',{p_room:ctx.room.room_id,p_action:action,p_input:input});
@@ -823,7 +841,8 @@ function updateClocks(){
  }
 }
 async function restore(){if(!ctx.client)return;try{
- const data=await ctx.client.auth.getSession();if(data.error)throw data.error;const session=data.data.session;if(!session){teacherSession(null);return}
+ const primary=await authSession(ctx.teacherClient);
+ const {client,session}=await selectPlayerClient(primary);
  const incoming=new URLSearchParams(location.search).get('room');
  const invited=incoming?.toUpperCase();
  const invitation=QwizTeams.intent();
@@ -831,7 +850,7 @@ async function restore(){if(!ctx.client)return;try{
  if(ctx.roomCode)return; // bfcache restoration keeps the existing game/poll.
  // An explicit team QR is a new choice even for a player already in the room.
  if(saved&&(!validRoomCode(invited)||(saved===invited&&!invitation.team&&!invitation.invalid))){
-   ctx.roomCode=saved;ctx.playerRoomUser=session.user.id;
+   usePlayerClient(client);ctx.roomCode=saved;ctx.playerRoomUser=session.user.id;
    setRole('player');resumeOffer();
    await resumeGame();
    return;
@@ -840,6 +859,8 @@ async function restore(){if(!ctx.client)return;try{
    setRole('player');
    const code=incoming.toUpperCase();$('joinCode').value=code;
    try{
+     if(!session)throw Error('Введите имя, чтобы войти как участник.');
+     usePlayerClient(client);
      const profile=await rpc('qwiz_student_identity',{p_action:'me',p_data:{}});
      if(profile?.registered){
        $('joinName').value=profile.full_name;
@@ -849,8 +870,15 @@ async function restore(){if(!ctx.client)return;try{
      }
    }catch(error){notice('joinNotice',error.message||'Не удалось принять приглашение. Подтвердите вход.','error');}
  }
+ // Recover the room code from the older, conflicting teacher membership
+ // without resuming a privileged snapshot or discarding the teacher session.
+ if(namedSession(primary)&&!saved&&!validRoomCode(invited)){
+  const old=savedPlayerRoom(primary);
+  if(old){setRole('player');$('joinCode').value=old;notice('joinNotice','Войдите в эту комнату повторно как участник. Кабинет преподавателя останется открытым.','');}
+ }
  resumeOffer();
- const isAdmin=await rpc('org_quiz_is_admin_check');teacherSession(isAdmin?session:null);
+ if(primary){const check=await ctx.teacherClient.rpc('org_quiz_is_admin_check');teacherSession(check.data?primary:null)}
+ else teacherSession(null);
  // Credentials restore access; the user chooses when to open the cabinet.
  // An explicit room link still joins, while a normal visit keeps the entry page.
  }catch{showScreen('home')}}
@@ -1043,7 +1071,7 @@ async function openPresenterWindow(){
 }
 
 async function init(){attach();QwizStage.decorateControls();if(!window.supabase?.createClient){notice('joinNotice','Не удалось подключиться к игре. Проверьте подключение к интернету.','error');notice('loginNotice','Не удалось подключиться к игре.','error');return}
- ctx.client=window.supabase.createClient(URL_SUPABASE,KEY_SUPABASE);
+ ctx.teacherClient=window.supabase.createClient(URL_SUPABASE,KEY_SUPABASE);ctx.client=ctx.teacherClient;
  await restore();
 }
 function initStudentPreview(){
