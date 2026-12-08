@@ -40,12 +40,26 @@ window.QwizStage=(()=>{
   const badge=d==null?'<span class="speed-delta neutral" title="Сравнение появится после второго вопроса">—</span>':'<span class="speed-delta '+(d>0?'faster':d<0?'slower':'neutral')+'" title="Изменение скорости относительно прошлого вопроса">'+(d>0?'↑ +':d<0?'↓ −':'')+fmt(Math.abs(d))+'%</span>';
   return '<li class="habitat-team" data-team="'+esc(t.id||t.position)+'">'+(ranked?'<span class="team-place">'+fmt(t.rank||1)+'</span>':'')+'<div class="habitat-wrap">'+icon(t,full)+(ranked?badge:'')+'</div>'+(t.boost?'<span class="team-boost-chip" title="'+esc(t.boost.title||'Усиление следующего раунда')+'">✦ '+esc(t.boost.title||'Усиление')+'</span>':'')+'<strong title="'+esc(t.name)+'">'+esc(t.name)+'</strong><span class="team-detail">'+(ranked?(t.mean_seconds==null?'Время не записано':Number(t.mean_seconds).toLocaleString('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1})+' с / чел.'):'<b class="team-answered">'+fmt(t.answered)+'</b> / '+fmt(t.members??t.players)+' ответили')+'</span>'+(ranked?'<span class="team-points">'+fmt(t.score)+' баллов</span>':'')+'</li>';
  }
+ function explicitRank(value,i){const n=Number(value);return Number.isInteger(n)&&n>0?n:i+1}
+ function rankOf(row,isTeam,i){return explicitRank(isTeam?(row.rank||row.position):(row.rank||row.position),i)}
+ function rankingList(rows,{isTeam=false,limit=Infinity,dense=false,showCorrect=false,showTime=false}={}){
+  const ordered=[...(rows||[])].sort((a,b)=>{const ar=Number(a.rank||a.position),br=Number(b.rank||b.position);return ar>0&&br>0?ar-br:(Number(b.score)||0)-(Number(a.score)||0)});
+  if(!ordered.length)return '<p class="projection-final-empty">Результаты пока недоступны.</p>';
+  const visible=ordered.slice(0,limit);
+  return '<ol class="finale-rank-list'+(isTeam&&dense&&visible.length>6?' is-dense':'')+'" aria-label="'+(isTeam?'Рейтинг команд':'Личный рейтинг')+'">'+visible.map((r,i)=>{
+   const place=rankOf(r,isTeam,i),name=isTeam?(r.name||r.label||'Команда'):(r.nickname||r.name||'Участник');
+   const details=[];if(isTeam&&r.boost?.title)details.push(r.boost.title);
+   if(isTeam&&showTime&&r.mean_seconds!=null&&Number.isFinite(Number(r.mean_seconds)))details.push(Number(r.mean_seconds).toLocaleString('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1})+' с / чел.');
+   if(!isTeam&&showCorrect&&r.correct!=null)details.push(fmt(r.correct)+' верных');
+   return '<li class="finale-rank-row'+(place===1?' is-leader':'')+'"><span class="finale-rank-place" aria-label="Место '+place+'">'+place+'</span><div class="finale-rank-name"><strong>'+esc(name)+'</strong>'+(details.length?'<small>'+esc(details.join(' · '))+'</small>':'')+'</div><b class="finale-rank-score">'+fmt(r.score)+'</b></li>';
+  }).join('')+'</ol>'+(ordered.length>visible.length?'<p class="projection-rank-more">Ещё '+(ordered.length-visible.length)+' · полный рейтинг на устройствах игроков</p>':'');
+ }
  function matrixCols(n){return n<=2?n||1:n===3?3:n===4?2:n<=6?3:n<=8?4:n===9?3:n===10?5:n<=12?4:5}
  function teamMatrix(rows,{ranked=false,value=t=>fmt(t.score),details=t=>t.boost?.title||''}={}){
   const items=[...(rows||[])];if(ranked)items.sort((a,b)=>{const ar=Number(a.rank||a.position),br=Number(b.rank||b.position);return ar>0&&br>0?ar-br:(Number(b.score)||0)-(Number(a.score)||0)});
   if(!items.length)return '<p class="round-empty">Результаты пока недоступны</p>';
   return '<ol class="team-matrix team-matrix-results" aria-label="Все команды" style="--matrix-cols:'+matrixCols(items.length)+'">'+items.map((t,i)=>{
-   const detail=details(t);return '<li class="team-matrix-card'+(i===0?' is-leader':'')+'" data-team-id="'+esc(t.id??i)+'"><span class="team-matrix-rank">'+(i+1)+'</span><strong class="team-matrix-name">'+esc(t.name||t.label||'Команда')+'</strong><b class="team-matrix-score">'+esc(value(t))+'</b>'+(detail?'<small class="team-matrix-detail">'+esc(detail)+'</small>':'')+'</li>';
+   const detail=details(t),place=ranked?rankOf(t,true,i):explicitRank(t.rank,i);return '<li class="team-matrix-card'+(place===1?' is-leader':'')+'" data-team-id="'+esc(t.id??i)+'"><span class="team-matrix-rank">'+place+'</span><strong class="team-matrix-name">'+esc(t.name||t.label||'Команда')+'</strong><b class="team-matrix-score">'+esc(value(t))+'</b>'+(detail?'<small class="team-matrix-detail">'+esc(detail)+'</small>':'')+'</li>';
   }).join('')+'</ol>';
  }
  function teams(rows,options={}){return '<ol class="habitat-grid'+(options.ranked?' ranked':'')+'" style="--team-count:'+Math.max(1,Math.min(15,rows?.length||0))+'">'+(rows||[]).map(t=>teamTile(t,options)).join('')+'</ol>'}
@@ -957,5 +971,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{miniGameRules,miniRulesMarkup,miniRulesList,rouletteAwaitingStart,rouletteWaitingMarkup,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,teamTile,teams,matrixCols,teamMatrix,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{miniGameRules,miniRulesMarkup,miniRulesList,rouletteAwaitingStart,rouletteWaitingMarkup,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,teamTile,teams,matrixCols,teamMatrix,rankingList,explicitRank,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();

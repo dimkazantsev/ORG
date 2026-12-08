@@ -594,6 +594,8 @@ for(const [width,height] of [[1024,768],[1280,720],[1920,1080],[3840,2160]]){
    expect(geometry.equalWidths,'equal card widths: '+n).toBeTruthy();
    if(n===1)expect(geometry.soloBounded,'solo card must not stretch').toBeTruthy();
    if(n<=2)expect(Math.abs(geometry.panelRatio-1),'balanced sparse panels').toBeLessThan(.03);
+   const aligned=await page.locator('.projection-round-leaders li').evaluateAll(els=>els.every(el=>{const [a,b,c]=[...el.children].map(x=>x.getBoundingClientRect());return a.right<=b.left+1&&b.right<=c.left+1&&Math.abs((a.top+a.bottom)/2-(c.top+c.bottom)/2)<3}));
+   expect(aligned,'personal rank, name and score align: '+n).toBe(true);
    if([1,3,15].includes(n)){await page.screenshot({path:'visual-artifacts/team-matrix-'+width+'x'+height+'-'+n+'.png'});}
   }
  });
@@ -602,7 +604,7 @@ for(const [width,height] of [[1024,768],[1280,720],[1920,1080],[3840,2160]]){
 for(const [width,height] of [[390,844],[768,1024],[1280,720],[1920,1080]]){
  test('Finale ranking uses matching rows without overlapping scores at '+width+'x'+height,async({page})=>{
   await page.setViewportSize({width,height});
-  for(const n of [0,1,2,3,6,7,15]){
+  for(const n of Array.from({length:16},(_,i)=>i)){
    await page.evaluate(n=>{
     const teams=Array.from({length:n},(_,i)=>({id:'t'+i,rank:i+1,position:i+1,name:i===0?'Космические':'Команда '+(i+1),score:67-i,boost:i===0?{title:'Фора +12'}:null})).reverse();
     const players=Array.from({length:n===0?0:n===1?1:40},(_,i)=>({nickname:i===0?'Иван':'Участник '+(i+1),position:i+1,score:50-i})).reverse();
@@ -634,3 +636,16 @@ for(const [width,height] of [[390,844],[768,1024],[1280,720],[1920,1080]]){
   }
  });
 }
+
+test('Detailed finale and matrix preserve server ranks and complete lists',async({page})=>{
+ await page.setViewportSize({width:1280,height:720});
+ const check=await page.evaluate(()=>{const teams=[{name:'Первая',rank:1,score:100},{name:'Третья',rank:3,score:80}],players=Array.from({length:40},(_,i)=>({nickname:'Игрок '+(i+1),position:i+1,score:40-i,correct:2}));
+ ctx.renderKey='';render({code:'A1B2C3D4',phase:'finished',index:10,total:10,teams,players,screen_settings:{sound_enabled:false,volume:0}});
+ const tmp=document.createElement('div');tmp.innerHTML=QwizStage.teamMatrix(teams,{ranked:true});return [...tmp.querySelectorAll('.team-matrix-rank')].map(x=>x.textContent);});
+ expect(check).toEqual(['1','3']);
+ const report=page.locator('.projection-finale-report');await report.locator('summary').click();
+ await expect(report.locator('.stage-team-results .finale-rank-row')).toHaveCount(2);
+ await expect(report.locator('.stage-player-results .finale-rank-row')).toHaveCount(40);
+ await expect(report.locator('.stage-team-results .finale-rank-place').last()).toHaveText('3');
+ await expect(report.locator('.stage-player-results .finale-rank-place').last()).toHaveText('40');
+});

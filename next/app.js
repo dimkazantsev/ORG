@@ -413,9 +413,9 @@ function personalResults(s,final=false){
  const intro=final?'<div class="player-final-metrics"><span>'+QwizStage.countLabel(teams.length,{one:'команда',few:'команды',many:'команд'})+'</span><span>'+QwizStage.countLabel(teams.reduce((n,t)=>n+Number(t.members??t.players??0),0),{one:'участник',few:'участника',many:'участников'})+'</span><span>'+QwizStage.countLabel(Number(s.total||stats.length||0),{one:'вопрос',few:'вопроса',many:'вопросов'})+'</span></div>':'';
  return '<section class="personal-results'+(final?' player-final-results':'')+'">'+intro+
  '<h2>'+(final?'Рейтинг команд':'Скорость команд')+'</h2>'+
- (teams.length?QwizStage.teams(teams,{full:true,ranked:true}):'<p>Пока нет команд</p>')+
+ (teams.length?(final?QwizStage.rankingList(teams,{isTeam:true,showTime:true}):QwizStage.teams(teams,{full:true,ranked:true})):'<p>Пока нет команд</p>')+
  '<h2>Личный рейтинг</h2>'+
- (players.length?QwizStage.leaderboard(players,final?80:10):'<p>Пока нет результатов игроков</p>')+
+ (players.length?(final?QwizStage.rankingList(players,{showCorrect:true}):QwizStage.leaderboard(players,10)):'<p>Пока нет результатов игроков</p>')+
  (final&&stats.length?QwizStage.questionStats(stats):'')+'</section>';
 }
 function roundScorePanel(view,title,final=false,endsAt=null){
@@ -437,8 +437,8 @@ function roundScorePanel(view,title,final=false,endsAt=null){
   const ownIndex=a.findIndex(x=>x.id===myRef);
   if(mobile&&!isTeam&&ownIndex>=3)indices.push(ownIndex);
   return '<ol class="round-score-list'+(isTeam?' team-matrix" style="--matrix-cols:'+QwizStage.matrixCols(a.length):'')+'">'+indices.map(i=>{
-    const x=a[i],self=x.id===myRef;
-    return '<li class="'+(self?'is-mine':'')+(i===0?' is-leader':'')+'"><span class="round-rank">'+(i+1)+
+    const x=a[i],self=x.id===myRef,place=QwizStage.explicitRank(x.rank,i);
+    return '<li class="'+(self?'is-mine':'')+(place===1?' is-leader':'')+'"><span class="round-rank">'+place+
       '</span><strong>'+esc(x.nickname||x.name||'Участник')+(self?'<small class="round-own-label">'+(isTeam?'Ваша команда':'Вы')+'</small>':'')+'</strong><b>'+
       value(x,isTeam)+'</b></li>';
    }).join('')+'</ol>'+
@@ -448,8 +448,8 @@ function roundScorePanel(view,title,final=false,endsAt=null){
  const myIndex=players.findIndex(x=>x.id===myId),teamIndex=rows.findIndex(x=>x.id===myTeamId);
  const team=teamIndex>=0?rows[teamIndex]:null,individual=myIndex>=0?players[myIndex]:null;
  const highlight=individual||team?'<div class="round-self-summary" aria-label="Ваши результаты">'+
-  (team?'<div><span>ВАША КОМАНДА · '+(teamIndex+1)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(team.metric):fmtScore(team.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:unitFor(true))+'</small></div>':'')+
-  (individual?'<div><span>ВАШ РЕЗУЛЬТАТ · '+(myIndex+1)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(individual.metric):fmtScore(individual.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:unitFor(false))+'</small></div>':'')+
+  (team?'<div><span>ВАША КОМАНДА · '+QwizStage.explicitRank(team.rank,teamIndex)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(team.metric):fmtScore(team.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:unitFor(true))+'</small></div>':'')+
+  (individual?'<div><span>ВАШ РЕЗУЛЬТАТ · '+QwizStage.explicitRank(individual.rank,myIndex)+' МЕСТО</span><strong>'+(arcade&&view.mode!=='blitz'?fmtMetric(individual.metric):fmtScore(individual.score))+'</strong><small>'+esc(arcade&&view.mode!=='blitz'?metricUnit:unitFor(false))+'</small></div>':'')+
   '</div>':'';
  const rewardBanner=reward?'<div class="round-reward-banner is-'+(reward.tone==='harm'?'harm':'boost')+'"><strong>'+(reward.tone==='harm'?'Командный штраф':'Командный бонус')+' · '+esc(reward.title)+'</strong>'+
   '<p>Команда: '+esc(reward.target)+'. Эффект действует в следующем раунде.</p></div>':'';
