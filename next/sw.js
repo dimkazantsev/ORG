@@ -1,6 +1,6 @@
-/* QWIZ-PARTY PWA v1: static shell only; never cache Supabase, RPC or private answers. */
+/* QWIZ-TWIST PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-20261208-round-air-v157';
+const VERSION='qwiz-pwa-shell-20261209-twist-v158';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const FRAMES=VERSION+'-frames';

@@ -1,5 +1,5 @@
 'use strict';
-/* QWIZ-PARTY isolated card test runner.
+/* QWIZ-TWIST isolated card test runner.
    Never joins/creates a room, subscribes to realtime, submits an answer or writes a score.
    All gameplay actions stay in memory; questions are fetched once, read-only, on open. */
 window.QwizCardSandbox=(()=>{
@@ -253,7 +253,7 @@ window.QwizCardSandbox=(()=>{
     '<button class="arcade-tap-btn arcade-tap-center" type="button" data-card-tap '+(s.view==='audience'?'disabled':'')+'>ЖМИ</button></div></div>'+
     '<div class="card-play-tap-art"><span>✦</span><strong>'+s.taps+'</strong><small>нажатий в тесте</small></div>'+
     '<p>Нажимайте сколько угодно раз. Это локальный счетчик одного игрока, не командный результат.</p></div>';
-  if(mode==='captain')return '<section class="arcade-shell captain-preview '+(s.view==='audience'?'arcade-projection':'arcade-player')+'" data-arcade-root="captain"><header class="arcade-head"><div><span class="arcade-kicker">QWIZ-PARTY · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>Дуэль капитанов</h2></div><span class="arcade-countdown">'+Number(s.card.settings?.arcade_seconds||100)+' сек.</span></header><p class="arcade-lead">Открывайте по две плитки. Найдите 6 пар быстрее соперников.</p><div class="arcade-scene">'+originalArt+'</div>'+memoryHtml(s)+'</section>';
+  if(mode==='captain')return '<section class="arcade-shell captain-preview '+(s.view==='audience'?'arcade-projection':'arcade-player')+'" data-arcade-root="captain"><header class="arcade-head"><div><span class="arcade-kicker">QWIZ-TWIST · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>Дуэль капитанов</h2></div><span class="arcade-countdown">'+Number(s.card.settings?.arcade_seconds||100)+' сек.</span></header><p class="arcade-lead">Открывайте по две плитки. Найдите 6 пар быстрее соперников.</p><div class="arcade-scene">'+originalArt+'</div>'+memoryHtml(s)+'</section>';
   const options=['A','B','C','D'];
   const captain=kind==='captain-vote',chosen=captain?s.captainVote:s.blitzVote;
   return '<div class="card-play-question"><div class="card-play-arcade-blitz-hero arcade-shell" data-arcade-root="blitz"><div class="arcade-scene">'+originalArt+'</div></div>'+
@@ -266,7 +266,7 @@ window.QwizCardSandbox=(()=>{
   const mode=s.card.settings?.arcade_mode,meta={russia_map:'Карта России',tug:'Тап-баттл',blitz:'Русская рулетка',captain:'Дуэль капитанов',sequence_memory:'Секретный код'};
   const title=s.card.title||'Новый этап';
   return '<div class="card-play-intro"><div class="card-play-orb" aria-hidden="true">'+icon(mode==='russia_map'?'flag':mode?'play':'sparkles')+'</div>'+
-    '<span class="card-play-overline">QWIZ-PARTY · '+esc(mode&&meta[mode]||s.topic||'КВИЗ')+'</span><h3>'+esc(title)+'</h3>'+
+    '<span class="card-play-overline">QWIZ-TWIST · '+esc(mode&&meta[mode]||s.topic||'КВИЗ')+'</span><h3>'+esc(title)+'</h3>'+
     '<p>'+esc(mode==='russia_map'?'У каждого участника индивидуальные задания на карте.':s.card.type==='finale'?'Показываются финальные результаты игры.':isArcade(s)?'Командное испытание начинается с заставки.':'Стартовая анимация и объявление темы.')+'</p></div>';
  }
  function summaryHtml(s,kind){

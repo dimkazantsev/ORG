@@ -1,5 +1,5 @@
 'use strict';
-/* QWIZ-PARTY: synchronised team arcade. Client shows state; Postgres owns scores, boosts and achievements. */
+/* QWIZ-TWIST: synchronised team arcade. Client shows state; Postgres owns scores, boosts and achievements. */
 window.QwizArcade=(()=>{
  const META={
   blitz:{title:'Блиц-консенсус',desc:'Сначала голосует каждый участник. Затем капитан видит мнения команды и выбирает окончательный ответ.',cta:'ГОЛОСОВАТЬ'},
@@ -74,7 +74,7 @@ window.QwizArcade=(()=>{
    return '<div class="arcade-rank"><span class="arcade-rank-name" title="'+escape(t.name)+'">'+escape(t.name)+'</span><div class="arcade-rank-track"><div class="arcade-rank-fill" style="--arcade-value:'+Math.max(0,100*(Number(t.points)||0)/max).toFixed(2)+'%;--arcade-team-color:'+COLORS[i%COLORS.length]+'"></div></div><span class="arcade-rank-score">'+score+'</span></div>';}).join('');
  }
  function rootMarkup(mode,kind='player'){const m=META[mode];return '<div class="arcade-shell arcade-'+kind+(kind==='screen'?' arcade-projection':'')+'" data-arcade-root="'+mode+'">'+
-  '<div class="arcade-head"><div><span class="arcade-kicker">QWIZ-PARTY · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>'+escape(m.title)+'</h2></div><span class="arcade-countdown" data-arcade-clock>—</span></div>'+
+  '<div class="arcade-head"><div><span class="arcade-kicker">QWIZ-TWIST · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>'+escape(m.title)+'</h2></div><span class="arcade-countdown" data-arcade-clock>—</span></div>'+
   '<p class="arcade-lead">'+escape(m.desc)+'</p><div class="arcade-scene">'+art(mode)+(kind==='screen'&&mode==='tug'?'<div class="arcade-projection-tap-button" aria-label="ЖМИ — нажимайте кнопку на телефонах" role="img"><strong>ЖМИ</strong></div>':'')+(kind==='player'&&['tug','rocket'].includes(mode)?'<button type="button" class="arcade-tap-btn '+(mode==='tug'?'arcade-tap-center':'arcade-runner-jump-btn')+'" data-arcade-tap disabled>'+escape(m.cta)+'</button>':'')+'</div>'+
   '<div data-arcade-question hidden></div>'+(mode==='sequence_memory'?'<section class="arcade-secret-panel" data-secret-panel role="region" aria-label="Восстановление секретного кода"></section>':'')+(mode==='captain'&&kind==='player'?'<div class="arcade-memory-info" data-memory-info role="status"></div><div class="arcade-memory-board" data-arcade-memory role="group" aria-label="Поле поиска пар"></div>':'')+'<section class="arcade-vote-transition" data-arcade-vote-transition role="status" hidden><span class="arcade-kicker">РЕЗУЛЬТАТЫ КОМАНД</span><strong>Подводим итоги</strong><p>Ожидаем следующего этапа голосования.</p></section><div class="arcade-ranks" data-arcade-ranks></div>'+
   (kind==='player'?(['tug','rocket'].includes(mode)?'':(['captain','blitz','sequence_memory'].includes(mode)?'':'<button type="button" class="arcade-tap-btn" data-arcade-tap disabled>'+escape(m.cta)+'</button>'))+(['captain','blitz','sequence_memory'].includes(mode)?'':'<span class="arcade-tap-caption" data-arcade-personal>Синхронизация с игровым сервером…</span>'):'')+
@@ -385,7 +385,7 @@ window.QwizArcade=(()=>{
     vote.strategy==='sabotage'?'Команда определяет штраф для '+(vote.target_name||'соперника')+'.':
     'Команда определяет преимущество для следующего раунда.';
    panel.className='arcade-vote-projection '+(vote.strategy==='sabotage'?'is-harm':'is-boost')+((v.teams||[]).length===1?' is-solo':'');
-   panel.innerHTML='<div class="arcade-projection-vote-top"><span class="arcade-projection-vote-kicker">QWIZ-PARTY · РЕШЕНИЕ КОМАНДЫ</span>'+
+   panel.innerHTML='<div class="arcade-projection-vote-top"><span class="arcade-projection-vote-kicker">QWIZ-TWIST · РЕШЕНИЕ КОМАНДЫ</span>'+
     '<span class="arcade-projection-vote-step">'+(stage1?'ЭТАП 1 ИЗ 2':'ЭТАП 2 ИЗ 2')+'</span></div>'+
     '<div class="arcade-projection-vote-heading"><span>'+escape(label)+'</span>'+
       '<h1>'+escape(heading)+'</h1><p>'+escape(copy)+'</p></div>'+
@@ -436,7 +436,7 @@ window.QwizArcade=(()=>{
   const choices=Array.from({length:8},(_,i)=>'<button type="button" data-roulette-pick="'+(i+1)+'" class="roulette-choice'+(selected===i+1?' is-picked':'')+'" aria-pressed="'+(selected===i+1)+'" '+(!betting||!r.can_pick||busy||seconds<=0?'disabled':'')+'><span>№</span><strong>'+(i+1)+'</strong></button>').join('');
   const personal=result&&player?'<div class="roulette-verdict '+(r.my_result==='survived'?'is-green':r.my_result==='eliminated'?'is-red':'is-neutral')+'" role="status"><strong>'+status+'</strong><span>'+(selected?'Ваша ставка: № '+selected+' · ':'')+(r.my_result==='eliminated'?'Вы пропускаете следующий игровой раунд.':r.my_result==='survived'?'Вы участвуете в следующем раунде.':'Вы продолжаете игру без результата этого испытания.')+'</span></div>':'';
   return '<section class="roulette-game '+(player?'roulette-player':'roulette-audience')+' '+(result?'roulette-reveal':'')+'" data-roulette-stage="'+r.stage+'">'+
-    '<header class="roulette-head"><div><span>QWIZ-PARTY · ИГРОВАЯ МЕХАНИКА</span><h1>Русская рулетка</h1></div><div class="roulette-clock"><small>'+(intro?'ПРАВИЛА':betting?'СТАВКИ':'ИТОГИ')+'</small><strong data-roulette-clock>'+seconds+'</strong><small>сек.</small></div></header>'+
+    '<header class="roulette-head"><div><span>QWIZ-TWIST · ИГРОВАЯ МЕХАНИКА</span><h1>Русская рулетка</h1></div><div class="roulette-clock"><small>'+(intro?'ПРАВИЛА':betting?'СТАВКИ':'ИТОГИ')+'</small><strong data-roulette-clock>'+seconds+'</strong><small>сек.</small></div></header>'+
     '<div class="roulette-board"><div class="roulette-count"><span>ЗАРЯЖЕНО</span><b>'+Number(r.blocked_count)+'</b><small>ИЗ 8</small></div>'+rouletteArt(blocked,!result)+'</div>'+
     personal+(intro&&window.QwizStage?.miniRulesList?window.QwizStage.miniRulesList('blitz'):'<p class="roulette-desc">'+desc+'</p>')+
     (betting&&player&&r.can_pick?'<div class="roulette-choices">'+choices+'</div>':intro?'<div class="roulette-note">Ставки откроются после отсчёта</div>':betting&&player?'<div class="roulette-note">Вы наблюдаете за этим раундом</div>':'')+
@@ -643,7 +643,7 @@ window.QwizArcade=(()=>{
   if(ui[kind]?.key===key&&ui[kind].root===root&&ui[kind].client===client)return;
   stop(kind);
   const tr={kind,key,root,code,roomId,client,mode,observe,offset:0,closed:false,fetching:false,pending:0,batch:null,sending:false,view:null,flushTimer:null,confirmedTaps:0,rejectedTaps:0,freezeTaps:false,finalStateRequested:false,finalRefreshRequested:false,finalRefreshTimer:null,qkey:'',secretAnswer:[],secretState:null,secretBusy:false};
-  ui[kind]=tr;root.innerHTML=mode==='blitz'?'<section class="roulette-game roulette-loading"><span>QWIZ-PARTY</span><h2>Русская рулетка</h2><p data-arcade-personal>Подключаемся к раунду…</p><p data-arcade-alert role="status"></p></section>':rootMarkup(mode,kind);
+  ui[kind]=tr;root.innerHTML=mode==='blitz'?'<section class="roulette-game roulette-loading"><span>QWIZ-TWIST</span><h2>Русская рулетка</h2><p data-arcade-personal>Подключаемся к раунду…</p><p data-arcade-alert role="status"></p></section>':rootMarkup(mode,kind);
   if(kind==='player'){
    // A dedicated browser top-layer dialog prevents bonus cards from being cut off
    // by the previous mini-game, any scroll container or the bottom stats bar.

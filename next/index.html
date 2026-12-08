@@ -5,7 +5,7 @@
 <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=qwiz-2">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default">
-<title>QWIZ-PARTY — Командная викторина</title>
+<title>QWIZ-TWIST — Командная викторина</title>
 <meta name="description" content="Командная викторина: вопросы, комнаты, игроки и результаты.">
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=choice-system-20261208-v1">
@@ -27,7 +27,7 @@
  <div class="shell row">
   <button type="button" class="brand" id="logoHome" aria-label="Вернуться на главную">
    <span class="brand-mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M24 15.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0Z" stroke="currentColor" stroke-width="3.5"/><path d="m19.5 20 5 5" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg></span>
-   <span><span class="brand-name">QWIZ<span>-</span>PARTY</span><span class="brand-tag">ИНТЕЛЛЕКТУАЛЬНЫЕ ИГРЫ</span></span>
+   <span><span class="brand-name">QWIZ<span>-</span>TWIST</span><span class="brand-tag">ИНТЕЛЛЕКТУАЛЬНЫЕ ИГРЫ</span></span>
   </button>
   <nav class="header-end" aria-label="Быстрые ссылки"><a class="profile-link" href="./profile.html" aria-label="Мой профиль" title="Мой профиль"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a7 7 0 0 0-14 0v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8"></path></svg><span>Мой профиль</span></a></nav>
  </div>
@@ -84,7 +84,7 @@
    </div>
    <aside class="home-qr-column" aria-label="Вход по QR-коду">
     <div class="qr-card" id="homeQrCard">
-     <div class="qr-copy"><span class="qr-badge">ПРОДОЛЖИТЬ НА ТЕЛЕФОНЕ</span><h2>Игра всегда под рукой</h2><p id="homeQrText">Наведите камеру на QR-код и откройте игру.</p><span id="homeQrCode" class="qr-code-label">QWIZ-PARTY</span><button type="button" class="qr-copy-link" id="homeQrCopy">Скопировать ссылку <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"></path></svg></button></div>
+     <div class="qr-copy"><span class="qr-badge">ПРОДОЛЖИТЬ НА ТЕЛЕФОНЕ</span><h2>Игра всегда под рукой</h2><p id="homeQrText">Наведите камеру на QR-код и откройте игру.</p><span id="homeQrCode" class="qr-code-label">QWIZ-TWIST</span><button type="button" class="qr-copy-link" id="homeQrCopy">Скопировать ссылку <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"></path></svg></button></div>
      <button type="button" class="qr-click" id="homeQrOpen" aria-label="Увеличить QR-код на весь экран"><span id="homeQr" class="qr-render"></span><span class="qr-hint">Увеличить <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"></path></svg></span></button>
     </div>
    </aside>
@@ -95,7 +95,7 @@
 <section id="studioView" class="view" hidden>
 <div class="workspace">
  <aside class="sidebar" aria-label="Разделы преподавателя">
-  <div class="sidebar-profile"><span class="sidebar-avatar">Q</span><span><strong>QWIZ-PARTY</strong><small>Панель ведущего</small></span></div><p class="nav-caption">Рабочее пространство</p>
+  <div class="sidebar-profile"><span class="sidebar-avatar">Q</span><span><strong>QWIZ-TWIST</strong><small>Панель ведущего</small></span></div><p class="nav-caption">Рабочее пространство</p>
   <button type="button" class="side-btn" data-tab="library" aria-current="page"><b>01</b> Библиотека</button>
   <button type="button" class="side-btn" data-tab="room"><b>02</b> Провести игру</button>
   <button type="button" class="side-btn" data-tab="results"><b>03</b> Результаты</button>
@@ -173,11 +173,11 @@
 </section>
 </main>
 <dialog id="qrDialog" class="qr-dialog" aria-labelledby="qrDialogTitle">
- <div class="qr-dialog-head"><div><div class="card-overline">QWIZ-PARTY</div><h2 id="qrDialogTitle">QR-код для входа</h2></div><button type="button" class="btn btn-small" id="qrClose" aria-label="Закрыть QR-код">✕</button></div>
+ <div class="qr-dialog-head"><div><div class="card-overline">QWIZ-TWIST</div><h2 id="qrDialogTitle">QR-код для входа</h2></div><button type="button" class="btn btn-small" id="qrClose" aria-label="Закрыть QR-код">✕</button></div>
  <div id="qrLarge" class="qr-large"></div>
  <p id="qrDialogCode" class="qr-dialog-code"></p><p class="qr-dialog-hint">Откройте камеру телефона и наведите на код.</p>
  <div class="control-row"><button type="button" class="btn" id="qrCopy">Скопировать ссылку</button><button type="button" class="btn btn-dark" id="qrDone">Закрыть</button></div>
 </dialog>
-<footer class="footer"><div class="shell row"><span>QWIZ-PARTY © 2026 · Сиреневая тема</span><span>Вопросы, команды, результаты.</span></div></footer>
+<footer class="footer"><div class="shell row"><span>QWIZ-TWIST © 2026 · Сиреневая тема</span><span>Вопросы, команды, результаты.</span></div></footer>
 </body>
 </html>

@@ -1,4 +1,4 @@
-/* QWIZ-PARTY · Lavender · presenter layouts and states. */
+/* QWIZ-TWIST · Lavender · presenter layouts and states. */
 *{box-sizing:border-box}
 body{margin:0;font:18px/1.45 var(--font);color:var(--ink);background:var(--bg)}
 .projection-shell{min-height:100dvh;display:flex;flex-direction:column;padding:clamp(20px,2.5vw,42px) clamp(24px,4vw,76px)}
@@ -1419,7 +1419,7 @@ body:fullscreen .projection-shell{height:100dvh}
  aspect-ratio:auto 3 / 2;
 }
 
-/* QWIZ-PARTY: consistent projected result bounds at 720p–4K and narrow screens. */
+/* QWIZ-TWIST: consistent projected result bounds at 720p–4K and narrow screens. */
 .projection-round-results,.projection-round-columns,.projection-round-columns>section,.projection-round-leaders,
 .projection-round-leaders li,.projection-ranking,.projection-ranking li,.finale-summary,.finale-summary>div{min-width:0;max-width:100%;box-sizing:border-box}
 .projection-round-columns>section{overflow:hidden}
@@ -1451,7 +1451,7 @@ body:fullscreen .projection-shell{height:100dvh}
 }
 
 
-/* QWIZ-PARTY / theatrical room join screen. The QR is always flat and scan-ready. */
+/* QWIZ-TWIST / theatrical room join screen. The QR is always flat and scan-ready. */
 #projectionMain>.lobby-cinematic{
  position:relative;isolation:isolate;box-sizing:border-box;
  width:100%;height:100%;min-height:0;max-height:100%;
@@ -1526,7 +1526,7 @@ body:fullscreen .projection-shell{height:100dvh}
  #projectionMain>.lobby-cinematic::before,.lobby-3d-orbit>span,.lobby-starfield i{animation:none!important}
 }
 
-/* 2026-10-26 user-approved return to the light QWIZ-PARTY visual system. */
+/* 2026-10-26 user-approved return to the light QWIZ-TWIST visual system. */
 #projectionMain>.lobby-cinematic{background:#fff!important;box-shadow:none!important;border:1px solid #eee6f8!important;border-radius:26px;color:#29233c!important;}
 #projectionMain>.lobby-cinematic::before,#projectionMain>.lobby-cinematic::after{content:none!important;animation:none!important}
 #projectionMain>.lobby-cinematic :is(.lobby-starfield,.lobby-3d-orbit){display:none!important}

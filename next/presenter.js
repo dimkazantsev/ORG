@@ -44,7 +44,7 @@ function setup(){
  $('projectionRoom').textContent='';
  $('projectionJoinQr').hidden=true;
  const root=$('projectionMain');
- root.innerHTML='<section class="projection-setup"><div class="projection-eyebrow">QWIZ-PARTY / ЭКРАН АУДИТОРИИ</div>'+
+ root.innerHTML='<section class="projection-setup"><div class="projection-eyebrow">QWIZ-TWIST / ЭКРАН АУДИТОРИИ</div>'+
  '<h1>Присоединяйтесь к игре!</h1><p>Наведите камеру телефона на QR-код. Код комнаты появится автоматически, когда преподаватель создаст игру.</p>'+
  '<div class="projection-setup-grid"><section class="projection-setup-form" aria-labelledby="projectionActiveTitle">'+
  '<div class="projection-current-room"><span id="projectionActiveTitle" class="projection-active-label">ТЕКУЩАЯ ИГРА</span>'+
@@ -74,7 +74,7 @@ function setup(){
   $('projectionSetupQrLink').href=href;
   hint.textContent=selectedCode
    ?'Сканируйте: телефон откроет комнату '+selectedCode+'.'
-   :'QR работает без кода и открывает вход в QWIZ-PARTY. Ссылка обновится при создании игры.';
+   :'QR работает без кода и открывает вход в QWIZ-TWIST. Ссылка обновится при создании игры.';
  }
  function showRoom(code,title='',source='auto'){
   if(!roomPattern.test(code||''))return;
@@ -191,7 +191,7 @@ function finalShow(state){
  // The finale uses the same score row for teams and players, without the
  // round-only habitat/score matrix. Keep all teams and preserve server rank.
  $('projectionMain').innerHTML='<section class="projection-finale projection-finale-compact" aria-label="Итоги всей игры">'+
-  '<div class="finale-heading"><div><span class="projection-eyebrow">QWIZ-PARTY / ФИНАЛ</span><h1>'+escapeText(title)+
+  '<div class="finale-heading"><div><span class="projection-eyebrow">QWIZ-TWIST / ФИНАЛ</span><h1>'+escapeText(title)+
   '</h1><p>'+escapeText(state.title||'Квиз')+' · '+QwizStage.countLabel(teams.length,{one:'команда',few:'команды',many:'команд'})+' · '+QwizStage.countLabel(players.length,{one:'участник',few:'участника',many:'участников'})+'</p></div>'+
   '<div class="finale-trophy" aria-hidden="true"><svg viewBox="0 0 168 148" fill="none"><defs><linearGradient id="qwizCupGrad" x1="25" y1="0" x2="150" y2="130"><stop stop-color="#d1a3ff"/><stop offset=".55" stop-color="#9e62ef"/><stop offset="1" stop-color="#6c39d0"/></linearGradient></defs><path d="M47 24h74v47c0 28-18 46-37 46S47 99 47 71V24Z" fill="url(#qwizCupGrad)" stroke="#fff" stroke-width="3"/><path d="M47 36H23v13c0 26 13 38 33 38M121 36h24v13c0 26-13 38-33 38" stroke="#b58aeb" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M84 116v15m-23 3h46" stroke="#8148cc" stroke-width="10" stroke-linecap="round"/><path d="m84 45 7 14 15 2-11 11 3 16-14-7-14 7 3-16-11-11 15-2Z" fill="#fff3c9"/></svg></div></div>'+
   '<div class="finale-summary"><div><i aria-hidden="true">?</i><strong>'+stats.length+'</strong><span>'+({one:'вопрос',few:'вопроса',many:'вопросов'})[new Intl.PluralRules('ru').select(stats.length)]+'</span></div>'+
@@ -521,7 +521,7 @@ function render(state){
     '<div><small>КОМАНДА '+(i+1)+'</small><strong>'+escapeText(team.name||'Название уточняется')+'</strong>'+
     '<span>'+Number(team.members??team.players??0)+' участников</span></div></article>').join('');
    $('projectionMain').innerHTML='<section class="projection-captains-ready" aria-label="Команды выбраны">'+
-    '<span class="projection-eyebrow">QWIZ-PARTY · ФОРМИРОВАНИЕ КОМАНД</span>'+
+    '<span class="projection-eyebrow">QWIZ-TWIST · ФОРМИРОВАНИЕ КОМАНД</span>'+
     '<h1>Команды готовы!</h1>'+
     '<p>Найдите свою команду по названию. Для входа используйте QR-код капитана.</p>'+
     '<div class="projection-ready-teams">'+(cards||'<p>Ожидаем названия команд.</p>')+'</div>'+
@@ -535,7 +535,7 @@ function render(state){
   $('projectionMain').innerHTML='<section class="lobby-cinematic" aria-label="Вход в игру по одному QR-коду">'+
    
    
-   '<div class="lobby-cinema-content"><span class="lobby-cinema-eyebrow">QWIZ-PARTY · ПОДКЛЮЧЕНИЕ</span>'+
+   '<div class="lobby-cinema-content"><span class="lobby-cinema-eyebrow">QWIZ-TWIST · ПОДКЛЮЧЕНИЕ</span>'+
    '<h1>Присоединяйтесь к игре</h1><p class="lobby-cinema-lead">Отсканируйте QR-код с телефона</p>'+
    '<div class="lobby-qr-frame">'+
    '<div id="projectionQr" class="lobby-cinema-qr" role="img" aria-label="QR-код комнаты"></div></div>'+
@@ -560,7 +560,7 @@ function render(state){
     const roster=names.slice(0,5).map(name=>'<span>'+escapeText(name)+'</span>').join('')+
      (names.length>5?'<span>Ещё команд: '+(names.length-5)+'</span>':'');
     $('projectionMain').innerHTML='<section class="projection-welcome shared-game-start" aria-label="Общее начало игры" data-start-stage="intro">'+
-     '<span class="start-kicker">QWIZ-PARTY · КОМАНДНОЕ ИСПЫТАНИЕ</span>'+
+     '<span class="start-kicker">QWIZ-TWIST · КОМАНДНОЕ ИСПЫТАНИЕ</span>'+
      '<div class="welcome-orbit" aria-hidden="true"><span>✦</span><span>★</span><span>✧</span></div>'+
      '<h1>'+escapeText(activity.title||'Начало игры')+'</h1>'+
      '<p class="start-subtitle">Все команды начинают одновременно. Приготовьтесь к первому раунду.</p>'+
@@ -572,7 +572,7 @@ function render(state){
     scheduleFitProjection();return;
    }
   const extras=type==='team_stats'?QwizStage.teamMatrix(state.teams,{ranked:true}):type==='player_stats'?QwizStage.leaderboard(state.players,20):'';
-  $('projectionMain').innerHTML='<section class="projection-activity" data-type="'+escapeText(type)+'"><span class="projection-eyebrow">QWIZ-PARTY · ПРОДОЛЖАЕМ ИГРУ</span><div class="activity-emblem" aria-hidden="true">✦</div><h1>'+escapeText(activity.title||'Дополнительная активность')+'</h1><p>Следующий этап начнётся автоматически.</p>'+extras+'</section>';return;
+  $('projectionMain').innerHTML='<section class="projection-activity" data-type="'+escapeText(type)+'"><span class="projection-eyebrow">QWIZ-TWIST · ПРОДОЛЖАЕМ ИГРУ</span><div class="activity-emblem" aria-hidden="true">✦</div><h1>'+escapeText(activity.title||'Дополнительная активность')+'</h1><p>Следующий этап начнётся автоматически.</p>'+extras+'</section>';return;
  }
  if(!state.question){
   // Keep the last meaningful scene while a transient server snapshot is incomplete.

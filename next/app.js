@@ -1,5 +1,5 @@
 'use strict';
-// QWIZ-PARTY 3 — no dependency on old app.js and no client-side answer checking.
+// QWIZ-TWIST 3 — no dependency on old app.js and no client-side answer checking.
 const URL_SUPABASE='https://vwsoergltegncrretxnz.supabase.co';
 const KEY_SUPABASE='sb_publishable_7R9F_vBvgg2AsfgRJyRIsQ_j2nljGKI';
 const $=id=>document.getElementById(id);
@@ -480,7 +480,7 @@ function sharedGameStartMarkup(s){
  const roster=names.slice(0,5).map(name=>'<span>'+esc(name)+'</span>').join('')+
   (names.length>5?'<span>Ещё команд: '+(names.length-5)+'</span>':'');
  return '<section class="game-empty round-intro shared-game-start" aria-label="Общее начало игры" data-start-stage="intro">'+
-  '<span class="start-kicker">QWIZ-PARTY · КОМАНДНОЕ ИСПЫТАНИЕ</span>'+
+  '<span class="start-kicker">QWIZ-TWIST · КОМАНДНОЕ ИСПЫТАНИЕ</span>'+
   '<div class="welcome-orbit" aria-hidden="true"><span>✦</span><span>★</span><span>✧</span></div>'+
   '<h1>'+esc(s.activity?.title||'Начало игры')+'</h1>'+
   '<p class="start-subtitle">Все команды начинают одновременно. Приготовьтесь к первому раунду.</p>'+
@@ -550,7 +550,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
    const title=lb.captains_ready?'Капитаны избраны':myTeam?'Выборы капитана':'Подключение к команде';
    const desc=lb.captains_ready?'Ждите начала игры.':lb.can_vote?'Капитану нужно больше половины голосов. До выбора голос можно изменить.':
     myTeam?'Голосование в вашей команде закрыто или недоступно. Ждём остальных.':'Преподаватель распределяет участников.';
-   el.innerHTML='<section class="player-captain-election" aria-label="'+esc(title)+'"><p class="eyebrow">'+esc(myTeam?.name||'QWIZ-PARTY')+'</p>'+
+   el.innerHTML='<section class="player-captain-election" aria-label="'+esc(title)+'"><p class="eyebrow">'+esc(myTeam?.name||'QWIZ-TWIST')+'</p>'+
     '<h1>'+esc(title)+'</h1><p>'+esc(desc)+'</p>'+
     (lb.can_vote&&candidates.length?'<form data-captain-election data-room="'+esc(s.code)+'" data-team="'+esc(me?.team_id)+'"><label>За кого голосуете<select required><option value="">Выберите участника</option>'+
       candidates.map(c=>'<option value="'+esc(c.id)+'" '+(String(c.id)===String(choice)?'selected':'')+'>'+esc(c.name)+'</option>').join('')+
@@ -573,7 +573,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
   const checkSvg='<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 32l12 12L51 19" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   el.innerHTML='<section class="player-team-building'+(complete?' is-complete':'')+'" aria-label="'+esc(title)+'">'+
    (complete&&myTeam?'<div class="team-confirm-card"><span class="team-confirm-emoji" aria-hidden="true">'+QwizStage.icon(myTeam,true)+'</span><div><small>ВАША КОМАНДА</small><strong>'+esc(myTeam.name)+'</strong></div></div>':'')+
-   '<div class="team-building-center"><span class="eyebrow">QWIZ-PARTY · КОМАНДЫ</span>'+
+   '<div class="team-building-center"><span class="eyebrow">QWIZ-TWIST · КОМАНДЫ</span>'+
    '<div class="team-building-glow" aria-hidden="true">'+(complete?checkSvg:'<svg class="team-infinity-svg" viewBox="0 0 240 146" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="infinityLavender" x1="24" y1="0" x2="220" y2="150"><stop stop-color="#7c3ee6"/><stop offset="1" stop-color="#a34af4"/></linearGradient></defs><path d="M120 74C97 39 75 24 51 24 23 24 12 48 12 73c0 30 15 48 42 48 28 0 50-27 66-47Zm0 0c24-34 47-50 69-50 27 0 40 20 40 47 0 29-17 50-42 50-27 0-48-22-67-47Z" stroke="url(#infinityLavender)" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/></svg>')+'</div>'+
    '<h1>'+title+'</h1><p>'+desc+'</p>'+
    (lb.mode==='captain'&&!lb.captains_ready&&lb.can_claim&&!lb.my_captain?'<button type="button" class="player-captain-claim-button" data-claim-captain>Я капитан</button>':'')+
@@ -1006,10 +1006,10 @@ function writeQR(containerId,url,size){
 function renderQrPanels(){
  const code=ctx.room?.code||storage.get('host-room')||null;
  const homeCode=code||null;
- text('homeQrCode',homeCode||'QWIZ-PARTY');
+ text('homeQrCode',homeCode||'QWIZ-TWIST');
  text('homeQrText',homeCode
   ?'Отсканируйте код для входа в комнату '+homeCode+'.'
-  :'Отсканируйте код, чтобы открыть страницу QWIZ-PARTY на телефоне.');
+  :'Отсканируйте код, чтобы открыть страницу QWIZ-TWIST на телефоне.');
  writeQR('homeQr',joinUrl(homeCode),160);
  const present=Boolean(ctx.roomCode&&ctx.room);
  $('studioQrOpen').disabled=!present;
@@ -1024,8 +1024,8 @@ function renderQrPanels(){
 function openQrDialog(code){
  activeQrCode=code===undefined?(ctx.room?.code||storage.get('host-room')||null):code;
  const room=Boolean(activeQrCode);
- text('qrDialogTitle',room?'Вход в комнату':'Открыть QWIZ-PARTY');
- text('qrDialogCode',room?activeQrCode:'QWIZ-PARTY');
+ text('qrDialogTitle',room?'Вход в комнату':'Открыть QWIZ-TWIST');
+ text('qrDialogCode',room?activeQrCode:'QWIZ-TWIST');
  writeQR('qrLarge',joinUrl(activeQrCode),320);
  $('qrDialog').showModal();
  $('qrClose').focus();
@@ -1048,7 +1048,7 @@ async function openPresenterWindow(){
  const popup=window.open(url.toString(),'qwiz_party_projector',
   'popup=yes,width=1280,height=760,menubar=no,toolbar=no,location=no,status=no');
  if(!popup){
-  notice('presenterNotice','Браузер заблокировал окно. Разрешите всплывающие окна для QWIZ-PARTY.','error');
+  notice('presenterNotice','Браузер заблокировал окно. Разрешите всплывающие окна для QWIZ-TWIST.','error');
   return;
  }
  let onSecond=false;

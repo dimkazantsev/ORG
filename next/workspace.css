@@ -1,4 +1,4 @@
-/* QWIZ-PARTY · Lavender · workspace layouts and states. */
+/* QWIZ-TWIST · Lavender · workspace layouts and states. */
 *{box-sizing:border-box}
 html{min-width:320px}
 .studio-starting .layout{visibility:hidden}
@@ -1332,7 +1332,7 @@ body.studio-polish :is(.page,#hostRoomDirectory)>.page-head{position:relative;is
 @media(max-width:600px){#roomsPage .launch-fields{grid-template-columns:minmax(0,1fr)}#roomsPage #launchButton{grid-column:1}}
 
 
-/* QWIZ-PARTY: projector preferences use one crisp SVG icon system.
+/* QWIZ-TWIST: projector preferences use one crisp SVG icon system.
    Keep icon footprint fixed while text / aria-pressed changes. */
 #liveConsole .projector-prefs>button,
 #liveConsole .projector-shortcut{

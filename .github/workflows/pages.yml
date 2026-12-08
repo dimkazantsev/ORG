@@ -1,4 +1,4 @@
-name: Deploy independent QWIZ-PARTY to GitHub Pages
+name: Deploy independent QWIZ-TWIST to GitHub Pages
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Validate independent QWIZ-PARTY
+      - name: Validate independent QWIZ-TWIST
         shell: bash
         run: |
           set -euo pipefail
@@ -46,7 +46,7 @@ jobs:
             ! grep -Fq 'https://bderfrcfuhnutuoyudje.supabase.co' "$js"
           done
 
-      - name: Package only the new QWIZ-PARTY
+      - name: Package only the new QWIZ-TWIST
         shell: bash
         run: |
           set -euo pipefail
@@ -75,6 +75,9 @@ jobs:
           printf '{"version":"%s"}\n' "$release" > _site/next/release.json
           test -s _site/next/app.js
           test -s _site/next/index.html
+          for page in _site/index.html _site/next/index.html _site/next/workspace.html _site/next/presenter.html _site/next/profile.html _site/next/manifest.webmanifest; do
+            grep -Fq "QWIZ-TWIST" "$page"
+          done
           ! grep -Fq 'bderfrcfuhnutuoyudje.supabase.co' _site/next/app.js
           echo 'Pages artifact includes new QWIZ only; no old ORG game.'
 
@@ -118,6 +121,8 @@ jobs:
             if curl -fsSL --connect-timeout 10 --max-time 20 -H 'Cache-Control: no-cache' "$site/index.html?release=$GITHUB_SHA-$attempt" -o /tmp/qwiz-root.html &&
                curl -fsSL --connect-timeout 10 --max-time 20 -H 'Cache-Control: no-cache' "$site/next/index.html?release=$GITHUB_SHA-$attempt" -o /tmp/qwiz-next.html &&
                curl -fsSL --connect-timeout 10 --max-time 20 -H 'Cache-Control: no-cache' "$site/next/app.js?release=$GITHUB_SHA-$attempt" -o /tmp/qwiz-new-app.js &&
+               grep -Fq "QWIZ-TWIST" /tmp/qwiz-root.html &&
+               grep -Fq "QWIZ-TWIST" /tmp/qwiz-next.html &&
                grep -Fq "new URL('./next/', url)" /tmp/qwiz-root.html &&
                grep -Fq 'https://vwsoergltegncrretxnz.supabase.co' /tmp/qwiz-new-app.js &&
                ! grep -Fq './legacy/' /tmp/qwiz-root.html &&
@@ -127,7 +132,7 @@ jobs:
               legacy_status="$(curl -sSL -o /dev/null -w '%{http_code}' "$site/legacy/" || true)"
               legacy_js_status="$(curl -sSL -o /dev/null -w '%{http_code}' "$site/app.js" || true)"
               if [[ "$legacy_status" == 404 && "$legacy_js_status" == 404 ]]; then
-                echo "Published only independent QWIZ-PARTY; old /legacy/ and /app.js return HTTP 404."
+                echo "Published only independent QWIZ-TWIST; old /legacy/ and /app.js return HTTP 404."
                 exit 0
               fi
               echo "Legacy cache or Pages propagation: /legacy/=$legacy_status /app.js=$legacy_js_status"
