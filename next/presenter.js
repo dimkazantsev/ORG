@@ -189,17 +189,24 @@ function finalShow(state){
  // Never squeeze an entire 40-player roster into a brief projector finale.
  // The full results remain on participant devices; the public screen highlights leaders.
  const limit=window.innerWidth<=800?3:window.innerHeight<900?4:6;
- const ranked=rows=>[...rows].sort((a,b)=>{
-  const ar=Number(a.position),br=Number(b.position);
-  if(ar>0&&br>0)return ar-br;
-  return (Number(b.score)||0)-(Number(a.score)||0);
- });
- const list=rows=>rows.length
-  ?'<ol class="projection-round-leaders">'+ranked(rows).slice(0,limit).map((r,i)=>
-   '<li><span class="projection-medal">'+(i===0?'♛':(Number(r.position)>0?Number(r.position):i+1))+'</span><strong>'+escapeText(r.nickname||r.name||'Участник')+
-   '</strong><b>'+Math.round(Number(r.score||0)).toLocaleString('ru-RU',{maximumFractionDigits:0})+'</b></li>').join('')+'</ol>'+
-   (rows.length>limit?'<p class="projection-rank-more">Ещё '+(rows.length-limit)+' · полный рейтинг на устройствах игроков</p>':'')
-  :'<p class="projection-final-empty">Результаты появятся после первых ответов.</p>';
+ // The finale uses the same score row for teams and players, without the
+ // round-only habitat/score matrix. Keep all teams and preserve server rank.
+ const list=(rows,isTeam=false)=>{
+  const rankOf=r=>Number(isTeam?(r.rank||r.position):r.position)||0;
+  const sorted=[...rows].sort((a,b)=>{
+   const ar=rankOf(a),br=rankOf(b);
+   if(ar>0&&br>0)return ar-br;
+   return (Number(b.score)||0)-(Number(a.score)||0);
+  });
+  if(!sorted.length)return '<p class="projection-final-empty">Результаты пока недоступны.</p>';
+  const visible=isTeam?sorted:sorted.slice(0,limit);
+  return '<ol class="finale-rank-list'+(isTeam&&visible.length>6?' is-dense':'')+'" aria-label="'+(isTeam?'Рейтинг команд':'Личный рейтинг')+'">'+visible.map((r,i)=>{
+   const place=rankOf(r)>0?rankOf(r):i+1;
+   const name=isTeam?(r.name||r.label||'Команда'):(r.nickname||r.name||'Участник');
+   const detail=isTeam?(r.boost?.title||''):'';
+   return '<li class="finale-rank-row'+(place===1?' is-leader':'')+'"><span class="finale-rank-place" aria-label="Место '+place+'">'+place+'</span><div class="finale-rank-name"><strong>'+escapeText(name)+'</strong>'+(detail?'<small>'+escapeText(detail)+'</small>':'')+'</div><b class="finale-rank-score">'+QwizStage.fmt(r.score)+'</b></li>';
+  }).join('')+'</ol>'+(sorted.length>visible.length?'<p class="projection-rank-more">Ещё '+(sorted.length-visible.length)+' · полный рейтинг на устройствах игроков</p>':'');
+ };
  $('projectionMain').innerHTML='<section class="projection-finale projection-finale-compact" aria-label="Итоги всей игры">'+
   '<div class="finale-heading"><div><span class="projection-eyebrow">QWIZ-PARTY / ФИНАЛ</span><h1>'+escapeText(title)+
   '</h1><p>'+escapeText(state.title||'Квиз')+' · '+QwizStage.countLabel(teams.length,{one:'команда',few:'команды',many:'команд'})+' · '+QwizStage.countLabel(players.length,{one:'участник',few:'участника',many:'участников'})+'</p></div>'+
@@ -207,8 +214,8 @@ function finalShow(state){
   '<div class="finale-summary"><div><i aria-hidden="true">?</i><strong>'+stats.length+'</strong><span>'+({one:'вопрос',few:'вопроса',many:'вопросов'})[new Intl.PluralRules('ru').select(stats.length)]+'</span></div>'+
   '<div><i aria-hidden="true">♙</i><strong>'+answered+'</strong><span>'+({one:'ответ',few:'ответа',many:'ответов'})[new Intl.PluralRules('ru').select(answered)]+' участников</span></div>'+
   '<div><i aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></i><strong>'+accuracy+'%</strong><span>верных ответов</span></div></div>'+
-  '<div class="projection-round-columns"><section class="stage-team-results"><h2><span class="finale-heading-icon">♛</span>Рейтинг команд</h2><p class="finale-panel-caption">Финальные результаты игры</p>'+QwizStage.teamMatrix(teams,{ranked:true})+'</section>'+
-  '<section class="stage-player-results"><h2><span class="finale-heading-icon">♙</span>Личный рейтинг</h2><p class="finale-panel-caption">Финальные результаты участников</p>'+list(players)+'</section></div>'+
+  '<div class="projection-round-columns finale-rank-columns'+(teams.length>6?' is-dense':'')+'"><section class="stage-team-results"><h2><span class="finale-heading-icon" aria-hidden="true">♛</span>Рейтинг команд</h2><p class="finale-panel-caption">Финальные результаты игры</p>'+list(teams,true)+'</section>'+
+  '<section class="stage-player-results"><h2><span class="finale-heading-icon" aria-hidden="true">♙</span>Личный рейтинг</h2><p class="finale-panel-caption">Финальные результаты участников</p>'+list(players)+'</section></div>'+
   '<p class="projection-final-footnote">Полная статистика игры доступна каждому участнику на его устройстве.</p>'+
   // Preserve the original detailed report for optional post-game review.
   // It is collapsed during the short, readable public finale.
@@ -364,7 +371,7 @@ function questionScene(state){
   const main=$('projectionMain'),scene=main?.firstElementChild;
   if(!main||!scene||main.clientHeight<100||main.clientWidth<100)return;
   if(scene.matches('.lobby-cinematic')){scene.style.zoom='1';return;}
-  if(scene.matches('.projection-round-results')&&window.innerWidth<=800){
+  if((scene.matches('.projection-round-results')&&window.innerWidth<=800)||(scene.matches('.projection-finale-compact')&&window.innerWidth<=600)){
    scene.style.zoom='1';scene.style.flexShrink='0';scene.dataset.fittedZoom='1';return;
   }
   if(scene.matches('.projection-lobby.has-team-entry')){

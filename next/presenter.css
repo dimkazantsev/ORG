@@ -1912,3 +1912,50 @@ body:fullscreen .projection-shell{height:100dvh}
  }
  #projectionMain .projection-question-only .projection-question-flow>.qwiz-rutube.projection-video{--rutube-height-limit:24dvh}
 }
+
+/* Finale only: one shared scoreboard language, independent of round matrix CSS. */
+#projectionMain .projection-finale-compact .finale-rank-columns{
+ grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:clamp(8px,1.2vw,20px);
+}
+#projectionMain .projection-finale-compact .finale-rank-columns>section{
+ display:flex;flex-direction:column;justify-content:flex-start;gap:8px;
+ min-height:0;padding:clamp(10px,1.5dvh,20px);text-align:left;
+}
+#projectionMain .projection-finale-compact .finale-rank-columns .finale-panel-caption{margin:0 0 4px!important}
+#projectionMain .finale-rank-list{
+ display:grid;grid-template-columns:minmax(0,1fr);gap:5px;list-style:none;
+ padding:0;margin:0;width:100%;min-width:0;align-content:start;
+}
+#projectionMain .finale-rank-row{
+ display:grid;grid-template-columns:clamp(27px,2.6vw,42px) minmax(0,1fr) minmax(0,auto);
+ align-items:center;gap:clamp(7px,.75vw,12px);min-width:0;box-sizing:border-box;
+ min-height:clamp(40px,5dvh,64px);padding:clamp(5px,.75dvh,10px) clamp(7px,.8vw,13px);
+ border:1px solid #e8e0f4;border-radius:12px;background:#fff;
+ font-size:clamp(14px,min(1.45vw,2.2dvh),24px);line-height:1.2;
+}
+#projectionMain .finale-rank-row.is-leader{background:#f0e9fc;border-color:#d9c7f4}
+#projectionMain .finale-rank-place{
+ display:grid;place-items:center;aspect-ratio:1;min-width:0;width:100%;
+ border-radius:9px;background:#f0edf5;color:#675c7c;font-size:.85em;font-weight:800;
+ font-variant-numeric:tabular-nums;line-height:1;
+}
+#projectionMain .finale-rank-row.is-leader .finale-rank-place{background:#7040db;color:#fff}
+#projectionMain .finale-rank-name{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+#projectionMain .finale-rank-name strong{font-weight:750;color:#281d49;white-space:normal;line-height:1.2}
+#projectionMain .finale-rank-name small{font-size:.72em;color:#75628f;line-height:1.25}
+#projectionMain .finale-rank-score{color:#6940c6;min-width:0;max-width:100%;text-align:right;font-size:1.15em;font-weight:850;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+@media(min-width:801px){
+ #projectionMain .projection-finale-compact .finale-rank-columns.is-dense{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+ #projectionMain .finale-rank-list.is-dense{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(min-width:601px) and (max-width:800px){
+ #projectionMain .finale-rank-list.is-dense{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:800px){
+ #projectionMain .projection-finale-compact .finale-rank-columns{grid-template-columns:minmax(0,1fr);gap:8px}
+}
+@media(max-width:600px){
+ #projectionMain:has(>.projection-finale-compact){overflow-y:auto;overflow-x:hidden;justify-content:flex-start;align-items:center}
+ #projectionMain>.projection-finale-compact{margin-block:0;flex:none;max-height:none;overflow:visible;border-radius:18px}
+ #projectionMain .finale-rank-row{grid-template-columns:28px minmax(0,1fr) minmax(0,auto);font-size:14px;min-height:44px}
+}
