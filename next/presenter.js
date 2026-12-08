@@ -728,17 +728,19 @@ async function init(){
 window.addEventListener('resize',scheduleFitProjection,{passive:true});
  document.addEventListener('load',e=>{if(e.target?.closest?.('#projectionMain'))scheduleFitProjection()},true);
  function initAudiencePreview(){
-  document.body.classList.add('projection-embedded');
+  // Match the real audience page, including TV overscan and footer.
   QwizStage.audio.enabled=false;QwizStage.audio.stop();
   window.QwizAudiencePreview=Object.freeze({
-   show(snapshot){
+   show(snapshot,previewRpc=null){
+    window.QwizArcade?.stop('screen');window.QwizGeo?.stop('screen');
+    ctx.client={rpc:async(name,args={})=>name==='qwiz_geo_projection'?{data:{active:true},error:null}:typeof previewRpc==='function'?previewRpc(name,args,true):{data:null,error:{message:'Только локальный просмотр'}}};
     ctx.renderKey='';
-    render({...snapshot,code:'Предпросмотр',screen_settings:null});
+    render({...snapshot,screen_settings:snapshot.screen_settings||null});
    },
    clear(){
     ctx.renderKey='';clearTimeout(ctx.finalTimer);
     window.QwizArcade?.stop('screen');window.QwizGeo?.stop('screen');
-    $('projectionMain').replaceChildren();
+    ctx.client=null;$('projectionMain').replaceChildren();
    }
   });
  }

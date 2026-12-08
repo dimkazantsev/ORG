@@ -1085,7 +1085,7 @@ function initStudentPreview(){
  let room=null;
  const stop=()=>{window.QwizGeo?.stop('player');window.QwizArcade?.stop('player');QwizStage.cancelAssemblyDrag?.($('gameContent'));};
  window.QwizStudentPreview=Object.freeze({
-  show(state,geo=null,geometry=null,expected=null){
+  show(state,geo=null,geometry=null,expected=null,previewRpc=null){
    stop();
    if(room!==state.room_id){room=state.room_id;answers.clear();}
    if(geometry)window.QwizGeo?.usePreviewGeometry(geometry);
@@ -1110,6 +1110,7 @@ function initStudentPreview(){
      if(data.timed_out)geoState={...data,timed_out:false};
      return {data,error:null};
     }
+    if(typeof previewRpc==='function')return previewRpc(name,args,false);
     return {data:null,error:{message:'Действие недоступно в тестовом экране'}};
    }};
    ctx.roomCode=null;ctx.room={...state,activity:playerArcadeActivity(state.activity)};

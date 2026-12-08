@@ -39,6 +39,7 @@ window.QwizCardSandbox=(()=>{
   if(!session)return;
   session.draw=(session.draw||0)+1;
   session.picks=new Map();session.mapPicks=new Map();session.geoPicks=new Map();session.taps=0;session.blitzVote=null;session.captainVote=null;session.roulettePick=null;session.rouletteBlocked=shuffle([1,2,3,4,5,6,7,8]).slice(0,1+Math.floor(Math.random()*7));
+  session.arcadeStageKey=null;session.previewBoostChoice=null;session.previewStrategy=null;session.previewBatches=new Set();
   session.faces=shuffle(['◆','✦','☼','●','▲','♣','◆','✦','☼','●','▲','♣']);
   session.faceUp=[];session.matched=[];session.moves=0;
   clearTimeout(session.secretTimer);session.secretTimer=null;session.secretShowStart=0;
@@ -303,7 +304,9 @@ window.QwizCardSandbox=(()=>{
   const c=s.card;
   const isGeo=step.kind==='geo-question'||step.kind==='geo-answer';
   const isQuestion=step.kind==='question'||step.kind==='answer';
-  if(!isGeo&&!isQuestion&&!['intro','summary','generic'].includes(step.kind))return null;
+  const arcadeStep=step.kind.startsWith('roulette-')||['arcade','arcade-result','bonus','secret-show','secret-answer','secret-result','vote','captain-vote'].includes(step.kind);
+  if(!isGeo&&!isQuestion&&!arcadeStep&&!['intro','summary','generic'].includes(step.kind))return null;
+  if(step.kind.startsWith('secret-')&&!s.secretCode?.length)return null;
   const i=step.i??0,raw=isQuestion?s.questions[i]:null,g=isGeo?s.geoQuestions[i]:null;
   if(isQuestion&&!raw||isGeo&&!g)return null;
   const teams=[{id:'preview-a',name:'Тестовая команда А',score:120,players:2,members:2},{id:'preview-b',name:'Тестовая команда Б',score:80,players:2,members:2}];
@@ -336,16 +339,67 @@ window.QwizCardSandbox=(()=>{
   const geo=g?{active:!revealing,open:!revealing,finished:revealing,index:i,total:s.geoQuestions.length,
    remaining:30,score:0,correct:{id:g.correctId,text:g.correctText},question:g.playerQuestion,
    timed_out:revealing,last_answer:revealing?{correct:false,correct_region_id:g.correctId,correct_text:g.correctText}:null}:null;
-  return {state,geo,geometry:isGeo?s.mapRegions:null,expected:Array.isArray(solution.order)?solution.order:solution.flag_assembly?raw.options:null};
+  const rpc=arcadeStep?arcadePreviewRpc(s,step,teams):null;
+  if(isGeo)state.activity.settings={...state.activity.settings,arcade_mode:'russia_map'};
+  return {state,geo,geometry:isGeo?s.mapRegions:null,expected:Array.isArray(solution.order)?solution.order:solution.flag_assembly?raw.options:null,rpc};
+ }
+ // The production mini-game renderer receives a local, isolated RPC transport.
+ // Test data never leaves this dialog; no authenticated Supabase client is used.
+ function arcadePreviewRpc(s,step,teams){
+  const mode=s.card.settings?.arcade_mode,kind=step.kind;
+  const key=s.draw+':'+s.step;
+  if(s.arcadeStageKey!==key){s.arcadeStageKey=key;s.arcadeStarted=Date.now();}
+  const started=s.arcadeStarted, duration=kind==='roulette-intro'?10:kind==='roulette-result'?6:kind==='bonus'?30:Math.max(10,Number(s.card.settings?.arcade_seconds)||60);
+  const ends=new Date(started+duration*1000).toISOString();
+  const running=!['arcade-result','bonus','secret-result','roulette-result'].includes(kind);
+  const secret=()=>{
+   const code=s.secretCode||[], elapsed=Date.now()-(s.secretShowStart||Date.now());
+   const index=Math.min(code.length-1,Math.max(0,Math.floor((elapsed-SECRET_PREPARE_MS)/(SECRET_DISPLAY_MS/Math.max(1,code.length)))));
+   const phase=kind==='secret-show'?(elapsed<SECRET_PREPARE_MS?'prepare':'show'):kind==='secret-answer'?'answer':'result';
+   return {phase,template:s.secretTemplate?.name,level:s.secretTemplate?.level||1,length:code.length,choices:s.secretTemplate?.palette||[],index:index+1,symbol:code[index],started_at:new Date(s.secretShowStart||started).toISOString(),ready_ms:SECRET_PREPARE_MS,submitted:s.secretSubmitted,answer_count:s.secretSubmitted?1:0,my_points:s.secretPoints,my_exact:s.secretExact,solution:phase==='result'?code:undefined};
+  };
+  return async(name,args={},audience=false)=>{
+   if(session!==s)return {data:null,error:{message:'Предпросмотр закрыт'}};
+   const snapshot=()=>{
+    const roulette=kind.startsWith('roulette-'),stage=roulette?kind.slice(9):null,done=stage==='result';
+    const points=mode==='tug'?s.taps:mode==='captain'?s.matched.length/2:s.secretPoints||0;
+    const ranked=teams.map((t,i)=>({...t,points:i?0:points,taps:i?0:s.taps,place:i+1}));
+    const extra=mode==='captain'?{captain:!audience,pairs:s.matched.length/2,moves:s.moves,completed_ms:s.matched.length===12?Math.max(1,Date.now()-started):null,tiles:audience?[]:s.faces.map((icon,index)=>({index,icon:s.matched.includes(index)||s.faceUp.includes(index)?icon:null,matched:s.matched.includes(index),open:s.faceUp.includes(index)})),players:ranked.map((t,i)=>({team_id:t.id,pairs:i?0:s.matched.length/2,moves:i?0:s.moves}))}:{};
+    const vote=kind==='bonus'?{open:true,can_vote:!audience&&!s.previewBoostChoice,stage:s.previewStrategy?'effect':'strategy',strategy:s.previewStrategy||null,winner_team:teams[0].id,target_name:teams[1].name,team_members:2,counts:s.previewBoostChoice?{[s.previewBoostChoice]:1}:{},my_choice:s.previewBoostChoice||null,vote_ends_at:ends,full_vote_ends_at:ends}:null;
+    return {mode,running,card_position:s.sequenceIndex+1,started_at:new Date(started).toISOString(),ends_at:ends,server_now:new Date().toISOString(),teams:ranked,mine:{team_id:teams[0].id,player_id:'preview-player',captain:!audience,credits:0,achievements:[]},awards:[],extra,vote,
+     secret_code:mode==='sequence_memory'?secret():null,
+     roulette:roulette?{stage,blocked_count:s.rouletteBlocked.length,blocked_slots:done?s.rouletteBlocked:null,accepted:s.roulettePick?1:0,eligible_count:1,survived:done&&s.roulettePick&&!s.rouletteBlocked.includes(s.roulettePick)?1:0,eliminated:done&&s.roulettePick&&s.rouletteBlocked.includes(s.roulettePick)?1:0,can_pick:!audience,my_pick:audience?null:s.roulettePick,my_result:!s.roulettePick?'no_pick':s.rouletteBlocked.includes(s.roulettePick)?'eliminated':'survived'}:null};
+   };
+   const ok=data=>({data,error:null});
+   if(name==='qwiz_party_arcade')return ok(snapshot());
+   if(name==='qwiz_secret_code_state')return ok(secret());
+   if(audience)return {data:null,error:{message:'Общий экран только для просмотра'}};
+   if(name==='qwiz_roulette_pick'){s.roulettePick=Number(args.p_slot);return ok({ok:true});}
+   if(name==='qwiz_arcade_tap_once'){s.previewBatches??=new Set();if(!s.previewBatches.has(args.p_batch)){s.previewBatches.add(args.p_batch);s.taps+=Number(args.p_count)||0;}return ok({ok:true});}
+   if(name==='qwiz_arcade_play'&&args.p_action==='flip'){
+    const i=Number(args.p_tile);if(!Number.isInteger(i)||i<0||i>=12||s.matched.includes(i)||s.faceUp.includes(i))return ok({ok:false});
+    if(!s.faceUp.length){s.faceUp=[i];return ok({ok:true,icon:s.faces[i]});}
+    const first=s.faceUp[0],match=s.faces[first]===s.faces[i];s.moves++;s.faceUp=[];
+    if(match)s.matched.push(first,i);
+    return ok({ok:true,icon:s.faces[i],first_icon:s.faces[first],match,hide_ms:640,completed:s.matched.length===12});
+   }
+   if(name==='qwiz_secret_code_submit'){
+    s.secretAnswer=Array.isArray(args.p_answer)?args.p_answer.slice():[];s.secretExact=s.secretAnswer.filter((id,i)=>id===s.secretCode[i]).length;
+    s.secretPoints=s.secretExact===s.secretCode.length?10:s.secretExact===s.secretCode.length-1?6:s.secretExact>=Math.ceil(s.secretCode.length/2)?3:0;
+    s.secretSubmitted=true;
+    return ok({ok:true});
+   }
+   if(name==='qwiz_vote_boost'){const choice=args.p_choice;if(['support','sabotage'].includes(choice)){s.previewStrategy=choice;s.previewBoostChoice=null;}else s.previewBoostChoice=choice;return ok({ok:true});}
+   return {data:null,error:{message:'Действие недоступно в локальном тесте'}};
+  };
  }
  function paintDevice(s,current){
   const audience=s.view==='audience';
   const student=el('cardStudentFrame'),projector=el('cardAudienceFrame'),screen=el('cardPlayScreen');
-  const data=audience&&(['geo-question','geo-answer'].includes(current.kind)||
-   (current.kind==='generic'&&!['break','team_stats','player_stats'].includes(s.card.type)))?null:studentScene(s,current);
+  const data=studentScene(s,current);
   const frame=audience?projector:student;
   student.hidden=audience||!data;projector.hidden=!audience||!data;screen.hidden=!!data;
-  if(!data)return false;
+  if(!data){for(const [f,m] of [[student,'QwizStudentPreview'],[projector,'QwizAudiencePreview']]){f.contentWindow?.[m]?.clear();delete f.dataset.scene;}return false;}
   const method=audience?'QwizAudiencePreview':'QwizStudentPreview';
   const key=[s.previewId,s.draw,current.kind,current.i??''].join('/');
   function show(){
@@ -354,8 +408,8 @@ window.QwizCardSandbox=(()=>{
    if(audience){
     const snapshot=data.state;
     api.show({...snapshot,players:snapshot.public_stats.players,
-     answer:snapshot.answer?{...snapshot.answer,indices:snapshot.answer.correct_indices,explanation:snapshot.question?.explanation}:null});
-   }else api.show(data.state,data.geo,data.geometry,data.expected);
+     answer:snapshot.answer?{...snapshot.answer,indices:snapshot.answer.correct_indices,explanation:snapshot.question?.explanation}:null},data.rpc);
+   }else api.show(data.state,data.geo,data.geometry,data.expected,data.rpc);
    frame.dataset.scene=key;
    // A local renderer is allowed to retain responses while the device changes.
    screen.replaceChildren();
@@ -373,7 +427,11 @@ window.QwizCardSandbox=(()=>{
      Date.now()-s.secretShowStart>=SECRET_PREPARE_MS+SECRET_DISPLAY_MS){s.step=2;}
   clearTimeout(s.secretTimer);s.secretTimer=null;
   const current=steps[s.step];
-  dialog.toggleAttribute('data-standard-preview',!current.kind.startsWith('roulette-'));
+  dialog.toggleAttribute('data-standard-preview',true);
+  if(current.kind==='secret-show'&&s.secretCode?.length){
+   s.secretShowStart ||= Date.now();
+   s.secretTimer=setTimeout(()=>{if(session===s&&s.step===1)paint()},Math.max(20,s.secretShowStart+SECRET_PREPARE_MS+SECRET_DISPLAY_MS-Date.now()+10));
+  }
   const visibleStep=s.step+':'+s.view;
   const changed=s.visibleStep!==visibleStep;s.visibleStep=visibleStep;
   const hasCards=(s.sequence?.length||0)>1,hasStages=steps.length>1;
@@ -417,8 +475,7 @@ window.QwizCardSandbox=(()=>{
   el('cardPreviewCaption').textContent=label+' · '+w+' × '+h;
   fitDevice();
   if(!paintDevice(s,current)){
-   el('cardPlayScreen').innerHTML=scene(s,current);
-   if(!s.loading&&!s.error)el('cardPlaySafety').textContent=s.view==='audience'?'Демонстрационная схема этапа · не точный экран аудитории':'Локальная демонстрация действий · этот экран пока не повторяет экран участника';
+   el('cardPlayScreen').innerHTML='<div class="card-play-intro" role="status"><h3>'+esc(s.loading?'Загрузка игрового экрана':s.error?'Данные недоступны':'Нет данных для игрового экрана')+'</h3><p>'+esc(s.error||'Предпросмотр использует только настоящий игровой интерфейс.')+'</p></div>';
   }
   if(changed)el('cardPlayScreen').scrollTop=0;
 

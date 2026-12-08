@@ -1,6 +1,6 @@
 /* QWIZ-TWIST PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-20261209-captain-election-fit-v162';
+const VERSION='qwiz-pwa-shell-real-device-preview-20261209-v163';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const FRAMES=VERSION+'-frames';

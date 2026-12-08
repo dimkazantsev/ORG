@@ -660,3 +660,27 @@ for(const [width,height] of [[320,568],[390,844],[844,390],[768,1024],[1280,800]
   }
  });
 }
+
+
+test('Real device preview uses the production mini-game and audience pages',async({page})=>{
+ await page.setViewportSize({width:1440,height:900});
+ const outbound=[];page.on('request',r=>{if(r.url().includes('.supabase.co/'))outbound.push(r.url())});
+ const student=page.frameLocator('#cardStudentFrame'),tv=page.frameLocator('#cardAudienceFrame');
+ for(const mode of ['tug','captain','blitz','sequence_memory']){
+  await page.evaluate(async mode=>{await QwizCardSandbox.open({card:{type:'bonus',title:mode,settings:{arcade_mode:mode,arcade_seconds:60,secret_challenge:1}}})},mode);
+  await page.locator('#cardPlaySteps').selectOption(mode==='sequence_memory'?'2':'1');
+  for(const [label,w,h] of [['iPhone',390,844],['iPad',820,1180],['Компьютер',1280,800],['ТВ в аудитории',1280,720]]){
+   await page.getByRole('button',{name:label,exact:true}).click();
+   const audience=label==='ТВ в аудитории',frame=audience?tv:student,root=frame.locator(audience?'#projectionMain':'#gameContent');
+   const scene=root.locator(mode==='blitz'?'.roulette-game[data-roulette-stage="betting"]':'[data-arcade-root="'+mode+'"]');
+   await expect(scene).toBeVisible();
+   await expect(page.locator('#cardPlayScreen')).toBeHidden();
+   expect(await page.locator(audience?'#cardAudienceFrame':'#cardStudentFrame').evaluate(n=>[n.contentWindow.innerWidth,n.contentWindow.innerHeight])).toEqual([w,h]);
+   expect(await scene.evaluate(n=>n.scrollWidth-n.clientWidth)).toBeLessThanOrEqual(2);
+   if(audience){await expect(tv.locator('.projection-footer')).toBeVisible();await expect(root.locator('[data-roulette-pick],[data-secret-choice],[data-arcade-tile]')).toHaveCount(0);}
+   await page.screenshot({path:'visual-artifacts/real-preview-'+mode+'-'+w+'x'+h+'.png',animations:'disabled'});
+  }
+  await page.locator('[data-card-close]').click();
+ }
+ expect(outbound).toEqual([]);
+});

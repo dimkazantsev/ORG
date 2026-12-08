@@ -722,3 +722,10 @@
  #gameContent>.player-captain-election{padding:12px;gap:9px}
  #gameContent .player-captain-election h1{font-size:clamp(20px,5.8vw,25px)}
 }
+
+/* Shared live and preview round splash: the desktop .game-empty block had no
+   alignment container, so its icon and title drifted left of the countdown. */
+#gameContent>.round-intro:not(.shared-game-start){display:flex;flex-direction:column;align-items:center;justify-content:safe center;min-width:0;box-sizing:border-box;text-align:center;gap:clamp(8px,2dvh,20px);}
+#gameContent>.round-intro:not(.shared-game-start)>:is(.round-intro-symbol,.eyebrow,h1,p,.round-intro-count){margin-inline:auto;max-width:100%;flex-shrink:0;text-align:center;}
+#gameContent>.round-intro:not(.shared-game-start)>h1{margin-block:0;overflow-wrap:anywhere;}
+#gameContent>.round-intro:not(.shared-game-start)>p{margin-block:0;overflow-wrap:anywhere;}
