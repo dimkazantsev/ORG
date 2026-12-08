@@ -40,15 +40,15 @@ test('Support → headstart renders translated, aggregated results',()=>{
  assert.doesNotMatch(html,/\bsupport\b|\bheadstart\b/);
 });
 
-test('Sabotage → fog renders Russian names, not raw technical identifiers',()=>{
+test('Sabotage → time fog renders Russian names, not raw technical identifiers',()=>{
  const f=startFixture();
  f.click('data-bonus-start');
  f.click('data-demo-strategy','sabotage');
- f.click('data-demo-option','fog');
+ f.click('data-demo-option','time_fog');
  const html=f.nodes.teamLabBonusDemo.innerHTML;
  assert.match(html,/Ослабить соперника — 3 из 3/);
- assert.match(html,/Туман соперника — 3 из 3/);
- assert.doesNotMatch(html,/\bsabotage\b|\bfog\b/);
+ assert.match(html,/Туман времени — 3 из 3/);
+ assert.doesNotMatch(html,/\bsabotage\b|\btime_fog\b/);
 });
 
 test('Result summary labels do not contain raw joined votes',()=>{

@@ -11,9 +11,9 @@ window.QwizBonusExplorer=(()=>{
   {id:'headstart',title:'Фора',tone:'positive',value:'+12',detail:'Прибавляет 12 очков своей команде.',formula:'Счёт + 12'},
   {id:'teamwork',title:'Командный рывок',tone:'positive',value:'+3 × игроков',detail:'Три очка за каждого участника команды, максимум 24.',formula:'min(24, 3 × участников)'},
   {id:'momentum',title:'Импульс',tone:'positive',value:'+15%',detail:'15% от текущих очков команды; минимум 5, максимум 30.',formula:'min(30, max(5, округлить(счёт × 0,15)))'},
-  {id:'fog',title:'Туман соперника',tone:'negative',value:'−5',detail:'Снимает до пяти очков у основного соперника.',formula:'max(0, счёт соперника − 5)'},
-  {id:'storm',title:'Штормовой заслон',tone:'negative',value:'−8',detail:'Снимает до восьми очков у основного соперника.',formula:'max(0, счёт соперника − 8)'},
-  {id:'drain',title:'Энергетический отток',tone:'negative',value:'−12',detail:'Снимает до двенадцати очков у основного соперника.',formula:'max(0, счёт соперника − 12)'}
+  {id:'time_fog',title:'Туман времени',tone:'negative',value:'−25% времени',detail:'Сокращает время ответа соперника в следующих трёх вопросах.',formula:'Время ответа × 0,75'},
+  {id:'blind_zone',title:'Слепая зона',tone:'negative',value:'2 варианта',detail:'Оставляет ровно два случайных ответа, остальные блокируются. Правильный ответ не гарантирован. Три подходящих вопроса.',formula:'2 случайных индекса без повторов'},
+  {id:'resource_intercept',title:'Перехват ресурсов',tone:'negative',value:'10% · до 10',detail:'Переводит 10% очков соперника победителю (не более 10).',formula:'min(10, floor(счёт × 0,1))'}
  ]);
  const get=id=>effects.find(x=>x.id===id);
  const rand=n=>Math.floor(Math.random()*n);
@@ -36,9 +36,8 @@ window.QwizBonusExplorer=(()=>{
    case 'headstart':return 12;
    case 'teamwork':return Math.min(24,3*count);
    case 'momentum':return Math.min(30,Math.max(5,Math.round(n*.15)));
-   case 'fog':return -Math.min(5,n);
-   case 'storm':return -Math.min(8,n);
-   case 'drain':return -Math.min(12,n);
+   case 'time_fog':case 'blind_zone':return 0;
+   case 'resource_intercept':return -Math.min(10,Math.floor(n/10));
    default:return 0;
   }
  }
@@ -83,7 +82,7 @@ window.QwizBonusExplorer=(()=>{
   if(trial.stage==='strategy'){
    panel.innerHTML=head+'<h4>Команда-победитель выбирает стратегию</h4><div class="team-lab-demo-options">'+
    '<button type="button" data-demo-strategy="support"><strong>Усилить себя</strong><small>Зелёный маршрут · получить очки</small></button>'+
-   '<button type="button" data-demo-strategy="sabotage"><strong>Ослабить соперника</strong><small>Красный манёвр · снять очки</small></button></div>'+votesBlock();
+   '<button type="button" data-demo-strategy="sabotage"><strong>Ослабить соперника</strong><small>Красный манёвр · ограничить соперника</small></button></div>'+votesBlock();
   }else if(trial.stage==='option'){
    const arr=effects.filter(e=>e.tone===(trial.strategy==='support'?'positive':'negative'));
    panel.innerHTML=head+'<h4>Большинство определило маршрут: '+(trial.strategy==='support'?'усиление':'штраф')+'</h4>'+
@@ -96,13 +95,13 @@ window.QwizBonusExplorer=(()=>{
    const colors=trial.delta>=0?'is-positive':'is-negative';
    panel.innerHTML=head+(effect?
     '<h4>'+html(effect.title)+' · '+html(target)+'</h4>'+
-    '<div class="team-lab-demo-timeline">'+
+    (trial.effect==='time_fog'||trial.effect==='blind_zone'?'<p class="team-lab-demo-detail">Эффект действует на вопросы; очки не списываются.</p>':'<div class="team-lab-demo-timeline">'+
      '<div><small>ДО</small><b>'+trial.before+'</b></div>'+
      '<span aria-hidden="true">→</span><div><small>ИЗМЕНЕНИЕ</small><b class="'+colors+'">'+(trial.delta>0?'+':'')+trial.delta+'</b></div>'+
-     '<span aria-hidden="true">→</span><div><small>ПОСЛЕ</small><b>'+trial.after+'</b></div></div>'+
+     '<span aria-hidden="true">→</span><div><small>ПОСЛЕ</small><b>'+trial.after+'</b></div></div>')+
      '<p class="team-lab-demo-detail">Расчёт: '+html(effect.formula)+'. '+html(effect.detail)+'</p>'+
      '<p class="team-lab-demo-note">В настоящей комнате эффект возникает после двух голосований большинства победившей команды и применяется в следующем обычном раунде с вопросами. Здесь — моментальный локальный расчёт для проверки.</p>'+
-     (trial.applied?'<div class="team-lab-feedback" role="status">Тестовый счёт изменён на '+(trial.delta>0?'+':'')+trial.delta+(window.QwizTeamLab?.snapshot?.()?'; в журнале зафиксирован эффект.':'.')+'</div>':
+     (['time_fog','blind_zone','resource_intercept'].includes(trial.effect)?'<p class="team-lab-demo-note">Симуляция показывает правило; применение к живым вопросам и перевод между командами выполняет сервер.</p>':trial.applied?'<div class="team-lab-feedback" role="status">Тестовый счёт изменён на '+(trial.delta>0?'+':'')+trial.delta+(window.QwizTeamLab?.snapshot?.()?'; в журнале зафиксирован эффект.':'.')+'</div>':
        '<button class="team-lab-primary" type="button" data-demo-apply>Применить к тестовому счёту</button>'):
     '<h4>Эффект не получен</h4><p class="team-lab-demo-note">Голоса распределились без строгого большинства. В настоящей игре бонус не начисляется.</p>')+
     '<div class="team-lab-demo-votes-summary" aria-label="Итоги голосований">'+

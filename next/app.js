@@ -203,7 +203,7 @@ function updateConnectionHealth(connected){
  const memoryLocked=!!room?.question?.flag_memory&&Number.isFinite(Date.parse(room.question.memory_until))&&Date.parse(room.question.memory_until)>Date.now()+ctx.clockOffset;
  for(const input of qa(connectionControls)){
   if(input.dataset.connectionHold!=='true')continue;
-  input.disabled=!canAnswer||memoryLocked;
+  input.disabled=!canAnswer||memoryLocked||input.dataset.penaltyFrozen==='true';
   delete input.dataset.connectionHold;
  }
 }
@@ -393,8 +393,10 @@ function gameRichMarkup(q,locked){
   let classes='option';if(q._phase==='result'&&i===Number(q.correct))classes+=' correct';
   const picked=q._phase==='question'&&Number.isInteger(q._picked)&&q._picked===i;
   if(picked)classes+=' is-picked';
+  const frozen=q._phase==='question'&&Array.isArray(q._allowedIndices)&&!q._allowedIndices.includes(i);
+  if(frozen)classes+=' is-penalty-frozen';
   const pickedStyle=picked?' style="background-color:#eef0f3!important;border-color:#b9bec8!important;color:#282638!important;transition:none!important;"':'';
-  return '<button type="button" class="'+classes+'" data-answer="'+i+'" aria-pressed="'+(picked?'true':'false')+'"'+pickedStyle+disabled+'><span class="letter">'+String.fromCharCode(65+i)+'</span><span>'+flagOptionHtml(option,i)+'</span></button>';
+  return '<button type="button" class="'+classes+'" data-answer="'+i+'" aria-pressed="'+(picked?'true':'false')+'"'+pickedStyle+(frozen?' disabled aria-label="Вариант заморожен" data-penalty-frozen="true"':disabled)+'><span class="letter">'+String.fromCharCode(65+i)+'</span><span>'+flagOptionHtml(option,i)+'</span></button>';
  }).join('')+'</div>';
 }
 function gameRichResult(q){
@@ -647,7 +649,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  const richLocked=locked;
  const picked=ctx.pickedAnswer?.room_id===s.room_id&&ctx.pickedAnswer?.index===s.index
   ?ctx.pickedAnswer.choice:null;
- let optsMarkup=gameRichMarkup({...question,_phase:s.phase,_picked:picked},richLocked);
+ let optsMarkup=gameRichMarkup({...question,_phase:s.phase,_picked:picked,_allowedIndices:s.penalty?.allowed_indices},richLocked);
  let interactive='';
  if(richKind==='hotspot'&&s.phase==='question'){interactive=optsMarkup.match(/<button type="button" id="richSpot"[\s\S]*?<\/button>/)?.[0]||'';optsMarkup=optsMarkup.replace(interactive,'').replace(/<p class="muted-small">[\s\S]*?<\/p>/,'')}
  const hint=s.phase==='question'?(optsMarkup.match(/^<p class="muted-small">[\s\S]*?<\/p>/)?.[0]||''):'';
@@ -656,6 +658,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
   richKind==='audio'?QwizStage.audioMarkup(question.media_url,'rich-media'):'';
  const media=clip||QwizStage.rutubeSegment(question.media_url)?'':QwizStage.illustration(question,s.answer,interactive);
  const markup='<div class="player-question-top"><span class="eyebrow">Вопрос '+(s.index+1)+' / '+s.total+'</span>'+QwizStage.clockMarkup(s,'playerTimer')+'</div><div class="player-question-layout"><div class="player-prompt">'+media+'<h1>'+QwizStage.promptContent(question.prompt)+'</h1>'+clip+hint+'</div><div class="player-responses">'+
+ (s.phase==='question'&&s.penalty?.kind?'<p class="player-penalty" role="status"><strong>'+ (s.penalty.kind==='blind_zone'?'Слепая зона':'Туман времени')+'</strong><span>'+ (s.penalty.kind==='blind_zone'?'Доступны только два случайных варианта; остальные заморожены.':'Время ответа вашей команды сокращено на 25%.')+'</span></p>':'')+
  (s.paused&&s.phase==='question'?'<p class="notice" role="status">Игра на паузе. Отправка ответов временно недоступна.</p>':'')+
  (s.phase==='result'?'<section class="player-answer answer-reveal" role="status"><span>'+(richKind==='poll'?'ИТОГ ГОЛОСОВАНИЯ':'ПРАВИЛЬНЫЙ ОТВЕТ')+'</span>'+
  (QwizStage.correctFlagMarkup(question,s.answer)
@@ -703,7 +706,7 @@ async function advance(action){const s=ctx.room;if(!s)return;busy($('host'+({sta
   await rpc('qwiz_party_control',{p_room:s.room_id,p_action:action});signal('phase');await refreshRoom();if(action==='finish')tab('results');
  }catch(e){notice('hostNotice',e.message,'error')}finally{for(const b of ['hostStart','hostReveal','hostNext','hostFinish'])busy($(b),false)}}
 async function assign(playerId,teamId){if(!ctx.room||ctx.room.phase!=='lobby')return;try{await rpc('org_next_assign',{p_room:ctx.room.room_id,p_player:playerId,p_team:teamId});signal('team');await refreshRoom()}catch(e){notice('hostNotice',e.message,'error')}}
-async function submitAnswer(choice){if($('gameContent').dataset.cinemaHold||(!cinemaAnswerOpen(ctx.room)&&remaining(ctx.room?.ends_at)===0))return;if(ctx.mode!=='game'||!ctx.room||ctx.room.phase!=='question'||ctx.room.paused||ctx.room.has_answer||ctx.room.eligible===false||ctx.answerPending)return;if(!navigator.onLine){updateConnectionHealth(false);return}if(ctx.connectionStale)updateConnectionHealth(false);ctx.answerPending=true;
+async function submitAnswer(choice){if(Array.isArray(ctx.room?.penalty?.allowed_indices)&&!ctx.room.penalty.allowed_indices.includes(choice))return;if($('gameContent').dataset.cinemaHold||(!cinemaAnswerOpen(ctx.room)&&remaining(ctx.room?.ends_at)===0))return;if(ctx.mode!=='game'||!ctx.room||ctx.room.phase!=='question'||ctx.room.paused||ctx.room.has_answer||ctx.room.eligible===false||ctx.answerPending)return;if(!navigator.onLine){updateConnectionHealth(false);return}if(ctx.connectionStale)updateConnectionHealth(false);ctx.answerPending=true;
  ctx.pickedAnswer={room_id:ctx.room.room_id,index:ctx.room.index,choice};
  const buttons=qa('#gameContent [data-answer]');
  buttons.forEach(x=>{
