@@ -706,3 +706,33 @@ test('Captain QR keeps the preceding scene background and a centered square on c
   expect(Math.abs(bounds.w-bounds.h)).toBeLessThanOrEqual(1);expect(bounds.w).toBeLessThanOrEqual(221);expect(bounds.w).toBeGreaterThanOrEqual(90);expect(bounds.within).toBe(true);expect(bounds.background).toBe(background);
  }
 });
+
+for(const [width,height] of [[320,568],[390,844],[430,932],[768,1024],[1280,720]])test('Captain election geometry and vote at '+width+'x'+height,async({page})=>{
+ await page.setViewportSize({width,height});await setup(page);
+ await page.evaluate(()=>{
+  ctx.room={code:'ABCDEF12',room_id:'room',title:'QWIZ-TWIST',phase:'lobby',index:-1,total:12,me:{id:'p',team_id:'t'},team_lobby:{mode:'election',confirmed:true,can_vote:true,captains_ready:false,team_count:4,captain_count:1,candidates:[{id:'p',name:'Александр Константинович'},{id:'q',name:'Александра Максимилиановна Константинопольская-СверхдлиннаяФамилия'}]},teams:[{id:'t',name:'Исследователи невероятно длинных междисциплинарных названий команд',position:1,players:2}],public_stats:{teams:[],players:[]}};
+  window.QwizLobbyAction=(action,args)=>{if(action==='elect'){ctx.room.team_lobby.my_vote=args.player_id;renderGame()}};
+  ctx.gameRenderKey='';showScreen('game');renderGame();
+ });
+ const ballot=page.locator('#gameContent>.player-captain-election');
+ const select=ballot.locator('select'),button=ballot.locator('button');
+ await expect(ballot).toBeVisible();await expect(select).toBeVisible();await expect(button).toBeVisible();
+ const check=async()=>{
+  const bad=await ballot.evaluate(e=>{
+   const b=e.getBoundingClientRect(),items=[...e.querySelectorAll(':scope>p,:scope>h1,form label,form select,form button')].map(x=>({el:x,r:x.getBoundingClientRect()}));
+   const out=items.filter(({r})=>r.left<b.left-1||r.right>b.right+1||r.left<0||r.right>innerWidth+1).map(({el})=>el.tagName);
+   const blocks=[...e.children].map(x=>x.getBoundingClientRect());
+   for(let i=1;i<blocks.length;i++)if(blocks[i].top<blocks[i-1].bottom-1)out.push('overlap');
+   return {out,overflow:Math.max(document.documentElement.scrollWidth-innerWidth,e.scrollWidth-e.clientWidth)};
+  });
+  expect(bad.out).toEqual([]);expect(bad.overflow).toBeLessThanOrEqual(1);
+ };
+ await check();
+ await page.screenshot({path:'visual-artifacts/captain-election-'+width+'x'+height+'-before.png'});
+ await select.selectOption('q');await button.click();
+ await expect(button).toHaveText('Изменить голос');await expect(select).toHaveValue('q');await check();
+ await page.screenshot({path:'visual-artifacts/captain-election-'+width+'x'+height+'-voted.png'});
+ await page.evaluate(()=>{ctx.room.team_lobby.captains_ready=true;ctx.room.team_lobby.can_vote=false;renderGame()});
+ await expect(ballot.locator('h1')).toHaveText('Капитаны избраны');await expect(ballot.locator('form')).toHaveCount(0);await check();
+ await page.screenshot({path:'visual-artifacts/captain-election-'+width+'x'+height+'-complete.png'});
+});
