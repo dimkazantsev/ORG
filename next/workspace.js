@@ -2148,7 +2148,7 @@ function moderatorSlideMarkup(slide,s,total,live){
  const map=live&&slide.mode==='russia_map';
  const mode=slide.mode&&slide.mode!=='russia_map';
  const status=live&&s.phase==='intermission'&&(map||mode)
-   ?'<div class="round-live-art" aria-hidden="true">'+(window.QwizArcade?.previewArt?.(slide.mode)||QwizStage.roundIconSvg(slide.mode==='russia_map'?'map':'flag'))+'</div><p>Раунд идёт · итоги появятся после завершения</p>':'';
+   ?(map?'':'<div class="round-live-art" aria-hidden="true">'+(window.QwizArcade?.previewArt?.(slide.mode)||QwizStage.roundIconSvg('flag'))+'</div>')+'<p>Раунд идёт · итоги появятся после завершения</p>':'';
  const roundStats=live&&s.phase==='intermission'&&s.activity?.type==='round_stats';
  const roundRows=s.round_results||{};
  const rankRows=(rows,label)=>'<section class="moderator-round-rank"><h5>'+label+'</h5><div class="moderator-slide-metrics">'+(rows||[]).map((x,i)=>'<div><span>'+esc((i+1)+'. '+(x.nickname||x.name||'Участник'))+'</span><b>'+Number(x.score||0).toLocaleString('ru-RU')+'</b></div>').join('')+'</div></section>';

@@ -17,22 +17,23 @@ for(const [width,height] of [[320,568],[390,844],[820,1180]])test('Captain field
  await expect(tiles.first()).toHaveClass(/is-open/);
  expect(await tiles.first().evaluate(e=>e===window.originalCaptainTile)).toBe(true);
 });
-test('Audience sees real pair progress without private tile choices',async({page})=>{
+test('Audience sees stable artwork for 15 teams and only displays rankings after completion',async({page})=>{
  await page.setViewportSize({width:1280,height:720});
  await page.goto(url);
  await page.evaluate(()=>{
   window.mountProjectorGame('captain');
  });
  const root=page.locator('#projectionMain');
- await expect(root.locator('.captain-team-row')).toHaveCount(2);
- await page.evaluate(()=>{fake.extra={players:[{team_id:'team1',pairs:4,moves:9,completed_ms:null},{team_id:'team2',pairs:6,moves:12,completed_ms:24000}]};window.dispatchEvent(new Event('online'));});
- await expect(root.locator('.captain-team-row')).toHaveCount(2);
- await expect(root.locator('.captain-team-row').first().locator('.is-found')).toHaveCount(4,{timeout:12000});
- await expect(root.locator('.captain-team-row').last().locator('.is-found')).toHaveCount(6);
- await expect(root.locator('.captain-team-row').last()).toContainText('24 сек.');
+ await expect(root.locator('.captain-hero')).toBeVisible();
+ await page.evaluate(()=>{fake.teams=Array.from({length:15},(_,i)=>({id:'team'+(i+1),name:'Team '+(i+1),points:i,place:15-i}));fake.extra={players:fake.teams.map((t,i)=>({team_id:t.id,pairs:i%7,moves:12,completed_ms:null}))};window.dispatchEvent(new Event('online'));});
+ await expect(root.locator('[data-arcade-ranks]')).toBeHidden();
+ await expect(root.locator('.captain-team-row')).toHaveCount(0);
+ await page.evaluate(()=>{fake.running=false;window.dispatchEvent(new Event('online'));});
+ await expect(root.locator('[data-arcade-ranks]')).toBeVisible({timeout:12000});
+ await expect(root.locator('[data-arcade-ranks] .team-matrix-card')).toHaveCount(15);
  await expect(root.locator('[data-arcade-tile]')).toHaveCount(0);
 });
-test('Non-captain sees own progress and team list, not a disabled private field',async({page})=>{
+test('Non-captain sees own progress without the live team list or private field',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await page.goto(url);
  await page.evaluate(()=>{
@@ -44,5 +45,6 @@ test('Non-captain sees own progress and team list, not a disabled private field'
  await expect(root.locator('.is-captain-spectator')).toBeVisible({timeout:12000});
  await expect(root.locator('[data-arcade-memory]')).toBeHidden();
  await expect(root.locator('.captain-progress-track .is-found')).toHaveCount(3);
- await expect(root.locator('.captain-team-row')).toBeVisible();
+ await expect(root.locator('.captain-team-row')).toHaveCount(0);
+ await expect(root.locator('[data-arcade-ranks]')).toBeHidden();
 });

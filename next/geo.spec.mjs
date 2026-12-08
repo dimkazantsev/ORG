@@ -53,7 +53,7 @@ test('Russia personal round loads 89 clickable geometries, accepts answer and re
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
  expect(overflow).toBeLessThanOrEqual(2);
 });
-test('Projector displays geography theme and group metrics but not student answers',async({page})=>{
+test('Projector displays geography artwork without group metrics or student answers',async({page})=>{
  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({status:200,contentType:'application/javascript',
   body:'window.supabase={createClient:()=>({rpc:async()=>({data:null,error:null})})};'}));
  await page.goto(HOME+'presenter.html');
@@ -64,8 +64,8 @@ test('Projector displays geography theme and group metrics but not student answe
     settings:{arcade_mode:'russia_map'}}},client);
  });
  await expect(page.locator('#geoPublicTest h1')).toHaveText('Карта России');
- await expect(page.locator('#geoProjCount')).toHaveText('15');
- await expect(page.locator('#geoProjPlayers')).toHaveText('30');
+ await expect(page.locator('#geoPublicTest .round-live-art svg')).toBeVisible();
+ await expect(page.locator('#geoProjCount, #geoProjPlayers, #geoProjAnswered')).toHaveCount(0);
  await expect(page.locator('#geoPublicTest [data-geo-answer]')).toHaveCount(0);
 });
 test('Geography Russia question round has eight mechanics and teacher-owned topic',async({page})=>{
