@@ -253,7 +253,7 @@ function projectionAssemblyPalette(question){
 }
 function questionScene(state){
  const q=state.question;
- const media=q.kind==='video'?(state.phase!=='question'?'':QwizStage.videoMarkup(q.media_url,'projection-video',q.illustration_url)):
+ const media=q.kind==='video'?(state.phase!=='question'?'':QwizStage.videoMarkup(q.media_url,'projection-video',q.illustration_url,state.cinema_mode==='frame')):
   q.kind==='audio'?QwizStage.audioMarkup(q.media_url,'projection-audio'):'';
  // Projector displays choice pictures during the question without answer markers.
  // Server reveals the correct answer only after the result phase begins.
@@ -467,10 +467,25 @@ function applyProjectionSettings(settings){
  }
 }
 let latestCinemaProjectionState=null;
+let cinemaReadyPending=null;
+async function reportCinemaReady(mode){
+ const s=latestCinemaProjectionState;
+ if(cardPreview||new URLSearchParams(location.search).get('embedded')==='1'||!ctx.client||s?.phase!=='question'||!s.cinema_wait_until||s.paused)return;
+ if(mode==='video'&&s.ends_at||mode==='frame'&&s.ends_at&&s.cinema_mode==='frame')return;
+ const key=JSON.stringify([s.code,s.index,s.cinema_wait_until,mode]);
+ if(cinemaReadyPending===key)return;cinemaReadyPending=key;
+ try{
+  const {data,error}=await ctx.client.rpc('qwiz_cinema_ready',{p_code:s.code,p_index:s.index,p_expected:s.cinema_wait_until,p_mode:mode});
+  if(error)throw error;
+  if(data)await refresh();
+ }catch{if(cinemaReadyPending===key)cinemaReadyPending=null;}
+}
+$('projectionMain').addEventListener('qwiz-cinema-ready',e=>{void reportCinemaReady(e.detail.mode);});
 function render(state){
  latestCinemaProjectionState=state;
  const main=$('projectionMain');
- if(!cardPreview&&QwizStage.holdCinema(main,state.code,state.index,state.phase,()=>render(latestCinemaProjectionState)))return;
+ if(!cardPreview&&!main.dataset.cinemaManaged&&QwizStage.holdCinema(main,state.code,state.index,state.phase,()=>render(latestCinemaProjectionState)))return;
+ if(state.phase==='question'&&state.cinema_wait_until)main.dataset.cinemaManaged='true';else delete main.dataset.cinemaManaged;
  delete main.dataset.cinemaHold;
  if(state?.activity)state={...state,activity:screenArcadeActivity(state.activity)};
  applyProjectionSettings(state.screen_settings);
@@ -484,14 +499,14 @@ function render(state){
  $('projectionPlay').hidden=cardPreview||!state.code;$('projectionPlay').href=link(state.code);
  // Public display always has a single QR during lobby, including existing rooms.
  if(state.phase==='lobby'&&!state.team_lobby)state={...state,team_lobby:{mode:'legacy',confirmed:false,team_count:(state.lobby_teams||[]).length,captain_count:0,captains_ready:false}};
- const key=[state.code,state.phase,state.index,state.activity?.title,state.activity?.type,state.activity?.settings?.arcade_mode,state.team_lobby?.mode,state.team_lobby?.team_count,state.team_lobby?.confirmed,state.team_lobby?.captains_ready,state.team_lobby?.captain_count,state.question?.prompt,state.question?.kind,state.question?.media_url, ...(state.phase==='lobby'?(state.lobby_teams||[]).map(t=>[t.id,t.name,t.members??t.players].join('/')):[])].join(':');
+ const key=[state.code,state.phase,state.index,state.activity?.title,state.activity?.type,state.activity?.settings?.arcade_mode,state.team_lobby?.mode,state.team_lobby?.team_count,state.team_lobby?.confirmed,state.team_lobby?.captains_ready,state.team_lobby?.captain_count,state.question?.prompt,state.question?.kind,state.question?.media_url,state.cinema_mode==='frame',state.cinema_wait_until||'', ...(state.phase==='lobby'?(state.lobby_teams||[]).map(t=>[t.id,t.name,t.members??t.players].join('/')):[])].join(':');
  if(key===ctx.renderKey){
   if(state.phase==='intermission'&&state.activity?.type==='round_stats'&&$('projectorResultCountdown')){
    $('projectorResultCountdown').textContent=state.ends_at?seconds(state.ends_at):'—';
   }
   if(state.phase==='lobby'){if($('projectionTeamBoard'))QwizTeams.board($('projectionTeamBoard'),state.lobby_teams||[],state.code);scheduleFitProjection();}
   if(state.phase==='question'){QwizStage.patchTeams($('projectionMain'),state.teams);if($('teamAnswerCount'))$('teamAnswerCount').textContent=(typeof QwizStage.countLabel==='function'?QwizStage.countLabel((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0),{one:'ответ',few:'ответа',many:'ответов'}):((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0))+' ответов')+' получено'}
-  if(!state.paused)updateProjectorClock(state);return;
+  if(!state.paused){updateProjectorClock(state);const media=main.querySelector('[data-cinema-signal]');if(media)void reportCinemaReady(media.dataset.cinemaSignal);}return;
  }
  ctx.renderKey=key;const previous=ctx.lastPhase;ctx.lastPhase=state.phase;QwizStage.audio.stopMusic();
  if(state.phase!=='intermission'||!window.QwizArcade?.isArcade(state.activity))window.QwizArcade?.stop('screen');

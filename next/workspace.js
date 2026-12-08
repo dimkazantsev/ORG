@@ -808,7 +808,7 @@ async function saveQuestion(event){
   const unchangedImage=!clip&&illustration&&previous?.illustration_url===illustration;
   const media=unchangedImage&&previous.cinema_media?{cinema_media:previous.cinema_media,cinema_year:previous.cinema_year}:{};
   const safeClip=QwizStage.rutubeSegment(clip)?.url||clip;
-  const solution={correct,cinema:true,source_urls:sourceUrls,...media,...(clip?{media_url:safeClip}:illustration?{illustration_url:illustration}:{})};
+  const solution={correct,cinema:true,source_urls:sourceUrls,...media,...(clip?{media_url:safeClip}:{}),...(illustration?{illustration_url:illustration}:{})};
   disable('questionSubmit',true);
   try{await studio('question_save',{id:state.editingQuestion||undefined,kind:clip?'video':'single',topic_id:topic,
    prompt:$('editPrompt').value.trim(),options,solution,difficulty:Number($('editDifficulty').value),

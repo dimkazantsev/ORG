@@ -205,6 +205,7 @@ window.QwizStage=(()=>{
     error=true;mode('waiting');
     box.dataset.manualMedia='true';box.dataset.cinemaError='true';
     command('player:showControls');
+    if(box.dataset.fallback||box.closest('[data-cinema-managed]')){settled();session.abort();observer.disconnect();replaceCinema(box);return;}
     show('Воспроизведение остановилось. Попробуйте подключиться снова.','Повторить подключение');
     settled();
    },stallRecovered&&resuming?6000:16000);
@@ -241,8 +242,9 @@ window.QwizStage=(()=>{
     }
    }
    if(type==='player:error'){
-    error=true;clearTimeout(watchdog);clearTimeout(nudge);clearTimeout(stallTimer);mode('waiting');
-    show('RUTUBE не смог воспроизвести этот отрывок.','Повторить подключение');box.dataset.cinemaError='true';settled();return;
+    error=true;clearTimeout(watchdog);clearTimeout(nudge);clearTimeout(stallTimer);box.dataset.cinemaError='true';settled();session.abort();observer.disconnect();
+    if(box.hasAttribute('data-fallback')&&(box.dataset.fallback||box.closest('[data-cinema-managed]'))){replaceCinema(box);return;}
+    mode('waiting');show('RUTUBE не смог воспроизвести этот отрывок.','Повторить подключение');return;
    }
    if(type==='player:volumeChange'&&typeof data?.muted==='boolean'){muted=data.muted;box.dataset.audio=muted?'muted':'audible';}
    const state=type==='player:changeState'?String(data?.state||''):'';
@@ -275,7 +277,9 @@ window.QwizStage=(()=>{
     if(!appleTouchMedia)command('player:hideControls');queueAutoplay();
    }
    if(type==='player:playComplete'&&started&&!ad&&!resuming){
-    error=true;mode('waiting');show('RUTUBE закончил ролик раньше, чем отыграли 10 секунд.','Повторить подключение');box.dataset.cinemaError='true';settled();return;
+    error=true;box.dataset.cinemaError='true';settled();
+    if(box.dataset.fallback||box.closest('[data-cinema-managed]')){clearTimeout(watchdog);clearTimeout(nudge);clearTimeout(stallTimer);session.abort();observer.disconnect();replaceCinema(box);return;}
+    mode('waiting');show('RUTUBE закончил ролик раньше, чем отыграли 10 секунд.','Повторить подключение');return;
    }
    if(type==='player:currentTime'&&!ad&&!error&&Number.isFinite(data?.time)){
     // Safari may resume without delivering a new changeState event. Require two
@@ -292,7 +296,7 @@ window.QwizStage=(()=>{
     if(!started||resuming){
      resuming=false;started=true;mode('quiz');clearTimeout(watchdog);clearTimeout(nudge);
      delete box.dataset.manualMedia;show();if(!appleTouchMedia)command('player:hideControls');
-     requestSound();
+     requestSound();cinemaSignal(box,'video');
     }
     // Only advancing content between confirmed interruptions counts.
     if(shownSince===null)shownSince=performance.now();
@@ -317,9 +321,35 @@ window.QwizStage=(()=>{
   return (clip&&cls!=='projection-audio'?'<span class="music-clip-label">Музыкальный отрывок · 15 с</span>':'')+
    '<audio class="qwiz-question-audio '+esc(cls)+'" controls preload="none" controlslist="nodownload" aria-label="'+(clip?'Прослушать отрывок, 15 секунд':'Прослушать отрывок')+'" src="'+esc(url)+'"></audio>';
  }
- function videoMarkup(url,cls){
+ function cinemaSignal(el,mode){
+  if(el.dataset.cinemaSignal===mode)return;
+  el.dataset.cinemaSignal=mode;
+  el.dispatchEvent(new CustomEvent('qwiz-cinema-ready',{bubbles:true,detail:{mode}}));
+ }
+ function cinemaFrameMarkup(url,cls){
+  const safe=typeof url==='string'&&/^https:\/\//i.test(url);
+  return '<figure class="qwiz-cinema-fallback '+esc(cls)+'" data-cinema-frame="'+esc(safe?url:'')+'">'+
+   (safe?'<img src="'+esc(url)+'" alt="Кадр из произведения" decoding="async">':'<span role="status">Отрывок недоступен</span>')+'</figure>';
+ }
+ function mountCinemaFrame(box){
+  if(box.dataset.mounted)return;box.dataset.mounted='true';
+  const img=box.querySelector('img');
+  if(!img){cinemaSignal(box,'skip');return;}
+  const ok=()=>cinemaSignal(box,'frame'),bad=()=>{box.replaceChildren();box.textContent='Кадр недоступен';cinemaSignal(box,'skip');};
+  img.addEventListener('load',ok,{once:true});img.addEventListener('error',bad,{once:true});
+  if(img.complete){if(img.naturalWidth)ok();else bad();}
+ }
+ function replaceCinema(box){
+  if(!box.isConnected)return;
+  const cls=box.classList.contains('projection-video')?'projection-video':box.classList.contains('preview-video')?'preview-video':'rich-media';
+  const template=document.createElement('template');template.innerHTML=cinemaFrameMarkup(box.dataset.fallback||'',cls);
+  const next=template.content.firstElementChild;box.replaceWith(next);mountCinemaFrame(next);
+ }
+ function videoMarkup(url,cls,fallback='',forceFrame=false){
+  if(forceFrame)return cinemaFrameMarkup(fallback,cls);
+  const attr=' data-fallback="'+esc(typeof fallback==='string'?fallback:'')+'"';
   const segment=rutubeSegment(url);
-  if(segment)return '<section class="qwiz-rutube '+esc(cls)+'" data-scene="'+esc(segment.url)+'" data-playback="waiting" aria-label="Кинофрагмент">'+
+  if(segment)return '<section class="qwiz-rutube '+esc(cls)+'"'+attr+' data-scene="'+esc(segment.url)+'" data-playback="waiting" aria-label="Кинофрагмент">'+
    '<div class="rutube-screen"><iframe src="'+esc(segment.url)+'" title="Видеофрагмент задания" tabindex="-1" aria-hidden="true" '+
    'allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe><span class="rutube-countdown" aria-label="Секунд до конца отрывка">10</span></div>'+
    '<div class="rutube-feedback"><span role="status"></span>'+
@@ -328,10 +358,10 @@ window.QwizStage=(()=>{
   if(typeof url!=='string'||!/^https:\/\//i.test(url))return '';
   // The curated same-origin copies include a fallback for players without WebM.
   if(/^https:\/\/dimkazantsev\.github\.io\/ORG\/next\/media\/cinema\/clip-[0-9]{2}\.webm$/.test(url)){
-   return '<video class="'+esc(cls)+'" controls autoplay muted playsinline webkit-playsinline preload="auto" data-qwiz-cinema-video aria-label="Кинофрагмент">'+
+   return '<video class="'+esc(cls)+'" controls autoplay muted playsinline webkit-playsinline preload="auto" data-qwiz-cinema-video'+attr+' aria-label="Кинофрагмент">'+
     '<source src="'+esc(url.replace(/\.webm$/,'.mp4'))+'" type="video/mp4"><source src="'+esc(url)+'" type="video/webm"></video>';
   }
-  return '<video class="'+esc(cls)+'" controls autoplay muted playsinline webkit-playsinline preload="auto" data-qwiz-cinema-video src="'+esc(url)+'" aria-label="Фрагмент к вопросу"></video>';
+  return '<video class="'+esc(cls)+'" controls autoplay muted playsinline webkit-playsinline preload="auto" data-qwiz-cinema-video'+attr+' src="'+esc(url)+'" aria-label="Фрагмент к вопросу"></video>';
  }
  function illustration(q,answer,content=''){
   // Memory mechanic: show the source flag first, then hide it at the shared
@@ -358,6 +388,7 @@ window.QwizStage=(()=>{
  }
  function hydrateIllustrations(root=document){
   hydrateRutube(root);
+  for(const frame of root.querySelectorAll('.qwiz-cinema-fallback:not([data-mounted])'))mountCinemaFrame(frame);
   for(const video of root.querySelectorAll('video:not([data-qwiz-hydrated])')){
    video.dataset.qwizHydrated='true';
    video.playsInline=true;
@@ -372,6 +403,10 @@ window.QwizStage=(()=>{
      Promise.resolve(video.play()).catch(()=>{}).finally(()=>{attempting=false;});
     };
     video.addEventListener('playing',()=>{started=true;},{once:true});
+    const fail=()=>{if(video.dataset.fallback||video.closest('[data-cinema-managed]'))replaceCinema(video);};
+    video.addEventListener('error',fail,{once:true});
+    video.addEventListener('timeupdate',()=>{if(video.currentTime>0&&!video.paused)cinemaSignal(video,'video');});
+    if(video.error)fail();
     video.addEventListener('canplay',start,{once:true});start();
    }
   }
@@ -385,7 +420,7 @@ window.QwizStage=(()=>{
    if(marker){const observer=new ResizeObserver(()=>{if(picture.isConnected)fit();else observer.disconnect()});observer.observe(picture)}
   }
  }
- const duration=s=>Number(s.duration||s.question?.duration)||Math.max(1,Math.ceil((Date.parse(s.ends_at)-Date.now())/1000))||30;
+ const duration=s=>s.phase==='question'&&s.cinema_wait_until?10:Number(s.duration||s.question?.duration)||Math.max(1,Math.ceil((Date.parse(s.ends_at)-Date.now())/1000))||30;
  function clockMarkup(s,id='stageTimer'){return '<div class="stage-clock" data-phase="'+esc(s.phase)+'"><div class="clock-label">'+(s.phase==='result'?'Следующий этап через':'Время на ответ')+'</div><div class="clock-value"><strong id="'+id+'">0</strong><span>сек.</span></div><div class="clock-track" role="progressbar" aria-label="Оставшееся время" aria-valuemin="0" aria-valuemax="'+duration(s)+'"><span></span></div><span class="clock-warning" aria-live="polite"></span></div>'}
  const audio={context:null,enabled:(()=>{try{return localStorage.getItem('qwiz-audio-preference-v1')!=='off'}catch{return true}})(),volume:.45,voices:new Set(),lastTick:'',unlocking:null,activated:false,audioEpoch:0,shotBuffer:null,musicTimer:null,musicKey:'',themeTimer:null,themeWanted:false,themeStep:0,
   // Do not create or resume Web Audio before a trusted user action. Safari can
@@ -604,6 +639,11 @@ window.QwizStage=(()=>{
  }
  function updateClock(s,offset=0,root=document,id='stageTimer',withSound=true){
   updateMemory(root,s,offset);
+  if(s.phase==='question'&&s.cinema_wait_until&&!s.ends_at){
+   const number=root.querySelector('#'+id);if(number)number.textContent='10';
+   const clock=root.querySelector('.stage-clock');if(clock){clock.classList.remove('is-urgent');const label=clock.querySelector('.clock-warning');if(label)label.textContent='Ожидаем начало отрывка';const bar=clock.querySelector('.clock-track');bar?.setAttribute('aria-valuenow','10');if(bar?.firstElementChild)bar.firstElementChild.style.transform='scaleX(1)';}
+   return 10;
+  }
   const ms=Math.max(0,Date.parse(s.ends_at)-Date.now()-offset)||0,left=Math.ceil(ms/1000),total=duration(s);
   const number=root.querySelector('#'+id);if(number)number.textContent=left;
   const clock=root.querySelector('.stage-clock');if(clock){clock.classList.toggle('is-urgent',s.phase==='question'&&left<=10);const bar=clock.querySelector('.clock-track');bar?.setAttribute('aria-valuenow',String(Math.min(total,left)));if(bar?.firstElementChild)bar.firstElementChild.style.transform='scaleX('+Math.min(1,ms/(total*1000))+')';const label=clock.querySelector('.clock-warning');if(label)label.textContent=s.phase==='question'&&left<=10?(left?'Осталось '+left+' сек.':'Время вышло'):''}
