@@ -2174,9 +2174,11 @@ function chooseModeratorSlide(slot){
   $(id).setAttribute('aria-pressed',String(index===slot));
  }
  const back=$('hostSlideCurrent'),moveFocus=back===document.activeElement;
- back.hidden=slot===1;
+ back.hidden=false;back.disabled=slot===1;
+ back.textContent=slot===1?'Текущий этап':'К текущему этапу';
  $('hostSlideContent').innerHTML=moderatorSlideMarkup(d.slides[slot],d.state,d.total,slot===1);
- if(moveFocus)$('hostSlideContent').querySelector('h4')?.focus();
+ $('hostSlideContent').scrollTop=0;
+ if(moveFocus)($('hostSlideContent').querySelector('h4')||$('hostSlideContent')).focus();
  if(slot!==1)return;
  moderatorDeckRefreshAt=0;
  const shell=$('hostSlideContent').querySelector('.moderator-map-symbol');
@@ -2196,8 +2198,10 @@ function renderModeratorTile(id,slide,index){
  const direction=index===0?'Назад':'Вперёд';
  const label=slide.kind==='question'?'Вопрос №'+(Number(slide.index)+1):slide.title||'Этап';
  const prompt=slide.prompt&&slide.prompt!==slide.title?slide.prompt:'';
+ tile.title=direction+' · '+label+(prompt?' · '+prompt:'');
+ tile.setAttribute('aria-label',direction+' · '+label);
  tile.innerHTML='<span class="host-slide-direction">'+(index===0?'‹ ':'')+direction+(index===2?' ›':'')+'</span>'+
-  '<strong>'+esc(label)+'</strong>'+(prompt?'<span class="host-slide-prompt">'+esc(prompt)+'</span>':'');
+  '<strong>'+esc(label)+'</strong>';
 }
 async function updateModeratorSlides(s){
  if(!s?.code)return;
@@ -2212,8 +2216,10 @@ async function updateModeratorSlides(s){
  }
  if(moderatorDeckBusy)return;
  moderatorDeckBusy=true;
- // A card from the last phase must not masquerade as the current question.
- $('moderatorSlides').hidden=true;
+ // Keep the stage footprint while the new snapshot is being fetched.
+ $('moderatorSlides').hidden=false;
+ $('hostSlideContent').innerHTML='<p class="host-stage-status" role="status">Загрузка текущего этапа…</p>';
+ for(const id of ['hostSlidePrev','hostSlideNext','hostSlideCurrent'])$(id).hidden=true;
  try{
   const deck=await rpc('qwiz_host_slide_deck',{p_code:s.code});
   if(state.roomCode!==s.code||moderatorDeckPending?.key!==key)return;
@@ -2229,6 +2235,9 @@ async function updateModeratorSlides(s){
   if(slides[1]&&slides[1].kind!=='empty'){
    $('moderatorSlides').hidden=false;
    chooseModeratorSlide(1);
+  }else{
+   const notice=document.createElement('p');notice.className='host-stage-status';notice.textContent=$('liveQuestion').textContent;
+   content.replaceChildren(notice);
   }
  }catch(err){
   if(state.roomCode===s.code&&moderatorDeckPending?.key===key){

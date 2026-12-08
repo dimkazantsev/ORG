@@ -57,8 +57,10 @@ test('Teacher preview tiles and rankings need no extra RPC',async({page})=>{
  await expect(prev).toContainText('Вопрос №5');
  await expect(next).toContainText('Вопрос №7');
  const [left,middle,right]=await Promise.all([prev.boundingBox(),center.boundingBox(),next.boundingBox()]);
- expect(left.x+left.width).toBeLessThan(middle.x);
- expect(middle.x+middle.width).toBeLessThan(right.x);
+ expect(left.x+left.width).toBeLessThan(right.x);
+ expect(left.y).toBe(right.y);
+ expect(left.y+left.height).toBeLessThan(middle.y);
+ expect(middle.width).toBeGreaterThan(left.width+right.width);
  await expect(page.locator('#hostTeamTop li')).toHaveCount(await page.evaluate(()=>state.room.teams.length));
  await expect(page.locator('#hostPlayerTop li')).toHaveCount(3);
  await expect(page.locator('#liveRoundStats')).toHaveText('Личный рейтинг после вопроса №6');
@@ -454,3 +456,35 @@ test('Roulette waits for the moderator and starts exactly once via the checked c
  await expect(page.locator('#liveNext')).toHaveText('Далее');
  expect(await page.evaluate(()=>window.rouletteStarts)).toEqual([{p_room:'sample-room',p_action:'next',p_revision:'roulette-ready'}]);
 });
+
+for(const width of [320,390,768,1440]){
+ test('Compact host stage keeps its height during previews and asynchronous phase changes at '+width+'px',async({page})=>{
+  await boot(page,width);
+  const viewport=page.locator('#hostSlideContent'),deck=page.locator('#moderatorSlides');
+  const before=await deck.boundingBox(),center=await viewport.boundingBox();
+  const prev=page.locator('#hostSlidePrev'),next=page.locator('#hostSlideNext');
+  const nav=await prev.boundingBox();
+  expect(nav.y+nav.height).toBeLessThan(center.y);
+  await prev.click();expect((await deck.boundingBox()).height).toBeCloseTo(before.height,0);
+  await next.click();expect((await viewport.boundingBox()).height).toBeCloseTo(center.height,0);
+  await page.getByRole('button',{name:'К текущему этапу'}).click();
+  await page.evaluate(()=>{
+   const old=state.db.rpc;
+   state.db.rpc=async(name,args)=>{
+    if(name==='qwiz_host_slide_deck'){await new Promise(r=>setTimeout(r,300));return {data:{total:12,slides:[{kind:'empty'},{kind:'activity',title:'Секретный код',mode:'sequence_memory'},{kind:'activity',title:'Финал'}]}};}
+    return old(name,args);
+   };
+   const s={...window.roomFixture,phase:'intermission',activity:{type:'card_intro',title:'Секретный код',settings:{arcade_mode:'sequence_memory'}},ends_at:new Date(Date.now()+10000).toISOString()};
+   window.roomFixture=s;state.room=s;renderLive(s);
+  });
+  await expect(viewport).toContainText('Загрузка текущего этапа');
+  expect((await deck.boundingBox()).height).toBeCloseTo(before.height,0);
+  await expect(viewport.locator('[data-mini-rules="sequence_memory"]')).toBeVisible();
+  expect((await deck.boundingBox()).height).toBeCloseTo(before.height,0);
+  expect((await viewport.boundingBox()).height).toBeCloseTo(center.height,0);
+  expect(await viewport.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
+  await expect(page.locator('#hostSlidePrev')).toBeHidden();
+  await expect(page.locator('#hostSlideNext')).toBeVisible();
+  await page.screenshot({path:'/tmp/qwiz-host-compact-'+width+'.png',animations:'disabled'});
+ });
+}
