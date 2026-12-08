@@ -567,19 +567,21 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
   let title='',desc='';
   if(['random','election'].includes(lb.mode)&&!lb.confirmed){title='Создаю команды';desc='Все участники подключаются по одному QR-коду. Преподаватель распределит команды и подтвердит составы.';}
   else if(lb.mode==='captain'&&!lb.captains_ready){title='Выбираем капитанов';desc='Назначено '+lb.captain_count+' из '+lb.team_count+'. Время с первого выбора: <strong data-captain-elapsed="'+esc(lb.captain_started_at||'')+'">00:00</strong>';}
-  else if(lb.mode==='captain'){title=lb.my_captain?'Вы капитан!':'Собираем команды';desc=lb.my_captain?'QR вашей команды появился выше. Покажите его остальным участникам.':'Сканируйте QR одного из капитанов, чтобы присоединиться к команде.';}
+  else if(lb.mode==='captain'){title=lb.my_captain?'Вы капитан!':'Собираем команды';desc=lb.my_captain?'Покажите QR-код остальным участникам, чтобы они присоединились к вашей команде.':'Сканируйте QR одного из капитанов, чтобы присоединиться к команде.';}
   else {title='Идите к своей команде';desc='Ваша команда: '+esc(myTeam?.name||'ожидание распределения')+'. Команды показаны на общем экране.';}
   const complete=lb.confirmed||lb.captains_ready;
+   const captainQr=lb.mode==='captain'&&lb.captains_ready&&lb.my_captain&&myTeam;
   const checkSvg='<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 32l12 12L51 19" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  el.innerHTML='<section class="player-team-building'+(complete?' is-complete':'')+'" aria-label="'+esc(title)+'">'+
+  el.innerHTML='<section class="player-team-building'+(complete?' is-complete':'')+(captainQr?' is-captain-qr':'')+'" aria-label="'+esc(title)+'">'+
    (complete&&myTeam?'<div class="team-confirm-card"><span class="team-confirm-emoji" aria-hidden="true">'+QwizStage.icon(myTeam,true)+'</span><div><small>ВАША КОМАНДА</small><strong>'+esc(myTeam.name)+'</strong></div></div>':'')+
    '<div class="team-building-center"><span class="eyebrow">QWIZ-TWIST · КОМАНДЫ</span>'+
-   '<div class="team-building-glow" aria-hidden="true">'+(complete?checkSvg:'<svg class="team-infinity-svg" viewBox="0 0 240 146" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="infinityLavender" x1="24" y1="0" x2="220" y2="150"><stop stop-color="#7c3ee6"/><stop offset="1" stop-color="#a34af4"/></linearGradient></defs><path d="M120 74C97 39 75 24 51 24 23 24 12 48 12 73c0 30 15 48 42 48 28 0 50-27 66-47Zm0 0c24-34 47-50 69-50 27 0 40 20 40 47 0 29-17 50-42 50-27 0-48-22-67-47Z" stroke="url(#infinityLavender)" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/></svg>')+'</div>'+
+   (captainQr?'<div class="captain-qr-image captain-scene-qr" role="img" aria-label="QR-код вашей команды"></div>':'<div class="team-building-glow" aria-hidden="true">'+(complete?checkSvg:'<svg class="team-infinity-svg" viewBox="0 0 240 146" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="infinityLavender" x1="24" y1="0" x2="220" y2="150"><stop stop-color="#7c3ee6"/><stop offset="1" stop-color="#a34af4"/></linearGradient></defs><path d="M120 74C97 39 75 24 51 24 23 24 12 48 12 73c0 30 15 48 42 48 28 0 50-27 66-47Zm0 0c24-34 47-50 69-50 27 0 40 20 40 47 0 29-17 50-42 50-27 0-48-22-67-47Z" stroke="url(#infinityLavender)" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/></svg>')+'</div>')+
    '<h1>'+title+'</h1><p>'+desc+'</p>'+
    (lb.mode==='captain'&&!lb.captains_ready&&lb.can_claim&&!lb.my_captain?'<button type="button" class="player-captain-claim-button" data-claim-captain>Я капитан</button>':'')+
    (lb.mode==='captain'&&!lb.captains_ready&&lb.my_captain?'<div class="player-captain-confirmation">Вы зарегистрированы как капитан. Ожидаем остальных.</div>':'')+
    '</div></section>';
-  const claim=el.querySelector('[data-claim-captain]');if(claim)claim.addEventListener('click',()=>window.QwizLobbyAction?.('claim',{}));
+  if(captainQr)QwizTeams.qr(el.querySelector('.captain-scene-qr'),QwizTeams.url(s.code,myTeam.id,me.id),256);
+   const claim=el.querySelector('[data-claim-captain]');if(claim)claim.addEventListener('click',()=>window.QwizLobbyAction?.('claim',{}));
   text('playerStatus',title);return;
  }
  if(s.phase==='lobby'){el.innerHTML='<section class="game-empty game-lobby-wait" aria-label="Ожидание начала игры">'+

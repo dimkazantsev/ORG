@@ -679,3 +679,12 @@
 #projectionMain .arcade-projection-tap-button strong{
  font-size:clamp(24px,5vmin,34px);font-weight:900;letter-spacing:0;text-shadow:none;
 }
+
+/* The captain QR stays inside the existing lavender lobby scene. */
+#gameContent>.player-team-building.is-captain-qr{min-height:0;overflow-y:auto}
+#gameContent .is-captain-qr .team-building-center{min-width:0;flex:0 0 auto;gap:clamp(8px,1.5dvh,16px)}
+#gameContent .captain-scene-qr{position:relative;box-sizing:border-box;flex:0 0 auto;width:min(100%,240px,34dvh);height:auto;aspect-ratio:1;min-width:0;max-width:100%;margin:4px auto;padding:12px;display:block;overflow:hidden}
+#gameContent .captain-scene-qr :is(img,canvas){position:static!important;width:100%!important;height:auto!important;aspect-ratio:1;max-width:100%;object-fit:contain}
+#gameContent .captain-scene-qr canvas[style*="display: none"],#gameContent .captain-scene-qr img[style*="display: none"]{display:none!important}
+#gameContent .captain-scene-qr img{position:absolute!important;inset:12px;width:calc(100% - 24px)!important;height:calc(100% - 24px)!important}
+@media(max-height:480px){#gameContent .captain-scene-qr{width:min(100%,210px,40dvh)}}

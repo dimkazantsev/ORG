@@ -28,7 +28,7 @@
   // Keep the single answer confirmation in its reserved slot below the options.
   // Never copy it into the session header or hide it on compact screens.
   if(!compact)close();
-  for(const {node,anchor} of blocks){const keepLobbyTeam=compact&&node.id==='playerTeamPanel'&&!!content.querySelector('.player-team-building');const toSheet=compact&&!keepLobbyTeam;const target=toSheet?(node.classList.contains('control-row')?document.getElementById('playerSheetControls'):body):anchor.parentNode;if(node.parentNode!==target){if(toSheet)target.append(node);else anchor.after(node)}}
+  for(const {node,anchor} of blocks){const keepLobbyTeam=compact&&node.id==='playerTeamPanel'&&!!content.querySelector('.player-team-building:not(.is-captain-qr)');const toSheet=compact&&!keepLobbyTeam;const target=toSheet?(node.classList.contains('control-row')?document.getElementById('playerSheetControls'):body):anchor.parentNode;if(node.parentNode!==target){if(toSheet)target.append(node);else anchor.after(node)}}
   if(compact){viewport();roundDetails()}
  }
  more.onclick=()=>{roundDetails();sheet.showModal();more.setAttribute('aria-expanded','true')};

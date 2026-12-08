@@ -20,6 +20,46 @@ window.QwizStage=(()=>{
  const promptContent=p=>isLiteraturePrompt(p)
   ?esc(literaturePrefix.trim())+'<span class="literature-excerpt">'+esc(p.slice(literaturePrefix.length))+'</span>'
   :esc(p);
+ // Keep full labels, shrinking only when their actual available width requires it.
+ const fitSelector=".team-matrix-name,.habitat-team>strong,.team-confirm-card strong,.my-team-identity strong,.team-board-heading strong,.projection-ready-team strong,.host-rank-name,.finale-rank-name>strong,.round-score-list>li>strong,.team-row>div>strong,.projection-answer-text,.option>span:last-child:not(.letter),.rich-choice>span:last-child:not(.letter),.projection-option>span:last-child:not(.letter),.card-play-answer>span:last-child:not(.card-play-letter),.flag-choice-label";
+ const fitCache=new WeakMap();
+ const fitContext=document.createElement('canvas').getContext('2d');
+ let fitFrame=0;
+ function fitLabels(){
+  fitFrame=0;if(!fitContext)return;
+  for(const el of document.querySelectorAll(fitSelector)){
+   if(!el.getClientRects().length||el.querySelector('img,svg,canvas,.flag-stripe-art'))continue;
+   const label=el.textContent.trim(),width=el.clientWidth;
+   if(!label||width<1)continue;
+   const key=width+'|'+label+'|'+innerWidth+'|'+innerHeight;
+   if(fitCache.get(el)===key)continue;
+   el.style.removeProperty('font-size');
+   const cs=getComputedStyle(el),base=parseFloat(cs.fontSize);
+   if(!Number.isFinite(base))continue;
+   const available=el.clientWidth-(parseFloat(cs.paddingLeft)||0)-(parseFloat(cs.paddingRight)||0);
+   if(available<1)continue;
+   fitContext.font=[cs.fontStyle,cs.fontWeight,base+'px',cs.fontFamily].join(' ');
+   const measured=fitContext.measureText(label.replace(/\s+/g,' ')).width;
+   const min=Math.min(base,Math.max(12,base*.70));
+   if(measured>available-1){
+    const size=Math.max(min,Math.min(base,Math.floor(base*(available-1)/measured*10)/10));
+    el.style.setProperty('font-size',size+'px','important');
+   }
+   fitCache.set(el,el.clientWidth+'|'+label+'|'+innerWidth+'|'+innerHeight);
+  }
+ }
+ function scheduleLabelFit(){if(!fitFrame)fitFrame=requestAnimationFrame(fitLabels)}
+ function initLabelFit(){
+  scheduleLabelFit();
+  new MutationObserver(scheduleLabelFit).observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden']});
+  if(typeof ResizeObserver==='function'){
+   const ro=new ResizeObserver(scheduleLabelFit);
+   for(const id of ['gameContent','projectionMain','hostLive','workspace']){const el=document.getElementById(id);if(el)ro.observe(el)}
+  }
+  window.addEventListener('resize',scheduleLabelFit,{passive:true});
+  document.fonts?.ready.then(()=>{for(const el of document.querySelectorAll(fitSelector))fitCache.delete(el);scheduleLabelFit()});
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initLabelFit,{once:true});else initLabelFit();
  const fmt=n=>Math.round(Number(n)||0).toLocaleString('ru-RU',{maximumFractionDigits:0});
  const capitalize=value=>{const text=String(value??'');return text.charAt(0).toLocaleUpperCase('ru-RU')+text.slice(1)};
  const countLabel=(value,forms)=>Number(value||0).toLocaleString('ru-RU')+' '+forms[new Intl.PluralRules('ru').select(Number(value)||0)];
@@ -352,7 +392,7 @@ window.QwizStage=(()=>{
   if(typeof url!=='string'||!/^https:\/\//i.test(url))return '';
   const clip=/\/assets\/music-v1\/m[0-9a-f]{16}\.mp3(?:$|[?#])/.test(url);
   return (clip&&cls!=='projection-audio'?'<span class="music-clip-label">Музыкальный отрывок · 15 с</span>':'')+
-   '<audio class="qwiz-question-audio '+esc(cls)+'" controls preload="none" controlslist="nodownload" aria-label="'+(clip?'Прослушать отрывок, 15 секунд':'Прослушать отрывок')+'" src="'+esc(url)+'"></audio>';
+   '<audio class="qwiz-question-audio '+esc(cls)+'" controls preload="'+(cls==='projection-audio'?'auto':'none')+'" controlslist="nodownload" aria-label="'+(clip?'Прослушать отрывок, 15 секунд':'Прослушать отрывок')+'" src="'+esc(url)+'"></audio>';
  }
  function cinemaSignal(el,mode){
   if(el.dataset.cinemaSignal===mode)return;

@@ -245,7 +245,7 @@ function projectionAssemblyPalette(question){
 function questionScene(state){
  const q=state.question;
  const media=q.kind==='video'?(state.phase!=='question'?'':QwizStage.videoMarkup(q.media_url,'projection-video',q.illustration_url,state.cinema_mode==='frame'||(!cardPreview&&query.get('embedded')==='1'))):
-  q.kind==='audio'?QwizStage.audioMarkup(q.media_url,'projection-audio'):'';
+  q.kind==='audio'&&state.phase==='question'?QwizStage.audioMarkup(q.media_url,'projection-audio'):'';
  // Projector displays choice pictures during the question without answer markers.
  // Server reveals the correct answer only after the result phase begins.
  const selectingFlag=/^(?:выберите|найдите)\s+(?:государственный\s+)?флаг(?=\s|$)/iu.test(q.prompt||'')&&!q.media_url&&!q.illustration_url;
@@ -442,15 +442,50 @@ function questionScene(state){
  function updateProjectorClock(state){
   const memoryChoices=$('projectionMain')?.querySelector('[data-memory-answer]');
   const wasHidden=memoryChoices?.hidden;
-  const left=QwizStage.updateClock(state,ctx.offset);
+  const left=QwizStage.updateClock(state,ctx.offset,document,'stageTimer',state.question?.kind!=='audio');
   // Reveal/hide memory options without changing the fixed projector header.
   if(memoryChoices&&memoryChoices.hidden!==wasHidden)scheduleFitProjection();
   return left;
  }
-function applyProjectionSettings(settings){
+// Question media is independent of background music and uses the server deadline.
+let questionAudioState=null,questionAudioNode=null,questionAudioAttempted=false;
+function syncQuestionAudio(state=questionAudioState,retry=false){
+ questionAudioState=state;
+ const node=$('projectionMain').querySelector('audio.projection-audio');
+ if(questionAudioNode!==node){
+  questionAudioNode?.pause();questionAudioNode=node;questionAudioAttempted=false;
+  if(node){
+   node.loop=true;node.preload='auto';
+   node.addEventListener('play',()=>{if(!questionAudioAllowed(questionAudioState)||questionAudioNode!==node)node.pause()});
+  }
+ }
+ if(!node)return;
+ const allowed=questionAudioAllowed(state);
+ node.volume=QwizStage.audio.volume;
+ node.controls=allowed;
+ if(!allowed){node.pause();questionAudioAttempted=false;return}
+ if(node.paused&&(!questionAudioAttempted||retry)){
+  questionAudioAttempted=true;
+  // play() waits for media readiness. Safari may require a real gesture; the
+  // visible native controls and the gesture handler below remain available.
+  const pending=node.play();
+  if(pending?.catch)pending.catch(()=>{});
+ }
+}
+function questionAudioAllowed(s){
+ return !cardPreview&&query.get('embedded')!=='1'&&!document.hidden&&
+  QwizStage.audio.enabled&&s?.phase==='question'&&s.question?.kind==='audio'&&!s.paused&&
+  Date.parse(s.ends_at)>Date.now()+ctx.offset;
+}
+for(const type of ['pointerup','touchend','keydown','click']){
+ document.addEventListener(type,e=>{if(e.isTrusted)syncQuestionAudio(questionAudioState,true)},{capture:true,passive:true});
+}
+document.addEventListener('visibilitychange',()=>syncQuestionAudio(questionAudioState,!document.hidden));
+window.addEventListener('pagehide',()=>{questionAudioNode?.pause();questionAudioState=null});
+function applyProjectionSettings(settings,state){
  if(!settings)return;
  const sound=Boolean(settings.sound_enabled),volume=Number(settings.volume);
- const theme=sound&&Boolean(settings.music_enabled);
+ const theme=sound&&Boolean(settings.music_enabled)&&!(state?.phase==='question'&&state.question?.kind==='audio');
  if(theme){QwizStage.audio.startTheme()}else if(QwizStage.audio.themeWanted){QwizStage.audio.stopTheme()}
  if(Number.isFinite(volume))QwizStage.audio.setVolume(Math.max(0,Math.min(1,volume/100)));
  if(QwizStage.audio.enabled!==sound){
@@ -480,7 +515,8 @@ function render(state){
  if(state.phase==='question'&&state.cinema_wait_until)main.dataset.cinemaManaged='true';else delete main.dataset.cinemaManaged;
  delete main.dataset.cinemaHold;
  if(state?.activity)state={...state,activity:screenArcadeActivity(state.activity)};
- applyProjectionSettings(state.screen_settings);
+ applyProjectionSettings(state.screen_settings,state);
+ questionAudioState=state;
  document.body.classList.toggle('projection-screen-ready',Boolean(state.code));
  clearError();$('projectionRoom').textContent=state.code||'';$('projectionPaused').hidden=!state.paused;
  if(!cardPreview&&state.code&&/^[A-F0-9]{8}$/.test(state.code)){
@@ -493,6 +529,7 @@ function render(state){
  if(state.phase==='lobby'&&!state.team_lobby)state={...state,team_lobby:{mode:'legacy',confirmed:false,team_count:(state.lobby_teams||[]).length,captain_count:0,captains_ready:false}};
  const key=[state.code,state.phase,state.index,state.activity?.title,state.activity?.type,state.activity?.settings?.arcade_mode,state.team_lobby?.mode,state.team_lobby?.team_count,state.team_lobby?.confirmed,state.team_lobby?.captains_ready,state.team_lobby?.captain_count,state.question?.prompt,state.question?.kind,state.question?.media_url,state.cinema_mode==='frame',state.cinema_wait_until||'', ...(state.phase==='lobby'?(state.lobby_teams||[]).map(t=>[t.id,t.name,t.members??t.players].join('/')):[])].join(':');
  if(key===ctx.renderKey){
+  syncQuestionAudio(state);
   if(state.phase==='intermission'&&state.activity?.type==='round_stats'&&$('projectorResultCountdown')){
    $('projectorResultCountdown').textContent=state.ends_at?seconds(state.ends_at):'—';
   }
@@ -500,6 +537,7 @@ function render(state){
   if(state.phase==='question'){QwizStage.patchTeams($('projectionMain'),state.teams);if($('teamAnswerCount'))$('teamAnswerCount').textContent=(typeof QwizStage.countLabel==='function'?QwizStage.countLabel((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0),{one:'ответ',few:'ответа',many:'ответов'}):((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0))+' ответов')+' получено'}
   if(!state.paused){updateProjectorClock(state);const media=main.querySelector('[data-cinema-signal]');if(media)void reportCinemaReady(media.dataset.cinemaSignal);}return;
  }
+ questionAudioNode?.pause();questionAudioNode=null;questionAudioAttempted=false;
  ctx.renderKey=key;const previous=ctx.lastPhase;ctx.lastPhase=state.phase;QwizStage.audio.stopMusic();
  if(state.phase!=='intermission'||!window.QwizArcade?.isArcade(state.activity))window.QwizArcade?.stop('screen');
  if(state.phase!=='intermission'||state.activity?.settings?.arcade_mode!=='russia_map')window.QwizGeo?.stop('screen');
@@ -582,6 +620,7 @@ function render(state){
  }
  if(state.phase==='result')tone('reveal');else if(previous!=='question'||ctx.previousQuestion!==state.index)tone('pop');ctx.previousQuestion=state.index;
  main.innerHTML=questionScene(state);
+ syncQuestionAudio(state);
  if(state.phase==='question')QwizStage.stampCinema(main,state.code,state.index);
  // Keep new content invisible for the two-frame geometry fitter. No flash at
  // unmeasured scale; the clock remains visible and anchored throughout.
@@ -656,8 +695,8 @@ async function init(){
  QwizStage.decorateControls();
  QwizStage.iconLabel($('projectionSound'),QwizStage.audio.enabled?'Звук включён':'Звук выключен',QwizStage.audio.enabled?'volume':'muted');
  $('projectionSound').setAttribute('aria-pressed',String(QwizStage.audio.enabled));
- $('projectionSound').onclick=async()=>{const enabled=await QwizStage.audio.toggle();QwizStage.iconLabel($('projectionSound'),enabled?'Звук включён':'Звук выключен',enabled?'volume':'muted');$('projectionSound').setAttribute('aria-pressed',String(enabled))};
- $('projectionVolume').oninput=e=>QwizStage.audio.setVolume(Number(e.target.value)/100);
+ $('projectionSound').onclick=async()=>{const enabled=await QwizStage.audio.toggle();QwizStage.iconLabel($('projectionSound'),enabled?'Звук включён':'Звук выключен',enabled?'volume':'muted');$('projectionSound').setAttribute('aria-pressed',String(enabled));syncQuestionAudio(questionAudioState,true)};
+ $('projectionVolume').oninput=e=>{QwizStage.audio.setVolume(Number(e.target.value)/100);syncQuestionAudio()};
  if(!room){setup();return}
  if(!/^[A-F0-9]{8}$/.test(room)){showError('Некорректный код');setup();return}
  if(!window.supabase?.createClient){showError('Не удалось подключиться к игре');return}
@@ -667,6 +706,7 @@ async function init(){
  scheduleProjectionPoll();
  setInterval(()=>{
   const s=ctx.last;if(!s||document.hidden)return;
+   syncQuestionAudio();
   if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0&&Date.now()-ctx.lastReleaseAttempt>2600){ctx.lastReleaseAttempt=Date.now();refresh()}}
   if((s.phase==='countdown'||(s.phase==='intermission'&&['card_intro','intro'].includes(s.activity?.type)))&&!s.paused){
    const n=seconds(s.ends_at);if($('countdownNumber'))$('countdownNumber').textContent=n;
