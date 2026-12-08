@@ -36,7 +36,7 @@ window.QwizStage=(()=>{
   const badge=d==null?'<span class="speed-delta neutral" title="Сравнение появится после второго вопроса">—</span>':'<span class="speed-delta '+(d>0?'faster':d<0?'slower':'neutral')+'" title="Изменение скорости относительно прошлого вопроса">'+(d>0?'↑ +':d<0?'↓ −':'')+fmt(Math.abs(d))+'%</span>';
   return '<li class="habitat-team" data-team="'+esc(t.id||t.position)+'">'+(ranked?'<span class="team-place">'+fmt(t.rank||1)+'</span>':'')+'<div class="habitat-wrap">'+icon(t,full)+(ranked?badge:'')+'</div>'+(t.boost?'<span class="team-boost-chip" title="'+esc(t.boost.title||'Усиление следующего раунда')+'">✦ '+esc(t.boost.title||'Усиление')+'</span>':'')+'<strong title="'+esc(t.name)+'">'+esc(t.name)+'</strong><span class="team-detail">'+(ranked?(t.mean_seconds==null?'Время не записано':Number(t.mean_seconds).toLocaleString('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1})+' с / чел.'):'<b class="team-answered">'+fmt(t.answered)+'</b> / '+fmt(t.members??t.players)+' ответили')+'</span>'+(ranked?'<span class="team-points">'+fmt(t.score)+' баллов</span>':'')+'</li>';
  }
- function matrixCols(n){return n<=1?1:n<=4?2:n<=9?3:n<=12?4:5}
+ function matrixCols(n){return n<=2?n||1:n===3?3:n===4?2:n<=6?3:n<=8?4:n===9?3:n===10?5:n<=12?4:5}
  function teamMatrix(rows,{ranked=false,value=t=>fmt(t.score),details=t=>t.boost?.title||''}={}){
   const items=[...(rows||[])];if(ranked)items.sort((a,b)=>{const ar=Number(a.rank||a.position),br=Number(b.rank||b.position);return ar>0&&br>0?ar-br:(Number(b.score)||0)-(Number(a.score)||0)});
   if(!items.length)return '<p class="round-empty">Результаты пока недоступны</p>';

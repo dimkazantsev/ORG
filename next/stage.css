@@ -250,10 +250,12 @@ html:fullscreen{overflow-y:auto}
 .qwiz-rutube:is([data-touch-media="true"],[data-manual-media="true"])[data-playback="waiting"] .rutube-screen::before{display:none}
 .rutube-retry:not([hidden]){min-height:44px}
 
-/* TeamMatrix: equal-width cards and centred final row. */
-.team-matrix{--matrix-gap:clamp(5px,.65vw,12px);display:flex!important;flex-wrap:wrap;justify-content:center;align-items:stretch;gap:var(--matrix-gap)!important;list-style:none;padding:0!important;margin:0!important;width:100%;min-width:0;max-width:100%;box-sizing:border-box;container:team-matrix / inline-size}
-.team-matrix>li{--matrix-effective-cols:var(--matrix-cols,1);flex:0 0 calc((100% - (var(--matrix-effective-cols) - 1)*var(--matrix-gap))/var(--matrix-effective-cols));min-width:0;max-width:100%;box-sizing:border-box}
-.team-matrix-results>.team-matrix-card{position:relative;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;justify-items:center;gap:4px;padding:clamp(7px,1.05dvh,15px);min-height:clamp(72px,10dvh,142px);border:1px solid #e8e1f2;border-radius:clamp(9px,1vw,18px);background:#fff;color:#262137;text-align:center}
+/* TeamMatrix: bounded tiles, symmetric rows, no stretching with one or few teams. */
+.team-matrix{--matrix-gap:clamp(6px,.75vw,14px);--matrix-card-max:240px;display:flex!important;flex-wrap:wrap;justify-content:center!important;align-items:stretch;gap:var(--matrix-gap)!important;list-style:none;padding:0!important;margin:0 auto!important;width:100%;min-width:0;max-width:100%;box-sizing:border-box;container:team-matrix / inline-size}
+.team-matrix>li{--matrix-effective-cols:var(--matrix-cols,1);flex:0 0 min(var(--matrix-card-max),calc((100% - (var(--matrix-effective-cols) - 1)*var(--matrix-gap))/var(--matrix-effective-cols) - .25px));width:auto;min-width:0;max-width:100%;margin:0!important;box-sizing:border-box}
+#projectionMain .team-matrix{--matrix-card-max:clamp(190px,24vw,600px)}
+.team-matrix>li:only-child{flex-basis:min(100%,var(--matrix-card-max));align-content:center;min-height:clamp(96px,13dvh,190px)}
+.team-matrix-results>.team-matrix-card{position:relative;display:grid;grid-template-columns:minmax(0,1fr);align-content:center;justify-items:center;gap:5px;padding:clamp(7px,1.05dvh,15px);min-height:clamp(72px,10dvh,142px);border:1px solid #e8e1f2;border-radius:clamp(9px,1vw,18px);background:#fff;color:#262137;text-align:center}
 .team-matrix-results>.team-matrix-card.is-leader{background:#f2eaff;border-color:#cdb8f1}
 .team-matrix-rank{display:grid;place-items:center;min-width:24px;height:24px;padding:0 5px;border-radius:7px;background:#eee7f8;color:#6035aa;font-size:clamp(11px,1.1vw,18px);font-weight:800;font-variant-numeric:tabular-nums}
 .team-matrix-card.is-leader .team-matrix-rank{background:#7040db;color:#fff}
@@ -264,3 +266,7 @@ html:fullscreen{overflow-y:auto}
 @container team-matrix (max-width:560px){.team-matrix>li{--matrix-effective-cols:min(var(--matrix-cols,1),3)}}
 @container team-matrix (max-width:330px){.team-matrix>li{--matrix-effective-cols:min(var(--matrix-cols,1),2)}}
 @media(min-width:801px){#projectionMain .team-matrix>li{--matrix-effective-cols:var(--matrix-cols,1)}}
+
+/* On large displays the lone result is a centered focal tile, not a full-width strip. */
+.team-matrix-results>.team-matrix-card:only-child{align-content:center;min-height:clamp(108px,15dvh,220px);gap:7px}
+.team-matrix-results>.team-matrix-card:only-child .team-matrix-score{font-size:clamp(24px,2.6vw,48px)}

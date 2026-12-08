@@ -586,11 +586,15 @@ for(const [width,height] of [[1024,768],[1280,720],[1920,1080],[3840,2160]]){
    const geometry=await matrix.evaluate(el=>{
     const bounds=el.getBoundingClientRect(),main=el.closest('#projectionMain').getBoundingClientRect(),rows=[];
     for(const card of el.children){const b=card.getBoundingClientRect();let row=rows.find(r=>Math.abs(r.top-b.top)<2);if(!row){row={top:b.top,left:b.left,right:b.right,bottom:b.bottom};rows.push(row)}else{row.right=b.right;row.bottom=Math.max(row.bottom,b.bottom)}}
-    return {centered:rows.every(r=>Math.abs((r.left+r.right-bounds.left-bounds.right)/2)<4),fits:rows.every(r=>r.top>=main.top-4&&r.bottom<=main.bottom+4&&r.left>=main.left-4&&r.right<=main.right+4),rows:rows.length};
+    const widths=Array.from(el.children,card=>card.getBoundingClientRect().width);const panel=el.closest('section'),other=panel?.nextElementSibling;return {centered:rows.every(r=>Math.abs((r.left+r.right-bounds.left-bounds.right)/2)<4),fits:rows.every(r=>r.top>=main.top-4&&r.bottom<=main.bottom+4&&r.left>=main.left-4&&r.right<=main.right+4),rows:rows.length,equalWidths:Math.max(...widths)-Math.min(...widths)<2,soloBounded:widths[0]<bounds.width*.85,panelRatio:other?panel.getBoundingClientRect().width/other.getBoundingClientRect().width:0};
    });
    expect(geometry.centered,'centered: '+n).toBeTruthy();
    expect(geometry.fits,'visible: '+n).toBeTruthy();
-   expect(geometry.rows,'rows: '+n).toBe(Math.ceil(n/(n<=1?1:n<=4?2:n<=9?3:n<=12?4:5)));
+   expect(geometry.rows,'rows: '+n).toBe(Math.ceil(n/[0,1,2,3,2,3,3,4,4,3,5,4,4,5,5,5][n]));
+   expect(geometry.equalWidths,'equal card widths: '+n).toBeTruthy();
+   if(n===1)expect(geometry.soloBounded,'solo card must not stretch').toBeTruthy();
+   if(n<=2)expect(Math.abs(geometry.panelRatio-1),'balanced sparse panels').toBeLessThan(.03);
+   if([1,3,15].includes(n)){await page.screenshot({path:'visual-artifacts/team-matrix-'+width+'x'+height+'-'+n+'.png'});}
   }
  });
 }
