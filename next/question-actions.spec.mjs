@@ -143,3 +143,35 @@ test('Universal question editor follows selected topic and saves different suppo
  expect(saved[1].solution.correct_indices).toEqual([0,2]);expect(saved[2].options[0]).toBe('Понятие 0=Определение 0');expect(saved[3].solution).toMatchObject({answer:'12.5',tolerance:0.5});expect(saved[4].solution).toMatchObject({x:42,y:50,radius:10});
  await open('single');for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:800});expect(await page.locator('#questionDialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true)}
 });
+
+test('Universal tools preserve a draft on mode changes and preview without saving',async({page})=>{
+ await page.context().route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})}})};'}));
+ await page.goto((process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8080')+'/next/workspace.html');
+ await expect(page.locator('#workspaceLoading')).toBeHidden();
+ await page.evaluate(()=>{state.topics=[{id:'history',name:'История'}];updateSelectors();window.saved=[];studio=async(action,data)=>{if(action==='question_save')window.saved.push(data);return {items:[],total:0}}});
+ await page.locator('#newQuestion').click();
+ await page.locator('#editKind').selectOption('general:single');
+ await page.locator('#editPrompt').fill('Тестовый вопрос');
+ await expect(page.locator('#qePromptCount')).toHaveText('15 / 3000');
+ await page.locator('#qeAdd').click();
+ await page.locator('[data-bank-option]').nth(4).fill('Пятый вариант');
+ await page.locator('[data-qe-correct]').nth(4).check();
+ await page.locator('#editKind').selectOption('general:text');
+ await page.locator('#qeAnswer').fill('Текстовый ответ');
+ await page.locator('#editKind').selectOption('general:single');
+ await expect(page.locator('[data-bank-option]').nth(4)).toHaveValue('Пятый вариант');
+ await expect(page.locator('[data-qe-correct]').nth(4)).toBeChecked();
+ await page.locator('#qeDraftPreview').click();
+ await expect(page.locator('#qePreviewDialog')).toBeVisible();
+ await expect(page.locator('#qePreviewCanvas')).toContainText('Пятый вариант');
+ await expect(page.locator('.qe-preview-choice.correct')).toHaveCount(0);
+ await page.locator('#qeReveal').check();
+ await expect(page.locator('.qe-preview-choice.correct')).toHaveCount(1);
+ await page.locator('[data-qe-device=phone]').click();
+ await expect(page.locator('#qePreviewCanvas')).toHaveAttribute('data-device','phone');
+ await page.locator('#qePreviewClose').click();
+ await expect(page.locator('#questionDialog')).toBeVisible();
+ await page.locator('#qeCheckAllMedia').click();
+ await expect(page.locator('#qeAllMedia')).toContainText('Нет ссылок');
+ expect(await page.evaluate(()=>window.saved.length)).toBe(0);
+});

@@ -612,6 +612,104 @@ function syncQuestionPublishing(){
  $('editPublishRow').hidden=hide;
  $('editPublish').disabled=hide;
 }
+
+const qeDrafts=new Map();
+let qeActiveMode='';
+function qeFieldKey(el,i){return el.id||Array.from(el.attributes).filter(a=>a.name.startsWith('data-')).map(a=>a.name+'='+a.value).join('|')+'#'+i}
+function qeRemember(){
+ const root=$('answerEditor');if(!qeActiveMode||!root)return;
+ qeDrafts.set(qeActiveMode,{html:root.innerHTML,fields:all('input,textarea,select',root).map((el,i)=>({key:qeFieldKey(el,i),value:el.value,checked:el.checked})),
+ options:all('.qe-option',root).map(r=>({left:r.querySelector('[data-bank-option]')?.value||'',right:r.querySelector('[data-qe-pair]')?.value||'',checked:!!r.querySelector('[data-qe-correct]')?.checked}))});
+}
+function qeSwitchMode(mode){
+ qeRemember();const draft=qeDrafts.get(mode);
+ answerEditor(mode,null);qeActiveMode=mode;
+ if(draft){
+  if(isGeneralMode(mode)&&$('qeOptions')){
+   while($('qeOptions').children.length<draft.options.length&&$('qeAdd')&&!$('qeAdd').disabled)$('qeAdd').click();
+   while($('qeOptions').children.length>draft.options.length&&$('qeOptions').children.length>2)$('qeOptions').lastElementChild.querySelector('[data-qe-remove]')?.click();
+  }
+  const fields=all('input,textarea,select',$('answerEditor'));
+  fields.forEach((el,i)=>{const saved=draft.fields.find(x=>x.key===qeFieldKey(el,i));if(saved){el.value=saved.value;if(el.type==='checkbox'||el.type==='radio')el.checked=saved.checked}});
+ }
+ $('qeAllMedia').replaceChildren();$('qeAllMedia').hidden=true;
+ syncQuestionPublishing();
+}
+function qeCounter(){$('qePromptCount').textContent=$('editPrompt').value.length+' / 3000'}
+function qeTextTool(action){
+ const el=$('editPrompt'),a=el.selectionStart,b=el.selectionEnd,selected=el.value.slice(a,b);
+ let value=selected;
+ if(action==='clean'){const clean=s=>s.split('\n').map(l=>l.trim().replace(/[ \t]+/g,' ')).join('\n').replace(/\n{3,}/g,'\n\n');if(a===b){el.setRangeText(clean(el.value),0,el.value.length,'end');qeCounter();el.focus();return}value=clean(selected)}
+ if(action==='quote')value='«'+selected+'»';
+ if(action==='bullet'||action==='number')value=(selected||'').split('\n').map((line,i)=>(action==='bullet'?'• ':(i+1)+'. ')+line).join('\n');
+ if(el.value.length-(b-a)+value.length>el.maxLength)return;
+ el.setRangeText(value,a,b,'select');el.focus();if(!selected&&action==='quote')el.setSelectionRange(a+1,a+1);qeCounter();
+}
+const qeImageFields='[data-flag-image],[data-error-image],[data-new-image]';
+function qeMediaItems(){
+ const mode=$('editKind').value,kind=isGeneralMode(mode)?mode.slice(8):mode;
+ const fields=all('#questionForm input[type=url]').filter(el=>el.value.trim()&&!el.closest('[hidden]'));
+ return fields.filter(el=>el.matches(qeImageFields)||['editIllustration','bankMedia','cinemaClip','questionMediaUrl','newMediaUrl'].includes(el.id)).map(el=>({url:el.value.trim(),type:el.id==='cinemaClip'||el.id==='bankMedia'&&kind==='video'?'video':el.id==='bankMedia'&&kind==='audio'?'audio':'image',option:el.matches(qeImageFields)}));
+}
+function qeMediaNode(item){
+ const wrap=document.createElement('div');wrap.className='qe-media-tile';
+ if(!generalHttps(item.url)){wrap.textContent='Некорректная HTTPS-ссылка';return wrap}
+ if(item.type==='video'&&QwizStage.rutubeSegment(item.url)){
+  const link=document.createElement('a');link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Открыть фрагмент RUTUBE';wrap.append(link);return wrap;
+ }
+ const el=document.createElement(item.type==='image'?'img':item.type);
+ const status=document.createElement('small');status.textContent='Загрузка…';
+ if(item.type==='image'){el.alt='Изображение к вопросу';el.addEventListener('load',()=>{status.textContent='Изображение загружено'},{once:true})}
+ else{el.controls=true;el.preload='metadata';el.playsInline=true;el.addEventListener('loadedmetadata',()=>{status.textContent='Медиа доступно'},{once:true})}
+ el.addEventListener('error',()=>{status.textContent='Не удалось загрузить медиа'},{once:true});
+ el.src=item.url;wrap.append(el,status);return wrap;
+}
+function qeCheckMedia(){
+ const root=$('qeAllMedia');root.replaceChildren();root.hidden=false;
+ const items=qeMediaItems();if(!items.length){root.textContent='Нет ссылок на медиа для проверки.';return}
+ items.forEach(item=>root.append(qeMediaNode(item)));
+}
+function qeRenderDraft(){
+ const root=$('qePreviewCanvas'),mode=$('editKind').value,kind=isGeneralMode(mode)?mode.slice(8):mode;
+ const reveal=$('qeReveal').checked,answerRoot=$('answerEditor');root.replaceChildren();
+ const heading=document.createElement('h3');heading.textContent=$('editPrompt').value.trim()||'Текст вопроса ещё не заполнен';root.append(heading);
+ qeMediaItems().filter(item=>!item.option).forEach(item=>root.append(qeMediaNode(item)));
+ const choices=all('[data-bank-option],[data-cinema-option],[data-option],[data-new-text],[data-assembly-name]',answerRoot);
+ const pictures=all(qeImageFields,answerRoot);
+ const labels=all('[data-error-label],[data-new-label],[data-flag-label],[data-color-label]',answerRoot);
+ const correctSelect=$('correctAnswer')||$('cinemaCorrect')||$('bankCorrect');
+ const correct=i=>!!choices[i]?.closest('.qe-option')?.querySelector('[data-qe-correct]')?.checked||!!answerRoot.querySelector('[data-new-correct="'+i+'"]')?.checked||!!correctSelect&&Number(correctSelect.value)===i;
+ const count=mode==='colors'?4:Math.max(choices.length,pictures.length);
+ const grid=document.createElement('div');grid.className='qe-preview-choices';
+ for(let i=0;i<count;i++){
+  const row=document.createElement('div');row.className='qe-preview-choice';if(reveal&&correct(i))row.classList.add('correct');
+  const letter=document.createElement('b');letter.textContent=String.fromCharCode(65+i);row.append(letter);
+  if(mode==='colors'||mode==='assemble'){
+   const colors=mode==='colors'?all('[data-stripe]',answerRoot).filter(el=>el.dataset.stripe.startsWith(i+':')):all('[data-assembly-color]',answerRoot).slice(i,i+1);
+   const swatches=document.createElement('div');swatches.className='qe-preview-swatches';if($('colorOrientation')?.value==='horizontal')swatches.classList.add('horizontal');
+   colors.forEach(el=>{const chip=document.createElement('span');chip.style.backgroundColor=el.value;swatches.append(chip)});row.append(swatches);
+  }else if(pictures[i]){if(generalHttps(pictures[i].value))row.append(qeMediaNode({url:pictures[i].value,type:'image'}))}
+  else{const value=document.createElement('span');value.textContent=choices[i]?.value||'Вариант '+(i+1);row.append(value)}
+  const pair=choices[i]?.closest('.qe-option')?.querySelector('[data-qe-pair]');if(pair&&reveal){const value=document.createElement('span');value.textContent=' — '+pair.value;row.append(value)}
+  if(labels[i]&&(reveal||mode==='errors')){const label=document.createElement('span');label.textContent=labels[i].value;row.append(label)}
+  grid.append(row);
+ }
+ if(count)root.append(grid);
+ if(!count&&$('qeAnswer')){const input=document.createElement('input');input.disabled=true;input.placeholder=kind==='number'||kind==='estimate'?'Введите число':'Введите ответ';root.append(input);if(reveal){const answer=document.createElement('p');answer.textContent='Правильный ответ: '+$('qeAnswer').value;root.append(answer)}}
+ if(reveal&&$('editExplanation').value.trim()){const p=document.createElement('p');p.textContent=$('editExplanation').value;root.append(p)}
+}
+function qeInit(){
+ $('editPrompt').addEventListener('input',qeCounter);
+ all('[data-qe-text]').forEach(b=>b.onclick=()=>qeTextTool(b.dataset.qeText));
+ $('qeCheckAllMedia').onclick=qeCheckMedia;
+ $('qeDraftPreview').onclick=()=>{$('qeReveal').checked=false;qeRenderDraft();$('qePreviewDialog').showModal()};
+ $('qePreviewClose').onclick=()=>$('qePreviewDialog').close();
+ $('qePreviewDialog').addEventListener('close',()=>$('qePreviewCanvas').replaceChildren());
+ $('questionDialog').addEventListener('close',()=>{$('qeAllMedia').replaceChildren();$('qeAllMedia').hidden=true;qeDrafts.clear()});
+ $('qeReveal').onchange=qeRenderDraft;
+ all('[data-qe-device]').forEach(b=>b.onclick=()=>{all('[data-qe-device]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));$('qePreviewCanvas').dataset.device=b.dataset.qeDevice});
+}
+
 function editQuestion(id=null,previewed=null){
  const question=previewed?.id===id?previewed:(state.questions.find(q=>q.id===id)||null);
  if(id&&!question)return;
@@ -636,6 +734,7 @@ function editQuestion(id=null,previewed=null){
  $('editPublish').checked=!!question?.tags?.includes('fw:published');
  if(editingBankRecord)bankRecordEditor(question);
  else answerEditor($('editKind').value,question);
+ qeDrafts.clear();qeActiveMode=$('editKind').value;qeCounter();
  syncQuestionPublishing();
  msg('questionSaveMessage','');$('questionDialog').showModal();
 }
@@ -2362,14 +2461,14 @@ function wire(){
   const edit=e.target.closest('[data-edit-question]');
   if(edit)editQuestion(edit.dataset.editQuestion);
  };
- $('editKind').onchange=()=>{answerEditor($('editKind').value,null);syncQuestionPublishing()};
+ $('editKind').onchange=()=>qeSwitchMode($('editKind').value);
  $('editTopic').onchange=()=>{
   if(state.editingQuestion)return;
   const mode=defaultQuestionMode($('editTopic').value);
-  if(mode!==$('editKind').value){$('editKind').value=mode;answerEditor(mode,null)}
+  if(mode!==$('editKind').value){$('editKind').value=mode;qeSwitchMode(mode)}
   syncQuestionPublishing();
  };
- $('questionForm').onsubmit=saveQuestion;
+ $('questionForm').onsubmit=saveQuestion;qeInit();
  $('newBuild').onclick=newBuild;$('generalForm').onsubmit=saveGeneralSettings;$('generalOpenBonusRules').onclick=openGeneralBonusRules;
  QwizStage.decorateControls();
  QwizStage.iconLabel($('studioSound'),QwizStage.audio.enabled?'Звук включён':'Звук выключен',QwizStage.audio.enabled?'volume':'muted');

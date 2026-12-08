@@ -204,3 +204,9 @@
 
 ### Universal question editor (2026-12-08)
 Create questions using the selected topic and explicit question type, never force Flags of the World when other topics exist. Expose only types supported by scoring and compilation: choice (2–6), multiple, true/false, poll, text/date/number/estimate, riddle/puzzle/blitz, matching/order/sequence (2–12), image/portrait/audio/video/map/hotspot. Preserve special flag/cinema editors and imported record metadata; auction is not exposed until playable. Existing question type and topic are locked to avoid corrupting curated catalogs. Validate before the existing question_save RPC. No new server requests for editing or local media preview.
+
+## Универсальный редактор вопросов (2026-12-08)
+
+- Общий редактор для всех тем, специальные форматы флагов и кино сохраняют существующие ключи. Не добавлять механики без поддержки серверного оценивания.
+- Инструменты текста, проверка медиа и локальный предпросмотр доступны независимо от категории. Черновик вариантов восстанавливается при возврате к выбранному типу до закрытия формы.
+- Предпросмотр не создаёт комнаты, не отправляет ответы и не сохраняет вопрос. Правильный ответ показывается только по явному запросу преподавателя. Время и баллы остаются настройками раунда.
