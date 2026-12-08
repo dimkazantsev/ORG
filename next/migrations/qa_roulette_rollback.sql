@@ -23,12 +23,15 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub',member.user_id::text,true);
   snap:=public.qwiz_roulette_pick(room,0,1+((idx-1)%8));
   IF NOT coalesce((snap->>'ok')::boolean,false) THEN RAISE EXCEPTION 'pick failed';END IF;
+  IF idx=39 THEN
+   snap:=public.qwiz_party_arcade(code);
+   IF snap#>>'{roulette,stage}' IS DISTINCT FROM 'betting' OR snap#>>'{roulette,blocked_slots}' IS NOT NULL OR (snap#>>'{roulette,accepted}')::int<>39 THEN RAISE EXCEPTION 'betting snapshot failed before last pick';END IF;
+  END IF;
  END LOOP;
  IF idx<>40 THEN RAISE EXCEPTION 'roster failed';END IF;
+ -- The existing early-completion migration ends betting as soon as every eligible player has answered.
  snap:=public.qwiz_party_arcade(code);
- IF snap#>>'{roulette,stage}'<>'betting' OR snap#>>'{roulette,blocked_slots}' IS NOT NULL OR (snap#>>'{roulette,accepted}')::int<>40 THEN RAISE EXCEPTION 'betting snapshot failed';END IF;
- UPDATE public.qwiz_roulette_rounds SET betting_ends_at=clock_timestamp()-interval '1 second' WHERE room_id=room AND card_position=0;
- snap:=public.qwiz_party_arcade(code);
+ IF (snap#>>'{roulette,accepted}')::int<>40 THEN RAISE EXCEPTION 'not all picks accepted';END IF;
  IF snap#>>'{roulette,stage}'<>'result' OR (snap#>>'{roulette,eliminated}')::int<>15 OR (snap#>>'{roulette,survived}')::int<>25 THEN RAISE EXCEPTION 'resolution failed: %',snap;END IF;
  SELECT count(*) INTO n FROM public.qwiz_roulette_picks WHERE room_id=room AND skip_card=2;
  IF n<>15 THEN RAISE EXCEPTION 'skip count %',n;END IF;
@@ -43,6 +46,6 @@ BEGIN
  IF snap->>'mode'<>'roulette' OR (snap#>>'{teams,0,score}')::int<>25 OR jsonb_array_length(snap->'players')<>40 THEN RAISE EXCEPTION 'round statistics failed: %',snap;END IF;
  IF has_table_privilege('authenticated','public.qwiz_roulette_rounds','SELECT') OR has_function_privilege('authenticated','public.qwiz_roulette_ensure(uuid)','EXECUTE') THEN RAISE EXCEPTION 'private state exposed';END IF;
 END $qa$;
-SELECT '40 server submissions, 15 skipped, 25 survived, visibility, deadlines, eligibility, transition, ACL all passed' AS qa;
+SELECT '40 server submissions, early completion, 15 skipped, 25 survived, visibility, deadlines, eligibility, transition, ACL all passed' AS qa;
 
 ROLLBACK;

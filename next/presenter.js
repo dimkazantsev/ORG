@@ -169,6 +169,7 @@ function automaticRoundStandings(state){
  '<p>Следующий этап через <strong id="projectorResultCountdown">'+(state.ends_at?seconds(state.ends_at):'—')+'</strong> сек.</p></section>';
 }
 function roundIntroScene(state){
+ if(QwizStage.rouletteAwaitingStart(state)){$('projectionMain').innerHTML=QwizStage.rouletteWaitingMarkup();return;}
  const mode=state.activity?.settings?.arcade_mode||state.activity?.settings?.queued_settings?.arcade_mode;
  if(QwizStage.miniGameRules[mode]){$('projectionMain').innerHTML=QwizStage.miniRulesMarkup(mode,seconds(state.ends_at),'countdownNumber');return;}
  const title=state.activity?.title||'Новый раунд',icon=state.activity?.icon||'flag';
@@ -676,7 +677,7 @@ async function init(){
  setInterval(()=>{
   const s=ctx.last;if(!s||document.hidden)return;
   if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0&&Date.now()-ctx.lastReleaseAttempt>2600){ctx.lastReleaseAttempt=Date.now();refresh()}}
-  if((s.phase==='countdown'||(s.phase==='intermission'&&['card_intro','intro'].includes(s.activity?.type)))&&!s.paused){
+  if((s.phase==='countdown'||(s.phase==='intermission'&&['card_intro','intro'].includes(s.activity?.type)))&&!QwizStage.rouletteAwaitingStart(s)&&!s.paused){
    const n=seconds(s.ends_at);if($('countdownNumber'))$('countdownNumber').textContent=n;
    if(n===0&&Date.now()-ctx.lastReleaseAttempt>750){ctx.lastReleaseAttempt=Date.now();refresh()}
   }

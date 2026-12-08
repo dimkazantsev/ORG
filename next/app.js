@@ -463,6 +463,7 @@ function roundScorePanel(view,title,final=false,endsAt=null){
     (endsAt&&remaining(endsAt)>0?'Следующая карточка через <strong id="playerResultCountdown">'+remaining(endsAt)+'</strong> сек.':'Ожидаем перехода от сервера…')+'</p>':'')+'</section>';
 }
 function roundIntroMarkup(s){
+ if(QwizStage.rouletteAwaitingStart(s))return QwizStage.rouletteWaitingMarkup();
  const mode=s.activity?.settings?.arcade_mode||s.activity?.settings?.queued_settings?.arcade_mode;
  if(QwizStage.miniGameRules[mode])return QwizStage.miniRulesMarkup(mode,remaining(s.ends_at),'playerCountdown');
  const title=ARCADE_VISIBLE_NAMES[mode]||s.activity?.title||'Следующий раунд';
@@ -609,7 +610,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
    return;
   }
   if(s.activity?.type==='card_intro'){
-   el.innerHTML=roundIntroMarkup(s);text('playerStatus','Заставка следующей игры.');return;
+   el.innerHTML=roundIntroMarkup(s);text('playerStatus',QwizStage.rouletteAwaitingStart(s)?'Ожидаем запуска модератором.':'Заставка следующей игры.');return;
   }
   if(window.QwizGeo?.mountPlayer(el,s,{client:ctx.client})){
      text('playerStatus','Карта России: индивидуальные задания сохраняются на сервере.');return;
@@ -815,6 +816,7 @@ function updateClocks(){
   return;
  }
  if(ctx.room?.phase==='intermission'&&['card_intro','intro'].includes(ctx.room?.activity?.type)){
+  if(QwizStage.rouletteAwaitingStart(ctx.room))return;
   const seconds=remaining(ctx.room.ends_at);
   text('playerCountdown',seconds);
   if(seconds===0){
