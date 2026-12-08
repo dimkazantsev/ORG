@@ -598,3 +598,39 @@ for(const [width,height] of [[1024,768],[1280,720],[1920,1080],[3840,2160]]){
   }
  });
 }
+
+for(const [width,height] of [[390,844],[768,1024],[1280,720],[1920,1080]]){
+ test('Finale ranking uses matching rows without overlapping scores at '+width+'x'+height,async({page})=>{
+  await page.setViewportSize({width,height});
+  for(const n of [0,1,2,3,6,7,15]){
+   await page.evaluate(n=>{
+    const teams=Array.from({length:n},(_,i)=>({id:'t'+i,rank:i+1,position:i+1,name:i===0?'Космические':'Команда '+(i+1),score:67-i,boost:i===0?{title:'Фора +12'}:null})).reverse();
+    const players=Array.from({length:n===0?0:n===1?1:40},(_,i)=>({nickname:i===0?'Иван':'Участник '+(i+1),position:i+1,score:50-i})).reverse();
+    ctx.renderKey='';render({code:'A1B2C3D4',phase:'finished',index:10,total:10,title:'ТЕСТ',activity:{title:'Финал игры'},teams,players,question_stats:[{answered:7,correct:5}],screen_settings:{sound_enabled:false,volume:0}});
+   },n);
+   const scene=page.locator('.projection-finale-compact'),team=scene.locator('.finale-rank-columns .stage-team-results'),player=scene.locator('.finale-rank-columns .stage-player-results');
+   await expect.poll(()=>scene.getAttribute('data-fitted-zoom')).not.toBeNull();
+   await expect(team.locator('.finale-rank-row')).toHaveCount(n);
+   await expect(player.locator('.finale-rank-row')).toHaveCount(n===0?0:n===1?1:width<=800?3:height<900?4:6);
+   await expect(scene.locator('.finale-summary')).toContainText('71%');
+   await expect(scene.locator('.finale-rank-columns .team-matrix')).toHaveCount(0);
+   if(n){
+    await expect(team.locator('.finale-rank-row').first()).toContainText('Космические');
+    await expect(team.locator('.finale-rank-row').first()).toContainText('Фора +12');
+    await expect(team.locator('.finale-rank-score').first()).toHaveText('67');
+    await expect(player.locator('.finale-rank-score').first()).toHaveText('50');
+    const rows=await scene.locator('.finale-rank-row').evaluateAll(els=>els.map(el=>{
+     const [a,b,c]=[...el.children].map(x=>x.getBoundingClientRect()),r=el.getBoundingClientRect();
+     return {ok:a.right<=b.left+1&&b.right<=c.left+1&&c.right<=r.right+1&&a.left>=r.left-1&&c.bottom<=r.bottom+1,full:Math.abs(r.width-el.parentElement.getBoundingClientRect().width)<3};
+    }));
+    expect(rows.every(r=>r.ok),'no overlap '+n).toBe(true);
+    if(n===1)expect(rows.every(r=>r.full),'single team/player use full width').toBe(true);
+   }
+   if(width>600){
+    const bounds=await scene.evaluate(el=>({scene:el.getBoundingClientRect().bottom,main:el.parentElement.getBoundingClientRect().bottom}));
+    expect(bounds.scene).toBeLessThanOrEqual(bounds.main+4);
+   }else expect(await scene.evaluate(el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth+2)).toBe(true);
+   if([1,15].includes(n))await page.screenshot({path:'visual-artifacts/audience-finale-'+width+'-'+n+'.png',animations:'disabled'});
+  }
+ });
+}
