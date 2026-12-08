@@ -5,10 +5,10 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>QWIZ-PARTY — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=choice-system-20261208-v1">
-<link rel="stylesheet" href="./workspace.css?v=room-recovery-20261208-v1"><link rel="stylesheet" href="./team-lab.css?v=random-voters-20261207-v1">
+<link rel="stylesheet" href="./workspace.css?v=compact-host-stage-20261208-v1"><link rel="stylesheet" href="./team-lab.css?v=random-voters-20261207-v1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="./stage.css?v=cinema-gate-20261208-v2"><script defer src="./stage.js?v=roulette-manual-start-20261208-v1"></script>
-<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=roulette-manual-start-20261208-v1"></script>
+<script defer src="./vendor/qrcode.min.js"></script><script defer src="./workspace.js?v=compact-host-stage-20261208-v1"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
 <link rel="stylesheet" href="./teams.css?v=room-fauna-20261206-v1"><script defer src="./avatar-art.js?v=fox-animation-20261206-v2"></script><script defer src="./teams.js?v=room-fauna-20261206-v1"></script><script defer src="./workspace-teams.js?v=team-hover-hints-20261206-v1"></script><script defer src="./team-lab-bonuses.js?v=random-voters-20261207-v1"></script><script defer src="./bonus-rules.js?v=common-purge-20261208-v2"></script><script defer src="./team-lab.js?v=tap-zhmi-20261208-v1"></script>
 <link rel="stylesheet" href="./arcade.css?v=tap-zhmi-20261208-v1"><script defer src="./arcade.js?v=team-matrix-20261208-v2"></script><script defer src="./secret-code.js?v=secret-pacing-20261208-v1"></script>
@@ -239,12 +239,14 @@
    <div class="host-stage">
     <div class="live-question" id="liveQuestion">Ожидание начала игры.</div>
     <div class="moderator-slides" id="moderatorSlides" role="region" aria-label="Вопросы и этапы">
-     <button id="hostSlidePrev" class="host-slide-tile" type="button" aria-controls="hostSlideContent" aria-pressed="false" data-host-slide="0" hidden></button>
-     <div class="host-slide-center">
+     <nav class="host-slide-nav" aria-label="Предпросмотр этапов">
+      <button id="hostSlidePrev" class="host-slide-tile" type="button" aria-controls="hostSlideContent" aria-pressed="false" data-host-slide="0" hidden></button>
       <button id="hostSlideCurrent" class="host-slide-return small-button" type="button" aria-controls="hostSlideContent" data-host-slide="1" hidden>К текущему этапу</button>
-      <div id="hostSlideContent" aria-live="polite"></div>
+      <button id="hostSlideNext" class="host-slide-tile" type="button" aria-controls="hostSlideContent" aria-pressed="false" data-host-slide="2" hidden></button>
+     </nav>
+     <div class="host-slide-center">
+      <div id="hostSlideContent" aria-live="polite" tabindex="0" role="region" aria-label="Содержимое этапа"></div>
      </div>
-     <button id="hostSlideNext" class="host-slide-tile" type="button" aria-controls="hostSlideContent" aria-pressed="false" data-host-slide="2" hidden></button>
     </div>
    </div>
    <section class="host-statistics" aria-labelledby="hostStatisticsHeading">

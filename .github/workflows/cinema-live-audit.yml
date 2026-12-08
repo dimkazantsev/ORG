@@ -1,0 +1,22 @@
+name: QWIZ-PARTY / Production cinema availability audit
+on:
+  push:
+    paths:
+      - 'next/tools/cinema-live-audit*'
+      - '.github/workflows/cinema-live-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+      - run: python3 next/tools/cinema-live-audit.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinema-live-audit-result
+          path: cinema-live-audit-result.json
