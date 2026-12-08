@@ -1,6 +1,6 @@
 /* QWIZ-TWIST PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-topic-covers-20261209-v169';
+const VERSION='qwiz-pwa-shell-topic-icons-20261209-v170';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const FRAMES=VERSION+'-frames';

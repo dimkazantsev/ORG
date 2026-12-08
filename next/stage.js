@@ -690,30 +690,26 @@ window.QwizStage=(()=>{
     (roundArtPaths[key]||roundArtPaths.flag)+'</svg>';
  }
  const topicArt={
-  'флаги мира':['flags','<path d="M8 21V3m0 2c5-3 8 2 13-1v11c-5 3-8-2-13 1M3 20V8m0 1 3-1"/>'],
-  'география россии':['geography','<path d="M2 9 5 6l4 1 3-4 3 3 4-1 3 4-2 4 1 3-5 1-2 3-4-3-4 1-1-4-3-2z"/><circle cx="12" cy="11" r="2"/>'],
-  'гимны государств — членов оон':['anthems','<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 5-5 13 0 18m0-18c5 5 5 13 0 18M14 8v8m0-8 5-1v7"/><circle cx="12" cy="16" r="2"/><circle cx="17" cy="14" r="2"/>'],
-  'достопримечательности россии':['landmarks','<path d="m2 8 10-5 10 5zM3 20h18M5 17V9m5 8V9m4 8V9m5 8V9M2 22h20"/>'],
-  'картины русских художников':['paintings','<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m5 17 5-6 4 4 3-3 2 5z"/><circle cx="16" cy="8" r="2"/>'],
-  'кино и мультфильмы':['cinema','<rect x="3" y="8" width="18" height="13" rx="2"/><path d="M3 8 20 3l1 5M8 6l3 2m3-4 3 2m-6 6 5 3-5 3z"/>'],
-  'лица и портреты':['portraits','<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="9" r="3"/><path d="M6 19v-2a6 6 0 0 1 12 0v2"/>'],
-  'политическое устройство россии':['politics','<path d="M12 3v18M4 6h16M6 6l-4 8h8L6 6Zm12 0-4 8h8l-4-8ZM7 21h10"/>'],
-  'русские композиторы и музыканты':['music','<path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/>'],
-  'русские писатели и поэты':['literature','<path d="M12 5C8 2 4 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-4-1-7-2-10 1v15M5 8l4 1m-4 3 4 1m6-4 4-1m-4 5 4-1"/>']
+  'флаги мира':['flags','<path d="M10 42V7" stroke-width="2.8"/><path d="M11 9c9-7 16 6 28-1v22c-12 7-19-6-28 1Z" fill="#BDA3F1"/><path d="M11 17c9-7 16 6 28-1v7c-12 7-19-6-28 1Z" fill="#8050CF" stroke="none"/><circle cx="10" cy="6" r="2.1" fill="#8050CF" stroke="none"/>'],
+  'география россии':['geography','<path d="m5 13 12-5 14 5 12-5v27l-12 5-14-5-12 5Z" fill="#D8C7F6"/><path d="M17 8v27m14-22v27" stroke="#9166D5"/><path d="M32 20c0 7-8 14-8 14s-8-7-8-14a8 8 0 1 1 16 0Z" fill="#8050CF"/><circle cx="24" cy="20" r="2.7" fill="#FFF" stroke="none"/>'],
+  'гимны государств — членов оон':['anthems','<rect x="9" y="5" width="30" height="38" rx="5" fill="#E1D4FA"/><path d="M16 13h16M16 18h16" stroke="#A684E3" stroke-width="1.8"/><path d="M23 32V23l10-3v10" stroke-width="2.6"/><ellipse cx="19.5" cy="32" rx="4" ry="3" fill="#8050CF"/><ellipse cx="29.5" cy="30" rx="4" ry="3" fill="#8050CF"/><path d="M16 38h16" stroke="#A684E3" stroke-width="1.8"/>'],
+  'достопримечательности россии':['landmarks','<path d="M7 42V21h34v21Z" fill="#D9C8F6"/><path d="M4 21h40L24 5Z" fill="#B69AED"/><path d="M17 42V29a7 7 0 0 1 14 0v13" fill="#8050CF"/><path d="M11 26v10m26-10v10M5 42h38" stroke-width="2.6"/>'],
+  'картины русских художников':['paintings','<rect x="5" y="8" width="38" height="32" rx="5" fill="#BDA3F1"/><rect x="10" y="13" width="28" height="22" rx="2" fill="#F7F2FF" stroke="none"/><circle cx="31" cy="19" r="3" fill="#BDA3F1" stroke="none"/><path d="m10 33 10-11 7 7 4-4 7 8v2H10Z" fill="#8050CF" stroke="none"/>'],
+  'кино и мультфильмы':['cinema','<rect x="6" y="18" width="36" height="23" rx="4" fill="#BDA3F1"/><path d="m6 18-2-8 34-8 2 8Z" fill="#8050CF"/><path d="m11 9 6 5m7-8 6 5" stroke="#F7F2FF" stroke-width="2.8"/><path d="m21 24 10 6-10 6Z" fill="#FFF" stroke="none"/>'],
+  'лица и портреты':['portraits','<rect x="6" y="5" width="36" height="38" rx="6" fill="#E1D4FA"/><circle cx="24" cy="18" r="7" fill="#BDA3F1"/><path d="M12 37v-3a12 12 0 0 1 24 0v3Z" fill="#8050CF" stroke="none"/>'],
+  'политическое устройство россии':['politics','<path d="M24 8v31M8 12h32M16 41h16" stroke-width="2.8"/><circle cx="24" cy="8" r="3" fill="#8050CF"/><path d="m11 13-7 15h14Zm26 0-7 15h14Z" fill="#D9C8F6"/><path d="M4 28a7 7 0 0 0 14 0m12 0a7 7 0 0 0 14 0" fill="#8050CF"/>'],
+  'русские композиторы и музыканты':['music','<path d="M8 26v-6a16 16 0 0 1 32 0v6" stroke-width="4"/><rect x="5" y="24" width="10" height="16" rx="4" fill="#BDA3F1"/><rect x="33" y="24" width="10" height="16" rx="4" fill="#BDA3F1"/><path d="M25 18v12m0-12 5 2" stroke-width="2.6"/><ellipse cx="22" cy="31" rx="4" ry="3" fill="#8050CF" stroke="none"/>'],
+  'русские писатели и поэты':['literature','<path d="M24 11C17 6 10 7 5 9v30c7-3 13-2 19 2 6-4 12-5 19-2V9c-5-2-12-3-19 2Z" fill="#D9C8F6"/><path d="M24 11v30" stroke-width="2.4"/><path d="M11 17c3-1 5 0 8 1m-8 6c3-1 5 0 8 1m10-7c3-1 5-2 8-1m-8 8c3-1 5-2 8-1" stroke="#8050CF" stroke-width="2.1"/>']
  };
  function roundTopicCover(title){
   const name=String(title||'Тематический раунд').trim()||'Тематический раунд';
   const normalized=name.toLocaleLowerCase('ru-RU').replace(/\s*[-–—]\s*/g,' — ').replace(/\s+/g,' ');
-  const known=topicArt[normalized];
+  const known=Object.hasOwn(topicArt,normalized)?topicArt[normalized]:null;
   const initials=(name.match(/[\p{L}\p{N}]+/gu)||['?']).slice(0,2).map(w=>Array.from(w)[0]).join('').toLocaleUpperCase('ru-RU');
-  // No remote images or answer content: deterministic illustration for every future topic.
-  let hash=0;for(const ch of name)hash=(Math.imul(hash,31)+ch.codePointAt(0))>>>0;
-  const hue=252+hash%34;
-  const center=known?'<g transform="translate(42 34) scale(3.17)" fill="none" stroke="#7544c8" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">'+known[1]+'</g>':'<text x="80" y="83" text-anchor="middle" dominant-baseline="middle" font-family="system-ui,sans-serif" font-size="43" font-weight="750" fill="hsl('+hue+' 52% 44%)">'+esc(initials)+'</text>';
-  return '<svg class="round-topic-cover" data-topic-cover="'+(known?known[0]:'custom')+'" viewBox="0 0 160 144" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'+
-   '<rect x="9" y="9" width="142" height="126" rx="30" fill="hsl('+hue+' 75% 96%)" stroke="hsl('+hue+' 45% 85%)"/>'+
-   '<circle cx="80" cy="72" r="50" fill="#fff" fill-opacity=".74"/><path d="M19 43h12m-6-6v12M132 103h10m-5-5v10" stroke="#b89ae9" stroke-width="2" stroke-linecap="round"/>'+
-   '<circle cx="133" cy="29" r="5" fill="#d9c5fa"/><circle cx="27" cy="114" r="4" fill="#d9c5fa"/>'+center+'</svg>';
+  // One glyph, no nested card or decoration. The enclosing UI supplies the material.
+  // Unknown topics use a readable monogram in the same optical grid and palette.
+  const center=known?known[1]:'<rect x="5" y="5" width="38" height="38" rx="9" fill="#E1D4FA" stroke="none"/><text x="24" y="25" text-anchor="middle" dominant-baseline="central" font-family="system-ui,sans-serif" font-size="19" font-weight="750" fill="#6332B1" stroke="none">'+esc(initials)+'</text>';
+  return '<svg class="round-topic-cover" data-topic-cover="'+(known?known[0]:'custom')+'" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><g class="topic-glyph" fill="none" stroke="#6236AD" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'+center+'</g></svg>';
  }
  function roundPresentation(s){
   const a=s?.activity||{},mode=a.settings?.arcade_mode||a.settings?.queued_settings?.arcade_mode;

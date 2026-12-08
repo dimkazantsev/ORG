@@ -1307,6 +1307,6 @@ html.player-compact #gameView{position:fixed;z-index:20;inset:var(--player-top,0
 /* Larger stills while keeping controls accessible on short Safari viewports. */
 .player-compact #gameView .rich-media.qwiz-cinema-fallback{width:min(100%,640px);max-height:clamp(116px,26vh,210px);max-height:clamp(116px,26dvh,210px);margin:0 auto}.player-compact #gameView .question-frame.flag-media-frame .question-picture{height:clamp(80px,23vh,180px);height:clamp(80px,23dvh,180px)}.player-compact #gameView .player-question-layout:has(.has-long-options) .question-frame.flag-media-frame .question-picture{height:clamp(64px,17dvh,125px)}
 
-#gameContent .round-intro-symbol:has(.round-topic-cover){width:clamp(88px,22dvh,190px);aspect-ratio:160/144;background:none;border:0;box-shadow:none;animation:none}
-#gameContent .round-intro-symbol .round-topic-cover{width:100%;height:100%;display:block}
+#gameContent .round-intro-symbol:has(.round-topic-cover){width:clamp(88px,21dvh,184px);aspect-ratio:1;flex-shrink:0;box-sizing:border-box;border-radius:26%;background:linear-gradient(145deg,#fff 5%,#f0e7ff 100%);border:1px solid #dfd1f5;box-shadow:0 8px 22px #6139ac16;animation:none}
+#gameContent .round-intro-symbol .round-topic-cover{width:76%;height:76%;display:block;filter:none;animation:none}
 #gameContent .round-intro h1{max-width:100%;min-width:0;overflow-wrap:anywhere;text-wrap:balance;font-size:clamp(20px,5.8vw,38px);line-height:1.15}

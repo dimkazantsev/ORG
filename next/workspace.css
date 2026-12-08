@@ -3154,3 +3154,8 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
  #liveConsole #hostSlideContent .mini-rules-title h1{font-size:19px}
  #liveConsole #hostSlideContent .mini-rules-title>span{font-size:9px}
 }
+
+/* One consistent thematic glyph in the studio's existing compact card tile. */
+#roundCards .round-card .round-icon:has(.round-topic-cover){background:#f5efff;border-color:#e1d4f5}
+#roundCards .round-card.is-selected .round-icon:has(.round-topic-cover){background:#f5efff;border-color:#cbb3f1}
+#roundCards .round-card .round-icon .round-topic-cover{width:82%;height:82%;display:block;stroke:none;fill:none;flex:none}

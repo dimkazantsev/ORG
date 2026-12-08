@@ -173,7 +173,7 @@ function roundIntroScene(state){
  if(QwizStage.miniGameRules[mode]){$('projectionMain').innerHTML=QwizStage.miniRulesMarkup(mode,seconds(state.ends_at),'countdownNumber');return;}
  const {title,art}=QwizStage.roundPresentation(state);
  $('projectionMain').innerHTML='<section class="projection-intro-card" aria-label="Представление следующего раунда">'+
- '<span class="projection-eyebrow">СЛЕДУЮЩИЙ РАУНД</span><div class="projection-intro-orbit is-topic-cover" aria-hidden="true">'+
+ '<span class="projection-eyebrow">СЛЕДУЮЩИЙ РАУНД</span><div class="projection-intro-orbit'+(art.includes('round-topic-cover')?' is-topic-cover':'')+'" aria-hidden="true">'+
  art+
  '</div><h1>'+escapeText(title)+'</h1><p>Готовьтесь к новому испытанию</p>'+
  '<div class="countdown-number" id="countdownNumber">'+(Number(seconds(state.ends_at))>0?seconds(state.ends_at):'Начинаем!')+'</div></section>';
