@@ -1,6 +1,6 @@
 /* QWIZ-PARTY PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-20261208-round-scenes-v154';
+const VERSION='qwiz-pwa-shell-20261208-round-scenes-v155';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const FRAMES=VERSION+'-frames';

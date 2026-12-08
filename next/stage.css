@@ -296,3 +296,7 @@ html:fullscreen{overflow-y:auto}
 .arcade-ranks[hidden]{display:none!important}.round-live-art{display:grid;place-items:center;width:min(100%,480px);margin:8px auto;min-height:0}.round-live-art svg{width:100%;height:auto;max-height:34vh;object-fit:contain}.moderator-slide .round-live-art svg{max-height:18vh}.qwiz-cinema-fallback{margin-inline:auto}.qwiz-cinema-fallback img{object-fit:contain}
 
 #gameView .question-frame.flag-media-frame{width:min(620px,100%)}
+
+/* Explicit fallback box geometry also avoids a zero-height percentage image in WebKit. */
+.qwiz-cinema-fallback{position:relative;display:grid;place-items:center;width:100%;isolation:isolate}.qwiz-cinema-fallback img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}
+#gameContent .rich-media.qwiz-cinema-fallback{display:grid;position:relative;width:min(100%,760px);height:clamp(116px,26vh,210px);height:clamp(116px,26dvh,210px);margin-inline:auto;flex-shrink:0}
