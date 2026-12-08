@@ -1285,3 +1285,38 @@ test('Legacy blitz intros are canonical and stats never reuse previous round car
  assert.match(css,/\.round-results-next\{[\s\S]*?position:relative!important/);
  assert.match(css,/overflow-y:auto!important/);
 });
+
+test('Projector audio starts once per question, pauses on deadline, mute and phase changes',()=>{
+ const presenter=readFileSync(new URL('./presenter.js',import.meta.url),'utf8');
+ const start=presenter.indexOf('let questionAudioState=null');
+ const end=presenter.indexOf("for(const type of ['pointerup'",start);
+ assert.ok(start>=0&&end>start);
+ let current;
+ const fake=()=>({paused:true,plays:0,pauses:0,addEventListener(){},play(){this.plays++;this.paused=false;return Promise.resolve()},pause(){this.pauses++;this.paused=true}});
+ const a=fake(),b=fake();current=a;
+ const context={cardPreview:false,query:new URLSearchParams(),document:{hidden:false},ctx:{offset:0},QwizStage:{audio:{enabled:true,volume:.45}},$:()=>({querySelector:()=>current})};
+ runInNewContext(presenter.slice(start,end)+';this.sync=syncQuestionAudio;',context);
+ const active={phase:'question',question:{kind:'audio'},ends_at:new Date(Date.now()+60000).toISOString()};
+ context.sync(active);assert.equal(a.plays,1);assert.equal(a.loop,true);
+ context.sync(active);assert.equal(a.plays,1);
+ context.sync({...active,paused:true});assert.equal(a.paused,true);
+ context.sync(active);assert.equal(a.plays,2);
+ context.QwizStage.audio.enabled=false;context.sync(active);assert.equal(a.paused,true);
+ context.QwizStage.audio.enabled=true;context.sync(active);assert.equal(a.plays,3);
+ context.sync({...active,ends_at:new Date(Date.now()-1000).toISOString()});assert.equal(a.paused,true);
+ context.sync(active);current=b;context.sync(active);assert.equal(a.paused,true);assert.equal(b.plays,1);
+ context.sync({...active,phase:'result'});assert.equal(b.paused,true);
+});
+test('Captain invitation QR is in the same lobby scene and labels fit without truncation',()=>{
+ const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
+ const teams=readFileSync(new URL('./teams.js',import.meta.url),'utf8');
+ const layout=readFileSync(new URL('./player-layout.js',import.meta.url),'utf8');
+ const polish=readFileSync(new URL('./qa-polish.css',import.meta.url),'utf8');
+ const stage=readFileSync(new URL('./stage.js',import.meta.url),'utf8');
+ assert.ok(app.includes('is-captain-qr')&&app.includes('captain-scene-qr'));
+ assert.ok(app.includes('QwizTeams.url(s.code,myTeam.id,me.id)'));
+ assert.ok(!teams.includes('captain-qr-hero'));
+ assert.ok(layout.includes('.player-team-building:not(.is-captain-qr)'));
+ assert.ok(polish.includes('width:min(100%,240px,34dvh)')&&polish.includes('position:static!important;grid-area:1/1'));
+ assert.ok(stage.includes('fitContext.measureText')&&stage.includes('.team-matrix-name')&&stage.includes('font-size',stage.indexOf('function fitLabels')));
+});

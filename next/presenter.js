@@ -451,6 +451,7 @@ function questionScene(state){
 let questionAudioState=null,questionAudioNode=null,questionAudioAttempted=false;
 function syncQuestionAudio(state=questionAudioState,retry=false){
  questionAudioState=state;
+ if(cardPreview||query.get('embedded')==='1')return;
  const node=$('projectionMain').querySelector('audio.projection-audio');
  if(questionAudioNode!==node){
   questionAudioNode?.pause();questionAudioNode=node;questionAudioAttempted=false;
@@ -463,7 +464,7 @@ function syncQuestionAudio(state=questionAudioState,retry=false){
  const allowed=questionAudioAllowed(state);
  node.volume=QwizStage.audio.volume;
  node.controls=allowed;
- if(!allowed){node.pause();questionAudioAttempted=false;return}
+ if(!allowed){if(!node.paused)node.pause();questionAudioAttempted=false;return}
  if(node.paused&&(!questionAudioAttempted||retry)){
   questionAudioAttempted=true;
   // play() waits for media readiness. Safari may require a real gesture; the
@@ -482,7 +483,8 @@ for(const type of ['pointerup','touchend','keydown','click']){
 }
 document.addEventListener('visibilitychange',()=>syncQuestionAudio(questionAudioState,!document.hidden));
 window.addEventListener('pagehide',()=>{questionAudioNode?.pause();questionAudioState=null});
-function applyProjectionSettings(settings,state){
+function applyProjectionSettings(settings){
+ const state=questionAudioState;
  if(!settings)return;
  const sound=Boolean(settings.sound_enabled),volume=Number(settings.volume);
  const theme=sound&&Boolean(settings.music_enabled)&&!(state?.phase==='question'&&state.question?.kind==='audio');
@@ -515,8 +517,8 @@ function render(state){
  if(state.phase==='question'&&state.cinema_wait_until)main.dataset.cinemaManaged='true';else delete main.dataset.cinemaManaged;
  delete main.dataset.cinemaHold;
  if(state?.activity)state={...state,activity:screenArcadeActivity(state.activity)};
- applyProjectionSettings(state.screen_settings,state);
  questionAudioState=state;
+ applyProjectionSettings(state.screen_settings);
  document.body.classList.toggle('projection-screen-ready',Boolean(state.code));
  clearError();$('projectionRoom').textContent=state.code||'';$('projectionPaused').hidden=!state.paused;
  if(!cardPreview&&state.code&&/^[A-F0-9]{8}$/.test(state.code)){

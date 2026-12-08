@@ -21,7 +21,7 @@ window.QwizStage=(()=>{
   ?esc(literaturePrefix.trim())+'<span class="literature-excerpt">'+esc(p.slice(literaturePrefix.length))+'</span>'
   :esc(p);
  // Keep full labels, shrinking only when their actual available width requires it.
- const fitSelector=".team-matrix-name,.habitat-team>strong,.team-confirm-card strong,.my-team-identity strong,.team-board-heading strong,.projection-ready-team strong,.host-rank-name,.finale-rank-name>strong,.round-score-list>li>strong,.team-row>div>strong,.projection-answer-text,.option>span:last-child:not(.letter),.rich-choice>span:last-child:not(.letter),.projection-option>span:last-child:not(.letter),.card-play-answer>span:last-child:not(.card-play-letter),.flag-choice-label";
+ const fitSelector=".team-matrix-name,.habitat-team>strong,.team-confirm-card strong,.my-team-identity strong,.team-board-heading strong,.projection-ready-team strong,.host-rank-name,.finale-rank-name>strong,.round-score-list>li>strong,.team-row>div>strong,.projection-answer-text,.option>span:last-child:not(.letter),.rich-choice>span:last-child:not(.letter),.projection-option>span:last-child:not(.letter),.card-play-answer>span:last-child:not(.card-play-letter),.flag-choice-label,.arcade-rank-name,.geo-choice-label,.arcade-choices button>span:last-child:not(.arcade-choice-letter),.moderator-live-team>span,.moderator-option-text,.card-play-choice,.projection-ranking li>strong,.start-team-list strong";
  const fitCache=new WeakMap();
  const fitContext=document.createElement('canvas').getContext('2d');
  let fitFrame=0;
