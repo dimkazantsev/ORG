@@ -52,7 +52,7 @@ window.QwizBonusSettings=(()=>{
   const by=groups(cards), entries=Object.entries(changes);
   if(!entries.length||entries.some(([k,v])=>{
    const g=by.get(k);
-   return !g||g.cards.length<2||!(k==='bonus_vote_seconds'&&v==='auto'||valid(v,g.min,g.max));
+   return !g||!(g.cards.length>=2||Object.hasOwn(getCommon(),k))||!(k==='bonus_vote_seconds'&&v==='auto'||valid(v,g.min,g.max));
   }))return false;
   for(const [k,v] of entries)for(const c of by.get(k).cards)setValue(c,k,v);
   return true;
@@ -61,12 +61,17 @@ window.QwizBonusSettings=(()=>{
   if(!active(c))return;
   for(const f of allFields(c)){
    const [key,,min,max]=f,g=groups(cards).get(key);
-   if(g?.cards.length<2||g?.values.size!==1)continue;
+   if(!g?.cards.length||g.values.size!==1)continue;
    const v=[...g.values][0];
    if(key==='bonus_vote_seconds'&&v==='auto'||valid(v,min,max))setValue(c,key,v);
   }
   const others=cards.filter(c=>active(c)&&hasBonus(c));
-  if(hasBonus(c)&&others.length>=2&&others.every(game=>game.settings.adaptive_team_size===true))c.settings.adaptive_team_size=true;
+  if(hasBonus(c)&&others.length>=1&&others.every(game=>game.settings.adaptive_team_size===true))c.settings.adaptive_team_size=true;
+ }
+ function applyCommon(c,common){
+  if(!active(c))return;
+  for(const [key] of allFields(c))if(Object.hasOwn(common,key))setValue(c,key,key==='bonus_vote_seconds'&&common[key]===null?'auto':common[key]);
+  if(hasBonus(c)&&Object.hasOwn(common,'adaptive_team_size'))c.settings.adaptive_team_size=common.adaptive_team_size;
  }
  function issues(c){
   if(!active(c))return [];
@@ -86,7 +91,7 @@ window.QwizBonusSettings=(()=>{
  }
  const adaptiveHelp=m=>m==='tug'?'Включено: сумма нажатий делится на число игроков команды на старте. Минимум игровых очков и отрыв проверяются по среднему на игрока, участие — по доле игроков стартового состава. Выключено: сравниваются суммы нажатий, а состав для порога участия определяется на момент расчёта.':m==='sequence_memory'?'Средний балл по стартовому составу применяется всегда; неответившие получают 0. Переключатель фиксирует состав и число ответивших для порога участия: присоединившиеся после старта не учитываются.':m==='captain'?'Результат определяется игрой капитана и не делится на размер команды. При включении численность в статистике берётся на момент старта; условия победы и допуска капитана не меняются.':'Размер команды учитывается только в поддерживаемых механиках.';
  const $=id=>document.getElementById(id);
- let getCards=()=>[],onChange=()=>{},viewEsc,viewTitle;
+ let getCards=()=>[],onChange=()=>{},getCommon=()=>({}),viewEsc,viewTitle;
  let renderedCards=[];
  function fieldMarkup({key,label,min,max},v,id,esc,shared=false,scope=''){
   const attr=shared?'data-shared-bonus':'data-bonus-key',timer=key==='bonus_vote_seconds';
@@ -100,7 +105,7 @@ window.QwizBonusSettings=(()=>{
   viewEsc=esc;viewTitle=title;
   const el=$('buildBonusRows'),open=new Set([...el.querySelectorAll('details[open]')].map(e=>renderedCards[Number(e.dataset.bonusCard)]).filter(Boolean));
   renderedCards=cards.slice();
-  const list=cards.filter(active),by=groups(cards),common=[...by.values()].filter(g=>g.cards.length>=2);
+  const list=cards.filter(active),by=groups(cards),common=[...by.values()].filter(g=>g.cards.length>=2||Object.hasOwn(getCommon(),g.key));
   $('bonusShared').hidden=!common.length;
   $('bonusGamesHead').hidden=!list.length;
   $('buildBonusTime').hidden=!common.length;
@@ -112,7 +117,7 @@ window.QwizBonusSettings=(()=>{
   $('sharedBonusHelp').innerHTML=common.map(g=>'<div><dt>'+esc(g.label)+'</dt><dd>'+esc(help[g.key])+' '+esc(g.cards.length===list.length?'Для всех мини-игр.':'Для игр: '+g.cards.map(title).join(', ')+'.')+'</dd></div>').join('');
   el.innerHTML=list.length?list.map(c=>{
    const i=cards.indexOf(c);
-   const controls=allFields(c).filter(([key])=>by.get(key).cards.length===1||(!hasBonus(c)&&key==='arcade_seconds')).map(f=>
+   const controls=allFields(c).filter(([key])=>!Object.hasOwn(getCommon(),key)&&(by.get(key).cards.length===1||(!hasBonus(c)&&key==='arcade_seconds'))).map(f=>
     fieldMarkup({key:f[0],label:f[1],min:f[2],max:f[3]},value(c,f),'buildBonus-'+i+'-'+f[0],esc)).join('');
    const challenge=mode(c)==='sequence_memory'?
     '<label>Испытание «Секретного кода»<select data-special-challenge>'+[...$('cardSecretChallenge').options].map(o=>
@@ -137,8 +142,8 @@ window.QwizBonusSettings=(()=>{
   $('buildVoteError').textContent=bad?(bad.dataset.sharedBonus==='arcade_seconds'?'Введите целое число секунд от 5 в пределах технического диапазона.':'Допустимое значение: целое число от '+bad.min+' до '+bad.max+'.'):'';
   $('buildApplyVote').disabled=!!bad||!pending.some(input=>input.value!=='');
  }
- function bind(cards,changed){
-  getCards=cards;onChange=changed;
+ function bind(cards,changed,common=()=>({})){
+  getCards=cards;onChange=changed;getCommon=common;
   $('buildAdaptiveTeamSize').addEventListener('change',e=>{
    for(const c of getCards().filter(c=>active(c)&&hasBonus(c))){
     if(e.target.checked)c.settings.adaptive_team_size=true;
@@ -148,13 +153,13 @@ window.QwizBonusSettings=(()=>{
     const label=document.querySelector('[data-bonus-card="'+i+'"] [data-bonus-summary]');
     if(label&&active(c))label.textContent=summary(c);
    });
-   onChange();
+   onChange({adaptive_team_size:e.target.checked});
   });
   $('buildSharedBonusFields').addEventListener('input',e=>{e.target.dataset.touched='true';syncShared()});
   $('buildApplyVote').addEventListener('click',()=>{
    const changes=Object.fromEntries([...$('buildSharedBonusFields').querySelectorAll('[data-touched]')].filter(x=>x.value!=='').map(x=>[x.dataset.sharedBonus,x.value]));
    if(!applyShared(getCards(),changes))return;
-   render(getCards(),viewEsc,viewTitle);onChange();
+   onChange(Object.fromEntries(Object.entries(changes).map(([k,v])=>[k,Number(v)])));render(getCards(),viewEsc,viewTitle);
   });
   $('buildBonusRows').addEventListener('input',e=>{
    const field=e.target,key=field.dataset.bonusKey,row=field.closest('[data-bonus-card]');
@@ -173,5 +178,5 @@ window.QwizBonusSettings=(()=>{
    onChange();
   });
  }
- return Object.freeze({render,bind,issues,applyTime,timing,fields,groups,applyShared,inherit,duration});
+ return Object.freeze({render,bind,issues,applyTime,timing,fields,groups,applyShared,inherit,duration,applyCommon});
 })();

@@ -63,7 +63,7 @@ const cleanCardTitle=value=>String(value||'').replace(/(?:\s*[—–-]\s*коп�
 const gameTitle=c=>c?.settings?.arcade_mode==='blitz'?'Русская рулетка':cleanCardTitle(arcadeGames[c?.settings?.arcade_mode]?.title&&legacyArcadeTitles[c.title]
  ?arcadeGames[c.settings.arcade_mode].title:c.title)||titles[c?.type]||'Карточка';
 const titles={round:'Раунд вопросов',intro:'Начало игры',break:'Музыкальная пауза',team_stats:'Рейтинг команд',player_stats:'Статистика игроков',bonus:'Бонусная активность',duel:'Дуэль команд',finale:'Финал игры'};
-const buildDefaults={count:5,seconds:30,answer_seconds:10,order:'random',offset:0,team_cap:null,player_cap:null,sound:'fanfare',lead_seconds:5,stats_seconds:7,bonus_percent:70,bonus_lead:15};
+const buildDefaults=Object.freeze({count:5,seconds:30,answer_seconds:10,order:'random',offset:0,team_cap:null,player_cap:null,sound:'fanfare',lead_seconds:5,stats_seconds:7,bonus_percent:70,bonus_lead:15});
 const arcadeGames={
  blitz:{title:'Русская рулетка',icon:'arcade_blitz',seconds:60,help:'10 секунд правил. Каждый игрок выбирает номер 1–8. Сервер определяет от 1 до 7 проигрышных позиций. Красный результат означает пропуск одного следующего раунда, зелёный — продолжение игры.'},
  tug:{title:'Тап-баттл',icon:'arcade_tug',seconds:45,help:'Все участники нажимают большую 3D-кнопку. Сервер складывает число нажатий игроков в командный результат. Победа: настроенные баллы рейтинга (по умолчанию 15).'},
@@ -914,6 +914,27 @@ function synchronizeCardTopic(card,{defaultFlag=false}={}){
  if(!next||next===card.topic_id)return false;
  card.topic_id=next;return true;
 }
+function commonSettings(){return state.commonSettings??={general:{},bonus:{}}}
+function applyCommonToCard(c){
+ const s=c.settings??={},g=commonSettings().general,b=commonSettings().bonus,m=s.arcade_mode;
+ const playable=c.type==='round'||['tug','blitz','captain','sequence_memory','russia_map'].includes(m);
+ for(const [k,v] of Object.entries(g)){
+  if(playable&&['lead_seconds','stats_seconds','sound'].includes(k)||c.type==='round'&&['seconds','answer_seconds'].includes(k)||c.type==='round'&&!m&&k==='count')s[k]=v;
+ }
+ if(m==='russia_map'&&(Object.hasOwn(g,'seconds')||Object.hasOwn(g,'answer_seconds')))s.geo_seconds=(s.geo_count||15)*((s.seconds||30)+(s.answer_seconds||10));
+ window.QwizBonusSettings?.applyCommon(c,b);
+ return c;
+}
+function inheritGeneral(c){
+ const g=commonSettings().general;
+ for(const key of ['count','seconds','answer_seconds','lead_seconds','stats_seconds','sound']){
+  if(Object.hasOwn(g,key))continue;
+  const peers=state.cards.filter(x=>['lead_seconds','stats_seconds','sound'].includes(key)?x.type==='round'||!!x.settings?.arcade_mode:x.type==='round'&&!x.settings?.arcade_mode);
+  const values=new Set(peers.map(x=>x.settings?.[key]??buildDefaults[key]));
+  if(values.size===1&&c.type==='round')c.settings[key]=[...values][0];
+ }
+ return applyCommonToCard(c);
+}
 function card(type){
  const created={type,title:titles[type]||'Раунд',icon:icons[type]||'◫',topic_id:null,
   settings:{...buildDefaults,flag_modes:[],geo_modes:[]}};
@@ -944,7 +965,7 @@ function mayReplaceBuild(){
 function newBuild(){
  if($('saveBuild')?.disabled||!mayReplaceBuild())return;
  requestedBuildSerial++;
- state.buildId=null;state.buildDescription='';state.savedBuildSignature=null;state.editorTab='rounds';state.selectedCard=null;
+ state.buildId=null;state.buildDescription='';state.commonSettings={general:{},bonus:{}};state.savedBuildSignature=null;state.editorTab='rounds';state.selectedCard=null;
  state.cards=[card('intro'),card('round'),card('finale')];
  $('buildTitle').value='';
  setCardPaletteOpen(false);setBuilderView(true);buildSaveNotice();renderCards();$('buildTitle').focus();
@@ -975,6 +996,7 @@ function appendCard(type='round',arcadeMode=null){
  const added=card(type);
  if(arcadeMode&&arcadeGames[arcadeMode]){const meta=arcadeGames[arcadeMode];added.title=meta.title;added.icon=meta.icon;added.settings.arcade_mode=arcadeMode;added.settings.arcade_seconds=meta.seconds;if(arcadeMode==='sequence_memory'){added.settings.secret_challenge=0;added.settings.bonus_lead=0;added.settings.bonus_min_points=3;added.settings.arcade_score_points=10;}}
  window.QwizBonusSettings.inherit(state.cards,added);
+ inheritGeneral(added);
  state.cards.splice(cardInsertIndex(),0,added);
  state.selectedCard=added;
  renderCards();
@@ -1052,6 +1074,7 @@ function duplicateCard(index){
  const clone=JSON.parse(JSON.stringify(original));
  delete clone.id; // A duplicate must not retain the original database card identity.
  clone.title=gameTitle(original); // Duplicate without appending 'копия' or a counter.
+ applyCommonToCard(clone);
  state.cards.splice(index+1,0,clone);
  renderCards();
  msg('buildMessage','Создана копия карточки «'+original.title+'» сразу после оригинала. Сохраните сборку, чтобы применить изменения.');
@@ -1111,6 +1134,7 @@ function editCard(i){state.editingCard=i;const c=state.cards[i],s=c.settings||{}
  $('cardCinemaMode').value=Object.hasOwn(cinemaModes,s.cinema_mode)?s.cinema_mode:'';
  $('cardTeamCap').value=s.team_cap||'';$('cardPlayerCap').value=s.player_cap||'';
  $('cardSound').value=s.sound||'fanfare';
+ for(const [id,key] of [['cardCount','count'],['cardSeconds','seconds'],['cardAnswerSeconds','answer_seconds'],['cardSound','sound']]){$(id).disabled=Object.hasOwn(commonSettings().general,key);$(id).title=$(id).disabled?'Задано в общих настройках сборки':''}
  const selected=Array.isArray(s.flag_modes)?s.flag_modes:[];
  for(const el of all('#cardGeoQuestionModes [data-geo-question-mode]'))el.checked=Array.isArray(s.geo_modes)&&s.geo_modes.includes(el.value);
  $('cardFlagModes').innerHTML=flagModes.map(([id,name,ready])=>'<label class="check-row flag-mode-item '+(!ready?'unavailable':'')+'"><input type="checkbox" data-card-mode="'+esc(id)+'" '+(selected.includes(id)&&ready?'checked ':'')+(ready?'':'disabled ')+'><span>'+esc(name)+(ready?'':' · скоро')+'</span></label>').join('');
@@ -1192,7 +1216,7 @@ function saveCard(event){
  c.title=cleanCardTitle($('cardTitle').value.trim())||titles[c.type]||'Карточка';
  c.topic_id=c.type==='round'?topicId:(c.topic_id||null);
  c.icon=$('cardIcon').value||icons[c.type]||'▦';
- c.settings=nextSettings;
+ c.settings=nextSettings;applyCommonToCard(c);
  $('cardTopic').setCustomValidity('');
  $('cardDialog').close();renderCards();
 }
@@ -1202,10 +1226,10 @@ const generalNumberFields=[
 ];
 function generalSettings(){
  const rounds=state.cards.filter(c=>c.type==='round');
- const games=state.cards.filter(c=>arcadeGames[c.settings?.arcade_mode]);
+ const games=state.cards.filter(c=>c.type!=='round'&&arcadeGames[c.settings?.arcade_mode]);
  const fill=(id,key,cards=rounds)=>{
   const control=$(id),values=new Set(cards.map(c=>String(c.settings?.[key]??buildDefaults[key])));
-  control.value=values.size>1?'':values.size===1?[...values][0]:buildDefaults[key];
+  control.value=Object.hasOwn(commonSettings().general,key)?commonSettings().general[key]:values.size>1?'':values.size===1?[...values][0]:buildDefaults[key];
   const mixed=values.size>1;
   if(control instanceof HTMLSelectElement)control.options[0].textContent=mixed?'Разные значения':'Не менять';
   else control.placeholder=mixed?'Разные значения':'';
@@ -1222,22 +1246,13 @@ function saveGeneralSettings(event){
  for(const [id,key,min,max] of generalNumberFields){
   const input=$(id),n=Number(input.value);
   if(input.validity.badInput||input.value!==''&&(!Number.isInteger(n)||n<min||n>max)){input.reportValidity();return}
-  if(input.value!==''&&input.value!==input.dataset.initial)timing[key]=n;
+  if(input.value!=='')timing[key]=n;
  }
  const sound=$('generalSound');
- if(sound.value&&sound.value!==sound.dataset.initial)timing.sound=sound.value;
+ if(sound.value)timing.sound=sound.value;
  if(!Object.keys(timing).length){$('generalSettingsNotice').textContent='Нет изменений для применения.';return}
- Object.assign(buildDefaults,timing);
- for(const c of state.cards){
-  if(c.type==='round'){
-   c.settings={...c.settings,...timing};
-   if(c.settings.arcade_mode==='russia_map'&&(Object.hasOwn(timing,'seconds')||Object.hasOwn(timing,'answer_seconds')))
-    c.settings.geo_seconds=(c.settings.geo_count||15)*((c.settings.seconds||30)+(c.settings.answer_seconds||10));
-  }else if(arcadeGames[c.settings?.arcade_mode]){
-   if(timing.stats_seconds!==undefined)c.settings.stats_seconds=timing.stats_seconds;
-   if(timing.lead_seconds!==undefined)c.settings.lead_seconds=timing.lead_seconds;
-  }
- }
+ Object.assign(commonSettings().general,timing);
+ state.cards.forEach(applyCommonToCard);
  renderCards();$('generalSettingsNotice').textContent='Применено. Для новых комнат сохраните сборку.';
  buildSaveNotice('Настройки применены в редакторе. Сохраните сборку, чтобы использовать их в игре.');QwizStage.audio.play('accept');
 }
@@ -1260,7 +1275,7 @@ function setBuildEditorTab(tab){
  if(tab==='check'){generalSettings();renderBuildCheck()}
 }
 function buildSignature(){
- return JSON.stringify([$('buildTitle').value.trim(),state.cards.map(({type,title,icon,topic_id,settings})=>({type,title,icon,topic_id:topic_id||null,settings}))]);
+ return JSON.stringify([$('buildTitle').value.trim(),commonSettings(),state.cards.map(({type,title,icon,topic_id,settings})=>({type,title,icon,topic_id:topic_id||null,settings}))]);
 }
 function buildCheckRows(){
  return state.cards.map(c=>{
@@ -1332,7 +1347,7 @@ async function copySavedBuild(button){
   if(build?.id!==id||!Array.isArray(cards)||!cards.length)throw Error('Не удалось прочитать сохранённую сборку.');
   const title=copiedBuildTitle(build.title);
   // No original build or card ID is sent to the create branch of build_save.
-  const result=await studio('build_save',{title,description:build.description||'',cards:cards.map(({type,title,icon,topic_id,settings})=>({type,title,icon,topic_id,settings}))});
+  const result=await studio('build_save',{title,description:build.description||'',common_settings:build.common_settings||{},cards:cards.map(({type,title,icon,topic_id,settings})=>({type,title,icon,topic_id,settings}))});
   if(state.accountId!==account)return;
   if(!result?.id||result.id===id)throw Error('Сервер не подтвердил создание копии.');
   copiedId=result.id;
@@ -1372,13 +1387,13 @@ async function deleteBuild(id){
 }
 async function deleteRoom(id){
  const room=state.hostRooms?.find(x=>x.id===id);if(!room)return;
- if(!confirm('Убрать комнату «'+room.title+'»? Если в ней уже участвовали студенты, результаты сохранятся в архиве.'))return;
+ if(!confirm('Безвозвратно удалить комнату «'+room.title+'»? Все ответы, результаты и история этой игры будут удалены. Сборка останется.'))return;
  try{
   const result=await rpc('qwiz_remove_room',{p_room:id});
   forgetHostRoom(room.code);
   if(state.roomCode===room.code){showRoomDirectory()}
   await loadRooms();
-  msg('launchMessage',result.archived?'Комната убрана из списка. История ответов сохранена.':'Пустая комната удалена.');
+  msg('launchMessage','Комната и все её игровые данные удалены.');
  }catch(error){msg('launchMessage',error.message,true)}
 }
 let clearingFinishedArchive=false;
@@ -1404,6 +1419,7 @@ async function clearFinishedArchive(){
   if(!confirmed)return;
   const result=await rpc('qwiz_clear_finished_rooms',{p_confirm:true});
   const deleted=Number(result?.count)||0;
+  for(const room of state.hostRooms||[])if(room.phase==='finished')forgetHostRoom(room.code);
   if(state.room?.phase==='finished'){
    forgetHostRoom(state.roomCode);
    showRoomDirectory();
@@ -1435,6 +1451,7 @@ async function loadBuild(id){
   if($('saveBuild')?.disabled)return false;
   state.buildId=r.build.id;
   state.buildDescription=r.build.description||'';
+ state.commonSettings={general:r.build.common_settings?.general||{},bonus:r.build.common_settings?.bonus||{}};
   $('buildTitle').value=r.build.title;
   state.selectedCard=null;
   state.cards=r.cards.filter(c=>!['team_stats','player_stats'].includes(c.type)&&c.settings?.arcade_mode!=='rocket')
@@ -1485,6 +1502,7 @@ async function saveBuild(){
    throw Error('Добавьте хотя бы одну настроенную игру или раунд вопросов.');
   }
   for(const c of state.cards){
+   applyCommonToCard(c);
    const bonusErrors=window.QwizBonusSettings.issues(c);
    if(bonusErrors.length)throw Error('«'+gameTitle(c)+'»: '+bonusErrors.join('; '));
    // New cards must have an explicit rating reward in the room timeline.
@@ -1504,7 +1522,7 @@ async function saveBuild(){
   }
   const title=$('buildTitle').value.trim();
   if(title.length<2)throw Error('Укажите название сборки (не менее 2 символов).');
-  const result=await studio('build_save',{id:state.buildId||undefined,title,description:state.buildDescription||'',cards:state.cards});
+  const result=await studio('build_save',{id:state.buildId||undefined,title,description:state.buildDescription||'',common_settings:commonSettings(),cards:state.cards});
   if(!result?.id)throw Error('Сервер не подтвердил сохранение. Повторите попытку.');
   state.buildId=result.id;
   rememberLastBuild(result.id);
@@ -1640,6 +1658,7 @@ async function previewLaunchBuild(){
 let launchRequestBusy=false;
 async function launch(forceNew=false){if(launchRequestBusy)return;launchRequestBusy=true;disable('launchButton',true);disable('restartLaunchButton',true);msg('launchMessage','');
  try{if(!$('launchBuild').value)throw Error('Выберите сборку.');
+ if(state.buildId===$('launchBuild').value&&buildSignature()!==state.savedBuildSignature)throw Error('Сначала сохраните изменённые настройки сборки.');
  const args={p_build:$('launchBuild').value,p_title:$('launchTitle').value.trim()||null,p_teams:1};
  const created=forceNew?await rpc('qwiz_prepare_room_mode',{...args,p_force_new:true}):await rpc('qwiz_prepare_room',args);
  if(!created?.code)throw Error('Сервер не подтвердил создание комнаты. Повторите попытку.');
@@ -2492,7 +2511,8 @@ function wire(){
   if(mode==='russia_map'){
    added.title='География России · карта 89 субъектов';added.icon='map';
    added.topic_id=state.topics.find(t=>t.name==='География России')?.id||null;
-   added.settings={...added.settings,arcade_mode:mode,geo_count:15,geo_seconds:150,answer_seconds:10,geo_modes:[]};
+   added.settings={...added.settings,arcade_mode:mode,geo_count:15,geo_modes:[]};
+   window.QwizBonusSettings.inherit(state.cards.filter(c=>c!==added),added);applyCommonToCard(added);
    renderCards();
   }
   setCardPaletteOpen(false);
@@ -2538,7 +2558,7 @@ function wire(){
  $('roundCards').addEventListener('dragend',()=>{state.dragFrom=null;all('.round-card').forEach(x=>x.classList.remove('dragging','drop-here'))});
  for(const button of all('[data-build-tab]'))button.onclick=()=>setBuildEditorTab(button.dataset.buildTab);
  $('buildTitle').addEventListener('input',()=>{updateBuildToolbar();if(state.editorTab==='check')renderBuildCheck()});
- window.QwizBonusSettings.bind(()=>state.cards,()=>{updateBuildToolbar();buildSaveNotice('Изменения пока только в редакторе. Сохраните сборку, чтобы применить их.')});
+ window.QwizBonusSettings.bind(()=>state.cards,(changes)=>{if(changes){Object.assign(commonSettings().bonus,changes);state.cards.forEach(applyCommonToCard)}updateBuildToolbar();buildSaveNotice('Изменения пока только в редакторе. Сохраните сборку, чтобы применить их.')},()=>commonSettings().bonus);
  $('buildCheckCards').onclick=e=>{
   const target=e.target.closest('[data-fix-build-card]');if(!target)return;
   const i=Number(target.dataset.fixBuildCard);
