@@ -532,7 +532,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  const cue=s.phase+':'+s.index;if(cue!==ctx.gameCue){ctx.gameCue=cue;if(s.phase==='result')QwizStage.audio.play('reveal');else if(s.phase==='finished')QwizStage.audio.play(s.activity?.sound||'fanfare');else if(s.phase==='question')QwizStage.audio.play('pop')}
  $('playerTeamProgress').hidden=true;
  window.QwizArcade?.syncWallet(s,ctx);
- const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.roulette_skip,s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.question?.kind==='video'?!!s.ends_at:'',s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,
+ const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.roulette_skip,s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.question?.kind==='video'?!!s.ends_at:'',s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,s.phase==='lobby'?myTeam?.name:'',
   s.phase==='lobby'&&s.team_lobby?.mode==='election'?JSON.stringify(s.team_lobby?.candidates||[]):''].join(':');
  if(ctx.gameRenderKey===renderKey)return;
  ctx.gameRenderKey=renderKey;
@@ -572,11 +572,12 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
   const complete=lb.confirmed||lb.captains_ready;
    const captainQr=lb.mode==='captain'&&lb.captains_ready&&lb.my_captain&&myTeam;
   const checkSvg='<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 32l12 12L51 19" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  el.innerHTML='<section class="player-team-building'+(complete?' is-complete':'')+(captainQr?' is-captain-qr':'')+'" aria-label="'+esc(title)+'">'+
-   (complete&&myTeam?'<div class="team-confirm-card"><span class="team-confirm-emoji" aria-hidden="true">'+QwizStage.icon(myTeam,true)+'</span><div><small>ВАША КОМАНДА</small><strong>'+esc(myTeam.name)+'</strong></div></div>':'')+
-   '<div class="team-building-center"><span class="eyebrow">QWIZ-TWIST · КОМАНДЫ</span>'+
+  const confirmCard=complete&&myTeam?'<div class="team-confirm-card"><span class="team-confirm-emoji" aria-hidden="true">'+QwizStage.icon(myTeam,true)+'</span><div><small>ВАША КОМАНДА</small><strong>'+esc(myTeam.name)+'</strong></div></div>':'';
+   el.innerHTML='<section class="player-team-building'+(complete?' is-complete':'')+(captainQr?' is-captain-qr':'')+'" aria-label="'+esc(title)+'">'+
+   (captainQr?'':confirmCard)+
+   '<div class="team-building-center">'+(captainQr?'<div class="captain-scene-head">'+confirmCard:'')+'<span class="eyebrow">QWIZ-TWIST · КОМАНДЫ</span>'+(captainQr?'</div>':'')+
    (captainQr?'<div class="captain-qr-image captain-scene-qr" role="img" aria-label="QR-код вашей команды"></div>':'<div class="team-building-glow" aria-hidden="true">'+(complete?checkSvg:'<svg class="team-infinity-svg" viewBox="0 0 240 146" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="infinityLavender" x1="24" y1="0" x2="220" y2="150"><stop stop-color="#7c3ee6"/><stop offset="1" stop-color="#a34af4"/></linearGradient></defs><path d="M120 74C97 39 75 24 51 24 23 24 12 48 12 73c0 30 15 48 42 48 28 0 50-27 66-47Zm0 0c24-34 47-50 69-50 27 0 40 20 40 47 0 29-17 50-42 50-27 0-48-22-67-47Z" stroke="url(#infinityLavender)" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/></svg>')+'</div>')+
-   '<h1>'+title+'</h1><p>'+desc+'</p>'+
+   (captainQr?'<div class="captain-scene-foot">':'')+'<h1>'+title+'</h1><p>'+desc+'</p>'+(captainQr?'</div>':'')+
    (lb.mode==='captain'&&!lb.captains_ready&&lb.can_claim&&!lb.my_captain?'<button type="button" class="player-captain-claim-button" data-claim-captain>Я капитан</button>':'')+
    (lb.mode==='captain'&&!lb.captains_ready&&lb.my_captain?'<div class="player-captain-confirmation">Вы зарегистрированы как капитан. Ожидаем остальных.</div>':'')+
    '</div></section>';

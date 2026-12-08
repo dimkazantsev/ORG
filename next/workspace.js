@@ -1833,7 +1833,7 @@ function hostRankEmpty(rows,kind){
  return '<p class="host-rank-empty">'+(rows.length?'Ничего не найдено.':empty)+'</p>';
 }
 function hostRankRow(row,kind,summary){
- return '<span class="host-rank-pos">'+esc(row.rank)+'</span><span class="host-rank-name">'+esc(row.label)+
+ return '<span class="host-rank-pos">'+esc(row.rank)+'</span><span class="host-rank-name"><span class="host-rank-label">'+esc(row.label)+'</span>'+
   (!summary&&kind==='teams'&&row.details?'<small>'+esc(row.details)+'</small>':'')+
   (!summary&&kind==='players'&&row.correct!=null&&row.answers!=null?'<small>Верных: '+esc(row.correct)+' из '+esc(row.answers)+'</small>':'')+
   '</span><strong aria-label="'+esc(row.score!=null?row.score+' баллов':'Баллы не раскрыты')+'">'+esc(row.score??'—')+'</strong>';
@@ -2140,7 +2140,7 @@ function moderatorSlideMarkup(slide,s,total,live){
    const imageUrl=choice&&typeof choice==='object'&&typeof choice.image_url==='string'&&/^https:\/\//i.test(choice.image_url)?choice.image_url:'';
    const stripes=QwizStage.stripeOption(choice);
    const content=imageUrl?'<img class="moderator-option-flag" src="'+esc(imageUrl)+'" alt="Флаг, вариант '+letter+'" loading="lazy" decoding="async">':
-     stripes||'<span>'+esc(typeof choice==='string'?choice:choice?.label||choice?.text||'Вариант '+letter)+'</span>';
+     stripes||'<span class="moderator-option-text">'+esc(typeof choice==='string'?choice:choice?.label||choice?.text||'Вариант '+letter)+'</span>';
    return '<span class="moderator-choice '+(imageUrl?'has-flag ':'')+(stripes?'has-stripes ':'')+(correct?'is-correct':'')+'">'+
      '<b class="moderator-option-letter">'+letter+'</b>'+content+
      (correct?'<span class="host-correct-label">Верный ответ</span>':'')+'</span>';

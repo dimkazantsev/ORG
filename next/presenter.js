@@ -448,29 +448,36 @@ function questionScene(state){
   return left;
  }
 // Question media is independent of background music and uses the server deadline.
-let questionAudioState=null,questionAudioNode=null,questionAudioAttempted=false;
+let questionAudioState=null,questionAudioNode=null,questionAudioAttempted=false,questionAudioRetryAt=0,questionAudioBlocked=false;
 function syncQuestionAudio(state=questionAudioState,retry=false){
  questionAudioState=state;
  if(cardPreview||query.get('embedded')==='1')return;
  const node=$('projectionMain').querySelector('audio.projection-audio');
  if(questionAudioNode!==node){
-  questionAudioNode?.pause();questionAudioNode=node;questionAudioAttempted=false;
+  questionAudioNode?.pause();questionAudioNode=node;questionAudioAttempted=false;questionAudioRetryAt=0;questionAudioBlocked=false;
   if(node){
    node.loop=true;node.preload='auto';
    node.addEventListener('play',()=>{if(!questionAudioAllowed(questionAudioState)||questionAudioNode!==node)node.pause()});
+   node.addEventListener('canplay',()=>{if(questionAudioNode===node&&!questionAudioBlocked&&node.paused&&Date.now()>=questionAudioRetryAt)syncQuestionAudio()});
+   node.addEventListener('playing',()=>{if(!questionAudioAllowed(questionAudioState)||questionAudioNode!==node)node.pause();else questionAudioBlocked=false});
   }
  }
  if(!node)return;
  const allowed=questionAudioAllowed(state);
  node.volume=QwizStage.audio.volume;
  node.controls=allowed;
- if(!allowed){if(!node.paused)node.pause();questionAudioAttempted=false;return}
- if(node.paused&&(!questionAudioAttempted||retry)){
-  questionAudioAttempted=true;
-  // play() waits for media readiness. Safari may require a real gesture; the
-  // visible native controls and the gesture handler below remain available.
+ if(!allowed){node.pause();questionAudioAttempted=false;questionAudioRetryAt=0;return}
+ if(retry)questionAudioBlocked=false;
+ if(node.paused&&(retry||(!questionAudioBlocked&&(!questionAudioAttempted||Date.now()>=questionAudioRetryAt)))){
+  questionAudioAttempted=true;questionAudioRetryAt=Date.now()+1800;
+  // play() waits for readiness; recover from transient interruptions without
+  // replaying a healthy track. A browser permission refusal requires a gesture.
   const pending=node.play();
-  if(pending?.catch)pending.catch(()=>{});
+  if(pending?.catch)pending.catch(error=>{
+   if(questionAudioNode!==node)return;
+   questionAudioBlocked=error?.name==='NotAllowedError'||error?.name==='NotSupportedError';
+   questionAudioRetryAt=Date.now()+1800;
+  });
  }
 }
 function questionAudioAllowed(s){
@@ -539,7 +546,7 @@ function render(state){
   if(state.phase==='question'){QwizStage.patchTeams($('projectionMain'),state.teams);if($('teamAnswerCount'))$('teamAnswerCount').textContent=(typeof QwizStage.countLabel==='function'?QwizStage.countLabel((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0),{one:'ответ',few:'ответа',many:'ответов'}):((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0))+' ответов')+' получено'}
   if(!state.paused){updateProjectorClock(state);const media=main.querySelector('[data-cinema-signal]');if(media)void reportCinemaReady(media.dataset.cinemaSignal);}return;
  }
- questionAudioNode?.pause();questionAudioNode=null;questionAudioAttempted=false;
+ questionAudioNode?.pause();questionAudioNode=null;questionAudioAttempted=false;questionAudioRetryAt=0;questionAudioBlocked=false;
  ctx.renderKey=key;const previous=ctx.lastPhase;ctx.lastPhase=state.phase;QwizStage.audio.stopMusic();
  if(state.phase!=='intermission'||!window.QwizArcade?.isArcade(state.activity))window.QwizArcade?.stop('screen');
  if(state.phase!=='intermission'||state.activity?.settings?.arcade_mode!=='russia_map')window.QwizGeo?.stop('screen');

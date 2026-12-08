@@ -687,3 +687,22 @@ test('Flag drag chip disappears on deadline, interrupted touch and question chan
  await expect(page.locator('[data-assembly-slot="0"]')).toHaveAttribute('data-value','0');
  await expect(page.locator('[data-submit-rich]')).toBeDisabled();
 });
+
+test('Captain QR keeps the preceding scene background and a centered square on compact phones',async({page})=>{
+ for(const [width,height] of [[320,568],[390,844],[430,932]]){
+  await page.setViewportSize({width,height});await setup(page);
+  await page.evaluate(()=>{
+   ctx.room={code:'ABCDEF12',room_id:'room',title:'QWIZ-TWIST',phase:'lobby',index:-1,total:12,me:{id:'player',team_id:'team-a'},team_lobby:{mode:'captain',captains_ready:false,my_captain:true,team_count:1,captain_count:1,team_members:[]},teams:[{id:'team-a',name:'Очень длинное название команды исследователей',position:1,players:1}],public_stats:{teams:[],players:[]}};
+   ctx.gameRenderKey='';showScreen('game');renderGame();
+  });
+  const scene=page.locator('#gameContent>.player-team-building');
+  await expect(scene).toBeVisible();
+  const background=await scene.evaluate(e=>getComputedStyle(e).backgroundImage);
+  await page.evaluate(()=>{ctx.room.team_lobby.captains_ready=true;renderGame()});
+  const qr=scene.locator('.captain-scene-qr');
+  await expect(qr).toBeVisible();
+  await expect.poll(()=>qr.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.closest('.player-team-building').getBoundingClientRect();return Math.abs((r.left+r.right-p.left-p.right)/2)})).toBeLessThanOrEqual(2);
+  const bounds=await qr.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.closest('.player-team-building').getBoundingClientRect();return {w:r.width,h:r.height,within:r.top>=p.top-1&&r.bottom<=p.bottom+1,background:getComputedStyle(e.closest('.player-team-building')).backgroundImage}});
+  expect(Math.abs(bounds.w-bounds.h)).toBeLessThanOrEqual(1);expect(bounds.w).toBeLessThanOrEqual(221);expect(bounds.w).toBeGreaterThanOrEqual(90);expect(bounds.within).toBe(true);expect(bounds.background).toBe(background);
+ }
+});

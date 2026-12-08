@@ -305,3 +305,12 @@ html:fullscreen{overflow-y:auto}
 .team-matrix-name,.habitat-team>strong,.team-confirm-card strong,.my-team-identity strong,.team-board-heading strong,.projection-ready-team strong,.host-rank-name,.finale-rank-name>strong,.round-score-list>li>strong,.team-row>div>strong,.projection-answer-text,.option>span:last-child:not(.letter),.rich-choice>span:last-child:not(.letter),.projection-option>span:last-child:not(.letter),.card-play-answer>span:last-child:not(.card-play-letter),.flag-choice-label,.arcade-rank-name,.geo-choice-label,.arcade-choices button>span:last-child:not(.arcade-choice-letter),.moderator-live-team>span,.moderator-option-text,.card-play-choice,.projection-ranking li>strong,.start-team-list strong{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:normal;text-overflow:clip}
 .team-matrix-name,.habitat-team>strong,.round-score-list>li>strong{width:100%;text-align:center}
 .option>span:last-child:not(.letter),.rich-choice>span:last-child:not(.letter),.projection-option>span:last-child:not(.letter),.card-play-answer>span:last-child:not(.card-play-letter),.geo-choice-label,.arcade-choices button>span:last-child:not(.arcade-choice-letter){display:block;flex:1;min-width:0}
+
+/* Fit full labels within their assigned tracks, never size the track to the text. */
+.host-rank-label,.team-card-head h4,.moderator-slide-metrics>div>span,.moderator-choice:not(.has-flag):not(.has-stripes)>span:not(.host-correct-label),#playerTeamName,.my-team-identity strong{display:block;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:normal;text-overflow:clip}
+.host-rank-label,.team-card-head h4{width:100%}
+.team-card-head>div,.my-team-identity>div{flex:1;min-width:0}
+.host-rank-name{min-width:0;max-width:100%}
+.host-rank-list.team-matrix .host-rank-name{width:100%}
+.moderator-slide-metrics>div>span,.moderator-live-team>span,.moderator-choice:not(.has-flag):not(.has-stripes)>span:not(.host-correct-label){flex:1 1 0%;min-width:0}
+.moderator-choice .host-correct-label,.moderator-slide-metrics>div>b,.moderator-live-team>strong{flex-shrink:0}

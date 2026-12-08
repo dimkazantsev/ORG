@@ -1317,6 +1317,8 @@ test('Captain invitation QR is in the same lobby scene and labels fit without tr
  assert.ok(app.includes('QwizTeams.url(s.code,myTeam.id,me.id)'));
  assert.ok(!teams.includes('captain-qr-hero'));
  assert.ok(layout.includes('.player-team-building:not(.is-captain-qr)'));
- assert.ok(polish.includes('width:min(100%,240px,34dvh)')&&polish.includes('position:static!important;grid-area:1/1'));
+ assert.ok(polish.includes('width:var(--captain-qr-size)!important;height:var(--captain-qr-size)!important')&&polish.includes('position:absolute!important;inset:12px!important'));
+ assert.ok(stage.includes('.host-rank-label')&&stage.includes('.moderator-choice:not(.has-flag)'));
+ assert.ok(app.includes('captain-scene-head')&&app.includes('captain-scene-foot'));
  assert.ok(stage.includes('fitContext.measureText')&&stage.includes('.team-matrix-name')&&stage.includes('font-size',stage.indexOf('function fitLabels')));
 });

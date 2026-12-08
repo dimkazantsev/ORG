@@ -21,7 +21,7 @@ window.QwizStage=(()=>{
   ?esc(literaturePrefix.trim())+'<span class="literature-excerpt">'+esc(p.slice(literaturePrefix.length))+'</span>'
   :esc(p);
  // Keep full labels, shrinking only when their actual available width requires it.
- const fitSelector=".team-matrix-name,.habitat-team>strong,.team-confirm-card strong,.my-team-identity strong,.team-board-heading strong,.projection-ready-team strong,.host-rank-name,.finale-rank-name>strong,.round-score-list>li>strong,.team-row>div>strong,.projection-answer-text,.option>span:last-child:not(.letter),.rich-choice>span:last-child:not(.letter),.projection-option>span:last-child:not(.letter),.card-play-answer>span:last-child:not(.card-play-letter),.flag-choice-label,.arcade-rank-name,.geo-choice-label,.arcade-choices button>span:last-child:not(.arcade-choice-letter),.moderator-live-team>span,.moderator-option-text,.card-play-choice,.projection-ranking li>strong,.start-team-list strong";
+ const fitSelector=".team-matrix-name,.habitat-team>strong,.team-confirm-card strong,.my-team-identity strong,.team-board-heading strong,.projection-ready-team strong,.host-rank-label,.host-rank-name:not(:has(.host-rank-label)),.team-card-head h4,.moderator-slide-metrics>div>span,.moderator-choice:not(.has-flag):not(.has-stripes)>span:not(.host-correct-label),#playerTeamName,.my-team-identity strong,.finale-rank-name>strong,.round-score-list>li>strong,.team-row>div>strong,.projection-answer-text,.option>span:last-child:not(.letter),.rich-choice>span:last-child:not(.letter),.projection-option>span:last-child:not(.letter),.card-play-answer>span:last-child:not(.card-play-letter),.flag-choice-label,.arcade-rank-name,.geo-choice-label,.arcade-choices button>span:last-child:not(.arcade-choice-letter),.moderator-live-team>span,.moderator-option-text,.card-play-choice,.projection-ranking li>strong,.start-team-list strong";
  const fitCache=new WeakMap();
  const fitContext=document.createElement('canvas').getContext('2d');
  let fitFrame=0;
@@ -40,7 +40,7 @@ window.QwizStage=(()=>{
    if(available<1)continue;
    fitContext.font=[cs.fontStyle,cs.fontWeight,base+'px',cs.fontFamily].join(' ');
    const measured=fitContext.measureText(label.replace(/\s+/g,' ')).width;
-   const min=Math.min(base,Math.max(12,base*.70));
+   const min=Math.min(base,Math.max(9,base*.60));
    if(measured>available-1){
     const size=Math.max(min,Math.min(base,Math.floor(base*(available-1)/measured*10)/10));
     el.style.setProperty('font-size',size+'px','important');
@@ -54,7 +54,7 @@ window.QwizStage=(()=>{
   new MutationObserver(scheduleLabelFit).observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden']});
   if(typeof ResizeObserver==='function'){
    const ro=new ResizeObserver(scheduleLabelFit);
-   for(const id of ['gameContent','projectionMain','hostLive','workspace']){const el=document.getElementById(id);if(el)ro.observe(el)}
+   for(const id of ['gameContent','projectionMain','hostLive','workspace','liveConsole','hostRanksDialog','teamGrid']){const el=document.getElementById(id);if(el)ro.observe(el)}
   }
   window.addEventListener('resize',scheduleLabelFit,{passive:true});
   document.fonts?.ready.then(()=>{for(const el of document.querySelectorAll(fitSelector))fitCache.delete(el);scheduleLabelFit()});
