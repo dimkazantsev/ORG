@@ -1561,9 +1561,9 @@ function resetHostRanks(room=''){
  for(const id of ['hostTeamCount','hostPlayerCount','liveRoundStats','hostRanksCaption'])updateHostText(id,'');
 }
 function hostRankSearchKey(value){return String(value??'').trim().toLocaleLowerCase('ru').replace(/ё/g,'е');}
-function hostRankSelection(rows,search,summary){
+function hostRankSelection(rows,search,summary,kind){
  const match=hostRankSearchKey(search);
- return summary?rows.slice(0,3):match?rows.filter(row=>hostRankSearchKey(row.label).includes(match)):rows;
+ return summary&&kind!=='teams'?rows.slice(0,3):match?rows.filter(row=>hostRankSearchKey(row.label).includes(match)):rows;
 }
 function hostRankEmpty(rows,kind){
  const empty=kind==='teams'?'Команды ещё не созданы.':'Личный рейтинг появится после показа результатов.';
@@ -1576,19 +1576,20 @@ function hostRankRow(row,kind,summary){
   '</span><strong aria-label="'+esc(row.score!=null?row.score+' баллов':'Баллы не раскрыты')+'">'+esc(row.score??'—')+'</strong>';
 }
 function hostRankRows(rows,kind,search='',summary=false){
- const selected=hostRankSelection(rows,search,summary);
+ const selected=hostRankSelection(rows,search,summary,kind);
  if(!selected.length)return hostRankEmpty(rows,kind);
- return '<ol class="host-rank-list">'+selected.map(row=>'<li class="host-rank-row">'+hostRankRow(row,kind,summary)+'</li>').join('')+'</ol>';
+ return '<ol class="host-rank-list'+(kind==='teams'?' team-matrix" style="--matrix-cols:'+QwizStage.matrixCols(selected.length):'')+'">'+selected.map(row=>'<li class="host-rank-row">'+hostRankRow(row,kind,summary)+'</li>').join('')+'</ol>';
 }
 // Keep list and row identity across snapshots; update only changed row fields.
 function patchHostRankList(id,rows,kind,search='',summary=false){
- const node=$(id),selected=hostRankSelection(rows,search,summary);
+ const node=$(id),selected=hostRankSelection(rows,search,summary,kind);
  if(!selected.length){updateLiveMarkup(id,hostRankEmpty(rows,kind));return;}
  node.__qwizMarkup=undefined;
  let list=node.firstElementChild;
  if(!list?.classList.contains('host-rank-list')){
   list=document.createElement('ol');list.className='host-rank-list';node.replaceChildren(list);
  }
+ if(kind==='teams'){list.classList.add('team-matrix');const cols=String(QwizStage.matrixCols(selected.length));if(list.style.getPropertyValue('--matrix-cols')!==cols)list.style.setProperty('--matrix-cols',cols);}
  const existing=new Map(Array.from(list.children,li=>[li.dataset.rankKey,li]));
  const seen=new Map();
  let cursor=list.firstElementChild;
@@ -1645,7 +1646,7 @@ function renderHostRanks(s){
  }
  const info=hostRanks.stamp||(latest?'Верных ответов: '+latest.correct+' из '+latest.answered:'');
  updateHostText('liveRoundStats',info);
- updateHostText('hostTeamCount',hostRanks.teams.length>3?'3 из '+hostRanks.teams.length:String(hostRanks.teams.length));
+ updateHostText('hostTeamCount',String(hostRanks.teams.length));
  updateHostText('hostPlayerCount',hostRanks.players.length>3?'3 из '+hostRanks.players.length:String(hostRanks.players.length));
  if(teamsChanged||!$('hostTeamTop').hasChildNodes())patchHostRankList('hostTeamTop',hostRanks.teams,'teams','',true);
  if(playersChanged||!$('hostPlayerTop').hasChildNodes())patchHostRankList('hostPlayerTop',hostRanks.players,'players','',true);
@@ -1888,7 +1889,7 @@ function moderatorSlideMarkup(slide,s,total,live){
  const roundStats=live&&s.phase==='intermission'&&s.activity?.type==='round_stats';
  const roundRows=s.round_results||{};
  const rankRows=(rows,label)=>'<section class="moderator-round-rank"><h5>'+label+'</h5><div class="moderator-slide-metrics">'+(rows||[]).map((x,i)=>'<div><span>'+esc((i+1)+'. '+(x.nickname||x.name||'Участник'))+'</span><b>'+Number(x.score||0).toLocaleString('ru-RU')+'</b></div>').join('')+'</div></section>';
- const metrics=roundStats?'<div class="moderator-round-results">'+rankRows(roundRows.teams,'Команды')+rankRows(roundRows.players,'Участники')+'</div>':live&&['team_stats','player_stats'].includes(slide.type)
+ const metrics=roundStats?'<div class="moderator-round-results">'+'<section class="moderator-round-rank"><h5>Команды</h5>'+QwizStage.teamMatrix(roundRows.teams)+'</section>'+rankRows(roundRows.players,'Участники')+'</div>':live&&['team_stats','player_stats'].includes(slide.type)
    ?'<div class="moderator-slide-metrics">'+
     (slide.type==='player_stats'?(s.public_stats?.players||[]).map(x=>'<div><span>'+esc(x.nickname||x.name||'Игрок')+'</span><b>'+Number(x.score||0)+'</b></div>').join(''):
     (s.teams||[]).slice().sort((a,b)=>Number(b.score)-Number(a.score)).map(x=>'<div><span>'+esc(x.name)+'</span><b>'+Number(x.score||0)+'</b></div>').join(''))+'</div>':'';

@@ -416,10 +416,10 @@ function roundScorePanel(view,title,final=false,endsAt=null){
   if(!a.length)return '<p class="small-help">Результаты обрабатываются сервером</p>';
   const myRef=isTeam?ctx.room?.me?.team_id:ctx.room?.me?.id;
   const mobile=window.innerWidth<=680;
-  const indices=mobile?a.map((_,i)=>i).slice(0,3):a.map((_,i)=>i);
+  const indices=mobile&&!isTeam?a.map((_,i)=>i).slice(0,3):a.map((_,i)=>i);
   const ownIndex=a.findIndex(x=>x.id===myRef);
-  if(mobile&&ownIndex>=3)indices.push(ownIndex);
-  return '<ol class="round-score-list">'+indices.map(i=>{
+  if(mobile&&!isTeam&&ownIndex>=3)indices.push(ownIndex);
+  return '<ol class="round-score-list'+(isTeam?' team-matrix" style="--matrix-cols:'+QwizStage.matrixCols(a.length):'')+'">'+indices.map(i=>{
     const x=a[i],self=x.id===myRef;
     return '<li class="'+(self?'is-mine':'')+(i===0?' is-leader':'')+'"><span class="round-rank">'+(i+1)+
       '</span><strong>'+esc(x.nickname||x.name||'Участник')+(self?'<small class="round-own-label">'+(isTeam?'Ваша команда':'Вы')+'</small>':'')+'</strong><b>'+

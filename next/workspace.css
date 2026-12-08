@@ -3032,3 +3032,11 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
  [data-standard-preview] .card-preview-device-picker button{gap:3px;padding:3px;font-size:10px}
  [data-standard-preview] .card-preview-device-picker button svg{display:none}
 }
+
+/* All teams in compact and expanded teacher rankings. */
+.host-rank-pair:has(.team-matrix){grid-template-columns:minmax(0,1fr)!important}
+.host-rank-list.team-matrix>.host-rank-row{display:grid;grid-template-columns:1fr!important;justify-items:center;align-content:start;gap:5px!important;min-height:76px;padding:8px!important;text-align:center;border:1px solid #e8e1f2;border-radius:10px;background:#fff}
+.host-rank-list.team-matrix>.host-rank-row:first-child{background:#f4efff;border-color:#d5c4f0}
+.host-rank-list.team-matrix>.host-rank-row strong{text-align:center!important;font-size:16px;overflow-wrap:anywhere}
+.host-rank-list.team-matrix .host-rank-name{font-size:12px;max-width:100%;overflow-wrap:anywhere}
+.host-rank-list.team-matrix .host-rank-pos{margin:auto}

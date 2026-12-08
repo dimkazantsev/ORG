@@ -59,7 +59,7 @@ test('Teacher preview tiles and rankings need no extra RPC',async({page})=>{
  const [left,middle,right]=await Promise.all([prev.boundingBox(),center.boundingBox(),next.boundingBox()]);
  expect(left.x+left.width).toBeLessThan(middle.x);
  expect(middle.x+middle.width).toBeLessThan(right.x);
- await expect(page.locator('#hostTeamTop li')).toHaveCount(3);
+ await expect(page.locator('#hostTeamTop li')).toHaveCount(await page.evaluate(()=>state.room.teams.length));
  await expect(page.locator('#hostPlayerTop li')).toHaveCount(3);
  await expect(page.locator('#liveRoundStats')).toHaveText('Личный рейтинг после вопроса №6');
  const [scene,ranks]=await Promise.all([page.locator('.host-stage').boundingBox(),page.locator('.host-rank').boundingBox()]);
@@ -344,7 +344,7 @@ test('Team settings stay visible on start and the final screen only shows one ra
  });
  await expect(page.locator('.host-stage')).toBeHidden();
  await expect(page.getByRole('heading',{name:'Рейтинг',exact:true})).toBeVisible();
- await expect(page.locator('#hostTeamTop li')).toHaveCount(3);
+ await expect(page.locator('#hostTeamTop li')).toHaveCount(await page.evaluate(()=>state.room.teams.length));
  await expect(page.locator('#teamSettings')).toBeVisible();
 });
 
@@ -428,5 +428,5 @@ test('Teacher rankings patch only changed rows for 15 teams and 40 participants'
   observer.disconnect();
   return {unchanged,retained,reordered,teams:full.querySelectorAll('li').length,players:people.querySelectorAll('li').length,requests:window.hostCalls.length-before,teamCount:$('hostTeamCount').textContent,playerCount:$('hostPlayerCount').textContent};
  });
- expect(result).toEqual({unchanged:0,retained:true,reordered:true,teams:15,players:40,requests:0,teamCount:'3 из 15',playerCount:'3 из 40'});
+ expect(result).toEqual({unchanged:0,retained:true,reordered:true,teams:15,players:40,requests:0,teamCount:'15',playerCount:'3 из 40'});
 });

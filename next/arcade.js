@@ -485,7 +485,14 @@ window.QwizArcade=(()=>{
 
  function paint(tr){const v=tr.view;if(!v?.mode||tr.closed)return;if(v.roulette){paintRoulette(tr);return;}if(tr.mode==='blitz'&&!tr.root.querySelector('[data-arcade-root]'))tr.root.innerHTML=rootMarkup(tr.mode,tr.kind);const now=currentTime(tr),capture=Date.parse(v.capture_until||'')||0,end=Date.parse(v.ends_at||'')||0;
   const valid=v.running&&now<end,claim=v.mode==='blitz'&&now<capture;
-  const list=tr.root.querySelector('[data-arcade-ranks]');if(list)list.innerHTML=rankMarkup(v);
+  const list=tr.root.querySelector('[data-arcade-ranks]');if(list){
+   const finished=!v.running||Boolean(v.awarded_at)||Boolean(v.vote);
+   const markup=finished&&v.mode!=='blitz'&&window.QwizStage?.teamMatrix?window.QwizStage.teamMatrix(v.teams,{value:t=>{
+    const d=(v.extra?.players||[]).find(p=>p.team_id===t.id);
+    return v.mode==='captain'?(Number(d?.pairs||0)+'/6 пар'+(d?.completed_ms!=null?' · '+Math.ceil(d.completed_ms/1000)+' с':'')):v.mode==='tug'?Number(t.taps??t.points??0).toLocaleString('ru-RU')+' тапов':v.mode==='sequence_memory'?Number(t.points||0).toLocaleString('ru-RU')+' / 10':Number(t.points||0).toLocaleString('ru-RU');
+   }}):rankMarkup(v);
+   if(list.innerHTML!==markup)list.innerHTML=markup;
+  }
 
   const mine=v.mine||{},myTeam=mine.team_id,leader=(v.teams||[]).find(t=>t.place===1&&Number(t.points)>0),canAnswer=v.mode==='blitz'&&valid&&!claim&&v.blitz_eligible_team===myTeam&&v.answer_correct!==true&&v.question;
   if(v.mode==='blitz')renderConsensus(tr,v);

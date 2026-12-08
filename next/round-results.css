@@ -76,3 +76,9 @@
 #projectionMain :is(.projection-round-results,.projection-finale-compact) .projection-round-columns>section:not(:has(.team-matrix)) .projection-round-leaders li{grid-template-columns:clamp(19px,2vw,30px) minmax(0,1fr)!important;gap:3px!important}
 #projectionMain :is(.projection-round-results,.projection-finale-compact) .projection-round-columns>section:not(:has(.team-matrix)) .projection-round-leaders li>b{grid-column:2;text-align:left;overflow-wrap:anywhere;max-width:100%}
 @media(max-width:800px){#projectionMain :is(.projection-round-results,.projection-finale-compact) .projection-round-columns:has(.team-matrix){grid-template-columns:minmax(0,1fr)!important}}
+
+.round-results-page .round-score-list.team-matrix{display:flex!important;--matrix-gap:6px;gap:var(--matrix-gap)!important}
+.round-results-page .round-score-list.team-matrix>li{grid-template-columns:1fr!important;justify-items:center;align-content:start;gap:5px!important;text-align:center;background:#fff;border:1px solid #e8e3f0;border-radius:12px;padding:8px!important}
+.round-results-page .round-score-list.team-matrix>li.is-leader{background:#f0e9ff}
+.round-results-page .round-score-list.team-matrix .round-rank{width:25px}
+.round-results-page .round-score-list.team-matrix>li>b{text-align:center;max-width:100%!important;overflow-wrap:anywhere}
