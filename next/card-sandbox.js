@@ -347,7 +347,7 @@ window.QwizCardSandbox=(()=>{
  // Test data never leaves this dialog; no authenticated Supabase client is used.
  function arcadePreviewRpc(s,step,teams){
   const mode=s.card.settings?.arcade_mode,kind=step.kind;
-  const key=s.draw+':'+s.step;
+  const stageIndex=s.step, key=s.draw+':'+stageIndex;
   if(s.arcadeStageKey!==key){s.arcadeStageKey=key;s.arcadeStarted=Date.now();}
   const started=s.arcadeStarted, duration=kind==='roulette-intro'?10:kind==='roulette-result'?6:kind==='bonus'?30:Math.max(10,Number(s.card.settings?.arcade_seconds)||60);
   const ends=new Date(started+duration*1000).toISOString();
@@ -359,7 +359,7 @@ window.QwizCardSandbox=(()=>{
    return {phase,template:s.secretTemplate?.name,level:s.secretTemplate?.level||1,length:code.length,choices:s.secretTemplate?.palette||[],index:index+1,symbol:code[index],started_at:new Date(s.secretShowStart||started).toISOString(),ready_ms:SECRET_PREPARE_MS,submitted:s.secretSubmitted,answer_count:s.secretSubmitted?1:0,my_points:s.secretPoints,my_exact:s.secretExact,solution:phase==='result'?code:undefined};
   };
   return async(name,args={},audience=false)=>{
-   if(session!==s)return {data:null,error:{message:'Предпросмотр закрыт'}};
+   if(session!==s||s.step!==stageIndex)return {data:null,error:{message:'Предпросмотр закрыт или этап изменён'}};
    const snapshot=()=>{
     const roulette=kind.startsWith('roulette-'),stage=roulette?kind.slice(9):null,done=stage==='result';
     const points=mode==='tug'?s.taps:mode==='captain'?s.matched.length/2:s.secretPoints||0;
@@ -387,6 +387,7 @@ window.QwizCardSandbox=(()=>{
     s.secretAnswer=Array.isArray(args.p_answer)?args.p_answer.slice():[];s.secretExact=s.secretAnswer.filter((id,i)=>id===s.secretCode[i]).length;
     s.secretPoints=s.secretExact===s.secretCode.length?10:s.secretExact===s.secretCode.length-1?6:s.secretExact>=Math.ceil(s.secretCode.length/2)?3:0;
     s.secretSubmitted=true;
+    setTimeout(()=>{if(session===s&&s.step===stageIndex)goToStep(s,3)},100);
     return ok({ok:true});
    }
    if(name==='qwiz_vote_boost'){const choice=args.p_choice;if(['support','sabotage'].includes(choice)){s.previewStrategy=choice;s.previewBoostChoice=null;}else s.previewBoostChoice=choice;return ok({ok:true});}
@@ -402,6 +403,8 @@ window.QwizCardSandbox=(()=>{
   if(!data){for(const [f,m] of [[student,'QwizStudentPreview'],[projector,'QwizAudiencePreview']]){f.contentWindow?.[m]?.clear();delete f.dataset.scene;}return false;}
   const method=audience?'QwizAudiencePreview':'QwizStudentPreview';
   const key=[s.previewId,s.draw,current.kind,current.i??''].join('/');
+  const other=audience?student:projector;
+  if(other.dataset.scene&&other.dataset.scene!==key){other.contentWindow?.[audience?'QwizStudentPreview':'QwizAudiencePreview']?.clear();delete other.dataset.scene;}
   function show(){
    if(session!==s||frame.hidden||frame.dataset.scene===key)return;
    const api=frame.contentWindow?.[method];if(!api)return;
@@ -430,7 +433,7 @@ window.QwizCardSandbox=(()=>{
   dialog.toggleAttribute('data-standard-preview',true);
   if(current.kind==='secret-show'&&s.secretCode?.length){
    s.secretShowStart ||= Date.now();
-   s.secretTimer=setTimeout(()=>{if(session===s&&s.step===1)paint()},Math.max(20,s.secretShowStart+SECRET_PREPARE_MS+SECRET_DISPLAY_MS-Date.now()+10));
+   s.secretTimer=setTimeout(()=>{if(session===s&&s.step===1)paint()},Math.max(1,s.secretShowStart+SECRET_PREPARE_MS+SECRET_DISPLAY_MS-Date.now()));
   }
   const visibleStep=s.step+':'+s.view;
   const changed=s.visibleStep!==visibleStep;s.visibleStep=visibleStep;

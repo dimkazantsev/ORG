@@ -21,7 +21,13 @@ test('all resilience code parses and new builds are referenced',()=>{
 test('teacher card sandbox uses read-only question retrieval without writing gameplay state',()=>{
  const sandbox=read('card-sandbox.js');
  assert.doesNotMatch(sandbox,/\.rpc\s*\(/);
- assert.doesNotMatch(sandbox,/qwiz_party_control|qwiz_prepare_room|qwiz_arcade_action|qwiz_vote_boost/);
+ assert.doesNotMatch(sandbox,/qwiz_party_control|qwiz_prepare_room|qwiz_arcade_action|supabase\.createClient|fetch\([^)]*supabase/);
+ assert.match(sandbox,/async\(name,args=\{\},audience=false\)=>/);
+ assert.match(sandbox,/if\(audience\)return \{data:null,error:/);
+ assert.match(sandbox,/name==='qwiz_vote_boost'.*s\.previewStrategy/);
+ const app=read('app.js'),presenter=read('presenter.js');
+ assert.match(app,/if\(typeof previewRpc==='function'\)return previewRpc\(name,args,false\)/);
+ assert.match(presenter,/typeof previewRpc==='function'\?previewRpc\(name,args,true\)/);
  assert.match(sandbox,/cardPlaySteps/);
 });
 test('geography test mode never reads player state or writes server-side answers',()=>{

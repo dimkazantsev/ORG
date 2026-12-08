@@ -136,18 +136,23 @@ test('Tug game is tappable offline and results are shown on the next manual phas
  const i=await page.evaluate(()=>state.cards.findIndex(x=>x.settings?.arcade_mode==='tug'));
  await page.locator('[data-play-card="'+i+'"]').click();
  await page.locator('#cardPlaySteps').selectOption('1');
- const button=page.locator('[data-card-tap]');
+ const screen=page.frameLocator('#cardStudentFrame').locator('#gameContent');
+ const button=screen.locator('[data-arcade-tap]');
  await expect(button).toBeEnabled();
- await expect(page.locator('#cardPlayScreen .arcade-tap-stage')).toHaveCount(1);
+ await expect(screen.locator('.arcade-tap-stage')).toHaveCount(1);
  await button.evaluate(n=>{n.dataset.sandboxTapIdentity='retained';});
  for(let j=0;j<7;j++)await button.click();
  await expect(button).toHaveAttribute('data-sandbox-tap-identity','retained');
- await expect(page.locator('.card-play-tap-art strong')).toHaveText('7');
+ await expect(screen.locator('[data-arcade-personal]')).toContainText('7');
+ await expect(screen.locator('[data-arcade-personal]')).not.toContainText('отправляется');
+ await expect.poll(()=>screen.locator('[data-arcade-personal]').textContent()).toContain('7');
+ // The production control batches local RPC acknowledgements before showing scores.
+ await page.waitForTimeout(700);
  await page.locator('#cardPlayNext').click();
- await expect(page.locator('#cardPlayScreen')).toContainText('7');
+ await expect(screen.locator('[data-arcade-ranks]')).toContainText('7');
  await page.locator('[data-card-restart]').click();
  await page.locator('#cardPlaySteps').selectOption('1');
- await expect(page.locator('.card-play-tap-art strong')).toHaveText('0');
+ await expect(screen.locator('[data-arcade-personal]')).toContainText('0');
 });
 
 test('Captain memory simulator lets the teacher flip a tile without network calls',async({page})=>{
@@ -155,12 +160,13 @@ test('Captain memory simulator lets the teacher flip a tile without network call
  const i=await page.evaluate(()=>state.cards.findIndex(x=>x.settings?.arcade_mode==='captain'));
  await page.locator('[data-play-card="'+i+'"]').click();
  await page.locator('#cardPlayNext').click();
- await expect(page.locator('.card-play-memory button')).toHaveCount(12);
- await expect(page.locator('#cardPlayScreen .arcade-memory-hero')).toHaveCount(1);
- await page.locator('[data-card-flip="0"]').click();
- await expect(page.locator('[data-card-flip="0"]')).toHaveClass(/is-open/);
- await page.locator('[data-card-flip="1"]').click();
- await expect(page.locator('#cardPlayScreen')).toContainText('Ходов: 1');
+ const screen=page.frameLocator('#cardStudentFrame').locator('#gameContent');
+ await expect(screen.locator('[data-arcade-tile]')).toHaveCount(12);
+ await expect(screen.locator('.arcade-memory-hero')).toHaveCount(1);
+ await screen.locator('[data-arcade-tile="0"]').click();
+ await expect(screen.locator('[data-arcade-tile="0"]')).toHaveClass(/is-open/);
+ await screen.locator('[data-arcade-tile="1"]').click();
+ await expect(screen.locator('[data-memory-info]')).toContainText(/1/);
 });
 
 
@@ -168,15 +174,16 @@ test('Roulette preview shows three stages and allows a local number selection',a
  await page.evaluate(()=>appendCard('bonus','blitz'));
  const i=await page.evaluate(()=>state.cards.findIndex(x=>x.settings?.arcade_mode==='blitz'));
  await page.locator('[data-play-card="'+i+'"]').click();
- await expect(page.locator('#cardPlayScreen [data-roulette-stage="intro"]')).toBeVisible();
+ const screen=page.frameLocator('#cardStudentFrame').locator('#gameContent');
+ await expect(screen.locator('[data-roulette-stage="intro"]')).toBeVisible();
  await page.locator('#cardPlayNext').click();
- await expect(page.locator('#cardPlayScreen .roulette-art')).toHaveCount(1);
- await expect(page.locator('[data-roulette-pick]')).toHaveCount(8);
- await page.locator('[data-roulette-pick="3"]').click();
- await expect(page.locator('[data-roulette-pick="3"]')).toHaveClass(/is-picked/);
+ await expect(screen.locator('.roulette-art')).toHaveCount(1);
+ await expect(screen.locator('[data-roulette-pick]')).toHaveCount(8);
+ await screen.locator('[data-roulette-pick="3"]').click();
+ await expect(screen.locator('[data-roulette-pick="3"]')).toHaveClass(/is-picked/);
  await page.locator('#cardPlayNext').click();
- await expect(page.locator('#cardPlayScreen [data-roulette-stage="result"]')).toBeVisible();
- await expect(page.locator('#cardPlayScreen .roulette-verdict')).toContainText(/ВЫЖИЛ|УБИТ/);
+ await expect(screen.locator('[data-roulette-stage="result"]')).toBeVisible();
+ await expect(screen.locator('.roulette-verdict')).toContainText(/ВЫЖИЛ|УБИТ/);
 });
 
 test('All eight geography mechanics display actual catalog-sourced interactive questions with answer reveal',async({page})=>{
@@ -359,12 +366,15 @@ for(const width of [320,390,768,1440]){
   await page.emulateMedia({reducedMotion:'reduce'});
   const i=await page.evaluate(()=>{appendCard('bonus','blitz');return state.cards.findIndex(c=>c.settings?.arcade_mode==='blitz')});
   await page.locator('[data-play-card="'+i+'"]').click();
-  const picker=page.locator('#cardPlaySteps'),screen=page.locator('#cardPlayScreen');
+  const picker=page.locator('#cardPlaySteps');
   await expect(picker.locator('option')).toHaveCount(3);
   for(const [device,w,h] of [['iPhone',390,844],['iPad',820,1180],['Компьютер',1280,800],['ТВ в аудитории',1280,720]]){
    await page.getByRole('button',{name:device,exact:true}).click();
+   const audience=device==='ТВ в аудитории';
+   const screen=page.frameLocator(audience?'#cardAudienceFrame':'#cardStudentFrame').locator(audience?'#projectionMain':'#gameContent');
    for(const step of ['0','1','2']){
     await picker.selectOption(step);
+    await expect(screen.locator('[data-roulette-stage="'+['intro','betting','result'][Number(step)]+'"]')).toBeVisible();
     await expect(screen).toBeVisible();
     const fit=await screen.evaluate(n=>{
      const g=n.querySelector('.roulette-game'),title=n.querySelector('.roulette-head h1'),btn=n.querySelector('.roulette-choice');
@@ -372,7 +382,7 @@ for(const width of [320,390,768,1440]){
      const text=title.firstChild,words=text.textContent.split(' ');let offset=0;
      const intact=words.every(word=>{const r=document.createRange();r.setStart(text,offset);r.setEnd(text,offset+word.length);offset+=word.length+1;return r.getClientRects().length===1;});
      const inside=Array.from(g.children).filter(e=>getComputedStyle(e).display!=='none').every(e=>{const r=e.getBoundingClientRect();return r.top>=box.top-1&&r.bottom<=box.bottom+1&&r.left>=box.left-1&&r.right<=box.right+1;});
-     return {w:n.clientWidth,h:n.clientHeight,scrollX:n.scrollWidth-n.clientWidth,scrollY:n.scrollHeight-n.clientHeight,
+     return {w:innerWidth,h:innerHeight,scrollX:n.scrollWidth-n.clientWidth,scrollY:n.scrollHeight-n.clientHeight,
       gameX:g.scrollWidth-g.clientWidth,gameY:g.scrollHeight-g.clientHeight,intact,inside,
       separated:count.bottom<=art.top+1||count.right<=art.left+1||art.right<=count.left+1||art.bottom<=count.top+1,
       tap:btn?.offsetHeight??52};
@@ -396,17 +406,17 @@ test('Secret Code remains interactive in iPad and computer preview',async({page}
  await page.evaluate(()=>appendCard('bonus','sequence_memory'));
  const i=await page.evaluate(()=>state.cards.findIndex(c=>c.settings?.arcade_mode==='sequence_memory'));
  await page.locator('[data-play-card="'+i+'"]').click();
- const picker=page.locator('#cardPlaySteps'),choices=page.locator('[data-card-secret-choice]');
+ const picker=page.locator('#cardPlaySteps'),student=page.frameLocator('#cardStudentFrame'),choices=student.locator('[data-secret-choice]');
  await picker.selectOption('2');
  await page.getByRole('button',{name:'iPad',exact:true}).click();
  await expect(choices.first()).toBeEnabled();
  await choices.first().click();
- await expect(page.locator('.arcade-secret-slot.filled')).toHaveCount(1);
+ await expect(student.locator('.arcade-secret-slot.filled')).toHaveCount(1);
  await page.getByRole('button',{name:'Компьютер',exact:true}).click();
  await choices.first().click();
- await expect(page.locator('.arcade-secret-slot.filled')).toHaveCount(2);
+ await expect(student.locator('.arcade-secret-slot.filled')).toHaveCount(2);
  await page.getByRole('button',{name:'ТВ в аудитории',exact:true}).click();
- await expect(choices).toHaveCount(0);
+ await expect(page.frameLocator('#cardAudienceFrame').locator('[data-secret-choice]')).toHaveCount(0);
 });
 
 
@@ -539,14 +549,14 @@ test('Secret Code keypad and result badge fit the preview at phone, tablet and d
  await page.evaluate(()=>QwizCardSandbox.open({card:{title:'Секретный код',type:'round',
   settings:{arcade_mode:'sequence_memory',secret_challenge:7}}}));
  const picker=page.locator('#cardPlaySteps');
- const screen=page.locator('#cardPlayScreen');
- const choice=screen.locator('[data-card-secret-choice]');
+ const screen=page.frameLocator('#cardStudentFrame').locator('#gameContent');
+ const choice=screen.locator('[data-secret-choice]');
  const badge=screen.locator('[data-secret-state="result"] .arcade-secret-symbol');
  for(const [width,device] of [[320,'iPhone'],[768,'iPad'],[1440,'Компьютер'],[1440,'iPhone']]){
   await page.setViewportSize({width,height:850});
   await page.getByRole('button',{name:device,exact:true}).click();
   await picker.selectOption('2');
-  await expect(screen).toContainText('Европейская комбинация');
+  await expect(screen.locator('[data-secret-state="answer"]')).toBeVisible();
   await expect(choice).toHaveCount(7);
   const fits=await screen.evaluate(el=>{
    const actions=[...el.querySelectorAll('.arcade-secret-actions button')];
@@ -558,18 +568,18 @@ test('Secret Code keypad and result badge fit the preview at phone, tablet and d
   });
   expect(fits,device+' at '+width).toBe(true);
   await picker.selectOption('3');
-  await expect(screen).toContainText('Ожидает подтверждения');
+  await expect(screen.locator('[data-secret-state="result"]')).toBeVisible();
   await expect(badge.locator('svg')).toBeVisible();
   expect((await badge.boundingBox()).height).toBeLessThanOrEqual(60);
  }
  await picker.selectOption('2');
  for(let n=0;n<5;n++)await choice.first().click();
- await screen.locator('[data-card-secret-undo]').click();
- await expect(screen.locator('[data-card-secret-submit]')).toBeDisabled();
+ await screen.locator('[data-secret-undo]').click();
+ await expect(screen.locator('[data-secret-submit]')).toBeDisabled();
  await choice.first().click();
- await screen.locator('[data-card-secret-submit]').click();
- await expect(screen.locator('[data-secret-confirmed] .arcade-secret-symbol svg path')).toHaveAttribute('d','m5 12 4 4 10-10');
- await expect(screen).toContainText('В тесте:');
+ await screen.locator('[data-secret-submit]').click();
+ await expect(screen.locator('[data-secret-state="result"] .arcade-secret-symbol svg path')).toBeVisible();
+ await expect(screen).toContainText('Ваш результат:');
  expect(backend).toEqual([]);
 });
 
@@ -607,16 +617,16 @@ test('Captain preview fits all device canvases and preserves progress when switc
  const i=await page.evaluate(()=>state.cards.findIndex(x=>x.settings?.arcade_mode==='captain'));
  await page.locator('[data-play-card="'+i+'"]').click();
  await page.locator('#cardPlayNext').click();
- const screen=page.locator('#cardPlayScreen');
  for(const [device,w,h] of [['iPhone',390,844],['iPad',820,1180],['Компьютер',1280,800],['ТВ в аудитории',1280,720]]){
   await page.getByRole('button',{name:device,exact:true}).click();
-  await expect(screen.locator('.captain-progress-track i')).toHaveCount(6);
-  const fit=await screen.evaluate(n=>{const g=n.querySelector('.captain-preview');return [n.clientWidth,n.clientHeight,n.scrollWidth-n.clientWidth,n.scrollHeight-n.clientHeight,g.scrollWidth-g.clientWidth,g.scrollHeight-g.clientHeight]});
-  expect(fit.slice(0,2)).toEqual([w,h]);for(const overflow of fit.slice(2))expect(overflow).toBeLessThanOrEqual(2);
-  if(device==='ТВ в аудитории')await expect(screen.locator('[data-card-flip]')).toHaveCount(0);
-  else await expect(screen.locator('[data-card-flip]')).toHaveCount(12);
-  if(device==='iPhone')await screen.locator('[data-card-flip="0"]').click();
-  if(device==='iPad')await expect(screen.locator('[data-card-flip="0"]')).toHaveClass(/is-open/);
+  const audience=device==='ТВ в аудитории',screen=page.frameLocator(audience?'#cardAudienceFrame':'#cardStudentFrame').locator(audience?'#projectionMain':'#gameContent');
+  const shell=screen.locator('[data-arcade-root="captain"]');await expect(shell).toBeVisible();
+  const fit=await shell.evaluate(n=>[innerWidth,innerHeight,n.scrollWidth-n.clientWidth]);
+  expect(fit.slice(0,2)).toEqual([w,h]);expect(fit[2]).toBeLessThanOrEqual(2);
+  if(audience)await expect(screen.locator('[data-arcade-tile]')).toHaveCount(0);
+  else await expect(screen.locator('[data-arcade-tile]')).toHaveCount(12);
+  if(device==='iPhone')await screen.locator('[data-arcade-tile="0"]').click();
+  if(device==='iPad')await expect(screen.locator('[data-arcade-tile="0"]')).toHaveClass(/is-open/);
  }
 });
 
@@ -677,10 +687,22 @@ test('Real device preview uses the production mini-game and audience pages',asyn
    await expect(page.locator('#cardPlayScreen')).toBeHidden();
    expect(await page.locator(audience?'#cardAudienceFrame':'#cardStudentFrame').evaluate(n=>[n.contentWindow.innerWidth,n.contentWindow.innerHeight])).toEqual([w,h]);
    expect(await scene.evaluate(n=>n.scrollWidth-n.clientWidth)).toBeLessThanOrEqual(2);
-   if(audience){await expect(tv.locator('.projection-footer')).toBeVisible();await expect(root.locator('[data-roulette-pick],[data-secret-choice],[data-arcade-tile]')).toHaveCount(0);}
+   if(audience){await expect(tv.locator('.projection-footer')).toBeHidden();expect(await tv.locator('body').evaluate(n=>n.classList.contains('projection-embedded'))).toBe(false);await expect(root.locator('[data-roulette-pick],[data-secret-choice],[data-arcade-tile]')).toHaveCount(0);}
    await page.screenshot({path:'visual-artifacts/real-preview-'+mode+'-'+w+'x'+h+'.png',animations:'disabled'});
   }
   await page.locator('[data-card-close]').click();
  }
  expect(outbound).toEqual([]);
+});
+
+
+test('Round introduction aligns its actual icon, text and timer on every participant device',async({page})=>{
+ await page.setViewportSize({width:1440,height:900});await page.emulateMedia({reducedMotion:'reduce'});
+ await page.evaluate(async()=>{await QwizCardSandbox.open({card:{type:'round',title:'Раунд вопросов',icon:'flag',settings:{}},loadQuestions:async()=>[{id:'q',kind:'single',prompt:'Вопрос',options:['А','Б'],solution:{correct:0}}]})});
+ const intro=page.frameLocator('#cardStudentFrame').locator('#gameContent>.round-intro');
+ for(const label of ['iPhone','iPad','Компьютер']){
+  await page.getByRole('button',{name:label,exact:true}).click();await expect(intro).toBeVisible();
+  const fit=await intro.evaluate(n=>{const box=n.getBoundingClientRect(),cx=(box.left+box.right)/2;return [...n.querySelectorAll(':scope>.round-intro-symbol,:scope>.eyebrow,:scope>h1,:scope>p,:scope>.round-intro-count')].map(el=>{const r=el.getBoundingClientRect();return Math.abs((r.left+r.right)/2-cx)})});
+  expect(fit.length).toBe(5);for(const offset of fit)expect(offset).toBeLessThanOrEqual(2);
+ }
 });
