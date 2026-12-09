@@ -936,15 +936,29 @@ window.QwizArcade=(()=>{
      if(error)throw error;
      if(ui.player&&!ui.player.closed)await fetchState(ui.player);
      else{
-      const result=await wallet.client.rpc('qwiz_party_arcade',{p_code:wallet.code});
-      if(result.error)throw result.error;
-      paintWallet(result.data);
+      const code=wallet.code;
+      const data=await readSnapshot(wallet.client,code,()=>wallet.code===code);
+      if(wallet.code===code)paintWallet(data);
      }
     }catch(error){const node=el.querySelector('.arcade-bonus-ballot-note');
      if(node)node.textContent=error?.message||'Голос не принят';}
     finally{wallet.voteBusy=false;if(item.isConnected)item.disabled=false}
    });
   }
+ }
+ async function readSnapshot(client,code,current=()=>true){
+  const call=name=>client.rpc(name,{p_code:code});
+  let result=await call('qwiz_party_arcade_read');
+  if(result.error?.code==='PGRST202'||result.error?.code==='42883')result=await call('qwiz_party_arcade');
+  if(result.error)throw result.error;
+  if(result.data?._write_required&&current()){
+   const prepared=await call('qwiz_arcade_prepare');
+   if(prepared.error)throw prepared.error;
+   if(current())result=await call('qwiz_party_arcade_read');
+   if(result.error)throw result.error;
+  }
+  if(!current()||result.data?._write_required)throw Error('Раунд синхронизируется');
+  return result.data;
  }
  async function syncWallet(s,ctx){
   if(!s?.code||!ctx?.client)return;
@@ -961,5 +975,5 @@ window.QwizArcade=(()=>{
  // An interrupted mobile connection must not require a page reload.
  window.addEventListener('online',()=>{for(const tr of Object.values(ui)){if(tr&&!tr.closed){fetchState(tr);if(tr.batch&&!tr.sending)flush(tr);}}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){for(const tr of Object.values(ui)){if(tr&&!tr.closed)fetchState(tr);}}});
- return {isArcade,mountPlayer,mountProjector,mountHost,hostSnapshot,syncWallet,stop,previewArt:mode=>mode==='blitz'?rouletteArt(null,false):art(mode),rouletteMarkup,captainProgressMarkup,captainTileMarkup};
+ return {isArcade,mountPlayer,mountProjector,mountHost,hostSnapshot,readSnapshot,syncWallet,stop,previewArt:mode=>mode==='blitz'?rouletteArt(null,false):art(mode),rouletteMarkup,captainProgressMarkup,captainTileMarkup};
 })();
