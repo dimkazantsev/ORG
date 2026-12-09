@@ -388,7 +388,7 @@ window.QwizCardSandbox=(()=>{
      roulette:roulette?{stage,blocked_count:s.rouletteBlocked.length,blocked_slots:done?s.rouletteBlocked:null,accepted:s.roulettePick?1:0,eligible_count:1,survived:done&&s.roulettePick&&!s.rouletteBlocked.includes(s.roulettePick)?1:0,eliminated:done&&s.roulettePick&&s.rouletteBlocked.includes(s.roulettePick)?1:0,can_pick:!audience,my_pick:audience?null:s.roulettePick,my_result:!s.roulettePick?'no_pick':s.rouletteBlocked.includes(s.roulettePick)?'eliminated':'survived'}:null};
    };
    const ok=data=>({data,error:null});
-   if(name==='qwiz_party_arcade')return ok(snapshot());
+   if(name==='qwiz_party_arcade_read'||name==='qwiz_party_arcade')return ok(snapshot());
    if(name==='qwiz_secret_code_state')return ok(secret());
    if(audience)return {data:null,error:{message:'Общий экран только для просмотра'}};
    if(name==='qwiz_roulette_pick'){s.roulettePick=Number(args.p_slot);return ok({ok:true});}
