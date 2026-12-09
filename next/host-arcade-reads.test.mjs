@@ -16,7 +16,7 @@ function setup(a=arcade,w=workspace){
  const arcadePanel={hidden:false,querySelector:()=>null};
  const document={hidden:false,get visibilityState(){return this.hidden?'hidden':'visible'},addEventListener(name,fn){listener[name]=fn}};
  const client={rpc(method,{p_code}){
-   assert.equal(method,'qwiz_party_arcade');
+   assert.equal(method,a.includes("call('qwiz_party_arcade_read')")?'qwiz_party_arcade_read':'qwiz_party_arcade');
    readTimes.push(now);hostPolls++;
    if(hold){const pending=hold;hold=null;return pending;}
    return Promise.resolve(fail?{error:Error('Offline')}:{data:{mode:roomState.activity.settings.arcade_mode,card_position:snapshotCard,running:true,ends_at:new Date(now+90000).toISOString(),server_now:new Date(now).toISOString(),teams:[{name:p_code,points:snapshotCard}]}});
@@ -34,6 +34,7 @@ function setup(a=arcade,w=workspace){
   }
  };
  runInNewContext(a,env);
+ env.QwizArcade=env.window.QwizArcade;
  const body=w.slice(w.indexOf('let moderatorDeckRefreshAt=0;'),w.indexOf('function moderatorSlideMarkup'));
  const api=runInNewContext(body+';({updateModeratorLiveStats,refresh:typeof refreshModeratorArcadeSlide==="function"?refreshModeratorArcadeSlide:undefined})',env);
  function mount(){env.window.QwizArcade.mountHost(arcadePanel,state.room,client,api.refresh);}
@@ -102,7 +103,7 @@ test('A late response from another room cannot populate the moderator slide',asy
  await settle();assert.doesNotMatch(f.target.innerHTML,/wrong room/);
  assert.equal(f.env.window.QwizArcade.hostSnapshot(f.state.room,{}),null);
 });
-test('Geography keeps its own RPC; unmounted arcade keeps the old fallback',async()=>{
+test('Geography keeps its own RPC; unmounted arcade keeps a dedicated snapshot fallback',async()=>{
  const f=setup();f.switchRoom(room('BB22CC44','russia_map'));f.mount();
  await f.update(f.state.room);
  assert.equal(f.geo,1);assert.equal(f.reads,0);assert.match(f.target.innerHTML,/решено заданий/);

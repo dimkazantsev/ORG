@@ -1,6 +1,6 @@
 /* КВИЗ-ПРИЗ PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-20261209-postgres-rw-v5-sync';
+const VERSION='qwiz-pwa-shell-20261209-postgres-rw-v6';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const FRAMES=VERSION+'-frames';

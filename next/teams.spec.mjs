@@ -18,8 +18,9 @@ async function mock(page,room,{host=true,registered=false}={}){
  if(name==='qwiz_studio'&&args.p_action==='questions')return {data:{items:[],total:0}};
  if(name==='qwiz_host_rooms')return {data:[{code:s.code,title:s.title,phase:s.phase,players:s.players.length,teams:s.teams.length}]};
  if(name==='qwiz_prepare_room')return {data:{code:s.code,room_id:s.room_id,total_questions:s.total,issues:s.setup_issues}};
+ if(name==='qwiz_party_state_read')return {data:{...s,_transition:{action:'none'}}};
  if(name==='qwiz_party_state')return {data:s};
- if(name==='qwiz_party_projection')return {data:{...s,team_lobby:s.team_lobby||{mode:'random',confirmed:true,team_count:s.teams.length,captain_count:0,captains_ready:false},players:[],lobby_teams:s.teams.map(t=>({...t,members:s.players.filter(p=>p.team_id===t.id).length}))}};
+ if(name==='qwiz_party_projection_read'||name==='qwiz_party_projection')return {data:{...s,_transition:{action:'none'},team_lobby:s.team_lobby||{mode:'random',confirmed:true,team_count:s.teams.length,captain_count:0,captains_ready:false},players:[],lobby_teams:s.teams.map(t=>({...t,members:s.players.filter(p=>p.team_id===t.id).length}))}};
  if(name==='qwiz_lobby_action'){
   if(args.p_action==='confirm'&&s.team_lobby?.mode==='random'){
    s.team_lobby.confirmed=true;
