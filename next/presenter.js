@@ -672,7 +672,7 @@ function scheduleProjectionRefresh(){
  if(presenterEventTimer)clearTimeout(presenterEventTimer);
  presenterEventTimer=setTimeout(()=>{presenterEventTimer=null;refresh();},250+Math.floor(Math.random()*350));
 }
-const projectionPollMs=4500;
+const projectionPollMs=6500;
 function scheduleProjectionPoll(delay=projectionPollMs){
  setTimeout(()=>{
   if(!document.hidden&&navigator.onLine){
@@ -680,10 +680,10 @@ function scheduleProjectionPoll(delay=projectionPollMs){
    if(window.QwizNoiseRound?.isNoise(ctx.last)&&window.QwizNoiseRound.healthy('screen',room)&&age<14000){scheduleProjectionPoll(Math.min(projectionPollMs,14000-age));return;}
    // A successful fresh read already covered this timer tick. Keep the
    // fallback deadline anchored to that snapshot, not to the skipped tick.
-   if(age>=0&&age<1200){scheduleProjectionPoll(projectionPollMs-age);return;}
+   if(age>=0&&age<3000){scheduleProjectionPoll(projectionPollMs-age);return;}
    void refresh({queueIfChecking:false});
   }
-  scheduleProjectionPoll();
+  scheduleProjectionPoll(projectionPollMs+Math.floor(Math.random()*900));
  },delay);
 }
 function subscribe(){if(ctx.channel)ctx.client.removeChannel(ctx.channel);
@@ -726,7 +726,7 @@ async function init(){
   if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0&&Date.now()-ctx.lastReleaseAttempt>2600){ctx.lastReleaseAttempt=Date.now();refresh()}}
   if((s.phase==='countdown'||(s.phase==='intermission'&&['card_intro','intro'].includes(s.activity?.type)))&&!s.paused){
    const n=seconds(s.ends_at);if($('countdownNumber'))$('countdownNumber').textContent=n;
-   if(n===0&&Date.now()-ctx.lastReleaseAttempt>750){ctx.lastReleaseAttempt=Date.now();refresh()}
+   if(n===0&&Date.now()-ctx.lastReleaseAttempt>2500){ctx.lastReleaseAttempt=Date.now();refresh()}
   }
  },200);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});

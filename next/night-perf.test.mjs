@@ -7,10 +7,10 @@ const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
 const stage=readFileSync(new URL('./stage.js',import.meta.url),'utf8');
 const pollCode=src=>src.slice(src.indexOf('const periodicPoll='),src.indexOf('if(!cardPreview)setTimeout',src.indexOf('const periodicPoll=')));
 const helper=app.slice(app.indexOf('function recentRoomReadDelay'),app.indexOf('function roomPollOffset'));
-function phone(src,{events=true,oldRoom=false,noise=false}={}){
+function phone(src,{events=true,oldRoom=false,noise=false,mini=false,answered=false}={}){
  let now=0,reads=0,eventReads=0,sequence=0;
  const timers=[];
- const ctx={mode:'game',room:{phase:noise?'intermission':'question'},roomCode:'ABCD0123',connectionEpoch:1,lastRefresh:0};
+ const ctx={mode:'game',room:{phase:noise||mini?'intermission':'question',has_answer:answered,activity:mini?{type:'round',settings:{arcade_mode:'russia_map'}}:null},roomCode:'ABCD0123',connectionEpoch:1,lastRefresh:0};
  const snapshot=()=>{ctx.lastRefresh=now;ctx.lastRefreshCode=ctx.roomCode;ctx.lastRefreshEpoch=ctx.connectionEpoch};
  const setTimeout=(fn,delay)=>timers.push({fn,t:now+delay,sequence:sequence++});
  const DateMock={now:()=>now};const math=Object.create(Math);math.random=()=>1/3;
@@ -82,4 +82,18 @@ test('Healthy noise scene reduces full-room fallback reads without changing norm
   assert.ok(noise<regular/2);
   console.log(`Full room watchdog simulation: ${count} clients, ${regular} -> ${noise}`);
  }
+});
+
+test('Full room fallback is reduced for answered and individual mini-game clients',()=>{
+ for(const count of [6,40]){
+  const reads=opts=>Array.from({length:count},()=>phone(app,{events:false,...opts})).reduce((a,p)=>a+p.advance(60000),0);
+  const regular=reads({}),answered=reads({answered:true}),mini=reads({mini:true});
+  assert.ok(answered<regular);assert.ok(mini<=regular/2);
+  console.log(`60s full-room simulation: ${count} clients, normal ${regular}, answered ${answered}, mini ${mini}`);
+ }
+});
+test('Static geography projector does not issue its discarded RPC',()=>{
+ const geo=readFileSync(new URL('./russia-geo.js',import.meta.url),'utf8');
+ const screen=geo.slice(geo.indexOf('function mountProjector'),geo.indexOf('function stop(kind)'));
+ assert.doesNotMatch(screen,/\.rpc\(/);assert.doesNotMatch(screen,/setInterval\(/);
 });

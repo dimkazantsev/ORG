@@ -101,7 +101,7 @@ window.QwizArcade=(()=>{
       tr.memoryKey=null;if(tr.memory)tr.memory.runId+=1;tr.memory=null;tr.lastJumpTarget=null;tr.gameBusy=false;tr.visualTapCount=0;tr.localTaps=0;tr.secretAnswer=[];tr.secretState=null;
      if(tr.flushTimer){clearTimeout(tr.flushTimer);tr.flushTimer=null;}
    }
-   tr.failures=0;tr.view=data;if(data.mode==='sequence_memory'&&data.secret_code)tr.secretState=data.secret_code;tr.offset=Date.parse(data.server_now)-Date.now();paint(tr);if(tr.kind==='player')paintWallet(data);
+   tr.failures=0;tr.lastRead=Date.now();tr.view=data;if(data.mode==='sequence_memory'&&data.secret_code)tr.secretState=data.secret_code;tr.offset=Date.parse(data.server_now)-Date.now();paint(tr);if(tr.kind==='player')paintWallet(data);
     if(tr.kind==='host')tr.observe?.();
   }catch(e){tr.failures=(tr.failures||0)+1;const status=tr.root?.querySelector('[data-arcade-personal]');if(status)status.textContent='Связь с серверным таймером прервана. Повторяем подключение…';showMessage(tr,e.message||'Состояние игры недоступно',true);
     if(!tr.closed&&tr.kind==='host')tr.observe?.();
@@ -692,7 +692,7 @@ window.QwizArcade=(()=>{
   const poll=()=>{if(tr.closed)return;const base=tr.view?.mode==='blitz'?(tr.kind==='player'?2400:3300):tr.view?.vote?.open?(tr.kind==='player'?2400:3200):tr.kind==='player'?6200:tr.kind==='screen'?4800:tr.observe?5500:7000;
    const retry=Math.min(20000,base*Math.pow(1.6,Math.min(tr.failures||0,4)));
    tr.interval=setTimeout(async()=>{if(tr.closed)return;
-    if(navigator.onLine&&document.visibilityState!=='hidden')await fetchState(tr);
+    if(navigator.onLine&&document.visibilityState!=='hidden'&&Date.now()-(tr.lastRead||0)>=Math.min(base/2,2200))await fetchState(tr);
     poll();
    },retry+Math.floor(Math.random()*900));};
   fetchState(tr);poll();window.QwizSecretCode?.start(tr);

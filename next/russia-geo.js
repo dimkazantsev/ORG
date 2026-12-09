@@ -203,11 +203,16 @@
        roundState(t);
      }},1770);
    }
-   t.view=data;
+   t.view=data;t.receivedAt=Date.now();t.failures=0;
+   // The server returns the previous question's remaining time after an answer.
+   // Reconcile on the next bounded read; never increment the server deadline.
+   t.deadline=t.receivedAt+Math.max(0,Number(data.remaining)||0)*1000;
+   t.lastRead=t.receivedAt;
    if(answer!==null)t.message=data.last_correct?'Верно! +10 очков':'Нет, этот ответ неверный.';
    roundState(t);
   }catch(e){
     if(t.closed||(answer===null&&t.busy))return;
+    if(answer===null){t.failures=(t.failures||0)+1;t.lastRead=Date.now();}
     t.message=e.message||'Нет связи. Попробуйте ещё раз.';
     const notice=t.root?.querySelector('.geo-message');
     if(notice)notice.textContent=t.message;
@@ -258,9 +263,9 @@
  function mountPlayer(root,s,ctx){
   if(s.phase!=='intermission'||s.activity?.settings?.arcade_mode!=='russia_map')return false;
   const key=s.code+':player',existing=sessions.get(key);
-  if(existing&&!existing.closed&&existing.root===root)return true;
+  if(existing&&!existing.closed&&existing.root===root){if(existing.roomPaused!==!!s.paused){existing.roomPaused=!!s.paused;void fetchView(existing);}return true;}
   stop('player');
-  const t={root,client:ctx.client||ctx.db,roomId:s.room_id,kind:'player',closed:false,view:null,busy:false,message:'',mapPending:false,pointers:new Map(),suppressUntil:0,zoomBox:null,selectedRegion:null,lastAnswer:null,feedbackUntil:0,revealQuestion:null,renderKey:null,gestureMoved:false,focusKey:null};sessions.set(key,t);
+  const t={root,client:ctx.client||ctx.db,roomId:s.room_id,roomPaused:!!s.paused,kind:'player',closed:false,view:null,busy:false,message:'',mapPending:false,pointers:new Map(),suppressUntil:0,zoomBox:null,selectedRegion:null,lastAnswer:null,feedbackUntil:0,revealQuestion:null,renderKey:null,gestureMoved:false,focusKey:null};sessions.set(key,t);
   root.innerHTML='<section class="geo-game"><h2>Карта России</h2><p>Готовим вашу индивидуальную карту…</p></section>';
   t.onClick=e=>{
    if(e.target.closest('[data-geo-map-retry]')){t.mapError=false;t.message='Повторяем загрузку карты…';roundState(t);return}
@@ -361,7 +366,19 @@
   root.addEventListener('keydown',t.onKeyDown);
 
   fetchView(t);
-  t.interval=setInterval(()=>{if(document.hidden||t.busy)return;if(t.view?.remaining>0)t.view.remaining-=1; if(t.view){const foot=root.querySelector('.geo-footer>span');if(foot)foot.textContent='Осталось '+Math.max(0,t.view.remaining)+' сек.';} if(!t.view||t.view.remaining<=1||t.view.remaining%2===0)fetchView(t)},1000);
+  t.pollOffset=350+Math.floor(Math.random()*850);
+  t.interval=setInterval(()=>{
+   if(document.hidden||t.busy||!navigator.onLine||t.closed)return;
+   const now=Date.now(),v=t.view;
+   if(v&&!v.paused&&!t.roomPaused&&Number.isFinite(t.deadline)){
+    const left=Math.max(0,Math.ceil((t.deadline-now)/1000));
+    if(v.remaining!==left){v.remaining=left;const foot=root.querySelector('.geo-footer>span');if(foot)foot.textContent='Осталось '+left+' сек.';}
+   }
+   if(v&&(v.finished||v.active===false))return;
+   const age=now-(t.lastRead||0);
+   const cadence=t.failures?Math.min(15000,4000*2**Math.min(2,t.failures-1)):4000;
+   if(age>=cadence+t.pollOffset||(!t.failures&&v&&!v.paused&&!t.roomPaused&&v.remaining===0&&age>=t.pollOffset+500))void fetchView(t);
+  },250);
   return true;
  }
  function mountProjector(root,s,client){
@@ -372,12 +389,9 @@
   root.innerHTML='<section class="geo-projector"><span class="geo-kicker">ГЕОГРАФИЧЕСКИЙ РАУНД</span><h1>'+esc(s.activity?.title||'Карта России')+'</h1><p>У каждого игрока — индивидуальная карта и случайные задания.</p>'+
    '<div class="round-live-art" aria-hidden="true"><svg viewBox="0 0 240 160" fill="none"><circle cx="120" cy="80" r="65" fill="#e8ddfc"/><path d="M120 20C93 20 72 41 72 67c0 35 48 74 48 74s48-39 48-74c0-26-21-47-48-47Z" fill="#9c73e8" stroke="#6a39bd" stroke-width="4"/><circle cx="120" cy="67" r="19" fill="#fff"/></svg></div>'+
    '<p>Найдите регион, столицу, флаг, контур или соседа на своём телефоне. Ответы на общий экран не выводятся.</p></section>';
-  const update=async()=>{if(t.closed||!t.root.isConnected)return;
-   const {data,error}=await client.rpc('qwiz_geo_projection',{p_code:s.code});if(error||!data?.active)return;
-   const set=(id,x)=>{const n=document.getElementById(id);if(n)n.textContent=x};
-   // Public scene stays still; authoritative room transitions remain server-driven.
-  };
-  update();t.interval=setInterval(update,3500);return true;
+  // This static scene does not consume geo projection data. The room watchdog
+  // already advances the authoritative round; no additional RPC is needed.
+  return true;
  }
  function stop(kind){for(const [key,t] of sessions){if(t.kind!==kind)continue;t.closed=true;clearInterval(t.interval);if(t.feedbackTimer)clearTimeout(t.feedbackTimer);if(t.onClick)t.root?.removeEventListener('click',t.onClick);for(const [event,handler] of [['pointerdown',t.onPointerDown],['pointermove',t.onPointerMove],['pointerup',t.onPointerUp],['pointercancel',t.onPointerUp],['wheel',t.onWheel],['keydown',t.onKeyDown]])if(handler)t.root?.removeEventListener(event,handler);sessions.delete(key)}}
  function usePreviewGeometry(regions){
