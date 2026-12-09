@@ -2145,7 +2145,7 @@ async function updateModeratorLiveStats(s){
        '<div class="moderator-live-meter"><strong>'+Number(d.remaining||0)+' c</strong><span>осталось</span></div>';
    }else if(['rocket','blitz','tug','captain','sequence_memory'].includes(mode)){
      // Unsupported/unmounted arcade modes still have their original counter.
-     const d=await rpc('qwiz_party_arcade',{p_code:s.code});
+     const d=await QwizArcade.readSnapshot(state.db,s.code,()=>target.isConnected&&state.roomCode===s.code);
      if(!target.isConnected||state.roomCode!==s.code)return;
      renderModeratorArcadeStats(target,d);
    }
@@ -2377,7 +2377,7 @@ function insightRoomSnapshot(code,force){
  const cached=insightRoomReads.get(code);
  if(cached&&(!force||!cached.done))return cached.read;
  const entry={done:false};
- entry.read=boundedRoomRpc('qwiz_party_state',{p_code:code},'Комната не ответила за 10 секунд.').then(s=>{
+ entry.read=boundedRoomRpc('qwiz_party_state_read',{p_code:code},'Комната не ответила за 10 секунд.').then(s=>{
   if(s?.code!==code||s.phase!=='finished'||s.host!==true)throw Error('Сохранённые итоги комнаты недоступны.');
   entry.done=true;
   return s;
