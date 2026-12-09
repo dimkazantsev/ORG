@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: '22'
       - name: Check room read and retry budgets
-        run: node --test next/host-directory-budget.test.mjs next/host-sync.test.mjs next/projection-reads.test.mjs next/night-perf.test.mjs next/join-entry.test.mjs
+        run: node --test next/host-directory-budget.test.mjs next/host-sync.test.mjs next/projection-reads.test.mjs next/night-perf.test.mjs next/join-entry.test.mjs next/verdict-read.test.mjs
       - name: Install pinned test browser
         run: |
           npm install --no-save --no-package-lock @playwright/test@1.56.1
@@ -29,4 +29,4 @@ jobs:
         run: |
           python3 -m http.server 8080 --bind 127.0.0.1 >/tmp/qwiz-room-recovery-http.log 2>&1 &
           for i in {1..30}; do curl -fsS http://127.0.0.1:8080/next/index.html -o /dev/null && break; sleep .1; done
-          npx playwright test next/join-entry.spec.mjs next/player-resume.spec.mjs next/host-resume.spec.mjs next/player-answer-ownership.spec.mjs next/presenter-room-recovery.spec.mjs next/geo-write-reconcile.spec.mjs next/studio-insights.spec.mjs next/connection-outage.spec.mjs next/sync-40-browser.spec.mjs --workers=2 --reporter=line
+          npx playwright test next/verdict-read.spec.mjs next/join-entry.spec.mjs next/player-resume.spec.mjs next/host-resume.spec.mjs next/player-answer-ownership.spec.mjs next/presenter-room-recovery.spec.mjs next/geo-write-reconcile.spec.mjs next/studio-insights.spec.mjs next/connection-outage.spec.mjs next/sync-40-browser.spec.mjs --workers=2 --reporter=line
