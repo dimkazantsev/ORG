@@ -352,7 +352,9 @@ test('Result lifecycle has automatic expiry with full timeline preview',()=>{
  assert.match(deck,/'russia_map'/);
  assert.match(deck,/FOR slot IN -1\.\.1 LOOP/);
  assert.match(host,/qwiz_geo_projection/);
- assert.match(host,/qwiz_party_arcade/);
+ const arcade=readFileSync(new URL('./arcade.js',import.meta.url),'utf8');
+ assert.match(host,/QwizArcade\.readSnapshot\(/);
+ assert.match(arcade,/qwiz_party_arcade_read/);
  assert.match(host,/moderator-slide-live/);
  assert.match(host,/moderator-mini-map/);
 });
