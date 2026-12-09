@@ -102,3 +102,34 @@ test('Static geography projector does not issue its discarded RPC',()=>{
  const screen=geo.slice(geo.indexOf('function mountProjector'),geo.indexOf('function stop(kind)'));
  assert.doesNotMatch(screen,/\.rpc\(/);assert.doesNotMatch(screen,/setInterval\(/);
 });
+
+test('Host watchdog anchors to the last verified read and retries after a failure',()=>{
+ const src=readFileSync(new URL('./workspace.js',import.meta.url),'utf8');
+ const block=src.slice(src.indexOf('  const hostPoll=()=>{'),src.indexOf("  document.addEventListener('qwiz-noise-boundary'"));
+ let now=0,timers=[],reads=[];
+ const state={roomCode:'ABCD0123',hostRoomVerifiedAt:0,room:{phase:'question'}};
+ const math=Object.create(Math);math.random=()=>0;
+ runInNewContext(block,{state,Math:math,Date:{now:()=>now},document:{hidden:false},navigator:{onLine:true},window:{},
+  setTimeout:(fn,delay)=>{timers.push({fn,t:now+delay});return timers.length;},
+  refreshLive:()=>{reads.push(now);state.hostRoomVerifiedAt=now;state.hostRoomError=null;}});
+ function move(to){while(timers.length&&timers[0].t<=to){const e=timers.shift();now=e.t;e.fn();}now=to;}
+ move(2500);state.hostRoomVerifiedAt=now;move(6500);assert.deepEqual(reads,[]);
+ move(9000);assert.deepEqual(reads,[9000]);
+ state.hostRoomError='Offline';move(15500);assert.deepEqual(reads,[9000,15500]);
+});
+test('Host room subscription is idempotent and events coalesce without starvation',()=>{
+ const src=readFileSync(new URL('./workspace.js',import.meta.url),'utf8');
+ const block=src.slice(src.indexOf('let roomEventTimer=null;'),src.indexOf('function setHostRoomView'));
+ let now=0,reads=[],created=0,removed=0,sequence=0;
+ const timers=new Map();
+ const state={roomCode:'ABCD0123',channel:null,db:{channel(topic){created++;return {topic:'realtime:'+topic,on(){return this;},subscribe(){return this;}}},removeChannel(){removed++;}}};
+ const math=Object.create(Math);math.random=()=>0;
+ const api=runInNewContext(block+'\n({subscribeRoom,scheduleRoomRefresh});',{state,Math:math,Date:{now:()=>now},
+  setTimeout:(fn,delay)=>{const id=++sequence;timers.set(id,{fn,t:now+delay});return id;},clearTimeout:id=>timers.delete(id),
+  refreshLive:()=>reads.push(now)});
+ function move(to){while(true){const next=[...timers].sort((a,b)=>a[1].t-b[1].t)[0];if(!next||next[1].t>to)break;timers.delete(next[0]);now=next[1].t;next[1].fn();}now=to;}
+ api.subscribeRoom(state.roomCode);api.subscribeRoom(state.roomCode);assert.equal(created,1);assert.equal(removed,0);
+ api.scheduleRoomRefresh();move(100);api.scheduleRoomRefresh();move(250);assert.deepEqual(reads,[250]);
+ api.scheduleRoomRefresh();state.roomCode='ABCD0124';api.subscribeRoom(state.roomCode);api.scheduleRoomRefresh();move(500);
+ assert.equal(created,2);assert.equal(removed,1);assert.deepEqual(reads,[250,500]);
+});
