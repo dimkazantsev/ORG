@@ -1,6 +1,6 @@
--- Candidate v2: reject duplicated preflight lookups after the 40-player p95 regression.
+-- Candidate v3: avoid OR/correlated access scans on the normal direct-member path.
 -- Preserve the original authoritative room lock, single eligibility/penalty evaluation,
--- score accounting and early reveal; cache the actor identity once per call.
+-- score accounting and early reveal; cache identity, use indexed direct membership and authorized device fallback.
 -- Deploy only after paired independent-session and full-schema tests.
 SET LOCAL lock_timeout='3s';
 DO $guard$ BEGIN IF md5(pg_get_functiondef('public.qwiz_submit_answer(uuid,jsonb)'::regprocedure)) <> 'a0bfa8a12ebe89c28bca5a193ccbf86b' THEN RAISE EXCEPTION 'Source changed: qwiz_submit_answer'; END IF; END $guard$;
@@ -21,10 +21,15 @@ begin
  then raise exception 'Некорректный формат ответа';end if;
  select * into v_room from public.org_next_rooms where id=p_room for update;
  if not found or v_room.phase<>'question' or ((v_room.ends_at IS NULL AND NOT coalesce(v_room.cinema_mode='waiting' AND v_room.cinema_wait_until>clock_timestamp(),false)) OR v_room.ends_at<=now() OR public.qwiz_party_paused(p_room)) then raise exception 'Время ответа завершено';end if;
+ -- Prefer the unique direct room membership; consult secondary-device grants
+ -- only when the authenticated actor has no direct membership.
  select * into v_player from public.org_next_players p
-  where p.room_id=p_room and (p.user_id=v_actor or exists(
-   select 1 from public.qwiz_player_device_access d where d.room_id=p_room and d.player_id=p.id and d.user_id=v_actor))
- limit 1;
+  where p.room_id=p_room and p.user_id=v_actor;
+ if not found then
+  select p.* into v_player from public.qwiz_player_device_access d
+   join public.org_next_players p on p.id=d.player_id and p.room_id=d.room_id
+   where d.room_id=p_room and d.user_id=v_actor limit 1;
+ end if;
  if not found then raise exception 'Участник не найден';end if;
  if not public.qwiz_answer_eligible(p_room,v_player.id,v_room.question_index) then
   raise exception 'Этот раунд вам недоступен';end if;
