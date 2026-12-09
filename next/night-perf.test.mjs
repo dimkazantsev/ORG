@@ -133,3 +133,26 @@ test('Host room subscription is idempotent and events coalesce without starvatio
  api.scheduleRoomRefresh();state.roomCode='ABCD0124';api.subscribeRoom(state.roomCode);api.scheduleRoomRefresh();move(500);
  assert.equal(created,2);assert.equal(removed,1);assert.deepEqual(reads,[250,500]);
 });
+
+test('Expired phase refresh is discarded after phase change or pause',()=>{
+ const block=app.slice(app.indexOf('function deadlinePhaseKey'),app.indexOf('function updateClocks'));
+ let reads=0,callback=null;
+ const r={code:'ABCD0123',index:1,phase:'question',ends_at:'2026-12-09T12:00:00Z'};
+ const ctx={roomCode:r.code,room:r};
+ const math=Object.create(Math);math.random=()=>0;
+ const schedule=runInNewContext(block+'\nscheduleDeadlineRefresh;',{ctx,Math:math,navigator:{onLine:true},setTimeout:fn=>{callback=fn;return 1},clearTimeout(){},refreshRoom(){reads++}});
+ schedule();ctx.room={...r,phase:'result'};callback();assert.equal(reads,0);
+ schedule();ctx.room={...ctx.room,paused:true};callback();assert.equal(reads,0);
+ ctx.room={...r,index:2};schedule();callback();assert.equal(reads,1);
+});
+test('Arcade watchdog defers a recent successful action snapshot without postponing recovery twice',async()=>{
+ const src=readFileSync(new URL('./arcade.js',import.meta.url),'utf8');
+ const block=src.slice(src.indexOf('const poll=()=>{if(tr.closed)'),src.indexOf('fetchState(tr);poll();window.QwizSecretCode'));
+ let now=0,timers=[],reads=[];
+ const tr={kind:'player',view:{mode:'tug'},lastRead:0,failures:0};
+ const math=Object.create(Math);math.random=()=>0;
+ runInNewContext(block+'\npoll();',{tr,Math:math,Date:{now:()=>now},navigator:{onLine:true},document:{visibilityState:'visible'},setTimeout:(fn,delay)=>{timers.push({fn,t:now+delay});return timers.length;},fetchState:async()=>{reads.push(now);tr.lastRead=now;}});
+ async function move(to){while(timers.length&&timers[0].t<=to){const e=timers.shift();now=e.t;await e.fn();}now=to;}
+ await move(3200);tr.lastRead=now;await move(6200);assert.deepEqual(reads,[]);
+ await move(9400);assert.deepEqual(reads,[9400]);tr.failures=1;await move(15600);assert.deepEqual(reads,[9400,15600]);
+});
