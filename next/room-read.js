@@ -1,6 +1,4 @@
-/* Room reads are pure in ordinary phases; only an overdue transition may call the writer.
- * Legacy intermissions retain their existing initialization and progression path.
- */
+/* Read first in every phase. Legacy fallback is limited to server compatibility. */
 (function(root){
  'use strict';
  function create({read,legacy,leader=false,now=()=>Date.now(),random=()=>Math.random()}){
@@ -8,7 +6,7 @@
   const fallbackMs=2200+Math.floor(random()*1200);
   return async function roomRead({rpc,code,previous,current=()=>true,defer=()=>{}}){
    const call=name=>rpc(name,{p_code:code});
-   if(unavailable||previous?.code===code&&previous.phase==='intermission')return call(legacy);
+   if(unavailable)return call(legacy);
    let result=await call(read);
    if(result?.error?.code==='PGRST202'||result?.error?.code==='42883'){
     unavailable=true;
