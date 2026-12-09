@@ -34,33 +34,34 @@ function fixture(src=source){
  };
  return {move,reads,doc,events,api,fail(v){fail=v;},deadline(n){deadlines=n;},online(v){env.navigator.onLine=v;}};
 }
-test('An event snapshot leaves no duplicate timer read and the fallback returns after 4.5 s',async()=>{
+test('An event snapshot leaves no duplicate timer read and the fallback returns after 6.5 s',async()=>{
  async function scenario(src){
   const f=fixture(src);await f.move(3950);f.api.scheduleProjectionRefresh();await f.move(8600);return f;
  }
  const changed=await scenario(source);
  assert.deepEqual(changed.reads,[4200]);
- await changed.move(8700);assert.deepEqual(changed.reads,[4200,8700]);
+ await changed.move(10699);assert.deepEqual(changed.reads,[4200]);
+ await changed.move(10700);assert.deepEqual(changed.reads,[4200,10700]);
  if(process.env.QWIZ_PROJECTION_BASELINE){
   const before=await scenario(readFileSync(process.env.QWIZ_PROJECTION_BASELINE,'utf8'));
   assert.deepEqual(before.reads,[4200,4500]);
   console.log('same 8.6 s projection fixture: '+before.reads.length+' → 1 projection RPCs');
  }
 });
-test('Quiet projection keeps the 4.5 s fallback',async()=>{
- const f=fixture();await f.move(8999);assert.deepEqual(f.reads,[4500]);
- await f.move(9000);assert.deepEqual(f.reads,[4500,9000]);
+test('Quiet projection keeps the 6.5 s fallback',async()=>{
+ const f=fixture();await f.move(12999);assert.deepEqual(f.reads,[6500]);
+ await f.move(13000);assert.deepEqual(f.reads,[6500,13000]);
 });
 test('A failed refresh clears the deferral; visibility and reconnect are immediate',async()=>{
  const f=fixture();
  await f.move(4070);await f.api.refresh();
  f.fail(true);await f.move(4190);await f.api.refresh();
- f.fail(false);await f.move(4500);
- assert.deepEqual(f.reads,[4070,4190,4500]);
- f.doc.hidden=true;await f.move(9200);assert.equal(f.reads.length,3);
- f.doc.hidden=false;f.events.visibilitychange();await settle();assert.equal(f.reads.at(-1),9200);
- f.online(false);await f.move(9500);f.online(true);f.events.online();await settle();
- assert.equal(f.reads.at(-1),9500);
+ f.fail(false);await f.move(6500);
+ assert.deepEqual(f.reads,[4070,4190,6500]);
+ f.doc.hidden=true;await f.move(13200);assert.equal(f.reads.length,3);
+ f.doc.hidden=false;f.events.visibilitychange();await settle();assert.equal(f.reads.at(-1),13200);
+ f.online(false);await f.move(13500);f.online(true);f.events.online();await settle();
+ assert.equal(f.reads.at(-1),13500);
 });
 test('Deadline and phase-event reads are not deferred by a recent snapshot',async()=>{
  const f=fixture();await f.move(4100);await f.api.refresh();
