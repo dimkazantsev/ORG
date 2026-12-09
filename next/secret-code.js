@@ -82,7 +82,7 @@ window.QwizSecretCode=(()=>{
   else panel.replaceChildren();
  }
  async function refresh(tr){
-  if(tr.closed||tr.secretBusyPoll||tr.fetching||tr.mode!=='sequence_memory'||!tr.view?.running)return;
+  if(tr.closed||tr.secretBusyPoll||tr.mode!=='sequence_memory'||!tr.view?.running)return;
   if(tr.secretState&&!['show','ready','prepare'].includes(tr.secretState.phase))return;
   if(['ready','prepare'].includes(tr.secretState?.phase)&&readyMs(tr,tr.secretState)>120)return;
   // A full room read may already have supplied the current symbol.
@@ -97,7 +97,9 @@ window.QwizSecretCode=(()=>{
   try{
    const {data,error}=await tr.client.rpc('qwiz_secret_code_state',{p_code:tr.code});
    if(error)throw error;
-   if(sameCard(tr,card)&&tr.secretBusyPoll===token&&data&&tr.view?.mode==='sequence_memory')render(tr,data);
+   const expected=Date.parse(tr.secretState?.started_at||''),received=Date.parse(data?.started_at||'');
+   if(sameCard(tr,card)&&tr.secretBusyPoll===token&&data&&tr.view?.mode==='sequence_memory'&&
+     (!Number.isFinite(expected)||!Number.isFinite(received)||expected===received))render(tr,data);
   }catch(_){/* Room snapshot retry takes care of connection errors. */}
   finally{if(tr.secretBusyPoll===token)tr.secretBusyPoll=false}
  }
