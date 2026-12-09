@@ -88,11 +88,13 @@ async function fetchRoomSnapshot(code,timeoutMs=10000){
  if(!ctx.client)throw Error('Нет соединения с игрой.');
  const controller=new AbortController();
  let timer=null;
- const call=(method,args)=>{const request=ctx.client.rpc(method,args);return typeof request?.abortSignal==='function'?request.abortSignal(controller.signal):request;};
+ const client=ctx.client,epoch=ctx.connectionEpoch;
+ const current=()=>ctx.client===client&&ctx.connectionEpoch===epoch&&code===ctx.roomCode&&!controller.signal.aborted;
+ const call=(method,args)=>{const request=client.rpc(method,args);return typeof request?.abortSignal==='function'?request.abortSignal(controller.signal):request;};
  const pending=globalThis.QwizRoomRead
   ?(ctx.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_state_read',legacy:'qwiz_party_state'}))({
-   rpc:call,code,previous:ctx.room,current:()=>code===ctx.roomCode&&!controller.signal.aborted,
-   defer:delay=>{if(code===ctx.roomCode)scheduleRefresh(delay);}
+   rpc:call,code,previous:ctx.room,current,
+   defer:delay=>{if(current())scheduleRefresh(delay);}
   })
   :call('qwiz_party_state',{p_code:code});
  try{
@@ -140,7 +142,7 @@ async function selectPlayerClient(primary,create=false){
  if(!session&&create){const r=await client.auth.signInAnonymously();if(r.error)throw Error(r.error.message);session=r.data.session;if(!session||namedSession(session))throw Error('Не удалось создать сессию участника.')}
  return {client,session};
 }
-function usePlayerClient(client){if(ctx.client!==client){if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.client=client}}
+function usePlayerClient(client){if(ctx.client!==client){if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomReader=null;ctx.client=client}}
 async function ensureAuth(){const primary=await authSession(ctx.teacherClient);const {client,session}=await selectPlayerClient(primary,true);usePlayerClient(client);return session}
 function dataState(room){
  if(room?.activity)room={...room,activity:playerArcadeActivity(room.activity)};
@@ -241,10 +243,13 @@ function signal(event){
 }
 function scheduleRefresh(delay=800){
   if(!ctx.roomCode)return;
- // Coalesce notifications without extending the first pending deadline.
- if(ctx.refreshTimer)return;
- const code=ctx.roomCode;
- ctx.refreshTimer=setTimeout(()=>{ctx.refreshTimer=null;if(code===ctx.roomCode)refreshRoom(false)},delay);
+ // Keep the earliest deadline: reconnect/phase events must preempt slow fallback.
+ const due=Date.now()+delay;
+ if(ctx.refreshTimer&&ctx.refreshTimerDue<=due)return;
+ if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);
+ const code=ctx.roomCode,epoch=ctx.connectionEpoch;
+ ctx.refreshTimerDue=due;
+ ctx.refreshTimer=setTimeout(()=>{ctx.refreshTimer=null;ctx.refreshTimerDue=null;if(code===ctx.roomCode&&epoch===ctx.connectionEpoch)refreshRoom(false)},delay);
 }
 async function refreshRoom(showError=true,{queueIfChecking=true}={}){
  if(!ctx.roomCode||!ctx.client)return;
@@ -975,7 +980,7 @@ function attach(){q('#logoHome').addEventListener('click',home);
  $('leaveGame').onclick=async()=>{await QwizStage.exitFullscreen();cleanupRoom();home()};
  document.addEventListener('qwiz-noise-boundary',e=>{if(e.detail?.role==='player'&&e.detail.code===ctx.roomCode)scheduleRefresh(900+Math.floor(Math.random()*1700));});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ctx.roomCode)scheduleRefresh(200)});
- window.addEventListener('offline',()=>{if(ctx.roomCode){ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;updateConnectionHealth(false)}});
+ window.addEventListener('offline',()=>{if(ctx.roomCode){ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;ctx.refreshTimerDue=null;updateConnectionHealth(false)}});
  window.addEventListener('online',()=>{if(ctx.roomCode){updateConnectionHealth(false);scheduleRefresh(100)}});
  addQuestion();
  // Spread otherwise synchronized room polls across a full period. With 40 phones,

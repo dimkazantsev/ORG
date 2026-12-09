@@ -3,7 +3,7 @@ const base='http://127.0.0.1:8080/next/';
 const sdkStub="window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null},error:null})},rpc:async()=>({data:{registered:false},error:null}),channel:name=>({topic:'realtime:'+name,on(){return this},subscribe(cb){if(cb)cb('SUBSCRIBED');return this}}),removeChannel:()=>{}})};";
 const fixture=()=>({
  code:'ABCDEF12',room_id:'00000000-0000-4000-8000-000000000081',
- title:'Синхронизация 40 игроков',phase:'question',index:0,total:2,
+ title:'Синхронизация 40 игроков',phase:'question',index:0,total:2,_transition:{action:'none'},
  duration:50,ends_at:new Date(Date.now()+50000).toISOString(),
  question:{kind:'single',prompt:'Выберите ответ',options:['А','Б','В','Г'],correct:null},
  me:{id:'player',team_id:'team'},eligible:true,has_answer:false,
@@ -17,7 +17,7 @@ async function open(page){
   window.__fixture=s;window.__failReads=false;window.__readCount=0;
   ctx.roomCode=s.code;ctx.room=s;showScreen('game');renderGame();
   ctx.client.rpc=async(name)=>{
-   if(name==='qwiz_party_state'){
+   if(name==='qwiz_party_state_read'){
     window.__readCount++;
     if(window.__failReads)throw Error('Temporary HTTP 503');
     return {data:{...window.__fixture,server_now:new Date().toISOString(),
@@ -72,7 +72,7 @@ test('Lost answer acknowledgment is reconciled without a duplicate submission',a
      window.__writes++;window.__accepted=true;
      return new Promise(()=>{}); // server committed, HTTP acknowledgment lost
     }
-    if(name==='qwiz_party_state'){
+    if(name==='qwiz_party_state_read'){
      return Promise.resolve({data:{...window.__fixture,has_answer:window.__accepted,
       ends_at:new Date(Date.now()+50000).toISOString(),
       server_now:new Date().toISOString()},error:null});

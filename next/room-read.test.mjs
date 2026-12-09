@@ -26,9 +26,12 @@ async function cases(create,assert){
  calls=[];r=create({...cfg,now:()=>0});await run(r,[ok(room('tick',{_transition:{action:'tick',age_ms:3000}})),ok(true),ok(room('none',{phase:'result'}))]);check(calls,['pure','qwiz_tick','pure']);
  calls=[];r=create({...cfg,leader:true});await run(r,[ok(room('none',{phase:'intermission'}))],{previous:room('none',{phase:'intermission'})});check(calls,['pure']);
  calls=[];r=create({...cfg,leader:true});await run(r,[ok(room('tick',{phase:'intermission'})),ok(true),ok(room('none',{phase:'countdown'}))]);check(calls,['pure','qwiz_tick','pure']);
- return 13;
+ calls=[];r=create({...cfg,leader:true});await run(r,[ok(room('tick',{code:'OTHER123'}))]);check(calls,['pure']);
+ calls=[];r=create(cfg);await run(r,[{error:{code:'PGRST202'}}],{current:()=>false});await run(r,[ok(room('none'))]);check(calls,['pure','pure']);
+ calls=[];r=create(cfg);await run(r,[{error:{code:'PGRST202'}},ok(room('none'))]);await run(r,[],{current:()=>false});check(calls,['pure','legacy']);
+ return 16;
 }
 test('pure reads, explicit writer, delayed player fallback, legacy compatibility',async()=>{
  const env={};runInNewContext(readFileSync(new URL('./room-read.js',import.meta.url),'utf8'),env);
- assert.equal(await cases(env.QwizRoomRead.create,assert.ok),13);
+ assert.equal(await cases(env.QwizRoomRead.create,assert.ok),16);
 });

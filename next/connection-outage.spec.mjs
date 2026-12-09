@@ -11,7 +11,7 @@ async function ready(page){
 }
 const fixture=()=>({
  code:'ABCDEF12',room_id:'00000000-0000-4000-8000-000000000081',title:'Длинная игра',
- phase:'question',index:0,total:2,duration:30,ends_at:new Date(Date.now()+30000).toISOString(),
+ phase:'question',index:0,total:2,_transition:{action:'none'},duration:30,ends_at:new Date(Date.now()+30000).toISOString(),
  question:{kind:'text',prompt:'Напишите название столицы',options:[]},
  me:{id:'p',team_id:'t'},eligible:true,has_answer:false,
  teams:[{id:'t',name:'Команда',score:0}],public_stats:{teams:[],players:[]}
@@ -23,7 +23,7 @@ test('A 90-minute outage keeps the draft and locks answers until fresh state is 
   window.roomFixture=room;window.stateCalls=0;
   ctx.roomCode=room.code;ctx.room=room;showScreen('game');renderGame();
   ctx.client.rpc=async(name)=>{
-   if(name==='qwiz_party_state'){
+   if(name==='qwiz_party_state_read'){
     window.stateCalls++;
     return {data:{...window.roomFixture,ends_at:new Date(Date.now()+30000).toISOString(),
       server_now:new Date().toISOString()},error:null};
@@ -55,7 +55,7 @@ test('Failed polls retry with capped backoff rather than a tight request loop',a
   ctx.roomCode=room.code;ctx.room=room;showScreen('game');renderGame();
   window.attempts=0;
   ctx.client.rpc=async(name)=>{
-   if(name==='qwiz_party_state'){
+   if(name==='qwiz_party_state_read'){
     window.attempts++;
     if(window.attempts<3)throw Error('Temporary connection failure');
     return {data:{...room,ends_at:new Date(Date.now()+30000).toISOString(),
@@ -69,9 +69,9 @@ test('Failed polls retry with capped backoff rather than a tight request loop',a
  await expect(page.locator('#richTextAnswer')).toBeEnabled();
  await expect(page.locator('#gameNotice')).toBeEmpty();
  expect(await page.evaluate(()=>ctx.connectionStale)).toBe(false);
- await page.clock.fastForward(2100);
+ await page.clock.fastForward(2700);
  await expect.poll(()=>page.evaluate(()=>window.attempts)).toBe(2);
- await page.clock.fastForward(4100);
+ await page.clock.fastForward(4700);
  await expect.poll(()=>page.evaluate(()=>window.attempts)).toBe(3);
  await expect(page.locator('#richTextAnswer')).toBeEnabled();
  expect(await page.evaluate(()=>ctx.connectionStale)).toBe(false);
@@ -84,7 +84,7 @@ test('A hanging room RPC times out and retries, without accepting a late stale a
   ctx.roomCode=room.code;ctx.room=room;showScreen('game');renderGame();
   window.roomCalls=0;window.hungSignal=null;
   ctx.client.rpc=(name)=>{
-   if(name!=='qwiz_party_state')return Promise.resolve({data:null,error:null});
+   if(name!=='qwiz_party_state_read')return Promise.resolve({data:null,error:null});
    window.roomCalls++;
    if(window.roomCalls===1)return {
     abortSignal(signal){window.hungSignal=signal;return this;},
@@ -134,7 +134,7 @@ test('A failed room read cannot block a real answer accepted by the server',asyn
   ctx.roomCode=room.code;ctx.room=room;showScreen('game');renderGame();
   window.failedReads=0;window.submitted=0;
   ctx.client.rpc=async(name)=>{
-   if(name==='qwiz_party_state'){
+   if(name==='qwiz_party_state_read'){
     window.failedReads++;
     if(window.failedReads===1)throw Error('Temporary 503 on snapshot only');
     return {data:{...window.serverRoom,has_answer:window.submitted>0,server_now:new Date().toISOString()},error:null};
@@ -175,7 +175,7 @@ test('Server-accepted answer remains confirmed when the following room snapshot 
   ctx.roomCode=room.code;ctx.room=room;showScreen('game');renderGame();
   ctx.client.rpc=async(name)=>{
    if(name==='org_next_answer'){window.answerWrites++;return {data:{accepted:true},error:null};}
-   if(name==='qwiz_party_state'){window.stateReads++;throw Error('Temporary snapshot failure');}
+   if(name==='qwiz_party_state_read'){window.stateReads++;throw Error('Temporary snapshot failure');}
    return {data:null,error:null};
   };
  },fixture());
@@ -196,7 +196,7 @@ test('Real offline interval keeps draft locked until a fresh server snapshot arr
   ctx.roomCode=room.code;ctx.room=room;showScreen('game');renderGame();
   window.resolveFreshSnapshot=null;window.recoveryCalls=0;
   ctx.client.rpc=(name)=>{
-   if(name!=='qwiz_party_state')return Promise.resolve({data:null,error:null});
+   if(name!=='qwiz_party_state_read')return Promise.resolve({data:null,error:null});
    window.recoveryCalls++;
    return new Promise(resolve=>{window.resolveFreshSnapshot=()=>resolve({data:{
     ...room,server_now:new Date().toISOString(),ends_at:new Date(Date.now()+60000).toISOString()

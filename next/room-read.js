@@ -6,17 +6,17 @@
   const fallbackMs=2200+Math.floor(random()*1200);
   return async function roomRead({rpc,code,previous,current=()=>true,defer=()=>{}}){
    const call=name=>rpc(name,{p_code:code});
-   if(unavailable)return call(legacy);
+   if(unavailable)return current()?call(legacy):{data:null,error:null};
    let result=await call(read);
    if(result?.error?.code==='PGRST202'||result?.error?.code==='42883'){
-    unavailable=true;
     if(!current())return result;
+    unavailable=true;
     return call(legacy);
    }
-   if(result?.error||!result?.data||!current())return result;
+   if(result?.error||!result?.data||!current()||result.data.code!==code)return result;
    if(result.data._transition?.action==='refresh'){
     result=await call(read);
-    if(result?.error||!result?.data||!current())return result;
+    if(result?.error||!result?.data||!current()||result.data.code!==code)return result;
    }
    const snapshot=result.data,hint=snapshot._transition;
    if(!hint||hint.action==='legacy'){
