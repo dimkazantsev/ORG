@@ -13,7 +13,7 @@ function fixture(src=source){
  const ctx={lastReleaseAttempt:0,last:null,client:{rpc(method){
   assert.equal(method,'qwiz_party_projection');
   reads.push(time);
-  return Promise.resolve(fail?{error:Error('Offline')}:{data:{phase:'question',server_now:new Date(time).toISOString()}});
+  return Promise.resolve(fail?{error:Error('Offline')}:{data:{code:'ABCDEF00',index:0,phase:'question',ends_at:new Date(60000).toISOString(),server_now:new Date(time).toISOString()}});
  }}};
  const env={ctx,room:'ABCDEF00',AbortController,Math:math,Date:class extends Date{static now(){return time;}},
   document:doc,navigator:{onLine:true},window:{addEventListener:(event,fn)=>{events[event]=fn;}},
