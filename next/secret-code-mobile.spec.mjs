@@ -130,3 +130,53 @@ test('Secret Code rejects stale snapshots, skips an already current frame and is
  });
  expect(result).toEqual({skipped:true,rejectedOld:true,rejectedEarlierPhase:true,isolated:true,submitted:true,noReopen:true,calls:1});
 });
+
+test('Consensus unlocks choices after confirmation and allows a changed vote',async({page})=>{
+ await page.goto(URL);
+ await page.evaluate(()=>{
+  const deadline=new Date(Date.now()+60000).toISOString();
+  const view={mode:'blitz',running:true,card_position:1,ends_at:deadline,
+   started_at:new Date().toISOString(),teams:[{id:'t',name:'Команда',points:0,place:1}],mine:{team_id:'t'},awards:[],extra:{},
+   question:{prompt:'Вопрос',options:['A','B','C','D']},
+   consensus:{stage:'voting',my_team_id:'t',my_choice:null,vote_ends_at:deadline}};
+  const calls=[];window.consensusCalls=calls;
+  const client={rpc:async(method,params)=>{
+   if(method==='qwiz_party_arcade_read'||method==='qwiz_party_arcade')return {data:{...view,consensus:{...view.consensus},server_now:new Date().toISOString()},error:null};
+   if(method==='qwiz_consensus_vote'){calls.push(params.p_choice);view.consensus.my_choice=params.p_choice;return {data:{ok:true},error:null};}
+   return {data:{ok:true},error:null};
+  }};
+  QwizArcade.mountPlayer(document.querySelector('#test-root'),{phase:'intermission',code:'1A2B3C4D',room_id:'room-id',activity:{settings:{arcade_mode:'blitz'}}},{client});
+ });
+ const a=page.locator('[data-consensus-choice="0"]'),b=page.locator('[data-consensus-choice="1"]');
+ await expect(a).toBeEnabled();await a.click();
+ await expect(a).toHaveAttribute('aria-pressed','true');await expect(b).toBeEnabled();
+ await b.click();await expect(b).toHaveAttribute('aria-pressed','true');await expect(a).toBeEnabled();
+ expect(await page.evaluate(()=>window.consensusCalls)).toEqual([0,1]);
+});
+test('A delayed strategy vote cannot close the next bonus stage',async({page})=>{
+ await page.goto(URL);
+ await page.clock.install();
+ await page.evaluate(()=>{
+  const deadline=()=>new Date(Date.now()+60000).toISOString();
+  const view={mode:'tug',running:false,card_position:1,ends_at:deadline(),started_at:new Date().toISOString(),
+   teams:[{id:'t',name:'Команда',points:10,place:1}],mine:{team_id:'t'},awards:[],extra:{},
+   vote:{open:true,can_vote:true,stage:'strategy',winner_team:'t',target_name:'Соперник',counts:{},vote_ends_at:deadline()}};
+  const client={rpc:async(method,params)=>{
+   if(method==='qwiz_party_arcade_read'||method==='qwiz_party_arcade')return {data:{...view,vote:{...view.vote},server_now:new Date().toISOString()},error:null};
+   if(method==='qwiz_vote_boost')return new Promise(resolve=>{window.finishOldVote=()=>resolve({data:{ok:true},error:null});});
+   return {data:{ok:true},error:null};
+  }};
+  window.nextVoteStage=()=>{view.vote={...view.vote,stage:'effect',strategy:'support',vote_ends_at:deadline()};};
+  QwizArcade.mountPlayer(document.querySelector('#test-root'),{phase:'intermission',code:'1A2B3C4D',room_id:'room-id',activity:{settings:{arcade_mode:'tug'}}},{client});
+ });
+ const modal=page.locator('.arcade-boost-dialog');
+ await expect(modal).toBeVisible();
+ await modal.locator('[data-boost-choice="support"]').click();
+ await expect.poll(()=>page.evaluate(()=>typeof window.finishOldVote)).toBe('function');
+ await page.evaluate(()=>window.nextVoteStage());
+ await page.clock.runFor(4500);
+ const next=modal.locator('[data-boost-choice="headstart"]');
+ await expect(next).toBeEnabled();
+ await page.evaluate(()=>window.finishOldVote());
+ await expect(modal).toBeVisible();await expect(next).toBeEnabled();
+});
