@@ -1681,7 +1681,7 @@ function scheduleRoomRefresh(){
   250+Math.floor(Math.random()*450));
 }
 function subscribeRoom(code){if(state.channel?.topic==='realtime:org-next-'+code)return;if(state.channel){state.db.removeChannel(state.channel);state.channel=null}
- if(roomEventTimer)clearTimeout(roomEventTimer);
+ if(roomEventTimer){clearTimeout(roomEventTimer);roomEventTimer=null;}
  state.channel=state.db.channel('org-next-'+code,{config:{broadcast:{ack:false}}})
  .on('broadcast',{event:'phase'},scheduleRoomRefresh)
  .on('broadcast',{event:'team'},scheduleRoomRefresh)
