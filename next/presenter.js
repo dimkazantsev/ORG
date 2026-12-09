@@ -680,8 +680,11 @@ async function refresh({queueIfChecking=true}={}){
 }
 let presenterEventTimer=null;
 function scheduleProjectionRefresh(){
- if(presenterEventTimer)return;
- presenterEventTimer=setTimeout(()=>{presenterEventTimer=null;refresh();},250+Math.floor(Math.random()*350));
+ if(presenterEventTimer||document.hidden||!navigator.onLine)return;
+ presenterEventTimer=setTimeout(()=>{
+  presenterEventTimer=null;
+  if(!document.hidden&&navigator.onLine)refresh();
+ },250+Math.floor(Math.random()*350));
 }
 const projectionPollMs=6500;
 function scheduleProjectionPoll(delay=projectionPollMs){

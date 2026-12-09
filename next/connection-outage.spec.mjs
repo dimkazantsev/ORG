@@ -219,3 +219,34 @@ test('Real offline interval keeps draft locked until a fresh server snapshot arr
  await expect(page.locator('#richTextAnswer')).toHaveValue('Москва');
  expect(await page.evaluate(()=>ctx.reconnectRequiresState)).toBe(false);
 });
+
+test('A background phone skips phase-event reads and catches up as soon as it is visible',async({page})=>{
+ await page.clock.install();
+ await page.addInitScript(()=>{
+  window.fixtureHidden=false;
+  Object.defineProperty(document,'hidden',{get:()=>window.fixtureHidden});
+ });
+ await ready(page);
+ await page.evaluate(room=>{
+  window.phaseReads=0;window.nextRoom=room;
+  ctx.roomCode=room.code;ctx.room=room;showScreen('game');renderGame();
+  ctx.client.rpc=async name=>{
+   if(name==='qwiz_party_state_read'){
+    window.phaseReads++;
+    const room=window.nextRoom;
+    return {data:{...room,server_now:new Date().toISOString(),ends_at:new Date(Date.now()+30000).toISOString()},error:null};
+   }
+   return {data:null,error:null};
+  };
+  window.fixtureHidden=true;
+  // This is the same scheduling path used by live phase broadcasts.
+  for(let i=0;i<40;i++)scheduleRefresh(350);
+  window.nextRoom={...room,phase:'result',answer:{text:'Москва'}};
+ },fixture());
+ await page.clock.fastForward(1200);
+ expect(await page.evaluate(()=>window.phaseReads)).toBe(0);
+ await page.evaluate(()=>{window.fixtureHidden=false;document.dispatchEvent(new Event('visibilitychange'))});
+ await page.clock.fastForward(400);
+ await expect.poll(()=>page.evaluate(()=>window.phaseReads)).toBe(1);
+ await expect(page.locator('.player-answer h2')).toHaveText('Москва');
+});
