@@ -190,16 +190,23 @@
  }
  async function queryView(t,answer){
   try{
-   const request=t.client.rpc('qwiz_geo_play',{p_room:t.roomId,p_answer:answer});
    let result;
     if(answer===null){
      const controller=new AbortController();let timer;
      t.readController=controller;
      try{
-      const pending=typeof request?.abortSignal==='function'?request.abortSignal(controller.signal):request;
+      const call=(name,args)=>{const request=t.client.rpc(name,args);return typeof request?.abortSignal==='function'?request.abortSignal(controller.signal):request;};
+      const pending=(async()=>{
+       const args={p_room:t.roomId};
+       if(t.legacyGeoRead)return call('qwiz_geo_play',{...args,p_answer:null});
+       let res=await call('qwiz_geo_read',args);
+       if(res.error?.code==='PGRST202'||res.error?.code==='42883'){t.legacyGeoRead=true;return call('qwiz_geo_play',{...args,p_answer:null});}
+       if(res.error||!res.data?._write_required||t.closed||controller.signal.aborted)return res;
+       return call('qwiz_geo_play',{...args,p_answer:null});
+      })();
       result=await Promise.race([pending,new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('Сервер карты не ответил'));},4500);})]);
      }finally{clearTimeout(timer);if(t.readController===controller)t.readController=null;}
-    }else result=await request;
+    }else result=await t.client.rpc('qwiz_geo_play',{p_room:t.roomId,p_answer:answer});
     const {data,error}=result;
    if(t.closed)return;
    if(error)throw error;
