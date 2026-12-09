@@ -207,14 +207,16 @@ function updateConnectionHealth(connected){
   delete input.dataset.connectionHold;
  }
 }
-function cleanupRoom(){window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
-function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.channel.topic==='realtime:org-next-'+code)return;ctx.lastRealtimeStatus=null;if(ctx.channel)ctx.client.removeChannel(ctx.channel);
+function cleanupRoom(){window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
+function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.channel.topic==='realtime:org-next-'+code)return;ctx.lastRealtimeStatus=null;const generation=ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;
+ const current=()=>ctx.roomCode===code&&ctx.roomChannelGeneration===generation;
+ if(ctx.channel)ctx.client.removeChannel(ctx.channel);
  ctx.channel=ctx.client.channel('org-next-'+code,{config:{broadcast:{ack:false}}})
- .on('broadcast',{event:'phase'},()=>scheduleRefresh(350+Math.floor(Math.random()*850)))
- .on('broadcast',{event:'team'},()=>scheduleRefresh(500+Math.floor(Math.random()*1000)))
- .on('broadcast',{event:'answer'},()=>{if(ctx.mode==='studio')scheduleRefresh(1300)})
+ .on('broadcast',{event:'phase'},()=>{if(current())scheduleRefresh(350+Math.floor(Math.random()*850))})
+ .on('broadcast',{event:'team'},()=>{if(current())scheduleRefresh(500+Math.floor(Math.random()*1000))})
+ .on('broadcast',{event:'answer'},()=>{if(current()&&ctx.mode==='studio')scheduleRefresh(1300)})
  .subscribe((status,error)=>{
-   if(code!==ctx.roomCode)return;
+   if(!current())return;
    ctx.lastRealtimeStatus=status;
    if(status==='SUBSCRIBED')scheduleRefresh(250+Math.floor(Math.random()*450));
    else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){
