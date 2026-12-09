@@ -1687,13 +1687,15 @@ function refreshHostDeadline(s){
  roomEventTimer=setTimeout(()=>{roomEventTimer=null;if(code&&code===state.roomCode)refreshLive(true);},
   250+Math.floor(Math.random()*450));
 }
-function subscribeRoom(code){if(state.channel?.topic==='realtime:org-next-'+code)return;if(state.channel){state.db.removeChannel(state.channel);state.channel=null}
+function subscribeRoom(code){if(state.channel?.topic==='realtime:org-next-'+code)return;const generation=state.roomChannelGeneration=(state.roomChannelGeneration||0)+1;
+ const current=()=>state.roomCode===code&&state.roomChannelGeneration===generation;
+ if(state.channel){state.db.removeChannel(state.channel);state.channel=null}
  if(roomEventTimer){clearTimeout(roomEventTimer);roomEventTimer=null;}
  state.channel=state.db.channel('org-next-'+code,{config:{broadcast:{ack:false}}})
- .on('broadcast',{event:'phase'},scheduleRoomRefresh)
- .on('broadcast',{event:'team'},scheduleRoomRefresh)
+ .on('broadcast',{event:'phase'},()=>{if(current())scheduleRoomRefresh()})
+ .on('broadcast',{event:'team'},()=>{if(current())scheduleRoomRefresh()})
  .subscribe(status=>{
-  if(code!==state.roomCode)return;
+  if(!current())return;
   if(status==='SUBSCRIBED'&&Date.now()-(state.hostRoomVerifiedAt||0)>1000)scheduleRoomRefresh();
   else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status))scheduleRoomRefresh();
  });
@@ -1715,6 +1717,7 @@ function showRoomDirectory({deliberate=false}={}){
  if($('hostRanksDialog').open)$('hostRanksDialog').close();
  resetHostRoomSettings();
  setHostRoomView(false);
+ state.roomChannelGeneration=(state.roomChannelGeneration||0)+1;
  state.roomCode=null;state.room=null;state.hostRoomError=null;state.deadlineReadKey=null;state.hostRoomVerifiedAt=null;
  if(state.channel)state.db?.removeChannel?.(state.channel);
  state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
@@ -1733,6 +1736,7 @@ function selectRoom(code){
 async function openHostRoom(code){
  if(state.roomCode===code&&state.room)return state.room;
  if(state.roomCode!==code){
+  state.roomChannelGeneration=(state.roomChannelGeneration||0)+1;state.hostRoomVerifiedAt=null;state.deadlineReadKey=null;
   if(state.channel)state.db.removeChannel(state.channel);
   state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
   if($('hostRanksDialog').open)$('hostRanksDialog').close();
