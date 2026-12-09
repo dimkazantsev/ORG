@@ -3,7 +3,7 @@
 globalThis.QwizNoiseScore=(()=>{
  const rulesMs=10000,permissionMs=7000,calibrationMs=3000,gapMs=2000,settleMs=2000,resultsMs=8000;
  const frameMs=200,quietRatio=10**(3/10);
- function timeline(start,mode,teamIds,seconds){
+ function timeline(start,mode,teamIds,seconds,serverSettle=settleMs){
   if(!Number.isFinite(start)||!['devices','hall'].includes(mode))throw new TypeError('Bad schedule');
   const duration=Math.max(5,Math.min(120,Number.isFinite(seconds)?Math.round(seconds):20))*1000;
   const permission=start+rulesMs,calibration=permission+permissionMs,measurement=calibration+calibrationMs;
@@ -12,7 +12,7 @@ globalThis.QwizNoiseScore=(()=>{
    const start=measurement+index*(duration+gapMs);
    return {team,index,start,end:start+duration,expected:duration/frameMs};
   });
-  const settle=slots.at(-1)?.end??measurement,results=settle+settleMs;
+  const settle=slots.at(-1)?.end??measurement,results=settle+([2000,5000].includes(serverSettle)?serverSettle:settleMs);
   return {start,mode,permission,calibration,measurement,slots,settle,results,done:results+resultsMs};
  }
  function phaseAt(schedule,now){
@@ -37,10 +37,12 @@ globalThis.QwizNoiseScore=(()=>{
  }
  function calibrate(frames){
   const samples=frames.filter(x=>Number.isFinite(x)&&x>1e-10&&x<.25).sort((a,b)=>a-b);
-  if(samples.length<12)return null;
+  if(samples.length<10)return null;
   const p=q=>samples[Math.round(q*(samples.length-1))];
-  if(p(.9)>p(.2)*4)return null;
-  return {base:p(.5),threshold:p(.5)*quietRatio};
+  // A short noise burst must not invalidate an otherwise usable background.
+  // Use the lower-middle background; all-zero/clipped input is still rejected.
+  const base=p(.4);
+  return {base,threshold:base*quietRatio};
  }
  function personal({quiet,observed},expected){
   if(![quiet,observed,expected].every(Number.isSafeInteger)||expected<=0||quiet<0||

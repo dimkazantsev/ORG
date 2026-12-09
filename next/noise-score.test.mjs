@@ -23,12 +23,14 @@ test('Devices once for everyone; validates finite duration',()=>{
  assert.equal(s.slots[0].end-s.slots[0].start,20000);
  assert.equal(n.phaseAt(s,20001).slot.team,null);
 });
-test('Calibration compares power and rejects an unstable or digital-zero baseline',()=>{
+test('Calibration estimates a robust background and rejects a digital-zero baseline',()=>{
  const n=load();
  assert.equal(n.power([.25,-.25]),.0625);
  assert.ok(n.calibrate(Array(15).fill(.00004)).threshold>.00007);
  assert.equal(n.calibrate(Array(15).fill(0)),null);
- assert.equal(n.calibrate([...Array(8).fill(.00001),...Array(7).fill(.0002)]),null);
+ assert.equal(n.calibrate([...Array(8).fill(.00001),...Array(7).fill(.0002)]).base,.00001);
+ assert.equal(n.calibrate(Array(9).fill(.00001)),null);
+ assert.equal(n.timeline(0,'devices',['a'],20,5000).results,45000);
 });
 test('A short or interrupted measurement cannot pass as silence',()=>{
  const n=load();

@@ -45,12 +45,13 @@ globalThis.QwizNoiseMic=(()=>{
     if(id!==generation)return false;
     p.node=new Node(p.audio,'qwiz-quiet-power',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
     p.source=p.audio.createMediaStreamSource(stream);
+    const anchor=performance.now()-p.audio.currentTime*1000;
     p.node.port.onmessage=({data})=>{
      if(id!==generation||doc.hidden||!Number.isFinite(data?.power)||!Number.isFinite(data?.end)||!Number.isFinite(data?.peak))return;
      const lagMs=Math.max(0,(p.audio.currentTime-data.end)*1000);
      // Discard delayed/batched samples instead of counting a suspended tab as quiet.
-     if(lagMs>650||p.audio.state!=='running')return;
-     onSample({power:data.power,peak:data.peak,end:performance.now()-lagMs});
+     if(lagMs>650||p.audio.state!=='running'||stream.getAudioTracks().some(t=>t.muted||t.enabled===false||t.readyState==='ended'))return;
+     onSample({power:data.power,peak:data.peak,end:anchor+data.end*1000});
     };
     p.source.connect(p.node);p.node.connect(p.audio.destination);
     report('ready');return true;

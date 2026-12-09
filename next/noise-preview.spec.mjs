@@ -88,7 +88,8 @@ test('Browser opens a synthetic microphone only after consent, reports power and
  const context=await browser.newContext({permissions:['microphone']});
  try{
   const page=await context.newPage();
-  await page.goto(origin+'/next/card-sandbox.js');
+  await page.route('**/noise-fixture.html',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta charset="utf-8"><body></body>'}));
+  await page.goto(origin+'/next/noise-fixture.html');
   await page.evaluate(()=>document.body.innerHTML='<button id="allow">Включить микрофон</button>');
   await page.addScriptTag({url:origin+'/next/noise-mic.js'});
   await page.evaluate(()=>{
@@ -114,7 +115,8 @@ test('Live player meter follows actual audio even when no scoring frame is accep
  const context=await browser.newContext({permissions:['microphone']});
  try{
   const page=await context.newPage();
-  await page.goto(origin+'/next/card-sandbox.js');
+  await page.route('**/noise-fixture.html',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta charset="utf-8"><body></body>'}));
+  await page.goto(origin+'/next/noise-fixture.html');
   await page.evaluate(()=>document.body.innerHTML='<main id="gameContent"></main>');
   for(const name of ['noise-score.js','noise-mic.js','noise-round.js'])await page.addScriptTag({url:origin+'/next/'+name});
   await page.evaluate(()=>{
@@ -147,4 +149,24 @@ test('Live player meter follows actual audio even when no scoring frame is accep
   await expect.poll(latest).toBeLessThan(before+.1);
   expect(await page.evaluate(()=>{QwizNoiseRound.stop('player');fixture.ctx.close();return fixture.tracks.every(t=>t.readyState==='ended')})).toBe(true);
  }finally{await context.close();}
+});
+
+test('Live results list stays visible while waiting and updates all teams from server',async({page})=>{
+ await page.route('**/noise-fixture.html',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta charset="utf-8"><main id="projectionMain"></main>'}));
+ await page.goto(origin+'/next/noise-fixture.html');
+ for(const name of ['noise-score.js','noise-capture.js','noise-round.js'])await page.addScriptTag({url:origin+'/next/'+name});
+ await page.evaluate(()=>{
+  const start=new Date(Date.now()-30500).toISOString();
+  window.resultReady=false;
+  const teams=[{id:'a',name:'Команда А'},{id:'b',name:'Команда Б'},{id:'c',name:'Команда В'}];
+  const client={rpc:async()=>({data:{now:new Date().toISOString(),start,attempt:'attempt',mode:'devices',seconds:5,settle_ms:5000,teams,paused:false,cancelled:false,rating:resultReady?[{...teams[0],score:79,valid:1,total:1},{...teams[1],score:0,valid:1,total:1},{...teams[2],score:null,valid:0,total:1}]:null}})};
+  QwizNoiseRound.mount('screen',document.querySelector('#projectionMain'),{code:'ABCDEF12',phase:'intermission',activity:{settings:{arcade_mode:'noise',_noise_attempt:'attempt'}}},client);
+ });
+ await expect(page.locator('.noise-rank')).toHaveCount(3);
+ await expect(page.locator('.noise-rank').first()).toContainText('Ожидаем сервер');
+ await page.evaluate(()=>window.resultReady=true);
+ await expect(page.locator('.noise-rank').first()).toContainText('79%');
+ await expect(page.locator('.noise-rank').nth(1)).toContainText('0%');
+ await expect(page.locator('.noise-rank').nth(2)).toContainText('Нет зачёта');
+ await expect(page.locator('.noise-rank').nth(2)).toContainText('0 из 1 замеров');
 });

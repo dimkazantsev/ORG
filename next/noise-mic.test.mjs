@@ -88,3 +88,15 @@ test('Worklet publishes a level every 200 milliseconds, never a sample array',()
  assert.ok(Math.abs(p.messages[0].power-.01)<.000001);
  assert.deepEqual(Object.keys(p.messages[0]),['power','peak','end']);
 });
+
+test('Quiet but live input after calibration counts; missing data and digital-zero calibration do not',()=>{
+ const {ctx}=setup(),n=ctx.QwizNoiseScore,s=n.timeline(0,'devices',['a'],5),c=ctx.QwizNoiseCapture.create(s);
+ for(let i=0;i<15;i++)c.add({power:1e-9,peak:.00004},17200+200*i);
+ for(let i=0;i<25;i++)c.add({power:i<20?0:1e-7,peak:i<20?0:.001},20200+200*i);
+ assert.deepEqual(plain(c.snapshot(0)),{quiet:20,observed:25});
+ const blank=ctx.QwizNoiseCapture.create(s);
+ for(let i=0;i<15;i++)blank.add({power:0,peak:0},17200+200*i);
+ for(let i=0;i<25;i++)blank.add({power:0,peak:0},20200+200*i);
+ assert.equal(blank.snapshot(0),null);
+ assert.match(blank.diagnostic(0),/тихий фон/);
+});
