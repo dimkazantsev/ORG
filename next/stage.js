@@ -745,7 +745,14 @@ window.QwizStage=(()=>{
   close:'<path d="M5 5 19 19M19 5 5 19"/>'
  };
  function uiIcon(name){return '<svg class="ui-icon unified-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(uiPaths[name]||uiPaths.sparkles)+'</svg>'}
- function iconLabel(el,label,name){if(!el)return;el.innerHTML=uiIcon(name)+'<span>'+esc(label)+'</span>'}
+ const iconLabels=new WeakMap();
+ function iconLabel(el,label,name){
+  if(!el)return;
+  const value=String(label??''),old=iconLabels.get(el);
+  if(old&&old.name===name&&old.value===value&&old.first===el.firstChild&&old.last===el.lastChild&&el.childNodes?.length===2&&el.lastChild?.textContent===value)return;
+  el.innerHTML=uiIcon(name)+'<span>'+esc(label)+'</span>';
+  iconLabels.set(el,{name,value,first:el.firstChild,last:el.lastChild});
+ }
  function decorateControls(root=document){
   const mapped={studioSound:audio.enabled?'volume':'muted',gameSound:audio.enabled?'volume':'muted',projectionSound:audio.enabled?'volume':'muted',
    cardSoundPreview:'volume',generalSettings:'settings',addCard:'add',appendRound:'add',saveBuild:'check',
@@ -763,16 +770,20 @@ window.QwizStage=(()=>{
    el.insertAdjacentHTML('afterbegin',uiIcon(name));
   }
  }
+ // Preserve unchanged DOM text and accessibility state on timer ticks.
+ function clockText(el,value){const next=String(value);if(el&&el.textContent!==next)el.textContent=next;}
+ function clockAttr(el,name,value){if(el&&el.getAttribute(name)!==value)el.setAttribute(name,value);}
+ function clockTransform(el,value){if(el&&el.style.transform!==value)el.style.transform=value;}
  function updateClock(s,offset=0,root=document,id='stageTimer',withSound=true){
   updateMemory(root,s,offset);
   if(s.phase==='question'&&s.cinema_wait_until&&!s.ends_at){
-   const number=root.querySelector('#'+id);if(number)number.textContent=String(duration(s));
-   const clock=root.querySelector('.stage-clock');if(clock){clock.classList.remove('is-urgent');const label=clock.querySelector('.clock-warning');if(label)label.textContent='Отвечать уже можно · таймер от проектора';const bar=clock.querySelector('.clock-track');bar?.setAttribute('aria-valuenow',String(duration(s)));if(bar?.firstElementChild)bar.firstElementChild.style.transform='scaleX(1)';}
+   const number=root.querySelector('#'+id);clockText(number,duration(s));
+   const clock=root.querySelector('.stage-clock');if(clock){clock.classList.remove('is-urgent');const label=clock.querySelector('.clock-warning');clockText(label,'Отвечать уже можно · таймер от проектора');const bar=clock.querySelector('.clock-track');clockAttr(bar,'aria-valuenow',String(duration(s)));clockTransform(bar?.firstElementChild,'scaleX(1)');}
    return duration(s);
   }
   const ms=Math.max(0,Date.parse(s.ends_at)-Date.now()-offset)||0,left=Math.ceil(ms/1000),total=duration(s);
-  const number=root.querySelector('#'+id);if(number)number.textContent=left;
-  const clock=root.querySelector('.stage-clock');if(clock){clock.classList.toggle('is-urgent',s.phase==='question'&&left<=10);const bar=clock.querySelector('.clock-track');bar?.setAttribute('aria-valuenow',String(Math.min(total,left)));if(bar?.firstElementChild)bar.firstElementChild.style.transform='scaleX('+Math.min(1,ms/(total*1000))+')';const label=clock.querySelector('.clock-warning');if(label)label.textContent=s.phase==='question'&&left<=10?(left?'Осталось '+left+' сек.':'Время вышло'):''}
+  const number=root.querySelector('#'+id);clockText(number,left);
+  const clock=root.querySelector('.stage-clock');if(clock){clock.classList.toggle('is-urgent',s.phase==='question'&&left<=10);const bar=clock.querySelector('.clock-track');clockAttr(bar,'aria-valuenow',String(Math.min(total,left)));clockTransform(bar?.firstElementChild,'scaleX('+Math.min(1,ms/(total*1000))+')');const label=clock.querySelector('.clock-warning');clockText(label,s.phase==='question'&&left<=10?(left?'Осталось '+left+' сек.':'Время вышло'):'')}
   if(withSound)audio.countdown(s,left);return left;
  }
  function stripeOption(value){

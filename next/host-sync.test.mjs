@@ -172,7 +172,7 @@ test('urgent player refresh preempts slow fallback without extending the deadlin
  const src=readFileSync(new URL('./app.js',import.meta.url),'utf8');
  const ctx={roomCode:code,connectionEpoch:1},timers=new Map();let now=0,reads=0;
  const schedule=runInNewContext(src.slice(src.indexOf('function scheduleRefresh('),src.indexOf('async function refreshRoom('))+';scheduleRefresh',{
-  ctx,Date:{now:()=>now},setTimeout(fn,ms){const id=Symbol();timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},refreshRoom(){reads++;}
+  ctx,document:{hidden:false},navigator:{onLine:true},Date:{now:()=>now},setTimeout(fn,ms){const id=Symbol();timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},refreshRoom(){reads++;}
  });
  schedule(2500);now=20;schedule(100);
  assert.equal(timers.size,1);assert.equal([...timers.values()][0].ms,100);
@@ -195,3 +195,34 @@ test('projector ignores a snapshot from before a reconnect',async()=>{
  fresh.resolve({data:room('question')});await tick();
  assert.deepEqual(seen,['question']);
 });
+
+
+for(const [file,start,end,read] of [
+ ['app.js','function scheduleRefresh(','async function refreshRoom(','refreshRoom'],
+ ['presenter.js','let presenterEventTimer=null;','const projectionPollMs=','refresh'],
+]){
+ test(file+' avoids event reads while backgrounded or offline',()=>{
+  const src=readFileSync(new URL('./'+file,import.meta.url),'utf8');
+  const timers=new Map(),document={hidden:true},navigator={onLine:true};
+  const ctx={roomCode:code,connectionEpoch:1};
+  let reads=0;
+  const run=runInNewContext(
+   src.slice(src.indexOf(start),src.indexOf(end,src.indexOf(start)))+
+   (file==='app.js'?';scheduleRefresh':';scheduleProjectionRefresh'),
+   {ctx,document,navigator,[read](){reads++;},
+    setTimeout(fn){const id=Symbol();timers.set(id,fn);return id;},
+    clearTimeout(id){timers.delete(id);}});
+  const flush=()=>{for(const [id,fn] of timers){timers.delete(id);fn();}};
+  // Phase/team broadcasts can arrive even when a browser is in a background tab.
+  for(let phone=0;phone<40;phone++)run(500);
+  assert.equal(timers.size,0,'no background event timer is necessary');
+  document.hidden=false;navigator.onLine=false;run(500);
+  assert.equal(timers.size,0,'no event timer when offline');
+  navigator.onLine=true;run(500);assert.equal(timers.size,1);
+  document.hidden=true;flush();assert.equal(reads,0,'hide after queueing also saves a request');
+  document.hidden=false;run(500);navigator.onLine=false;flush();
+  assert.equal(reads,0,'disconnect after queueing also saves a request');
+  navigator.onLine=true;run(100);run(100);flush();
+  assert.equal(reads,1,'foreground event still triggers one coalesced read');
+ });
+}

@@ -242,14 +242,14 @@ function signal(event){
  }
 }
 function scheduleRefresh(delay=800){
-  if(!ctx.roomCode)return;
+ if(!ctx.roomCode||document.hidden||!navigator.onLine)return;
  // Keep the earliest deadline: reconnect/phase events must preempt slow fallback.
  const due=Date.now()+delay;
  if(ctx.refreshTimer&&ctx.refreshTimerDue<=due)return;
  if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);
  const code=ctx.roomCode,epoch=ctx.connectionEpoch;
  ctx.refreshTimerDue=due;
- ctx.refreshTimer=setTimeout(()=>{ctx.refreshTimer=null;ctx.refreshTimerDue=null;if(code===ctx.roomCode&&epoch===ctx.connectionEpoch)refreshRoom(false)},delay);
+ ctx.refreshTimer=setTimeout(()=>{ctx.refreshTimer=null;ctx.refreshTimerDue=null;if(code===ctx.roomCode&&epoch===ctx.connectionEpoch&&!document.hidden&&navigator.onLine)refreshRoom(false)},delay);
 }
 async function refreshRoom(showError=true,{queueIfChecking=true}={}){
  if(!ctx.roomCode||!ctx.client)return;
