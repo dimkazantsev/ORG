@@ -1,6 +1,6 @@
 /* КВИЗ-ПРИЗ PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-room-traffic-v11';
+const VERSION='qwiz-pwa-shell-room-traffic-v12';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const FRAMES=VERSION+'-frames';
