@@ -112,6 +112,7 @@ window.QwizArcade=(()=>{
       tr.memoryKey=null;if(tr.memory)tr.memory.runId+=1;tr.memory=null;tr.lastJumpTarget=null;tr.gameBusy=false;tr.visualTapCount=0;tr.localTaps=0;tr.secretAnswer=[];tr.secretState=null;tr.secretBusy=false;tr.secretBusyPoll=false;tr.secretPanelKey=null;
      if(tr.flushTimer){clearTimeout(tr.flushTimer);tr.flushTimer=null;}
    }
+   if(tr.view?.consensus?.stage!==data.consensus?.stage){tr.consensusBusy=false;tr.consensusKey='';}
    tr.failures=0;tr.lastRead=Date.now();tr.view=data;if(data.mode==='sequence_memory'&&data.secret_code){if(window.QwizSecretCode?.accept)window.QwizSecretCode.accept(tr,data.secret_code);else tr.secretState=data.secret_code;}tr.offset=Date.parse(data.server_now)-Date.now();paint(tr);if(tr.kind==='player')paintWallet(data);
     if(tr.kind==='host')tr.observe?.();
   }catch(e){if(tr.closed)return;tr.failures=(tr.failures||0)+1;const status=tr.root?.querySelector('[data-arcade-personal]');if(status)status.textContent='Связь с серверным таймером прервана. Повторяем подключение…';showMessage(tr,e.message||'Состояние игры недоступно',true);
@@ -196,7 +197,7 @@ window.QwizArcade=(()=>{
   if(!['voting','captain'].includes(phase))return;
   if(phase==='captain'&&!tr.view?.consensus?.captain)return;
   const card=tr.view?.card_position,token={};tr.consensusBusy=token;
-  const current=()=>!tr.closed&&tr.view?.card_position===card&&tr.consensusBusy===token;
+  const current=()=>!tr.closed&&tr.view?.card_position===card&&tr.view?.consensus?.stage===phase&&tr.consensusBusy===token;
   // Selected state responds immediately; server remains authoritative.
   const root=tr.root.querySelector('[data-arcade-question]');
   root?.querySelectorAll('[data-consensus-choice]').forEach(button=>{
@@ -534,7 +535,7 @@ window.QwizArcade=(()=>{
   const voteKey=vote?.open&&vote?.can_vote?[tr.roomId,v.card_position,vote.stage,vote.vote_ends_at].join(':'):'';
   if(voteKey!==tr.voteKey){
    if(tr.voteTimer)clearTimeout(tr.voteTimer);
-   tr.voteTimer=null;tr.voteKey=voteKey;tr.voteDismissed=false;
+   tr.voteTimer=null;tr.voteKey=voteKey;tr.voteDismissed=false;tr.voteBusy=false;
    if(voteKey){
     const remaining=Math.max(0,Date.parse(vote.vote_ends_at)-currentTime(tr));
     tr.voteTimer=setTimeout(()=>{
@@ -716,8 +717,8 @@ window.QwizArcade=(()=>{
  }
  async function voteBoost(tr,choice){
   if(tr.closed||tr.voteBusy||!tr.roomId||!ALL_VOTES.some(x=>x[0]===choice))return;
-  const card=tr.view?.card_position,token={};tr.voteBusy=token;
-  const current=()=>!tr.closed&&tr.view?.card_position===card&&tr.voteBusy===token;
+  const card=tr.view?.card_position,key=tr.voteKey,token={};tr.voteBusy=token;
+  const current=()=>!tr.closed&&tr.view?.card_position===card&&tr.voteKey===key&&tr.voteBusy===token;
   try{const {error}=await tr.client.rpc('qwiz_vote_boost',{p_room:tr.roomId,p_choice:choice});
    if(error)throw error;
    if(!current())return;
