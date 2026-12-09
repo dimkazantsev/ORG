@@ -1,6 +1,6 @@
 /* КВИЗ-ПРИЗ PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-noise-equalizer-v4';
+const VERSION='qwiz-pwa-shell-noise-live-v5';
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const FRAMES=VERSION+'-frames';

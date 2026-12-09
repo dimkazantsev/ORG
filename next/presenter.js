@@ -354,6 +354,10 @@ function questionScene(state){
   const main=$('projectionMain'),scene=main?.firstElementChild;
   if(!main||!scene||main.clientHeight<100||main.clientWidth<100)return;
   if(scene.matches('.lobby-cinematic')){scene.style.zoom='1';return;}
+  // Noise scenes own their responsive geometry; fitting the whole panel shrinks all text.
+  if(scene.matches('.noise-round:not(.projection-round-results)')){
+   scene.style.zoom='1';scene.style.flexShrink='0';scene.dataset.fittedZoom='1';return;
+  }
   if((scene.matches('.projection-round-results')&&window.innerWidth<=800)||(scene.matches('.projection-finale-compact')&&window.innerWidth<=600)){
    scene.style.zoom='1';scene.style.flexShrink='0';scene.dataset.fittedZoom='1';return;
   }

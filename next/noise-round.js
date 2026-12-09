@@ -61,11 +61,29 @@ globalThis.QwizNoiseRound=(()=>{
     ['Тишина','Не разговаривайте и не перемещайте устройства.'],['Тихий фон','Определяем относительный порог тишины.'],['Далее','Замер начнётся автоматически.']
    ]},clockLabel:'ДО НАЧАЛА',eyebrow:'КВИЗ-ПРИЗ · КАЛИБРОВКА',foot:'Сохраняйте тишину до конца игры.'};
  }
+ // Display uses the actual microphone power independently of score acceptance.
+ function signalLevel(frame,measured){
+  if(!Number.isFinite(frame?.power)||frame.power<0)return null;
+  const db=Math.max(-90,Math.min(0,10*Math.log10(Math.max(1e-12,frame.power))));
+  return {db,height:Math.max(.035,Math.min(1,(db+85)/85)),loud:measured?.loud,scored:!!measured};
+ }
+ function paintSignal(v){
+  const level=v.levels.at(-1);
+  if(!level)return;
+  v.bars.forEach((bar,i)=>{
+   const x=v.levels[i+v.levels.length-12];
+   bar.style.setProperty('--level',x?.height??.035);
+   bar.classList.toggle('is-loud',x?.loud===true);
+  });
+  text(v.threshold,Math.round(level.db)+' dBFS');
+  text(v.live,level.scored?(level.loud?'Выше порога тишины':'В пределах тихого фона'):'Сигнал микрофона · уровень не равен зачёту');
+ }
  const meterMarkup=()=> '<div class="noise-visual" data-noise-visual hidden><div class="noise-meter-label"><span data-noise-meter-label>Локальный уровень</span><span data-noise-threshold>Порог</span></div><div class="noise-meter" aria-hidden="true">'+Array.from({length:12},()=>'<i></i>').join('')+'</div><p class="noise-live" data-noise-live></p></div>';
  function meterMode(v,st,blocked){
   if(blocked||!['permission','calibration','measure'].includes(st.phase))return 'hidden';
+  if(v.role==='screen'||v.role==='host'&&v.snapshot?.mode==='devices')return 'hidden';
   if(v.preview)return 'preview';
-  if(v.micState==='ready'&&!v.error)return 'local';
+  if(v.micState==='ready')return 'local';
   return st.phase==='permission'?'hidden':'idle';
  }
  function markup(role='player'){return '<section class="noise-round arcade-shell arcade-'+role+(role==='screen'?' arcade-projection':'')+'" aria-label="Шум и гам"><header class="arcade-head"><div><span class="arcade-kicker">КВИЗ-ПРИЗ · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>Шум и гам</h2></div><span class="arcade-countdown"><strong data-noise-clock>—</strong><small> сек.</small></span></header><p class="arcade-lead noise-mode" data-noise-mode></p><div class="arcade-scene noise-scene"><div class="noise-symbol">'+micIcon+'</div><span class="arcade-kicker noise-phase" data-noise-phase role="status">СИНХРОНИЗАЦИЯ</span><h3 data-noise-title>Подключаем игру</h3><p class="noise-detail" data-noise-detail></p><p class="noise-hint" data-noise-hint></p>'+meterMarkup()+'</div>'+controls()+'</section>';}
@@ -116,24 +134,23 @@ globalThis.QwizNoiseRound=(()=>{
  function serverNow(v){return v.preview?Date.parse(v.snapshot.now):Date.now()+v.offset;}
  function phase(v){return QwizNoiseScore.phaseAt(v.schedule,serverNow(v));}
  function resetMeter(v){
-  v.levels=[];for(const bar of v.bars){bar.style.setProperty('--level',.08);bar.classList.remove('is-loud');}
-  text(v.live,'Ожидаем показания');
+  v.levels=[];v.lastSignalAt=0;for(const bar of v.bars){bar.style.setProperty('--level',.035);bar.classList.remove('is-loud');}
+  text(v.threshold,'—');text(v.live,'Ожидаем сигнал микрофона');
  }
  async function consent(v){
-  if(v.closed||v.preview||!v.snapshot||v.error||v.missing||v.pauseHint||v.snapshot.paused||v.snapshot.cancelled||v.claiming||v.mic||!canConsent(v.role,v.snapshot.mode,phase(v).phase))return;
+  if(v.closed||v.preview||!v.snapshot||v.error||v.missing||v.pauseHint||v.snapshot.paused||v.snapshot.cancelled||v.claiming||['requesting','ready'].includes(v.micState)||!canConsent(v.role,v.snapshot.mode,phase(v).phase))return;
+  v.mic?.destroy();v.mic=null;
   const capture=v.capture,attempt=v.snapshot.attempt;
   const mic=QwizNoiseMic.create({
    onState(state){v.micState=state;if(['hidden','interrupted'].includes(state))capture.invalidate(Date.now()+v.offset);},
    onSample(frame){
     if(v.closed||v.capture!==capture)return;
     const measured=capture.add(frame,performance.timeOrigin+frame.end+v.offset);
-    const setup=v.snapshot&&['rules','permission','calibration'].includes(phase(v).phase);
-    // Setup uses local signal strength only, without changing scoring.
-    const level=measured||(setup&&Number.isFinite(frame.power)&&frame.power>=0?{relativeDb:Math.max(-70,10*Math.log10(Math.max(1e-10,frame.power))),loud:false,setup:true}:null);
+    const level=signalLevel(frame,measured);
     if(!level)return;
-    v.levels.push(level);v.levels.splice(0,Math.max(0,v.levels.length-12));
-    v.bars.forEach((bar,i)=>{const x=v.levels[i+v.levels.length-12];bar.style.setProperty('--level',x?Math.min(1,Math.max(.08,x.setup?(x.relativeDb+70)/70:.5+(x.relativeDb-3)/26)):.08);bar.classList.toggle('is-loud',!!x?.loud);});
-    text(v.live,level.setup?'Локальный сигнал микрофона':level.loud?'Выше порога тишины':'В пределах тихого фона');
+    v.lastSignalAt=performance.now();
+    v.levels.push(level);if(v.levels.length>12)v.levels.shift();
+    paintSignal(v);
    },
   });v.mic=mic;
   if(!await mic.start()||v.closed||v.mic!==mic)return;
@@ -211,16 +228,19 @@ globalThis.QwizNoiseRound=(()=>{
    if(changed&&meter!=='local')resetMeter(v);
    const measuring=st.phase==='measure';
    text(v.meterLabel,meter==='preview'?'Демонстрация':meter==='idle'?'Эквалайзер':d.mode==='hall'&&v.role==='host'&&v.claimed?'Зачётный микрофон':'Локальный уровень');
-   text(v.threshold,measuring&&meter!=='idle'?'Порог тишины':'');
-   v.visual.classList.toggle('has-threshold',measuring&&meter!=='idle');
+   v.visual.classList.remove('has-threshold');
+   if(meter!=='local')text(v.threshold,'');
    if(meter==='preview'){
     for(const [i,bar] of v.bars.entries()){bar.style.setProperty('--level',i===7?.8:.15+(i*7%11)/40);bar.classList.toggle('is-loud',measuring&&i===7);}
     text(v.live,measuring?'Пример уровня относительно порога':'Пример сигнала микрофона');
+   }else if(meter==='local'){
+    if(v.lastSignalAt&&performance.now()-v.lastSignalAt<=1200)paintSignal(v);
+    else{resetMeter(v);text(v.live,'Нет свежего сигнала микрофона');}
    }else if(meter==='idle'){
-    text(v.live,v.role==='screen'||v.role==='host'&&d.mode==='devices'?'Замер на устройствах · без передачи уровня звука':'Нет локального сигнала микрофона');
+    text(v.live,'Нет локального сигнала микрофона');
    }
   }
-  hidden(v.allow,v.preview||blocked||v.error||!!v.mic||!canConsent(v.role,d.mode,st.phase));
+  hidden(v.allow,v.preview||blocked||v.error||['requesting','ready'].includes(v.micState)||v.claiming||!canConsent(v.role,d.mode,st.phase));
   text(v.allow,d.mode==='hall'&&v.role==='player'?'Включить личный индикатор':'Включить микрофон');
   const micStatus=d.mode==='hall'&&v.role==='player'&&['denied','unavailable','hidden','interrupted'].includes(v.micState)?'Личный индикатор недоступен. На командный зачёт это не влияет.':statuses[v.micState];
   const status=v.preview?'Предпросмотр · микрофон отключён':v.error?'Связь прервана. Восстанавливаем синхронизацию.':v.note||micStatus||(!blocked&&!ending&&st.phase==='measure'&&v.role==='screen'?'Результаты появятся после замера.':'');
@@ -231,5 +251,5 @@ globalThis.QwizNoiseRound=(()=>{
   }
   hidden(v.ranks,!ending||paused);if(ending&&!paused&&v.ranks)renderRanks(v,d);
  }
- return Object.freeze({isNoise,mount,stop,markup,presentation,rankRows,canConsent,meterMode});
+ return Object.freeze({isNoise,mount,stop,markup,presentation,rankRows,canConsent,meterMode,signalLevel});
 })();

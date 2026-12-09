@@ -27,11 +27,21 @@ test('Rank presentation preserves ties, separates zero from absent and rejects i
 
 test('Equalizer distinguishes local samples, preview, idle devices and blocked phases',()=>{
  const st={phase:'measure'};
- assert.equal(n.meterMode({role:'screen',micState:'off'},st,false),'idle');
+ assert.equal(n.meterMode({role:'screen',micState:'off'},st,false),'hidden');
  assert.equal(n.meterMode({role:'player',micState:'ready'},st,false),'local');
- assert.equal(n.meterMode({role:'host',micState:'ready',error:true},st,false),'idle');
+ assert.equal(n.meterMode({role:'host',micState:'ready',error:true},st,false),'local');
  assert.equal(n.meterMode({preview:true},st,false),'preview');
  assert.equal(n.meterMode({micState:'ready'},{phase:'calibration'},false),'local');
  assert.equal(n.meterMode({micState:'ready'},st,true),'hidden');
  assert.equal(n.meterMode({micState:'ready'},{phase:'results'},false),'hidden');
+});
+
+test('Raw signal remains responsive without a valid calibration or scoring bin',()=>{
+ const quiet=n.signalLevel({power:1e-7}),loud=n.signalLevel({power:.01});
+ assert.equal(quiet.scored,false);assert.equal(loud.scored,false);
+ assert.ok(loud.height>quiet.height+.4);assert.equal(loud.db,-20);
+ assert.equal(n.signalLevel({power:0}).height,.035);
+ assert.equal(n.signalLevel({power:NaN}),null);
+ assert.equal(n.signalLevel({power:.01},{loud:true}).loud,true);
+ assert.equal(n.meterMode({role:'player',micState:'ready',error:true},{phase:'measure'},false),'local');
 });

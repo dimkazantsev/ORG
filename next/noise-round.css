@@ -94,3 +94,38 @@
 .player-compact #gameView .noise-round.round-results-page .noise-next{font-size:clamp(11px,1.6dvh,15px)!important;line-height:1.3!important}
 .noise-round .noise-next strong{font-size:inherit!important}
 @media(max-width:600px){.noise-round[data-phase=measure] .noise-symbol{width:44px}.noise-round .noise-scene{gap:7px}.noise-round .noise-visual{padding:8px}}
+
+/* Audience screen: keep the project typography and violet stage at native scale.
+   The projector has no microphone; do not display a frozen imitation of a live signal. */
+#projectionMain:has(>.noise-round:not(.projection-round-results)){justify-content:center;align-items:center;overflow:auto!important}
+#projectionMain>.noise-round.arcade-shell{
+ width:min(100%,1500px)!important;max-width:1500px!important;min-height:min(75dvh,680px)!important;
+ display:grid!important;grid-template-rows:auto auto minmax(0,1fr) auto;align-content:center;gap:clamp(9px,2dvh,24px)!important;
+ padding:clamp(12px,2.8dvh,34px)!important;margin:auto!important;zoom:1!important;
+}
+#projectionMain>.noise-round.arcade-shell .arcade-head{align-items:center;text-align:left}
+#projectionMain>.noise-round.arcade-shell .arcade-head h2{font-size:clamp(28px,min(4.1vw,6dvh),68px)!important;line-height:1.1!important;margin:4px 0!important}
+#projectionMain>.noise-round.arcade-shell .arcade-head .arcade-kicker{font-size:clamp(11px,1.8dvh,20px)!important;letter-spacing:.09em}
+#projectionMain>.noise-round.arcade-shell .arcade-countdown{font-size:clamp(38px,min(6vw,9dvh),96px)!important;line-height:1!important}
+#projectionMain>.noise-round.arcade-shell .noise-mode{font-size:clamp(15px,2.4dvh,26px)!important}
+#projectionMain>.noise-round.arcade-shell .noise-scene{
+ width:100%!important;max-width:none!important;min-height:clamp(170px,38dvh,460px)!important;
+ padding:clamp(18px,4dvh,48px)!important;gap:clamp(7px,1.7dvh,20px)!important;align-content:center!important;
+ border-radius:clamp(18px,3dvh,32px);perspective:none;transform-style:flat;
+}
+#projectionMain>.noise-round.arcade-shell .noise-symbol{width:clamp(60px,13dvh,150px)!important}
+#projectionMain>.noise-round.arcade-shell .noise-phase{font-size:clamp(12px,2dvh,22px)!important}
+#projectionMain>.noise-round.arcade-shell .noise-scene h3{font-size:clamp(25px,min(4vw,6dvh),64px)!important;line-height:1.12!important;text-wrap:balance}
+#projectionMain>.noise-round.arcade-shell .noise-detail{font-size:clamp(17px,3dvh,34px)!important}
+#projectionMain>.noise-round.arcade-shell .noise-hint,#projectionMain>.noise-round.arcade-shell .noise-status{font-size:clamp(13px,2.1dvh,23px)!important}
+#projectionMain>.noise-round.mini-rules{width:min(100%,1300px)!important;max-width:1300px!important;min-height:min(70dvh,660px);padding:clamp(12px,3dvh,38px);gap:clamp(8px,2dvh,24px);zoom:1!important}
+#projectionMain>.noise-round.mini-rules .mini-rules-title h1{font-size:clamp(26px,5.4dvh,64px)!important}
+#projectionMain>.noise-round.mini-rules .mini-rules-timer strong{font-size:clamp(40px,10dvh,100px)!important}
+#projectionMain>.noise-round.mini-rules .mini-rules-title>span,#projectionMain>.noise-round.mini-rules .mini-rules-timer>span{font-size:clamp(11px,1.8dvh,20px)!important}
+#projectionMain>.noise-round.mini-rules .mini-rules-list dt{font-size:clamp(15px,2.7dvh,28px)!important}
+#projectionMain>.noise-round.mini-rules .mini-rules-list dd{font-size:clamp(13px,2.3dvh,24px)!important}
+#projectionMain>.noise-round.mini-rules .mini-rules-foot{font-size:clamp(12px,2dvh,22px)!important}
+.noise-round .noise-meter{transform:none;perspective:none;transform-style:flat}
+.noise-round .noise-meter i{transform:scaleY(var(--level,.035))!important;transform-origin:bottom;transition:transform 110ms linear}
+.noise-round .noise-meter-label [data-noise-threshold]{font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-height:500px){#projectionMain>.noise-round.arcade-shell,#projectionMain>.noise-round.mini-rules{min-height:0!important;padding:10px!important;gap:6px!important}#projectionMain>.noise-round.arcade-shell .noise-scene{min-height:145px!important;padding:12px!important;gap:5px!important}#projectionMain>.noise-round.arcade-shell .noise-symbol{width:48px!important}}

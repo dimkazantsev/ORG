@@ -51,14 +51,15 @@ for(const mode of ['hall','devices']){
   await expect(phone.locator('.noise-meter i')).toHaveCount(12);
   await expect(phone.locator('.noise-visual')).toBeVisible();
   expect(await phone.locator('.noise-meter').evaluate(el=>{const a=el.getBoundingClientRect(),b=el.closest('.noise-scene').getBoundingClientRect();return a.height>=50&&a.bottom<=b.bottom+1;})).toBe(true);
-  expect(await phone.locator('.noise-meter i').nth(7).evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThan(25);
+  await expect.poll(()=>phone.locator('.noise-meter i').nth(7).evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThan(25);
   await expect(phone.locator('.arcade-shell.noise-round .arcade-head')).toBeVisible();
   if(mode==='hall')await page.locator('#cardPreviewDevice').screenshot({path:'visual-artifacts/noise-phone-preview.png',animations:'disabled'});
   await expect(phone.locator('[data-noise-detail]')).toContainText(mode==='hall'?'Тестовая команда А':'Сохраняйте тишину');
   await page.getByRole('button',{name:'ТВ в аудитории',exact:true}).click();
   await expect(tv.locator('[data-noise-phase]')).toContainText('ИДЁТ ЗАМЕР');
-  await expect(tv.locator('.noise-visual')).toBeVisible();
-  await expect(tv.locator('.noise-meter i')).toHaveCount(12);
+  await expect(tv.locator('.noise-visual')).toBeHidden();
+  expect(await tv.locator('.noise-round').evaluate(el=>getComputedStyle(el).zoom)).toBe('1');
+  expect(await tv.locator('[data-noise-title]').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(25);
   await page.locator('#cardPlaySteps').selectOption('4');
   await expect(tv.locator('[data-noise-phase]')).toContainText('ПРОВЕРКА РЕЗУЛЬТАТОВ');
   await page.locator('#cardPlaySteps').selectOption('5');
@@ -106,5 +107,44 @@ test('Browser opens a synthetic microphone only after consent, reports power and
   await expect.poll(()=>page.evaluate(()=>fixture.frames.length)).toBeGreaterThan(1);
   expect(await page.evaluate(()=>fixture.frames.every(x=>x.power>0&&Object.keys(x).length===3))).toBe(true);
   expect(await page.evaluate(()=>{fixture.mic.destroy();fixture.ctx.close();return fixture.tracks.every(t=>t.readyState==='ended');})).toBe(true);
+ }finally{await context.close();}
+});
+
+test('Live player meter follows actual audio even when no scoring frame is accepted',async({browser})=>{
+ const context=await browser.newContext({permissions:['microphone']});
+ try{
+  const page=await context.newPage();
+  await page.goto(origin+'/next/card-sandbox.js');
+  await page.evaluate(()=>document.body.innerHTML='<main id="gameContent"></main>');
+  for(const name of ['noise-score.js','noise-mic.js','noise-round.js'])await page.addScriptTag({url:origin+'/next/'+name});
+  await page.evaluate(()=>{
+   window.fixture={calls:0,tracks:[]};
+   // Deliberately reject every scoring frame. Display must remain live.
+   window.QwizNoiseCapture={create:()=>({add:()=>undefined,snapshot:()=>null,invalidate(){}})};
+   window.QwizStage={miniRulesMarkup:()=>'<section class="mini-rules"><div class="mini-rules-timer"><strong></strong></div><div class="mini-rules-title"><span></span><h1></h1></div></section>'};
+   const mic=QwizNoiseMic;
+   window.QwizNoiseMic={create:opts=>mic.create({...opts,media:{async getUserMedia(){
+    fixture.calls++;
+    const ctx=new AudioContext(),osc=ctx.createOscillator(),volume=ctx.createGain(),out=ctx.createMediaStreamDestination();
+    fixture.ctx=ctx;fixture.volume=volume;volume.gain.value=.002;osc.connect(volume);volume.connect(out);osc.start();await ctx.resume();
+    fixture.tracks=out.stream.getTracks();return out.stream;
+   }}})};
+   const start=new Date(Date.now()-11500).toISOString();
+   const client={rpc:async method=>({data:method==='qwiz_noise_snapshot'?{now:new Date().toISOString(),attempt:'test',start,mode:'devices',seconds:20,teams:[{id:'a',name:'A'}],paused:false,cancelled:false}:true})};
+   QwizNoiseRound.mount('player',document.querySelector('#gameContent'),{code:'test',phase:'intermission',activity:{settings:{arcade_mode:'noise',_noise_attempt:'test'}},me:{team_id:'a'}},client);
+  });
+  expect(await page.evaluate(()=>fixture.calls)).toBe(0);
+  await page.locator('[data-noise-allow]').click();
+  await expect(page.locator('[data-noise-phase]')).toContainText('ИДЁТ ЗАМЕР',{timeout:13000});
+  const latest=()=>page.locator('.noise-meter i').last().evaluate(el=>Number(el.style.getPropertyValue('--level')));
+  await expect.poll(latest).toBeGreaterThan(.1);
+  const before=await latest();
+  await page.evaluate(()=>fixture.volume.gain.value=.25);
+  await expect.poll(latest).toBeGreaterThan(before+.3);
+  await expect(page.locator('[data-noise-threshold]')).toContainText('dBFS');
+  await expect(page.locator('[data-noise-live]')).toContainText('уровень не равен зачёту');
+  await page.evaluate(()=>fixture.volume.gain.value=.002);
+  await expect.poll(latest).toBeLessThan(before+.1);
+  expect(await page.evaluate(()=>{QwizNoiseRound.stop('player');fixture.ctx.close();return fixture.tracks.every(t=>t.readyState==='ended')})).toBe(true);
  }finally{await context.close();}
 });

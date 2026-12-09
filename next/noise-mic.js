@@ -1,7 +1,7 @@
 'use strict';
 /* Consent and local measurement only. Nothing here records, uploads or replays audio. */
 globalThis.QwizNoiseMic=(()=>{
- const defaultModule=new URL('./noise-meter-worklet.js',document.currentScript?.src||location.href).href;
+ const defaultModule=new URL('./noise-meter-worklet.js?v=noise-live-v5',document.currentScript?.src||location.href).href;
  function create({onSample=()=>{},onState=()=>{},moduleUrl=defaultModule,media=navigator.mediaDevices,
   Audio=globalThis.AudioContext||globalThis.webkitAudioContext,Node=globalThis.AudioWorkletNode,doc=document}={}){
   let generation=0,active=null,status='off';
@@ -36,7 +36,9 @@ globalThis.QwizNoiseMic=(()=>{
     }});
     if(id!==generation){for(const t of stream.getTracks())t.stop();return false;}
     p.stream=stream;
-    if(!await resumed||!p.audio.audioWorklet)throw Error('AudioWorklet unavailable');
+    await resumed;
+    if(p.audio.state!=='running')await p.audio.resume();
+    if(p.audio.state!=='running'||!p.audio.audioWorklet)throw Error('AudioWorklet unavailable');
     if(id!==generation)return false;
     for(const t of stream.getAudioTracks())t.addEventListener?.('ended',p.end,{once:true});
     await p.audio.audioWorklet.addModule(moduleUrl);
