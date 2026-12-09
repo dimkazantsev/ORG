@@ -88,8 +88,13 @@ async function fetchRoomSnapshot(code,timeoutMs=10000){
  if(!ctx.client)throw Error('Нет соединения с игрой.');
  const controller=new AbortController();
  let timer=null;
- const request=ctx.client.rpc('qwiz_party_state',{p_code:code});
- const pending=typeof request?.abortSignal==='function'?request.abortSignal(controller.signal):request;
+ const call=(method,args)=>{const request=ctx.client.rpc(method,args);return typeof request?.abortSignal==='function'?request.abortSignal(controller.signal):request;};
+ const pending=globalThis.QwizRoomRead
+  ?(ctx.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_state_read',legacy:'qwiz_party_state'}))({
+   rpc:call,code,previous:ctx.room,current:()=>code===ctx.roomCode&&!controller.signal.aborted,
+   defer:delay=>{if(code===ctx.roomCode)scheduleRefresh(delay);}
+  })
+  :call('qwiz_party_state',{p_code:code});
  try{
   const result=await Promise.race([pending,new Promise((_,reject)=>{
    timer=setTimeout(()=>{
@@ -846,8 +851,8 @@ function updateClocks(){
  }
  if(ctx.room?.phase==='countdown'){
   const seconds=remaining(ctx.room.ends_at);text('playerCountdown',seconds);
-  // qwiz_party_state already calls qwiz_tick: a separate release RPC from
-  // each of 40 students would create duplicate writes and lock contention.
+  // RoomRead prefers the host/projector writer; a staggered player fallback
+  // drives expired stages only when the phase broadcast has not arrived.
   if(seconds===0){const clock=$('playerCountdown');if(clock){const parent=clock.closest('[data-round-intro-count]');if(parent)parent.textContent='Начинаем!';}scheduleDeadlineRefresh(400);}
   return;
  }
