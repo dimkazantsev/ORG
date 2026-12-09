@@ -9,12 +9,13 @@ import os
 import threading
 import time
 import uuid
+from urllib.parse import urlsplit
 
 import psycopg
 
 DSN = os.environ.get("QWIZ_TEST_DATABASE_URL", "")
 if (not DSN or os.environ.get("QWIZ_CONFIRM_DISPOSABLE_DB") != "YES"
-        or "vwsoergltegncrretxnz" in DSN):
+        or urlsplit(DSN).hostname not in ("127.0.0.1", "localhost", "::1")):
     raise SystemExit("Explicit disposable staging DB required; production forbidden.")
 
 def connect():
@@ -106,10 +107,22 @@ def run(n, hold_ms=0):
             count,points = conn.execute("SELECT count(*),sum(points) FROM public.org_next_answers WHERE room_id=%s",(rid,)).fetchone()
             score = conn.execute("SELECT sum(score) FROM public.org_next_teams WHERE room_id=%s",(rid,)).fetchone()[0]
             assert (phase,count,points,score) == ("result",n,10*n,10*n)
+            assert conn.execute("SELECT count(DISTINCT player_id) FROM public.org_next_answers WHERE room_id=%s",(rid,)).fetchone()[0] == n
+        # A retransmission after all players finish must not award more points.
+        with connect() as conn:
+            conn.execute("SELECT set_config('request.jwt.claim.sub',%s,true),set_config('request.jwt.claims',%s,true)", (str(actors[0]),json.dumps({"sub":str(actors[0]),"role":"authenticated"})))
+            try:
+                duplicate=conn.execute("SELECT public.qwiz_submit_answer(%s,'{\"index\":0}'::jsonb)",(rid,)).fetchone()[0]
+                assert not duplicate.get("accepted"), "Duplicate accepted"
+            except psycopg.errors.RaiseException:
+                conn.rollback()
+        with connect() as conn:
+            assert conn.execute("SELECT count(*),sum(points) FROM public.org_next_answers WHERE room_id=%s",(rid,)).fetchone() == (n,10*n)
+            assert conn.execute("SELECT sum(score) FROM public.org_next_teams WHERE room_id=%s",(rid,)).fetchone()[0] == 10*n
         ms = sorted(x["rpc_ms"] for x in results)
         print(json.dumps({"players":n,"artificial_hold_ms":hold_ms,"p95_rpc_roundtrip_ms":round(ms[math.ceil(.95*n)-1],2),
                           "max_rpc_roundtrip_ms":round(ms[-1],2),"peak_sampled_lock_waiters":max(samples,default=0),
-                          "accepted":count,"score":score,"phase":phase,"overlap":overlap}))
+                          "accepted":count,"score":score,"phase":phase,"overlap":overlap,"duplicate_rejected":True, "lock_samples":len(samples), "sampled_waiter_ms":25*sum(samples)}),flush=True)
     finally:
         with connect() as conn:
             conn.execute("DELETE FROM public.org_next_rooms WHERE id=%s AND quiz_id=%s AND title=%s",(rid,qid,title))
