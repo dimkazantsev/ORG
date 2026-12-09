@@ -156,3 +156,42 @@ test('Arcade watchdog defers a recent successful action snapshot without postpon
  await move(3200);tr.lastRead=now;await move(6200);assert.deepEqual(reads,[]);
  await move(9400);assert.deepEqual(reads,[9400]);tr.failures=1;await move(15600);assert.deepEqual(reads,[9400,15600]);
 });
+
+test('Host and projector deadline checks are once per phase and do not read while paused or offline',()=>{
+ for(const [file,name,stateName,refreshName,end] of [
+  ['workspace.js','refreshHostDeadline','state','refreshLive','function scheduleRoomRefresh'],
+  ['presenter.js','refreshProjectionDeadline','ctx','refresh','function subscribe']
+ ]){
+  const src=readFileSync(new URL('./'+file,import.meta.url),'utf8');
+  const block=src.slice(src.indexOf('function '+name),src.indexOf(end,src.indexOf('function '+name)));
+  const state={},navigator={onLine:true};let reads=0;
+  const check=runInNewContext(block+'\n'+name+';',{[stateName]:state,navigator,[refreshName]:()=>reads++});
+  const question={code:'ABCD0123',room_id:'room',index:1,phase:'question',ends_at:'2026-12-09T12:00:00Z'};
+  for(let i=0;i<100;i++)check(question);
+  assert.equal(reads,1);
+  check({...question,index:2,paused:true});assert.equal(reads,1);
+  navigator.onLine=false;check({...question,index:2});assert.equal(reads,1);
+  navigator.onLine=true;check({...question,index:2});assert.equal(reads,2);
+  check({...question,index:2,phase:'result'});assert.equal(reads,3);
+  check({...question,index:2,phase:'result',ends_at:'2026-12-09T12:01:00Z'});assert.equal(reads,4);
+ }
+});
+test('Geography watchdog checks each expired question once before reverting to bounded polling',()=>{
+ const src=readFileSync(new URL('./russia-geo.js',import.meta.url),'utf8');
+ const block=src.slice(src.indexOf('t.interval=setInterval(()=>{'),src.indexOf('return true;',src.indexOf('t.interval=setInterval(()=>{')));
+ let now=0,tick,reads=[];
+ const t={view:{active:true,open:true,index:1,remaining:0,question:{mode:'locate',region:'test'}},deadline:0,lastRead:0,pollOffset:500};
+ runInNewContext(block,{t,Date:{now:()=>now},document:{hidden:false},navigator:{onLine:true},root:{querySelector(){return null}},setInterval:fn=>{tick=fn;return 1},fetchView:()=>{reads.push(now);t.lastRead=now;}});
+ for(now=250;now<=5250;now+=250)tick();
+ assert.deepEqual(reads,[1000]);
+ now=5500;tick();assert.deepEqual(reads,[1000,5500]);
+ t.view.index=2;now=6500;tick();assert.deepEqual(reads,[1000,5500,6500]);
+ t.reading=Promise.resolve();now=12000;tick();assert.equal(reads.length,3);
+ t.reading=null;t.view.finished=true;tick();assert.equal(reads.length,3);
+});
+test('Leaving the player room stops every background game and invalidates the old connection epoch',()=>{
+ const block=app.slice(app.indexOf('function cleanupRoom(){'),app.indexOf('function connectRoom('));
+ const calls=[],ctx={roomCode:'ABCD0123',connectionEpoch:7,deadlineRefreshKey:'old',lastRefreshCode:'ABCD0123'};
+ const api=runInNewContext(block+'\ncleanupRoom;',{ctx,window:{QwizArcade:{stop:()=>calls.push('arcade')},QwizGeo:{stop:()=>calls.push('geo')},QwizNoiseRound:{stop:()=>calls.push('noise')}},forgetPlayerRoom(){},renderQrPanels(){},clearTimeout(){}});
+ api();assert.deepEqual(calls,['arcade','geo','noise']);assert.equal(ctx.connectionEpoch,8);assert.equal(ctx.roomCode,null);assert.equal(ctx.lastRefreshCode,null);assert.equal(ctx.deadlineRefreshKey,null);
+});
