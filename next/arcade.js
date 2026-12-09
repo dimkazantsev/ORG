@@ -691,10 +691,15 @@ window.QwizArcade=(()=>{
   // Actions still refresh immediately. Transient failures back off, preserving the last view.
   const poll=()=>{if(tr.closed)return;const base=tr.view?.mode==='blitz'?(tr.kind==='player'?2400:3300):tr.view?.vote?.open?(tr.kind==='player'?2400:3200):tr.kind==='player'?6200:tr.kind==='screen'?4800:tr.observe?5500:7000;
    const retry=Math.min(20000,base*Math.pow(1.6,Math.min(tr.failures||0,4)));
-   tr.interval=setTimeout(async()=>{if(tr.closed)return;
-    if(navigator.onLine&&document.visibilityState!=='hidden'&&Date.now()-(tr.lastRead||0)>=Math.min(base/2,2200))await fetchState(tr);
+   const tick=async()=>{if(tr.closed)return;
+    if(navigator.onLine&&document.visibilityState!=='hidden'){
+     const age=Date.now()-(tr.lastRead||0);
+     if(!tr.failures&&tr.lastRead&&age>=0&&age<base){tr.interval=setTimeout(tick,base-age);return;}
+     await fetchState(tr);
+    }
     poll();
-   },retry+Math.floor(Math.random()*900));};
+   };
+   tr.interval=setTimeout(tick,retry+Math.floor(Math.random()*900));};
   fetchState(tr);poll();window.QwizSecretCode?.start(tr);
   tr.clock=setInterval(()=>tick(tr),mode==='rocket'?250:500);
  }
