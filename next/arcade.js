@@ -108,7 +108,7 @@ window.QwizArcade=(()=>{
    // A repeated mechanic in a later card is a new game, not a continuation
    // of the previous card's taps, question, selection or pending work.
    if(tr.view?.card_position!==undefined&&tr.view.card_position!==data.card_position){
-     tr.root.querySelector('.arcade-player')?.classList.remove('is-tap-finalizing');tr.pending=0;tr.batch=null;tr.freezeTaps=false;tr.confirmedTaps=0;tr.rejectedTaps=0;tr.finalStateRequested=false;tr.finalRefreshRequested=false;tr.qkey='';tr.consensusKey='';tr.consensusBusy=false;tr.alertOverride=0;
+     tr.root.querySelector('.arcade-player')?.classList.remove('is-tap-finalizing');tr.pending=0;tr.batch=null;tr.freezeTaps=false;tr.confirmedTaps=0;tr.rejectedTaps=0;tr.finalStateRequested=false;tr.finalRefreshRequested=false;tr.qkey='';tr.consensusKey='';tr.consensusBusy=false;tr.rouletteBusy=false;tr.rouletteAck=null;tr.rouletteError=null;tr.voteBusy=false;tr.voteDismissed=false;tr.answerBusy=false;tr.alertOverride=0;
       tr.memoryKey=null;if(tr.memory)tr.memory.runId+=1;tr.memory=null;tr.lastJumpTarget=null;tr.gameBusy=false;tr.visualTapCount=0;tr.localTaps=0;tr.secretAnswer=[];tr.secretState=null;tr.secretBusy=false;tr.secretBusyPoll=false;tr.secretPanelKey=null;
      if(tr.flushTimer){clearTimeout(tr.flushTimer);tr.flushTimer=null;}
    }
@@ -147,7 +147,7 @@ window.QwizArcade=(()=>{
   const labels={reading:'Знакомимся с вопросом',voting:'ЭТАП 1 / 2 · ГОЛОСОВАНИЕ КОМАНДЫ',
     captain:'ЭТАП 2 / 2 · РЕШЕНИЕ КАПИТАНА',completed:'РЕЗУЛЬТАТЫ КОНСЕНСУСА'};
   const key=JSON.stringify([v.card_position,stage,state.my_choice,state.final_choice,
-    state.captain,state.my_team_votes,q?.prompt,q?.correct,state.team_decision,canVote,canFinalize]);
+    state.captain,state.my_team_votes,q?.prompt,q?.correct,state.team_decision,canVote,canFinalize,Boolean(tr.consensusBusy)]);
   if(tr.consensusKey===key)return;
   tr.consensusKey=key;
   if(!q){
@@ -195,23 +195,23 @@ window.QwizArcade=(()=>{
   const phase=tr.view?.consensus?.stage;
   if(!['voting','captain'].includes(phase))return;
   if(phase==='captain'&&!tr.view?.consensus?.captain)return;
-  tr.consensusBusy=true;
+  const card=tr.view?.card_position,token={};tr.consensusBusy=token;
+  const current=()=>!tr.closed&&tr.view?.card_position===card&&tr.consensusBusy===token;
   // Selected state responds immediately; server remains authoritative.
   const root=tr.root.querySelector('[data-arcade-question]');
   root?.querySelectorAll('[data-consensus-choice]').forEach(button=>{
     const selected=Number(button.dataset.consensusChoice)===choice;
     button.classList.toggle('is-chosen',selected);
-    button.setAttribute('aria-pressed',String(selected));
+    button.setAttribute('aria-pressed',String(selected));button.disabled=true;
   });
   try{
    const {error}=await tr.client.rpc('qwiz_consensus_vote',
      {p_room:tr.roomId,p_choice:choice,p_phase:phase==='captain'?'final':'vote'});
    if(error)throw error;
-   tr.consensusKey='';await fetchState(tr);
+   if(current()){tr.consensusKey='';await fetchState(tr);}
   }catch(e){
-   tr.consensusKey='';showMessage(tr,e.message||'Голос не принят',true);
-   tr.alertOverride=Date.now()+2500;renderConsensus(tr,tr.view);
-  }finally{tr.consensusBusy=false;}
+   if(current()){tr.consensusKey='';showMessage(tr,e.message||'Голос не принят',true);tr.alertOverride=Date.now()+2500;}
+  }finally{if(current()){tr.consensusBusy=false;tr.consensusKey='';renderConsensus(tr,tr.view);}}
  }
  // Memory: the 12 DOM buttons are stable throughout a round. Never rebuild them
  // after each RPC: removing/recreating nodes was swallowing rapid touches.
@@ -482,16 +482,16 @@ window.QwizArcade=(()=>{
  async function roulettePick(tr,slot){
   const v=tr.view;if(tr.closed||tr.rouletteBusy||!v?.roulette?.can_pick||v.roulette.stage!=='betting'||left(v.ends_at,tr)<=0||!Number.isInteger(slot)||slot<1||slot>8)return;
   void window.QwizStage?.audio?.unlock?.();
-  tr.rouletteBusy=true;paintRoulette(tr);
+  const token={};tr.rouletteBusy=token;const current=()=>!tr.closed&&tr.view?.card_position===v.card_position&&tr.rouletteBusy===token;paintRoulette(tr);
   try{
    const {data,error}=await tr.client.rpc('qwiz_roulette_pick',{p_room:tr.roomId,p_card:v.card_position,p_slot:slot});
    if(error||!data?.ok)throw error||Error('Ставка не подтверждена');
-   if(!tr.closed&&tr.view?.card_position===v.card_position){
+   if(current()){
     tr.rouletteAck={card:v.card_position,slot,until:Date.now()+6000};tr.view.roulette.my_pick=slot;
     window.QwizStage?.audio?.play('accept');
    }
-  }catch(e){tr.rouletteError=e?.message||'Не удалось сохранить ставку';}
-  finally{tr.rouletteBusy=false;if(!tr.closed&&tr.view?.roulette){paintRoulette(tr);if(tr.rouletteError){showMessage(tr,tr.rouletteError,true);tr.rouletteError=null;}void fetchState(tr)}}
+  }catch(e){if(current())tr.rouletteError=e?.message||'Не удалось сохранить ставку';}
+  finally{if(current()){tr.rouletteBusy=false;if(tr.view?.roulette){paintRoulette(tr);if(tr.rouletteError){showMessage(tr,tr.rouletteError,true);tr.rouletteError=null;}void fetchState(tr)}}}
  }
 
  function paint(tr){const v=tr.view;if(!v?.mode||tr.closed)return;if(v.roulette){paintRoulette(tr);return;}if(tr.mode==='blitz'&&!tr.root.querySelector('[data-arcade-root]'))tr.root.innerHTML=rootMarkup(tr.mode,tr.kind);const now=currentTime(tr),capture=Date.parse(v.capture_until||'')||0,end=Date.parse(v.ends_at||'')||0;
@@ -716,9 +716,11 @@ window.QwizArcade=(()=>{
  }
  async function voteBoost(tr,choice){
   if(tr.closed||tr.voteBusy||!tr.roomId||!ALL_VOTES.some(x=>x[0]===choice))return;
-  tr.voteBusy=true;
+  const card=tr.view?.card_position,token={};tr.voteBusy=token;
+  const current=()=>!tr.closed&&tr.view?.card_position===card&&tr.voteBusy===token;
   try{const {error}=await tr.client.rpc('qwiz_vote_boost',{p_room:tr.roomId,p_choice:choice});
    if(error)throw error;
+   if(!current())return;
    // Confirmed server vote: close immediately, even if the next state read is slow.
    tr.voteDismissed=true;
    if(tr.voteTimer){clearTimeout(tr.voteTimer);tr.voteTimer=null;}
@@ -727,8 +729,8 @@ window.QwizArcade=(()=>{
    // Never retain the class which hides the entire mobile scene.
    if(!tr.closed&&tr.view)paint(tr);
    await fetchState(tr)
-  }catch(e){showMessage(tr,e.message||'Голос не принят',true);tr.alertOverride=Date.now()+5000}
-  finally{tr.voteBusy=false;if(!tr.closed&&tr.view)paint(tr)}
+  }catch(e){if(current()){showMessage(tr,e.message||'Голос не принят',true);tr.alertOverride=Date.now()+5000}}
+  finally{if(current()){tr.voteBusy=false;if(tr.view)paint(tr)}}
  }
  function animateTap(tr){
   const scene=tr.root.querySelector('.arcade-scene'),button=tr.root.querySelector('[data-arcade-tap]');
