@@ -687,7 +687,7 @@ function scheduleProjectionPoll(delay=projectionPollMs){
   scheduleProjectionPoll(projectionPollMs+Math.floor(Math.random()*900));
  },delay);
 }
-function subscribe(){if(ctx.channel)ctx.client.removeChannel(ctx.channel);
+function subscribe(){if(ctx.channel?.topic==='realtime:org-next-'+room)return;if(ctx.channel)ctx.client.removeChannel(ctx.channel);if(ctx.local){ctx.local.close();ctx.local=null;}
  ctx.channel=ctx.client.channel('org-next-'+room,{config:{broadcast:{ack:false}}});
  for(const event of ['phase','team'])ctx.channel.on('broadcast',{event},scheduleProjectionRefresh);
  ctx.channel.subscribe(status=>{
