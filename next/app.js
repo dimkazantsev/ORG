@@ -175,6 +175,7 @@ function dataState(room,answerCheck=null){
   clearAnswerClaim(claim);
   ctx.gameRenderKey='';
  }
+ if(assemblyVerdictKey(room)!==ctx.assemblyVerdictRead?.key)ctx.assemblyVerdictRead=null;
  ctx.room=room;
  if(checked&&ownsAnswerClaim(claim))reopenCheckedAnswer(claim);
  if(!room)return;
@@ -233,7 +234,7 @@ function updateConnectionHealth(connected){
   delete input.dataset.connectionHold;
  }
 }
-function cleanupRoom(){clearAnswerClaim();window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
+function cleanupRoom(){ctx.assemblyVerdictRead=null;clearAnswerClaim();window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
 function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.channel.topic==='realtime:org-next-'+code)return;ctx.lastRealtimeStatus=null;const generation=ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;
  const current=()=>ctx.roomCode===code&&ctx.roomChannelGeneration===generation;
  if(ctx.channel)ctx.client.removeChannel(ctx.channel);
@@ -744,18 +745,43 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  text('playerStatus',s.paused?'Игра приостановлена ведущим. Ожидайте продолжения.':!eligible?(me?.team_id&&Number(me.entry_question)>s.index?'Вы подключились во время игры. Участвуете со следующего вопроса.':!me?.team_id?'Ожидайте распределения в команду.':'Этот раунд не назначен вашей команде или участнику.'):s.phase==='result'?'Результат открыт. Скоро следующий вопрос.':done?'Ответ записан на сервере.':'Ваш ответ ещё не отправлен.');
 }
 async function showAssemblyVerdict(s){
- const slot=document.getElementById('assemblyVerdict');
- if(!slot||!ctx.client)return;
+ const slot=document.getElementById('assemblyVerdict'),client=ctx.client;
+ const key=assemblyVerdictKey(s);
+ if(!slot||!client||!key)return;
+ let read=ctx.assemblyVerdictRead;
+ if(read?.key!==key||read.client!==client){
+  read={key,client,promise:requestAssemblyVerdict(client,s)};
+  ctx.assemblyVerdictRead=read;
+ }
+ const current=()=>ctx.client===client&&assemblyVerdictKey(ctx.room)===key&&slot.isConnected;
  try{
-  const {data,error}=await ctx.client.rpc('qwiz_my_question_result',{p_room:s.room_id,p_index:s.index});
-  if(error)throw error;
-  if(ctx.room?.room_id!==s.room_id||ctx.room.index!==s.index||ctx.room.phase!=='result'||!slot.isConnected)return;
+  const data=await read.promise;
+  if(ctx.assemblyVerdictRead!==read||!current())return;
   slot.textContent=data?.answered===true?(data.correct?'Ваш ответ правильный':'Ваш ответ неправильный'):'Вы не отправили ответ';
   slot.classList.toggle('is-correct',data?.correct===true);
   slot.classList.toggle('is-wrong',data?.answered===true&&data?.correct!==true);
  }catch{
-  if(slot.isConnected)slot.textContent='Результат участника временно недоступен';
+  if(ctx.assemblyVerdictRead&&ctx.assemblyVerdictRead!==read)return;
+  if(ctx.assemblyVerdictRead===read)ctx.assemblyVerdictRead=null;
+  if(current())slot.textContent='Результат участника временно недоступен';
  }
+}
+async function requestAssemblyVerdict(client,s){
+ const controller=new AbortController();
+ let timer;
+ try{
+  const query=client.rpc('qwiz_my_question_result',{p_room:s.room_id,p_index:s.index});
+  const {data,error}=await Promise.race([
+   typeof query?.abortSignal==='function'?query.abortSignal(controller.signal):query,
+   new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error('Ожидание результата истекло'));controller.abort();},5000);})
+  ]);
+  if(error)throw error;
+  return data;
+ }finally{if(timer!==undefined)clearTimeout(timer);}
+}
+function assemblyVerdictKey(s){
+ return s?.phase==='result'&&s.question?.flag_assembly&&s.room_id
+  ?JSON.stringify([s.room_id,s.index,s.me?.id??null]):null;
 }
 async function advance(action){const s=ctx.room;if(!s)return;busy($('host'+({start:'Start',reveal:'Reveal',next:'Next',finish:'Finish'})[action]),true);notice('hostNotice','');
  try{if(action==='finish'&&!confirm('Завершить эту игру?'))return;
