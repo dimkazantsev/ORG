@@ -7,7 +7,7 @@ const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
 const stage=readFileSync(new URL('./stage.js',import.meta.url),'utf8');
 const pollCode=src=>src.slice(src.indexOf('const periodicPoll='),src.indexOf('if(!cardPreview)setTimeout',src.indexOf('const periodicPoll=')));
 const helper=app.slice(app.indexOf('function recentRoomReadDelay'),app.indexOf('function roomPollOffset'));
-function phone(src,{events=true,oldRoom=false,noise=false,mini=false,answered=false}={}){
+function phone(src,{events=true,oldRoom=false,noise=false,mini=false,answered=false,eventAt=5500}={}){
  let now=0,reads=0,eventReads=0,sequence=0;
  const timers=[];
  const ctx={mode:'game',room:{phase:noise||mini?'intermission':'question',has_answer:answered,activity:mini?{type:'round',settings:{arcade_mode:'russia_map'}}:null},roomCode:'ABCD0123',connectionEpoch:1,lastRefresh:0};
@@ -18,7 +18,7 @@ function phone(src,{events=true,oldRoom=false,noise=false,mini=false,answered=fa
   Date:DateMock,Math:math,ctx,QwizNoiseRound:noise?{isNoise:()=>true,healthy:()=>true}:undefined,navigator:{onLine:true},document:{hidden:false},setTimeout,
   refreshRoom:(show,{queueIfChecking})=>{assert.equal(queueIfChecking,false);reads++;snapshot();}
  });
- if(events)setTimeout(()=>{eventReads++;snapshot();if(oldRoom)ctx.connectionEpoch=2;},5500);
+ if(events)setTimeout(()=>{eventReads++;snapshot();if(oldRoom)ctx.connectionEpoch=2;},eventAt);
  function advance(to){
   while(true){
    timers.sort((a,b)=>a.t-b.t||a.sequence-b.sequence);
@@ -37,6 +37,11 @@ test('A recent same-room event snapshot avoids 40 duplicate fallback reads witho
  assert.equal(users.reduce((n,u)=>n+u.advance(10000),0),40);
  assert.equal(users.reduce((n,u)=>n+u.advance(11501),0),80,'each phone still polls one regular interval after its authoritative snapshot');
  if(baseline)assert.equal(Array.from({length:40},()=>phone(baseline).advance(10000)).reduce((a,b)=>a+b,0),80);
+});
+test('A snapshot 2.5 seconds before the scheduled poll also postpones it',()=>{
+ const users=Array.from({length:40},()=>phone(app,{eventAt:3500}));
+ assert.equal(users.reduce((n,u)=>n+u.advance(6000),0),40);
+ assert.equal(users.reduce((n,u)=>n+u.advance(9500),0),80);
 });
 test('Quiet rooms still poll normally and pre-reconnect snapshots never postpone the next read',()=>{
  assert.equal(phone(app,{events:false}).advance(5999),0);
