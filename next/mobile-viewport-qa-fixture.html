@@ -63,7 +63,7 @@ window.showBonusFixture=(stage='effects')=>{
   awards:[],extra:{},awarded_at:now.toISOString(),
   vote:{winner_team:'team1',stage, strategy:'support',open:true,can_vote:true,
    counts:{},my_choice:null, vote_ends_at:new Date(Date.now()+30000).toISOString()}};
- const client={rpc:async(method)=>method==='qwiz_party_arcade'
+ const client={rpc:async(method)=>(method==='qwiz_party_arcade'||method==='qwiz_party_arcade_read')
   ?{data:{...fake,server_now:new Date().toISOString()},error:null}:{data:{ok:true},error:null}};
  const root=document.getElementById('gameContent');
  QwizArcade.stop('player');
