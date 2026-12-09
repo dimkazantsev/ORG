@@ -6,6 +6,7 @@ window.QwizTeams=(()=>{
  const animals=new Set(['fox','owl','cat','panda','otter','raccoon','capybara','penguin','koala','red-panda','rabbit','bear',
   'giraffe','gorilla','hyena','kangaroo','leopard','lion','orca','polarbear','rhinoceros','toucan','turtle','wolf','zebra']);
  const qrCache=new WeakMap();
+ const memberPlural=new Intl.PluralRules('ru');
  // Some early raster atlases were blank/corrupt. Render the verified SVG
  // portraits unless a real multi-portrait atlas loads and decodes successfully.
  if(typeof Image==='function'){
@@ -86,12 +87,12 @@ window.QwizTeams=(()=>{
   const rename=root.querySelector('.captain-rename-form');if(rename)rename.onsubmit=e=>{e.preventDefault();window.QwizLobbyAction?.('rename',{name:rename.querySelector('input').value})};
   const transfer=root.querySelector('.captain-transfer-form');if(transfer)transfer.onsubmit=e=>{e.preventDefault();window.QwizLobbyAction?.('transfer',{player_id:transfer.querySelector('select').value})};
  }
- function board(root,teams,code){if(!root)return;const key=code+':'+teams.map(t=>[t.id,t.name,t.position].join(':')).join('|');
+ function board(root,teams,code){if(!root)return;const byId=new Map(teams.map(t=>[String(t.id),t]));const key=code+':'+teams.map(t=>[t.id,t.name,t.position].join(':')).join('|');
   if(root.dataset.boardKey!==key){root.dataset.boardKey=key;root.innerHTML=teams.map(t=>'<button type="button" class="team-board-card" data-board-team="'+escape(t.id)+'" aria-label="Увеличить QR команды '+escape(t.name)+'">'+
    '<div class="team-board-heading">'+QwizStage.icon(t,true)+'<strong>'+escape(t.name)+'</strong></div><div class="team-board-qr"></div><span class="board-count"></span></button>').join('');
-   for(const card of root.children){const team=teams.find(t=>t.id===card.dataset.boardTeam);qr(card.querySelector('.team-board-qr'),url(code,team?.id),144);card.onclick=()=>showQr({code,team,title:team?'Приглашение в команду':'Вход в игру '+code});}
+   for(const card of root.children){const team=byId.get(card.dataset.boardTeam);qr(card.querySelector('.team-board-qr'),url(code,team?.id),144);card.onclick=()=>showQr({code,team,title:team?'Приглашение в команду':'Вход в игру '+code});}
   }
-  for(const card of root.children){const team=teams.find(t=>t.id===card.dataset.boardTeam);if(team)card.querySelector('.board-count').textContent=((n)=>n+' '+({one:'участник',few:'участника',many:'участников'})[new Intl.PluralRules('ru').select(n)])(Number(team.members??team.players??0));}
+  for(const card of root.children){const team=byId.get(card.dataset.boardTeam);if(team){const count=card.querySelector('.board-count'),n=Number(team.members??team.players??0),value=n+' '+({one:'участник',few:'участника',many:'участников'})[memberPlural.select(n)];if(count&&count.textContent!==value)count.textContent=value;}}
  }
  function keepInvitationLinks(){const target=intent();if(!target.room||!/^[A-F0-9]{8}$/.test(target.room)||target.invalid)return;
   for(const a of document.querySelectorAll('a[href]')){const u=new URL(a.getAttribute('href'),location.href);if(u.origin!==location.origin)continue;

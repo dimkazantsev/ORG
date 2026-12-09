@@ -12,7 +12,7 @@ const playerArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?
 const cardPreview=window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1';
 const storage={get(k){if(cardPreview)return null;try{return sessionStorage.getItem('org2:'+k)}catch{return null}},set(k,v){if(cardPreview)return;try{sessionStorage.setItem('org2:'+k,v)}catch{}},del(k){if(cardPreview)return;try{sessionStorage.removeItem('org2:'+k)}catch{}}};
 const ctx={client:null,role:'player',roomCode:null,room:null,quizzes:[],channel:null,refreshing:false,lastRefresh:0,releaseAttemptAt:0,refreshTimer:null,clock:null,mode:'home',visibleTab:'library',clockOffset:0,gameCue:''};
-function text(id,value){if($(id))$(id).textContent=value==null?'':String(value)}
+function text(id,value){const el=$(id),next=String(value??'');if(el&&el.textContent!==next)el.textContent=next;}
 const noticeTimers=new Map();
 function notice(id,value,type=''){
  const el=$(id);if(!el)return;
@@ -525,9 +525,11 @@ window.QwizLobbyAction=async (action,input={})=>{
  finally{lobbyActionBusy=false;}
 };
 function paintCaptainTimers(){
+ if(document.hidden)return;
  const lb=ctx.room?.team_lobby;if(!lb?.captain_started_at||lb.captains_ready)return;
  const secs=Math.max(0,Math.floor((Date.now()+(ctx.clockOffset||0)-Date.parse(lb.captain_started_at))/1000));
- for(const el of document.querySelectorAll('[data-captain-elapsed]'))el.textContent=String(Math.floor(secs/60)).padStart(2,'0')+':'+String(secs%60).padStart(2,'0');
+ const value=String(Math.floor(secs/60)).padStart(2,'0')+':'+String(secs%60).padStart(2,'0');
+ for(const el of document.querySelectorAll('[data-captain-elapsed]'))if(el.textContent!==value)el.textContent=value;
 }
 setInterval(paintCaptainTimers,1000);
 function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;const el=$('gameContent');
@@ -836,12 +838,13 @@ function deadlinePhaseKey(r){return r?[r.code,r.index,r.phase,r.activity?.type||
  },delay+Math.floor(Math.random()*1500));
 }
 function updateClocks(){
+ if(document.hidden)return;
  if(ctx.room?.roulette_skip){const s=ctx.room;if(s.ends_at){const sec=remaining(s.ends_at);text('rouletteSkipClock',sec+' сек.');if(sec===0&&!s.paused)scheduleDeadlineRefresh(800);}return;}
  if(ctx.room?.paused){lockDisconnectedAnswers();return;}
  if(ctx.room?.phase==='intermission'&&ctx.room?.activity?.type==='round_stats'){
   const remainingSeconds=remaining(ctx.room.ends_at);
   if(remainingSeconds>0)text('playerResultCountdown',remainingSeconds);
-  else{const status=$('playerNextStatus');if(status)status.textContent='Ожидаем перехода от сервера…';scheduleDeadlineRefresh(800);}
+  else{const status=$('playerNextStatus');if(status&&status.textContent!=='Ожидаем перехода от сервера…')status.textContent='Ожидаем перехода от сервера…';scheduleDeadlineRefresh(800);}
   return;
  }
  if(ctx.room?.phase==='intermission'&&['card_intro','intro'].includes(ctx.room?.activity?.type)){
@@ -979,7 +982,7 @@ function attach(){q('#logoHome').addEventListener('click',home);
  QwizStage.bindFullscreen($('gameFullscreen'));
  $('leaveGame').onclick=async()=>{await QwizStage.exitFullscreen();cleanupRoom();home()};
  document.addEventListener('qwiz-noise-boundary',e=>{if(e.detail?.role==='player'&&e.detail.code===ctx.roomCode)scheduleRefresh(900+Math.floor(Math.random()*1700));});
- document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ctx.roomCode)scheduleRefresh(200)});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ctx.roomCode){updateClocks();paintCaptainTimers();scheduleRefresh(200)}});
  window.addEventListener('offline',()=>{if(ctx.roomCode){ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;ctx.refreshTimerDue=null;updateConnectionHealth(false)}});
  window.addEventListener('online',()=>{if(ctx.roomCode){updateConnectionHealth(false);scheduleRefresh(100)}});
  addQuestion();

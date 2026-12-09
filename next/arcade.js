@@ -473,7 +473,7 @@ window.QwizArcade=(()=>{
  }
  function tickRoulette(tr){
   const v=tr.view,sec=left(v.ends_at,tr),clock=tr.root.querySelector('[data-roulette-clock]');
-  if(clock)clock.textContent=String(sec);
+  if(clock&&clock.textContent!==String(sec))clock.textContent=String(sec);
   if(sec===0){
    for(const b of tr.root.querySelectorAll('[data-roulette-pick]'))b.disabled=true;
    const key=v.card_position+':'+v.roulette.stage;
@@ -618,12 +618,12 @@ window.QwizArcade=(()=>{
  }
  function tick(tr){const v=tr.view;if(!v||tr.closed)return;if(v.roulette){tickRoulette(tr);return;}
   const clock=tr.root.querySelector('[data-arcade-clock]');const sec=left(v.ends_at,tr);
-  if(clock){clock.textContent=sec+' сек.';clock.dataset.urgent=String(sec<=3);}
+  if(clock){const value=sec+' сек.',urgent=String(sec<=3);if(clock.textContent!==value)clock.textContent=value;if(clock.dataset.urgent!==urgent)clock.dataset.urgent=urgent;}
   if(tr.kind==='screen'&&v.vote){
    const projectionSeconds=tr.root.querySelector('[data-projection-vote-seconds]');
-   if(projectionSeconds)projectionSeconds.textContent=String(left(v.vote.vote_ends_at,tr));
+   if(projectionSeconds){const value=String(left(v.vote.vote_ends_at,tr));if(projectionSeconds.textContent!==value)projectionSeconds.textContent=value;}
   }
-  const consentClock=tr.root.querySelector('[data-consensus-clock]');if(consentClock){const at=tr.view?.consensus?.stage==='voting'?tr.view?.consensus?.vote_ends_at:tr.view?.consensus?.ends_at;consentClock.textContent=left(at,tr)+' сек.';}
+  const consentClock=tr.root.querySelector('[data-consensus-clock]');if(consentClock){const at=tr.view?.consensus?.stage==='voting'?tr.view?.consensus?.vote_ends_at:tr.view?.consensus?.ends_at;const value=left(at,tr)+' сек.';if(consentClock.textContent!==value)consentClock.textContent=value;}
   if(v.mode==='sequence_memory')window.QwizSecretCode?.tick(tr);
   if(v.mode==='rocket'){const obstacle=tr.root.querySelector('[data-runner-obstacle]');if(obstacle&&!obstacle.hidden){const dt=(Date.parse(v.extra?.next_at)-currentTime(tr))/1000;obstacle.style.left=(20+78*Math.max(0,Math.min(1,dt/2.25)))+'%';}}
   const button=tr.root.querySelector('[data-arcade-tap]');
@@ -755,7 +755,7 @@ window.QwizArcade=(()=>{
  function updateTapStatus(tr){
   if(tr.mode!=='tug')return;
   const label=tr.root?.querySelector('[data-arcade-personal]');
-  if(label)label.textContent=tapStatus(tr);
+  if(label){const value=tapStatus(tr);if(label.textContent!==value)label.textContent=value;}
  }
  function tap(tr){const v=tr.view;if(tr.closed||!v||!v.running||!v.mine)return;
   const now=currentTime(tr),end=Date.parse(v.ends_at)||0;
