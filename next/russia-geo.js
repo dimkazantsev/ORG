@@ -191,7 +191,16 @@
  async function queryView(t,answer){
   try{
    const request=t.client.rpc('qwiz_geo_play',{p_room:t.roomId,p_answer:answer});
-   const {data,error}=await (answer===null&&typeof request.abortSignal==='function'&&typeof AbortSignal.timeout==='function'?request.abortSignal(AbortSignal.timeout(4500)):request);
+   let result;
+    if(answer===null){
+     const controller=new AbortController();let timer;
+     t.readController=controller;
+     try{
+      const pending=typeof request?.abortSignal==='function'?request.abortSignal(controller.signal):request;
+      result=await Promise.race([pending,new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('Сервер карты не ответил'));},4500);})]);
+     }finally{clearTimeout(timer);if(t.readController===controller)t.readController=null;}
+    }else result=await request;
+    const {data,error}=result;
    if(t.closed)return;
    if(error)throw error;
    if(data.last_answer&&(answer!==null||data.timed_out===true)){
@@ -377,7 +386,13 @@
    if(v&&(v.finished||v.active===false))return;
    const age=now-(t.lastRead||0);
    const cadence=t.failures?Math.min(15000,4000*2**Math.min(2,t.failures-1)):4000;
-   if(age>=cadence+t.pollOffset||(!t.failures&&v&&!v.paused&&!t.roomPaused&&v.remaining===0&&age>=t.pollOffset+500))void fetchView(t);
+   if(t.reading)return;
+    // One eager deadline check per server question; after that use the normal
+    // watchdog. A closed question must not trigger a retry every second.
+    const deadlineKey=v?[v.index,v.question?.mode,v.question?.name,v.question?.region].join(':'):null;
+    const eager=!t.failures&&v?.open&&!v.paused&&!t.roomPaused&&v.remaining===0&&deadlineKey!==t.deadlineReadKey&&age>=t.pollOffset+500;
+    if(eager)t.deadlineReadKey=deadlineKey;
+    if(eager||age>=cadence+t.pollOffset)void fetchView(t);
   },250);
   return true;
  }
@@ -393,7 +408,7 @@
   // already advances the authoritative round; no additional RPC is needed.
   return true;
  }
- function stop(kind){for(const [key,t] of sessions){if(t.kind!==kind)continue;t.closed=true;clearInterval(t.interval);if(t.feedbackTimer)clearTimeout(t.feedbackTimer);if(t.onClick)t.root?.removeEventListener('click',t.onClick);for(const [event,handler] of [['pointerdown',t.onPointerDown],['pointermove',t.onPointerMove],['pointerup',t.onPointerUp],['pointercancel',t.onPointerUp],['wheel',t.onWheel],['keydown',t.onKeyDown]])if(handler)t.root?.removeEventListener(event,handler);sessions.delete(key)}}
+ function stop(kind){for(const [key,t] of sessions){if(t.kind!==kind)continue;t.closed=true;t.readController?.abort();clearInterval(t.interval);if(t.feedbackTimer)clearTimeout(t.feedbackTimer);if(t.onClick)t.root?.removeEventListener('click',t.onClick);for(const [event,handler] of [['pointerdown',t.onPointerDown],['pointermove',t.onPointerMove],['pointerup',t.onPointerUp],['pointercancel',t.onPointerUp],['wheel',t.onWheel],['keydown',t.onKeyDown]])if(handler)t.root?.removeEventListener(event,handler);sessions.delete(key)}}
  function usePreviewGeometry(regions){
   if(window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1')geometry=regions;
  }
