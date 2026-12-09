@@ -21,7 +21,7 @@ if (not DSN or os.environ.get("QWIZ_CONFIRM_DISPOSABLE_DB") != "YES"
 def connect():
     return psycopg.connect(DSN, connect_timeout=10)
 
-def fixture(n, rid, qid, code, title):
+def fixture(n, rid, qid, code, title, device_alias=False):
     with connect() as conn:
         if conn.execute("SELECT EXISTS(SELECT 1 FROM public.org_next_rooms WHERE phase <> 'finished')").fetchone()[0]:
             raise RuntimeError("Active room found; refusing test.")
@@ -44,6 +44,11 @@ def fixture(n, rid, qid, code, title):
                          (rid,actor,f"Test {i}",teams[i % len(teams)]))
         conn.execute("UPDATE public.org_next_rooms SET phase='countdown',question_index=0,ends_at=clock_timestamp()-interval '1 second' WHERE id=%s",(rid,))
         assert conn.execute("SELECT public.qwiz_tick(%s)",(code,)).fetchone()[0]
+        if device_alias:
+            alias = conn.execute("SELECT id FROM auth.users ORDER BY id OFFSET %s LIMIT 1", (n + 1,)).fetchone()[0]
+            player_id = conn.execute("SELECT id FROM public.org_next_players WHERE room_id=%s AND user_id=%s", (rid, actors[0])).fetchone()[0]
+            conn.execute("INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id) VALUES(%s,%s,%s)", (rid, player_id, alias))
+            actors[0] = alias
         return actors
 
 def answer(rid, actor, barrier, hold_ms):
@@ -78,12 +83,12 @@ def observe(rid, stop, started, samples):
             samples.append(waits)
             stop.wait(0.025)
 
-def run(n, hold_ms=0):
+def run(n, hold_ms=0, device_alias=False):
     rid,qid = uuid.uuid4(),uuid.uuid4()
     code = uuid.uuid4().hex[:8].upper()
     title = "QWIZ disposable test "+str(rid)
     try:
-        actors = fixture(n,rid,qid,code,title)
+        actors = fixture(n,rid,qid,code,title,device_alias)
         barrier = threading.Barrier(n)
         stop, started = threading.Event(), threading.Event()
         samples = []
@@ -133,4 +138,5 @@ if __name__ == "__main__":
     for count in (6,15,30,40):
         run(count)
     # Separate artificial contention probe; do not confuse with production latency.
-    run(6,hold_ms=100)
+    # Include a legitimate secondary-device identity in the isolated contention probe.
+    run(6,hold_ms=100,device_alias=True)
