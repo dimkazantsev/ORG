@@ -1,0 +1,50 @@
+name: QWIZ / PostgreSQL answer component contention
+on:
+  push:
+    branches: [perf/postgres-read-write-clients]
+    paths:
+      - 'next/perf/pg-component/**'
+      - 'next/perf/postgres-20261209/answer-critical-section*.sql'
+      - 'next/perf/postgres-20261209/concurrent-answers.py'
+      - '.github/workflows/qwiz-pg-component.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qwiz-pg-component-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pg17:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable-only-test-password
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 4s --health-timeout 4s --health-retries 12
+    env:
+      QWIZ_TEST_DATABASE_URL: postgresql://postgres:disposable-only-test-password@127.0.0.1:5432/postgres
+      QWIZ_CONFIRM_DISPOSABLE_DB: 'YES'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize synthetic fixture and exact original answer function
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < next/perf/pg-component/fixture.sql
+          docker exec -i "$PG_CONTAINER" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < next/perf/postgres-20261209/answer-critical-section.rollback.sql
+      - name: Install pinned PostgreSQL client
+        run: python3 -m pip install 'psycopg[binary]==3.2.12'
+      - name: Real independent baseline transactions (component fixture)
+        run: python3 next/perf/postgres-20261209/concurrent-answers.py
+      - name: Apply exact late-lock candidate in disposable PG17 only
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -X -U postgres -d postgres --single-transaction -v ON_ERROR_STOP=1 < next/perf/postgres-20261209/answer-critical-section.sql
+      - name: Real independent candidate transactions (component fixture)
+        run: python3 next/perf/postgres-20261209/concurrent-answers.py
