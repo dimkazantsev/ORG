@@ -1132,8 +1132,8 @@ function initStudentPreview(){
      const answer=answers.get(index);
      return {data:{answered:!!answer,correct:!!answer&&Array.isArray(expected)&&JSON.stringify(answer.items)===JSON.stringify(expected)},error:null};
     }
-    if(name==='qwiz_geo_play'&&geoState){
-     if(args.p_answer!=null&&geoState.open){
+    if((name==='qwiz_geo_read'||name==='qwiz_geo_play')&&geoState){
+     if(name==='qwiz_geo_play'&&args.p_answer!=null&&geoState.open){
       const verdict=geoState.correct;
       geoState={...geoState,open:false,active:false,finished:true,index:index+1,
        last_answer:{correct:String(args.p_answer)===String(verdict.id),selected_region_id:args.p_answer,correct_region_id:verdict.id,correct_text:verdict.text}};
