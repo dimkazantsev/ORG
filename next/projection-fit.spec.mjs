@@ -474,7 +474,7 @@ test('captain Memory flips instantly and buffers the next two touches during mis
   window.__memoryFlipRequests=[];
   const start=Date.now();
   const client={rpc:async(name,args)=>{
-   if(name==='qwiz_party_arcade')return {error:null,data:{
+   if(name==='qwiz_party_arcade_read')return {error:null,data:{
     code:'A1B2C3D4',mode:'captain',card_position:0,room_id:'00000000-0000-4000-8000-000000000001',
     running:true,server_now:new Date().toISOString(),
     started_at:new Date(start).toISOString(),ends_at:new Date(start+70000).toISOString(),
@@ -528,7 +528,7 @@ test('Blitz Consensus: all players vote, captain decides with team tally, projec
     else window.__consensusQa.final=args.p_choice;
     return {error:null,data:{ok:true}};
    }
-   if(name==='qwiz_party_arcade'){
+   if(name==='qwiz_party_arcade_read'){
     const state=window.__consensusQa;
     return {error:null,data:{
       mode:'blitz',running:true,card_position:0,server_now:new Date().toISOString(),

@@ -19,7 +19,7 @@ window.mountExample=(mode,withVote=false,longCode=false,readRules=false)=>{
  fake.extra=mode==='captain'?{captain:true,tiles:Array.from({length:12},(_,index)=>({index,icon:null,matched:false,open:false})),pairs:0,moves:0,players:[{team_id:'team1',pairs:0,moves:0,completed_ms:null}]}:
  mode==='rocket'?{selected:true,alive:true,cleared:0,next_at:new Date(Date.now()+1600).toISOString(),players:[{team_id:'team1',cleared:0}]}:{};
  const client={rpc:async(method,params)=>{
-  if(method==='qwiz_party_arcade')return {data:{...fake,secret_code:secretSnapshot(),server_now:new Date().toISOString()},error:null};
+  if((method==='qwiz_party_arcade_read'||method==='qwiz_party_arcade'))return {data:{...fake,secret_code:secretSnapshot(),server_now:new Date().toISOString()},error:null};
   if(method==='qwiz_vote_boost'){accepted.push({action:'boost-vote',choice:params.p_choice});fake.vote={...fake.vote,my_choice:params.p_choice};return {data:{ok:true},error:null};}
   if(method==='qwiz_secret_code_state'){accepted.push({action:'secret-read'});return {data:secretSnapshot(),error:null};}
   if(method==='qwiz_secret_code_submit'){
@@ -53,7 +53,7 @@ window.mountProjectionVote=(stage='strategy',strategy=null,solo=false)=>{
    target_name:solo?'':'Команда соперников',team_members:4,counts:stage==='strategy'?{support:4,sabotage:0}:{headstart:2,teamwork:1,momentum:1},
    vote_ends_at:new Date(now+10000).toISOString(),full_vote_ends_at:new Date(now+22000).toISOString()};
   const client={rpc:async method=>{
-   if(method==='qwiz_party_arcade')return {data:{...fake,server_now:new Date().toISOString()},error:null};
+   if((method==='qwiz_party_arcade_read'||method==='qwiz_party_arcade'))return {data:{...fake,server_now:new Date().toISOString()},error:null};
    return {data:{ok:true},error:null};
   }};
   QwizArcade.mountProjector(document.getElementById('projectionMain'),
@@ -69,7 +69,7 @@ window.mountProjectorGame=(mode='tug',solo=false)=>{
  fake.teams=solo?[{id:'team1',name:'Команда победителей',points:40,taps:40,place:1}]:[
   {id:'team1',name:'Команда победителей',points:40,taps:40,place:1},
   {id:'team2',name:'Команда соперников',points:24,taps:24,place:2}];
- const client={rpc:async(method)=>method==='qwiz_party_arcade'
+ const client={rpc:async(method)=>(method==='qwiz_party_arcade_read'||method==='qwiz_party_arcade')
   ?{data:{...fake,server_now:new Date().toISOString()},error:null}:{data:{ok:true},error:null}};
  QwizArcade.mountProjector(document.getElementById('projectionMain'),
   {phase:'intermission',code:'1A2B3C4D',activity:{settings:{arcade_mode:mode}}},client);

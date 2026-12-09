@@ -154,3 +154,44 @@ test('periodic player polling does not queue while a snapshot is pending, but a 
  await Promise.all([second,event]);
  assert.deepEqual(seen,['lobby','lobby','question']);
 });
+
+test('host ignores a read from before reconnection and obtains a fresh snapshot',async()=>{
+ const old=deferred(),fresh=deferred();let reads=0;
+ const f=fixture(()=>++reads===1?old.promise:fresh.promise);
+ const first=f.refreshLive();
+ f.state.connectionEpoch=1;
+ const next=f.refreshLive(true);
+ old.resolve({data:room('lobby')});await tick();
+ assert.equal(reads,2);assert.equal(f.updates.length,0);
+ fresh.resolve({data:room('question')});
+ await Promise.all([first,next]);
+ assert.equal(f.state.room.phase,'question');
+ assert.equal(f.updates.length,1);
+});
+test('urgent player refresh preempts slow fallback without extending the deadline',()=>{
+ const src=readFileSync(new URL('./app.js',import.meta.url),'utf8');
+ const ctx={roomCode:code,connectionEpoch:1},timers=new Map();let now=0,reads=0;
+ const schedule=runInNewContext(src.slice(src.indexOf('function scheduleRefresh('),src.indexOf('async function refreshRoom('))+';scheduleRefresh',{
+  ctx,Date:{now:()=>now},setTimeout(fn,ms){const id=Symbol();timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},refreshRoom(){reads++;}
+ });
+ schedule(2500);now=20;schedule(100);
+ assert.equal(timers.size,1);assert.equal([...timers.values()][0].ms,100);
+ schedule(500);assert.equal([...timers.values()][0].ms,100);
+ [...timers.values()][0].fn();assert.equal(reads,1);
+ schedule(100);ctx.connectionEpoch++;
+ [...timers.values()].at(-1).fn();assert.equal(reads,1);
+});
+test('projector ignores a snapshot from before a reconnect',async()=>{
+ const src=readFileSync(new URL('./presenter.js',import.meta.url),'utf8');
+ const old=deferred(),fresh=deferred(),seen=[];let reads=0;
+ const ctx={client:{rpc(){return ++reads===1?old.promise:fresh.promise;}}};
+ const {refresh}=runInNewContext(src.slice(src.indexOf('async function refresh('),src.indexOf('let presenterEventTimer'))+'\n;({refresh})',{
+  ctx,room:code,presenterEventTimer:null,AbortController,queueMicrotask,setTimeout,clearTimeout,
+  render:data=>seen.push(data.phase),clearError(){},showError:e=>assert.fail(e)
+ });
+ const before=refresh();ctx.connectionEpoch=1;await refresh();
+ old.resolve({data:room('lobby')});await before;await tick();
+ assert.equal(reads,2);assert.deepEqual(seen,[]);
+ fresh.resolve({data:room('question')});await tick();
+ assert.deepEqual(seen,['question']);
+});

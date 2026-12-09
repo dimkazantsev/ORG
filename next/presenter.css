@@ -1305,12 +1305,14 @@ body:fullscreen .projection-shell{height:100dvh}
 
 /* Fade only the changing question body, never the fixed timer or chapter header. */
 #projectionMain .projection-question-flow{
- opacity:0;transform:translate3d(0,10px,0);
- transition:opacity .38s cubic-bezier(.2,.76,.22,1),transform .38s cubic-bezier(.2,.76,.22,1);
- will-change:opacity,transform;
+ /* The fitter measures the unshifted content bounds. Animate opacity only so
+    a newly decoded image and its answers cannot move outside the fitted viewport. */
+ opacity:0;transform:none;
+ transition:opacity .38s cubic-bezier(.2,.76,.22,1);
+ will-change:opacity;
 }
 #projectionMain .projection-question-flow.projection-flow-visible{
- opacity:1;transform:translate3d(0,0,0);
+ opacity:1;transform:none;
 }
 @media(prefers-reduced-motion:reduce){
  #projectionMain .projection-question-flow{transition:none;transform:none}
@@ -1966,7 +1968,10 @@ body:fullscreen .projection-shell{height:100dvh}
 
 /* Cinema still rounds only: a larger uncropped image, with the same fixed clock and answer track. */
 @media(min-width:701px){
- #projectionMain .projection-question-only.is-cinema-still .projection-question-flow:has(>figure.question-frame){grid-template-rows:clamp(95px,14dvh,155px) minmax(0,min(34dvh,420px)) minmax(0,1fr)}
+ /* Divide the actual available viewport, not the whole screen: the fixed header and footer already consume height. */
+ #projectionMain .projection-question-only .projection-question-flow:has(>figure.flag-media-frame){grid-template-rows:minmax(0,22%) minmax(0,34%) minmax(0,1fr)}
+ #projectionMain .projection-question-only.is-cinema-still .projection-question-flow:has(>figure.question-frame){grid-template-rows:minmax(0,22%) minmax(0,42%) minmax(0,1fr)}
+ #projectionMain .projection-question-only.is-cinema-still .projection-public-options:not(.has-long-options) .projection-option{min-height:0;padding-block:clamp(4px,.7dvh,10px)}
  #projectionMain .projection-question-only.is-cinema-still .projection-question-flow>figure.question-frame.flag-media-frame{width:min(100%,780px)!important}
 }
 

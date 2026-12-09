@@ -127,7 +127,8 @@ function setup(){
   const api=client();if(!api){status.textContent='Подключение к серверу недоступно.';return}
   const stamp=++manualRequest;status.textContent='Проверяем другую комнату…';
   try{
-   const {data,error}=await api.rpc('qwiz_party_projection',{p_code:code});
+   let {data,error}=await api.rpc('qwiz_party_projection_read',{p_code:code});
+   if(error?.code==='PGRST202'||error?.code==='42883')({data,error}=await api.rpc('qwiz_party_projection',{p_code:code}));
    if(stamp!==manualRequest||input.value!==code)return;
    if(error||!data||data.code!==code||data.phase==='finished')throw Error('Комната недоступна');
    manualPinned=true;showRoom(code,data.title,'manual');status.textContent='Комната выбрана. Можно открыть игру или сканировать QR.';
@@ -653,14 +654,22 @@ async function refresh({queueIfChecking=true}={}){
  ctx.checking=true;
  try{
   const sentAt=Date.now(),controller=new AbortController();
-  const q=ctx.client.rpc('qwiz_party_projection',{p_code:room});
-  const request=typeof q?.abortSignal==='function'?q.abortSignal(controller.signal):q;
+  const code=room,client=ctx.client,epoch=ctx.connectionEpoch;
+  const current=()=>room===code&&ctx.client===client&&ctx.connectionEpoch===epoch&&!controller.signal.aborted;
+  const call=(method,args)=>{const q=client.rpc(method,args);return typeof q?.abortSignal==='function'?q.abortSignal(controller.signal):q;};
+  const request=globalThis.QwizRoomRead
+   ?(ctx.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_projection_read',legacy:'qwiz_party_projection',leader:true}))({
+    rpc:call,code,previous:ctx.last,current
+   })
+   :call('qwiz_party_projection',{p_code:code});
   let timer;
   let result;
   try{result=await Promise.race([request,new Promise((_,reject)=>{
    timer=setTimeout(()=>{controller.abort();reject(Error('Сервер долго не отвечает'));},9500);
   })]);}finally{clearTimeout(timer);}
+  if(!current())return;
   const {data,error}=result;if(error)throw Error(error.message);
+  if(!data||data.code!==code)throw Error('Не удалось подтвердить состояние выбранной комнаты');
   if(data.server_now)ctx.offset=Date.parse(data.server_now)-(sentAt+Date.now())/2;ctx.last=data;render(data);clearError();ctx.verifiedAt=Date.now();
  }catch(e){ctx.verifiedAt=null;showError('Связь с игрой прервана. Пробуем восстановить: '+e.message)}
  finally{
@@ -738,6 +747,7 @@ async function init(){
   }
  },200);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+ window.addEventListener('offline',()=>{ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.verifiedAt=null;});
  window.addEventListener('online',()=>refresh());
 }
 window.addEventListener('resize',scheduleFitProjection,{passive:true});

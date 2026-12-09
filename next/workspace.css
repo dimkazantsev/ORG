@@ -382,6 +382,17 @@ body.studio-polish :is(.page,#hostRoomDirectory)>.page-head{position:relative;is
  .studio-polish .top .brand-mark{width:30px;height:30px}
  .studio-polish .top .brand small{font-size:5.5px;letter-spacing:.06em}
 }
+/* Keep the header within 320px without shrinking the 44px controls. */
+@media(max-width:340px){
+ .studio-polish .top-wrap{width:calc(100% - 16px);gap:4px;min-width:0}
+ .studio-polish .top .brand{flex:1 1 auto;min-width:0;gap:4px}
+ .studio-polish .top .brand-mark{flex:0 0 30px}
+ .studio-polish .top .brand>span:last-child{min-width:0;overflow-wrap:anywhere}
+ .studio-polish .top .brand small{white-space:normal}
+ .studio-polish .top-tools{flex:0 0 auto;gap:3px}
+ .studio-polish .top-tools .connection{margin-right:0}
+ .studio-polish .top-tools .small-button{flex:0 0 44px}
+}
 @media(prefers-reduced-motion:reduce){
  .studio-polish *,.studio-polish *::before,.studio-polish *::after{animation:none!important;transition:none!important}
 }

@@ -1792,24 +1792,31 @@ async function openRememberedHostRoom(code,{directoryReady=false}={}){
 async function refreshLive(afterChange=false){
  const code=state.roomCode;
  if(!code)return null;
+ const epoch=state.connectionEpoch,generation=state.roomChannelGeneration;
  const running=state.roomRead;
  if(running){
-  if(!afterChange&&running.code===code)return running.promise;
+  if(!afterChange&&running.code===code&&running.epoch===epoch&&running.generation===generation)return running.promise;
   // A mutation or room switch needs a snapshot started after the old read.
   // Coalesce that trailing read, but never make background ticks queue one.
   running.next??=running.promise.then(()=>refreshLive());
   return running.next;
  }
  if(roomEventTimer){clearTimeout(roomEventTimer);roomEventTimer=null;}
- const current={code};
+ const current={code,epoch,generation};
  state.roomRead=current;
  current.promise=readLiveRoom(code).finally(()=>{if(state.roomRead===current)state.roomRead=null;});
  return current.promise;
 }
-async function boundedRoomRpc(method,args,timeoutMessage){
+async function boundedRoomRpc(method,args,timeoutMessage,roomRead=false){
  const controller=new AbortController();
- const query=state.db.rpc(method,args);
- const request=typeof query?.abortSignal==='function'?query.abortSignal(controller.signal):query;
+ const db=state.db,epoch=state.connectionEpoch,generation=state.roomChannelGeneration;
+ const current=()=>state.db===db&&state.connectionEpoch===epoch&&state.roomChannelGeneration===generation&&state.roomCode===args.p_code&&!controller.signal.aborted;
+ const call=(name,params)=>{const query=db.rpc(name,params);return typeof query?.abortSignal==='function'?query.abortSignal(controller.signal):query;};
+ const request=roomRead&&globalThis.QwizRoomRead
+  ?(state.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_state_read',legacy:'qwiz_party_state',leader:true}))({
+   rpc:call,code:args.p_code,previous:state.room,current
+  })
+  :call(method,args);
  let timer;
  try{
   const result=await Promise.race([request,new Promise((_,reject)=>{
@@ -1823,16 +1830,18 @@ async function boundedRoomRpc(method,args,timeoutMessage){
  }finally{clearTimeout(timer);}
 }
 async function readLiveRoom(code){
+ const epoch=state.connectionEpoch,generation=state.roomChannelGeneration;
+ const current=()=>code===state.roomCode&&state.connectionEpoch===epoch&&state.roomChannelGeneration===generation;
  try{
-  const s=await boundedRoomRpc('qwiz_party_state',{p_code:code},'Сервер не ответил за 10 секунд');
-  if(code!==state.roomCode||s?.code!==code)return null;
+  const s=await boundedRoomRpc('qwiz_party_state',{p_code:code},'Сервер не ответил за 10 секунд',true);
+  if(!current()||s?.code!==code)return null;
   if(s.host===false)throw Error('Нет доступа к комнате');
   state.hostRoomError=null;state.hostRoomVerifiedAt=Date.now();
   if(s.server_now)state.clockOffset=Date.parse(s.server_now)-Date.now();
   state.room=s;renderLive(s);msg('liveMessage','');
   return s;
  }catch(e){
-  if(code===state.roomCode){state.hostRoomError=e.message;msg('liveMessage',e.message,true);}
+  if(current()){state.hostRoomError=e.message;msg('liveMessage',e.message,true);}
   return null;
  }
 }
@@ -2141,7 +2150,7 @@ async function updateModeratorLiveStats(s){
        '<div class="moderator-live-meter"><strong>'+Number(d.remaining||0)+' c</strong><span>осталось</span></div>';
    }else if(['rocket','blitz','tug','captain','sequence_memory'].includes(mode)){
      // Unsupported/unmounted arcade modes still have their original counter.
-     const d=await rpc('qwiz_party_arcade',{p_code:s.code});
+     const d=await QwizArcade.readSnapshot(state.db,s.code,()=>target.isConnected&&state.roomCode===s.code);
      if(!target.isConnected||state.roomCode!==s.code)return;
      renderModeratorArcadeStats(target,d);
    }
@@ -2373,7 +2382,7 @@ function insightRoomSnapshot(code,force){
  const cached=insightRoomReads.get(code);
  if(cached&&(!force||!cached.done))return cached.read;
  const entry={done:false};
- entry.read=boundedRoomRpc('qwiz_party_state',{p_code:code},'Комната не ответила за 10 секунд.').then(s=>{
+ entry.read=boundedRoomRpc('qwiz_party_state_read',{p_code:code},'Комната не ответила за 10 секунд.').then(s=>{
   if(s?.code!==code||s.phase!=='finished'||s.host!==true)throw Error('Сохранённые итоги комнаты недоступны.');
   entry.done=true;
   return s;
@@ -2732,7 +2741,8 @@ async function init(){
   document.addEventListener('qwiz-noise-boundary',e=>{if(e.detail?.role==='host'&&e.detail.code===state.roomCode)scheduleRoomRefresh();});
   setInterval(()=>{if(!state.room||document.hidden)return;const s=state.room;if(s.phase==='intermission'&&s.activity?.type==='card_intro'&&!s.paused){const left=Math.max(0,Math.ceil((Date.parse(s.ends_at)-Date.now()-state.clockOffset)/1000))||0;const clock=$('hostRulesClock');if(clock)clock.textContent=left;if(left===0)refreshHostDeadline(s)}if(['question','result'].includes(s.phase)&&!s.paused){const left=QwizStage.updateClock(s,state.clockOffset,document,'liveTimer');if(left===0)refreshHostDeadline(s)}else if(s.phase==='countdown'&&!s.paused&&Date.parse(s.ends_at)<=Date.now()+state.clockOffset)refreshHostDeadline(s)},250);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.roomCode)refreshLive()});
-  window.addEventListener('online',()=>{if(state.roomCode)refreshLive()});
+  window.addEventListener('offline',()=>{state.connectionEpoch=(state.connectionEpoch||0)+1;state.hostRoomVerifiedAt=null;});
+  window.addEventListener('online',()=>{if(state.roomCode)refreshLive(true)});
   }catch(e){
   restoringView=false;connection('error',e.message);
   if(!state.buildsReady)window.QwizTeamLab?.loadError(e.message);

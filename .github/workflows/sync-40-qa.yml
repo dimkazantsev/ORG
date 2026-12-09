@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'next/app.js'
+      - 'next/room-read.js'
+      - 'next/room-read.test.mjs'
       - 'next/arcade.js'
       - 'next/presenter.js'
       - 'next/workspace.js'
@@ -31,7 +33,7 @@ jobs:
         with:
           node-version: '22'
       - name: Verify source, retry and idempotency invariants
-        run: node --test next/sync-reliability.test.mjs next/host-sync.test.mjs
+        run: node --test next/sync-reliability.test.mjs next/host-sync.test.mjs next/room-read.test.mjs
       - name: Check SQL patch syntax (no writes to production)
         run: |
           python3 -m pip install --quiet pglast

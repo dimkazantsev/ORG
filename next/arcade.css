@@ -1357,6 +1357,11 @@
  font-size:clamp(17px,3.2vmin,24px);line-height:1.2;font-weight:850;font-variant-numeric:tabular-nums
 }
 [data-secret-state="answer"] .arcade-secret-symbol{display:none}
+/* Result tile stays compact in the actual participant renderer and device preview. */
+.arcade-shell[data-arcade-root="sequence_memory"] [data-secret-state="result"] .arcade-secret-symbol{
+ width:clamp(36px,10vmin,60px);height:clamp(36px,10vmin,60px);border-radius:50%;flex:none;
+}
+.arcade-shell[data-arcade-root="sequence_memory"] [data-secret-state="result"] .arcade-secret-symbol svg{width:52%;height:52%}
 .arcade-secret-progress{color:#504465;font-weight:700;font-size:clamp(12px,2.5vmin,15px);line-height:1.25;max-width:44ch}
 .arcade-secret-panel{
  display:grid;gap:8px;min-width:0;width:min(100%,410px);margin:0 auto;

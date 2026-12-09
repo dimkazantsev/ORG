@@ -16,11 +16,11 @@ test('Russia personal round loads 89 clickable geometries, accepts answer and re
   const host=document.createElement('div');host.id='geoBrowserTest';document.body.appendChild(host);
   window.geoFixture={index:0};
   const client={rpc:async(name,args)=>{
-   if(name!=='qwiz_geo_play')throw Error('Wrong RPC');
-   if(args.p_answer!==null){window.geoFixture.index++;}
+   if(!['qwiz_geo_read','qwiz_geo_play'].includes(name))throw Error('Wrong RPC');
+   if(args.p_answer!=null){window.geoFixture.index++;}
    const index=window.geoFixture.index;
    return {data:{active:true,open:true,remaining:120-index*10,index,total:3,score:index*100,correct:index,
-    last_correct:args.p_answer!==null?true:null,
+    last_correct:args.p_answer!=null?true:null,
     question:{mode:'locate',name:'Субъект 1',region:'region-1',options:[]}},error:null};
   }};
   window.QwizGeo.mountPlayer(host,{code:'A1B2C3D4',room_id:'00000000-0000-4000-8000-000000000123',
@@ -100,8 +100,8 @@ test('Geography textual choice reveals the correct answer in green and a wrong s
   const host=document.createElement('div');host.id='geoAnswerColors';document.body.appendChild(host);
   const q={mode:'capital',name:'Тестовая область',options:[{id:'correct',text:'Барнаул'},{id:'wrong',text:'Новосибирск'}]};
   const client={rpc:async(name,args)=>{
-   if(name!=='qwiz_geo_play')throw Error('Unexpected method');
-   const answered=args.p_answer!==null;
+   if(!['qwiz_geo_read','qwiz_geo_play'].includes(name))throw Error('Unexpected method');
+   const answered=args.p_answer!=null;
    return {data:{active:true,open:true,remaining:90,index:answered?1:0,total:5,score:0,correct:0,
     last_correct:answered?false:null,last_answer:answered?{correct:false,correct_text:'Барнаул'}:null,
     question:q},error:null};
@@ -129,8 +129,8 @@ test('One region touch exposes confirm; server correct region appears highlighte
   const el=document.createElement('div');el.id='geoTapConfirm';document.body.append(el);
   let answerCount=0;
   const client={rpc:async(name,args)=>{
-   if(name!=='qwiz_geo_play')throw Error('Unexpected RPC');
-   if(args.p_answer!==null)answerCount++;
+   if(!['qwiz_geo_read','qwiz_geo_play'].includes(name))throw Error('Unexpected RPC');
+   if(args.p_answer!=null)answerCount++;
    return {error:null,data:{active:true,open:true,remaining:95,index:answerCount,total:3,score:0,correct:0,
     question:{mode:'locate',name:answerCount?'Субъект 2':'Субъект 1',region:answerCount?'region-2':'region-1',options:[]},
     last_answer:answerCount?{correct:false,correct_text:'Субъект 1',correct_region_id:'region-1',selected_region_id:args.p_answer}:null}};
@@ -203,8 +203,8 @@ test('Correct map choice keeps Confirm visible with green server-approved feedba
   const el=document.createElement('div');el.id='geoCorrectTest';document.body.append(el);
   const q={mode:'locate',name:'Субъект 1',region:'region-1',options:[]};
   const client={rpc:async(_,args)=>({data:{
-   active:true,open:true,remaining:80,index:args.p_answer===null?0:1,total:5,score:10,correct:1,question:q,
-   last_answer:args.p_answer===null?null:{correct:true,correct_text:'Субъект 1',correct_region_id:'region-1',selected_region_id:args.p_answer}
+   active:true,open:true,remaining:80,index:args.p_answer==null?0:1,total:5,score:10,correct:1,question:q,
+   last_answer:args.p_answer==null?null:{correct:true,correct_text:'Субъект 1',correct_region_id:'region-1',selected_region_id:args.p_answer}
   },error:null})};
   QwizGeo.mountPlayer(el,{code:'CORRECT1',room_id:'00000000-0000-4000-8000-000000000456',
    phase:'intermission',activity:{settings:{arcade_mode:'russia_map'}}},{client});
@@ -228,10 +228,10 @@ test('Final map answer remains visible even when geography game finishes on the 
   const el=document.createElement('div');el.id='geoLastReveal';document.body.append(el);
   const q={mode:'locate',name:'Субъект 1',region:'region-1',options:[]};
   const client={rpc:async(_,args)=>({data:{
-   active:args.p_answer===null,open:args.p_answer===null,finished:args.p_answer!==null,
-   remaining:args.p_answer===null?80:0,index:args.p_answer===null?0:1,total:1,score:0,correct:0,
-   question:args.p_answer===null?q:null,
-   last_answer:args.p_answer===null?null:{correct:false,correct_text:'Субъект 1',correct_region_id:'region-1',selected_region_id:args.p_answer}
+   active:args.p_answer==null,open:args.p_answer==null,finished:args.p_answer!=null,
+   remaining:args.p_answer==null?80:0,index:args.p_answer==null?0:1,total:1,score:0,correct:0,
+   question:args.p_answer==null?q:null,
+   last_answer:args.p_answer==null?null:{correct:false,correct_text:'Субъект 1',correct_region_id:'region-1',selected_region_id:args.p_answer}
   },error:null})};
   QwizGeo.mountPlayer(el,{code:'FINISH01',room_id:'00000000-0000-4000-8000-000000000888',
    phase:'intermission',activity:{settings:{arcade_mode:'russia_map'}}},{client});
@@ -260,7 +260,7 @@ test('Map tap stays responsive during a slow status read and only Confirm sends 
   const data={active:true,open:true,remaining:100,index:0,total:3,score:0,correct:0,
    question:{mode:'locate',name:'Субъект 1',region:'region-1',options:[]}};
   const client={rpc:async(_,args)=>{
-   if(args.p_answer===null){
+   if(args.p_answer==null){
     if(++window.geoTest.reads===2)await new Promise(resolve=>{window.geoTest.release=resolve});
     return {data,error:null};
    }
@@ -304,8 +304,8 @@ test('Map controls and Confirm remain in place across compact screens',async({pa
   await page.evaluate(()=>{
    showScreen('game');
    const q={mode:'locate',name:'Условный субъект 1',region:'region-1',options:[]};
-   const client={rpc:async(_,args)=>({error:null,data:{active:true,open:true,remaining:100,index:args.p_answer===null?0:1,total:3,score:0,correct:0,question:q,
-    last_answer:args.p_answer===null?null:{correct:false,correct_region_id:'region-1',selected_region_id:args.p_answer,correct_text:q.name}}})};
+   const client={rpc:async(_,args)=>({error:null,data:{active:true,open:true,remaining:100,index:args.p_answer==null?0:1,total:3,score:0,correct:0,question:q,
+    last_answer:args.p_answer==null?null:{correct:false,correct_region_id:'region-1',selected_region_id:args.p_answer,correct_text:q.name}}})};
    QwizGeo.mountPlayer(document.querySelector('#gameContent'),{code:'MAPVIEWS',room_id:'room',
     phase:'intermission',activity:{settings:{arcade_mode:'russia_map'}}},{client});
   });

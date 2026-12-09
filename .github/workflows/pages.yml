@@ -3,6 +3,10 @@ name: Deploy independent КВИЗ-ПРИЗ to GitHub Pages
 on:
   push:
     branches: ["main"]
+  pull_request:
+    paths:
+      - "next/**"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -25,8 +29,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --test next/test.mjs next/host-sync.test.mjs next/question-bank.test.mjs next/last-opened-build.test.mjs next/sandbox-question-load.test.mjs next/bonus-rules-threshold.test.mjs next/night-perf.test.mjs next/host-arcade-reads.test.mjs next/projection-reads.test.mjs next/round-topic-covers.test.mjs next/noise-score.test.mjs next/noise-mic.test.mjs next/noise-view.test.mjs
-          for js in next/app.js next/workspace.js next/presenter.js next/profile.js next/stage.js next/arcade.js next/russia-geo.js next/noise-round.js next/noise-score.js next/noise-capture.js next/noise-mic.js next/noise-meter-worklet.js next/card-sandbox.js; do
+          node --test next/test.mjs next/host-sync.test.mjs next/question-bank.test.mjs next/last-opened-build.test.mjs next/sandbox-question-load.test.mjs next/bonus-rules-threshold.test.mjs next/night-perf.test.mjs next/host-arcade-reads.test.mjs next/projection-reads.test.mjs next/round-topic-covers.test.mjs next/noise-score.test.mjs next/noise-mic.test.mjs next/noise-view.test.mjs next/room-read.test.mjs
+          for js in next/app.js next/workspace.js next/presenter.js next/profile.js next/stage.js next/arcade.js next/russia-geo.js next/noise-round.js next/noise-score.js next/noise-capture.js next/noise-mic.js next/noise-meter-worklet.js next/card-sandbox.js next/room-read.js next/secret-code.js; do
             node --check "$js"
           done
           test -s index.html
@@ -82,16 +86,19 @@ jobs:
           echo 'Pages artifact includes new QWIZ only; no old ORG game.'
 
       - name: Assign a unique Pages artifact name
+        if: github.event_name != 'pull_request'
         id: package_name
         run: echo "artifact_name=github-pages-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       - name: Upload independent game
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
           name: ${{ steps.package_name.outputs.artifact_name }}
 
   deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:

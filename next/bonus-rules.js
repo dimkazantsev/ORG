@@ -54,7 +54,10 @@ window.QwizBonusSettings=(()=>{
    const g=by.get(k);
    return !g||!(g.cards.length>=2||Object.hasOwn(getCommon(),k))||!(k==='bonus_vote_seconds'&&v==='auto'||valid(v,g.min,g.max));
   }))return false;
-  for(const [k,v] of entries)for(const c of by.get(k).cards)setValue(c,k,v);
+  for(const [k,v] of entries)for(const c of by.get(k).cards){
+   if(k==='arcade_seconds')delete c.settings.arcade_seconds_override;
+   setValue(c,k,v);
+  }
   return true;
  }
  function inherit(cards,c){
@@ -70,7 +73,7 @@ window.QwizBonusSettings=(()=>{
  }
  function applyCommon(c,common){
   if(!active(c))return;
-  for(const [key] of allFields(c))if(Object.hasOwn(common,key))setValue(c,key,key==='bonus_vote_seconds'&&common[key]===null?'auto':common[key]);
+  for(const [key] of allFields(c))if(Object.hasOwn(common,key)&&!(key==='arcade_seconds'&&!hasBonus(c)&&c.settings.arcade_seconds_override===true))setValue(c,key,key==='bonus_vote_seconds'&&common[key]===null?'auto':common[key]);
   if(hasBonus(c)&&Object.hasOwn(common,'adaptive_team_size'))c.settings.adaptive_team_size=common.adaptive_team_size;
  }
  function issues(c){
@@ -117,7 +120,7 @@ window.QwizBonusSettings=(()=>{
   $('sharedBonusHelp').innerHTML=common.map(g=>'<div><dt>'+esc(g.label)+'</dt><dd>'+esc(help[g.key])+' '+esc(g.cards.length===list.length?'Для всех мини-игр.':'Для игр: '+g.cards.map(title).join(', ')+'.')+'</dd></div>').join('');
   el.innerHTML=list.length?list.map(c=>{
    const i=cards.indexOf(c);
-   const controls=allFields(c).filter(([key])=>!Object.hasOwn(getCommon(),key)&&(by.get(key).cards.length===1||(!hasBonus(c)&&key==='arcade_seconds'))).map(f=>
+   const controls=allFields(c).filter(([key])=>(!hasBonus(c)&&key==='arcade_seconds')||(!Object.hasOwn(getCommon(),key)&&by.get(key).cards.length===1)).map(f=>
     fieldMarkup({key:f[0],label:f[1],min:f[2],max:f[3]},value(c,f),'buildBonus-'+i+'-'+f[0],esc)).join('');
    const challenge=mode(c)==='sequence_memory'?
     '<label>Испытание «Секретного кода»<select data-special-challenge>'+[...$('cardSecretChallenge').options].map(o=>
@@ -171,7 +174,10 @@ window.QwizBonusSettings=(()=>{
     if(field.checked)c.settings.adaptive_team_size=true;
     else delete c.settings.adaptive_team_size;
    }else if(key==='bonus_vote_seconds'&&!field.value&&!field.validity.badInput)setValue(c,key,'auto');
-   else if(key&&field.validity.valid&&field.value!=='')setValue(c,key,field.value);
+   else if(key&&field.validity.valid&&field.value!==''){
+    setValue(c,key,field.value);
+    if(key==='arcade_seconds'&&!hasBonus(c))c.settings.arcade_seconds_override=true;
+   }
    else return;
    row.querySelector('[data-bonus-summary]').textContent=summary(c);
    if(key==='arcade_seconds'&&mode(c)==='blitz'){const g=groups(getCards()).get(key),shared=$('buildSharedBonusFields').querySelector('[data-shared-bonus="arcade_seconds"]');if(shared&&!shared.hasAttribute('data-touched')){shared.value=g.values.size===1?[...g.values][0]:'';shared.placeholder=g.values.size===1?'':'Разные';}}
