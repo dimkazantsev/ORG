@@ -91,8 +91,9 @@ test('projector skips overlapping background polls but preserves a phase signal'
  const first=deferred(), next=deferred(), seen=[];
  let reads=0;
  const ctx={client:{rpc(){return ++reads===1?first.promise:next.promise;}}};
- const {refresh}=runInNewContext(src.slice(src.indexOf('async function refresh('),src.indexOf('let presenterEventTimer'))+'\n;({refresh})',{
-  ctx,room:code,presenterEventTimer:null,AbortController,queueMicrotask,setTimeout,clearTimeout,
+ const {refresh}=runInNewContext(src.slice(src.indexOf('async function refresh('),src.indexOf('function scheduleProjectionRefresh('))+'\n;({refresh})',{
+  ctx,room:code,presenterEventTimer:null,projectionPollTimer:null,navigator:{onLine:true},
+  roomFailure:()=>'',scheduleProjectionPoll(){},AbortController,queueMicrotask,setTimeout,clearTimeout,
   render:data=>seen.push(data.phase),clearError(){},showError:e=>assert.fail(e)
  });
  let pending=refresh();
@@ -185,8 +186,9 @@ test('projector ignores a snapshot from before a reconnect',async()=>{
  const src=readFileSync(new URL('./presenter.js',import.meta.url),'utf8');
  const old=deferred(),fresh=deferred(),seen=[];let reads=0;
  const ctx={client:{rpc(){return ++reads===1?old.promise:fresh.promise;}}};
- const {refresh}=runInNewContext(src.slice(src.indexOf('async function refresh('),src.indexOf('let presenterEventTimer'))+'\n;({refresh})',{
-  ctx,room:code,presenterEventTimer:null,AbortController,queueMicrotask,setTimeout,clearTimeout,
+ const {refresh}=runInNewContext(src.slice(src.indexOf('async function refresh('),src.indexOf('function scheduleProjectionRefresh('))+'\n;({refresh})',{
+  ctx,room:code,presenterEventTimer:null,projectionPollTimer:null,navigator:{onLine:true},
+  roomFailure:()=>'',scheduleProjectionPoll(){},AbortController,queueMicrotask,setTimeout,clearTimeout,
   render:data=>seen.push(data.phase),clearError(){},showError:e=>assert.fail(e)
  });
  const before=refresh();ctx.connectionEpoch=1;await refresh();
@@ -199,7 +201,7 @@ test('projector ignores a snapshot from before a reconnect',async()=>{
 
 for(const [file,start,end,read] of [
  ['app.js','function scheduleRefresh(','async function refreshRoom(','refreshRoom'],
- ['presenter.js','let presenterEventTimer=null;','const projectionPollMs=','refresh'],
+ ['presenter.js','function scheduleProjectionRefresh(','function scheduleProjectionPoll(','refresh'],
 ]){
  test(file+' avoids event reads while backgrounded or offline',()=>{
   const src=readFileSync(new URL('./'+file,import.meta.url),'utf8');
@@ -209,7 +211,7 @@ for(const [file,start,end,read] of [
   const run=runInNewContext(
    src.slice(src.indexOf(start),src.indexOf(end,src.indexOf(start)))+
    (file==='app.js'?';scheduleRefresh':';scheduleProjectionRefresh'),
-   {ctx,document,navigator,[read](){reads++;},
+   {ctx,room:code,presenterEventTimer:null,document,navigator,[read](){reads++;},
     setTimeout(fn){const id=Symbol();timers.set(id,fn);return id;},
     clearTimeout(id){timers.delete(id);}});
   const flush=()=>{for(const [id,fn] of timers){timers.delete(id);fn();}};

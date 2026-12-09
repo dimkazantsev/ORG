@@ -20,7 +20,7 @@ function fixture(src=source){
   setTimeout:schedule,clearTimeout:id=>nodes.delete(id),
   setInterval(fn,ms){const tick=()=>{fn();schedule(tick,ms);};schedule(tick,ms);},
   updateProjectorClock(){return deadlines;},syncQuestionAudio(){},showError(){},clearError(){},render(){}};
- const sync=src.slice(src.indexOf('async function refresh('),src.indexOf('function subscribe()'));
+ const sync=src.slice(Math.min(src.indexOf('async function refresh('),src.indexOf('let presenterEventTimer')),src.indexOf('function subscribe()'));
  const init=src.slice(src.indexOf('// Realtime phase broadcasts remain immediate'),src.indexOf("window.addEventListener('resize'"));
  const api=runInNewContext(sync+'\nfunction install(){\n'+init+'\n({refresh,scheduleProjectionRefresh,install});',env);
  api.install();
@@ -62,12 +62,14 @@ test('Quiet projection keeps the 6.5 s fallback',async()=>{
  const f=fixture();await f.move(12999);assert.deepEqual(f.reads,[6500]);
  await f.move(13000);assert.deepEqual(f.reads,[6500,13000]);
 });
-test('A failed refresh clears the deferral; visibility and reconnect are immediate',async()=>{
+test('A failed projection read backs off; healthy visibility and reconnect stay immediate',async()=>{
  const f=fixture();
  await f.move(4070);await f.api.refresh();
  f.fail(true);await f.move(4190);await f.api.refresh();
- f.fail(false);await f.move(6500);
- assert.deepEqual(f.reads,[4070,4190,6500]);
+ f.fail(false);await f.move(4500);f.events.visibilitychange();await settle();
+ assert.deepEqual(f.reads,[4070,4190]);
+ await f.move(6189);assert.deepEqual(f.reads,[4070,4190]);
+ await f.move(6190);assert.deepEqual(f.reads,[4070,4190,6190]);
  f.doc.hidden=true;await f.move(13200);assert.equal(f.reads.length,3);
  f.doc.hidden=false;f.events.visibilitychange();await settle();assert.equal(f.reads.at(-1),13200);
  f.online(false);await f.move(13500);f.online(true);f.events.online();await settle();

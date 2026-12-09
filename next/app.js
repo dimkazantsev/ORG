@@ -11,7 +11,7 @@ const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рул
 const playerArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_roulette':a.icon}:a};
 const cardPreview=window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1';
 const storage={get(k){if(cardPreview)return null;try{return sessionStorage.getItem('org2:'+k)}catch{return null}},set(k,v){if(cardPreview)return;try{sessionStorage.setItem('org2:'+k,v)}catch{}},del(k){if(cardPreview)return;try{sessionStorage.removeItem('org2:'+k)}catch{}}};
-const ctx={client:null,role:'player',roomCode:null,room:null,quizzes:[],channel:null,refreshing:false,lastRefresh:0,releaseAttemptAt:0,refreshTimer:null,clock:null,mode:'home',visibleTab:'library',clockOffset:0,gameCue:''};
+const ctx={client:null,role:'player',roomCode:null,room:null,quizzes:[],channel:null,refreshing:false,lastRefresh:0,releaseAttemptAt:0,refreshTimer:null,clock:null,mode:'home',visibleTab:'library',clockOffset:0,gameCue:'',get answerPending(){return ownsAnswerClaim(this.answerClaim)}};
 function text(id,value){if($(id))$(id).textContent=value==null?'':String(value)}
 const noticeTimers=new Map();
 function notice(id,value,type=''){
@@ -114,18 +114,20 @@ async function fetchRoomSnapshot(code,timeoutMs=10000){
   return result.data;
  }finally{if(timer!==null)clearTimeout(timer)}
 }
-async function sendAnswerOnce(name,params){
- const controller=new AbortController();
- const query=ctx.client.rpc(name,params);
+async function sendAnswerOnce(name,params,claim){
+ const controller=claim.controller;
+ const query=claim.client.rpc(name,params);
  const request=typeof query?.abortSignal==='function'?query.abortSignal(controller.signal):query;
- let timer;
+ let timer,onAbort;
  try{
   const res=await Promise.race([request,new Promise((_,reject)=>{
+   onAbort=()=>queueMicrotask(()=>reject(Error('Отправка завершена для предыдущего вопроса.')));
+   controller.signal.addEventListener('abort',onAbort,{once:true});
    timer=setTimeout(()=>{controller.abort();reject(Error('Подтверждение ответа задерживается. Проверяем сервер…'));},9000);
   })]);
   if(res?.error)throw Error(res.error.message||'Не удалось подтвердить ответ');
   return res?.data;
- }finally{clearTimeout(timer);}
+ }finally{clearTimeout(timer);controller.signal.removeEventListener('abort',onAbort);}
 }
 // Player RPCs must never carry the owner's teacher JWT. Keep old anonymous
 // memberships on their original identity; use a separate persisted session
@@ -142,22 +144,31 @@ async function selectPlayerClient(primary,create=false){
  if(!session&&create){const r=await client.auth.signInAnonymously();if(r.error)throw Error(r.error.message);session=r.data.session;if(!session||namedSession(session))throw Error('Не удалось создать сессию участника.')}
  return {client,session};
 }
-function usePlayerClient(client){if(ctx.client!==client){if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomReader=null;ctx.client=client}}
+function usePlayerClient(client){if(ctx.client!==client){clearAnswerClaim();ctx.answerAck=null;ctx.pickedAnswer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomReader=null;ctx.client=client}}
 async function ensureAuth(){const primary=await authSession(ctx.teacherClient);const {client,session}=await selectPlayerClient(primary,true);usePlayerClient(client);return session}
-function dataState(room){
+function dataState(room,answerCheck=null){
  if(room?.activity)room={...room,activity:playerArcadeActivity(room.activity)};
  if(room?.server_now)ctx.clockOffset=Date.parse(room.server_now)-Date.now();
  // The answer RPC already returned accepted:true. A slower, pre-commit state
  // snapshot must not make that confirmed answer appear unsent on this phone.
  const ack=ctx.answerAck;
  if(room&&ctx.room&&room.room_id===ctx.room.room_id&&(Number(room.index)<Number(ctx.room.index)||(room.phase==='countdown'&&ctx.room.phase!=='countdown'))){ctx.answerAck=null;ctx.pickedAnswer=null;ctx.gameRenderKey='';}
+ if(ctx.answerAck&&ack?.scope&&!matchesAnswerQuestion(ack.scope,room))ctx.answerAck=null;
  if(ctx.answerAck&&room&&ack){
   if(room.room_id===ack.room_id&&room.index===ack.index&&room.phase==='question')
    room={...room,has_answer:true};
   else if(room.room_id!==ack.room_id||room.index!==ack.index||room.phase!=='question')
    ctx.answerAck=null;
  }
+ const claim=ctx.answerClaim;
+ const checked=claim&&claim===answerCheck&&claim.checking&&matchesAnswerQuestion(claim,room)&&room.has_answer===false;
+ if(claim&&(!matchesAnswerQuestion(claim,room)||room.has_answer)){
+  if(room?.has_answer&&matchesAnswerQuestion(claim,room))ctx.answerAck={room_id:claim.room,index:claim.index,scope:answerClaimScope(claim)};
+  clearAnswerClaim(claim);
+  ctx.gameRenderKey='';
+ }
  ctx.room=room;
+ if(checked&&ownsAnswerClaim(claim))reopenCheckedAnswer(claim);
  if(!room)return;
  renderQrPanels();connectRoom(room.code);
  if(ctx.mode==='studio'){renderRoom();renderResults()}else if(ctx.mode==='game')renderGame();
@@ -214,7 +225,7 @@ function updateConnectionHealth(connected){
   delete input.dataset.connectionHold;
  }
 }
-function cleanupRoom(){window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
+function cleanupRoom(){clearAnswerClaim();window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
 function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.channel.topic==='realtime:org-next-'+code)return;ctx.lastRealtimeStatus=null;const generation=ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;
  const current=()=>ctx.roomCode===code&&ctx.roomChannelGeneration===generation;
  if(ctx.channel)ctx.client.removeChannel(ctx.channel);
@@ -266,6 +277,7 @@ async function refreshRoom(showError=true,{queueIfChecking=true}={}){
    const code=ctx.roomCode, connectionEpoch=ctx.connectionEpoch;
    if(!code)break;
    try{
+    const answerCheck=ctx.answerClaim?.checking?ctx.answerClaim:null;
     const data=await fetchRoomSnapshot(code);
     // A response that arrived during a network outage is not trusted.
     if(!navigator.onLine){updateConnectionHealth(false);ctx.refreshQueued=false;break;}
@@ -284,7 +296,7 @@ async function refreshRoom(showError=true,{queueIfChecking=true}={}){
       notice('joinNotice','');
     }
      ctx.lastRefresh=Date.now();ctx.lastRefreshCode=code;ctx.lastRefreshEpoch=connectionEpoch;
-     dataState(data);updateConnectionHealth(true);latest=data;
+     dataState(data,answerCheck);updateConnectionHealth(true);latest=data;
     if(showError)notice('hostNotice','');
    }catch(error){
     if(code!==ctx.roomCode){ctx.refreshQueued=Boolean(ctx.roomCode);continue;}
@@ -705,6 +717,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  }
  if(s.phase==='result')el.querySelector('.player-answer')?.insertAdjacentHTML('beforeend',QwizStage.sourceLinks(s.answer));
  QwizStage.updateClock(s,ctx.clockOffset,document,'playerTimer',!s.paused);QwizStage.hydrateIllustrations(el);QwizStage.hydrateAssembly(el,question);
+ if(ownsAnswerClaim(ctx.answerClaim))lockClaimControls(ctx.answerClaim);
  if(s.phase==='result'&&question.flag_assembly)void showAssemblyVerdict(s);
  text('playerStatus',s.paused?'Игра приостановлена ведущим. Ожидайте продолжения.':!eligible?(me?.team_id&&Number(me.entry_question)>s.index?'Вы подключились во время игры. Участвуете со следующего вопроса.':!me?.team_id?'Ожидайте распределения в команду.':'Этот раунд не назначен вашей команде или участнику.'):s.phase==='result'?'Результат открыт. Скоро следующий вопрос.':done?'Ответ записан на сервере.':'Ваш ответ ещё не отправлен.');
 }
@@ -727,7 +740,90 @@ async function advance(action){const s=ctx.room;if(!s)return;busy($('host'+({sta
   await rpc('qwiz_party_control',{p_room:s.room_id,p_action:action});signal('phase');await refreshRoom();if(action==='finish')tab('results');
  }catch(e){notice('hostNotice',e.message,'error')}finally{for(const b of ['hostStart','hostReveal','hostNext','hostFinish'])busy($(b),false)}}
 async function assign(playerId,teamId){if(!ctx.room||ctx.room.phase!=='lobby')return;try{await rpc('org_next_assign',{p_room:ctx.room.room_id,p_player:playerId,p_team:teamId});signal('team');await refreshRoom()}catch(e){notice('hostNotice',e.message,'error')}}
-async function submitAnswer(choice){if(Array.isArray(ctx.room?.penalty?.allowed_indices)&&!ctx.room.penalty.allowed_indices.includes(choice))return;if($('gameContent').dataset.cinemaHold||(!cinemaAnswerOpen(ctx.room)&&remaining(ctx.room?.ends_at)===0))return;if(ctx.mode!=='game'||!ctx.room||ctx.room.phase!=='question'||ctx.room.paused||ctx.room.has_answer||ctx.room.eligible===false||ctx.answerPending)return;if(!navigator.onLine){updateConnectionHealth(false);return}if(ctx.connectionStale)updateConnectionHealth(false);ctx.answerPending=true;
+const answerButtons='#gameContent [data-answer],#gameContent [data-submit-rich]';
+const answerCheckingMessage='Проверяем, принят ли ответ…';
+function matchesAnswerQuestion(claim,s=ctx.room){
+ return !!claim&&!!s&&s.phase==='question'&&s.room_id===claim.room&&s.code===claim.code&&s.index===claim.index&&
+  s.me?.id===claim.member&&ctx.client===claim.client&&ctx.roomCode===claim.boundCode&&ctx.playerRoomUser===claim.user;
+}
+function answerClaimScope({room,code,index,member,boundCode,user,client}){return {room,code,index,member,boundCode,user,client};}
+function ownsAnswerClaim(claim){return !!claim&&ctx.answerClaim===claim&&matchesAnswerQuestion(claim);}
+function clearAnswerClaim(claim=ctx.answerClaim){
+ if(!claim||ctx.answerClaim!==claim)return;
+ ctx.answerClaim=null;
+ claim.controller.abort();
+}
+function lockClaimControls(claim){
+ if(!ownsAnswerClaim(claim)||ctx.mode!=='game')return;
+ for(const button of qa(answerButtons)){
+  if(!claim.controls.has(button))claim.controls.set(button,button.disabled);
+  busy(button,true);
+ }
+ if(claim.checking){
+  const note=q('#gameContent .player-answer-confirmation');
+  if(note&&note.textContent!==answerCheckingMessage)note.textContent=answerCheckingMessage;
+ }
+}
+function reopenCheckedAnswer(claim){
+ if(!ownsAnswerClaim(claim))return;
+ clearAnswerClaim(claim);
+ if(ctx.mode!=='game')return;
+ const s=ctx.room, locked=s.paused||s.has_answer||s.eligible===false||!navigator.onLine||
+  $('gameContent').dataset.cinemaHold||(!cinemaAnswerOpen(s)&&remaining(s.ends_at)===0);
+ const memoryLocked=!!s.question?.flag_memory&&Date.parse(s.question.memory_until)>Date.now()+ctx.clockOffset;
+ for(const [button,wasDisabled] of claim.controls){
+  if(!button.isConnected)continue;
+  button.removeAttribute('aria-busy');
+  button.disabled=!!locked||Boolean(button.dataset.answer!==undefined&&(wasDisabled||memoryLocked||button.dataset.penaltyFrozen==='true'))||
+    Boolean(s.question?.flag_assembly&&button.dataset.submitRich!==undefined&&!QwizStage.assemblyItems($('gameContent'),s.question));
+ }
+ const note=q('#gameContent .player-answer-confirmation');
+ if(note?.textContent===answerCheckingMessage)note.textContent='';
+ if(remaining(s.ends_at)>0||cinemaAnswerOpen(s))notice('gameNotice',claim.error,'error');
+ lockDisconnectedAnswers();
+}
+function startAnswerClaim(s){
+ if(ctx.answerPending)return null;
+ clearAnswerClaim();
+ const claim={room:s.room_id,code:s.code,index:s.index,member:s.me?.id,boundCode:ctx.roomCode,user:ctx.playerRoomUser,
+  client:ctx.client,controller:new AbortController(),controls:new Map(),checking:false};
+ ctx.answerClaim=claim;
+ lockClaimControls(claim);
+ notice('gameNotice','');
+ return claim;
+}
+async function completeAnswerClaim(claim,method,args,accept){
+ try{
+  const result=await sendAnswerOnce(method,args,claim);
+  if(!ownsAnswerClaim(claim))return;
+  if(result?.accepted!==true)throw Error('Не удалось подтвердить ответ. Можно отправить его ещё раз.');
+  accept();
+  ctx.answerAck.scope=answerClaimScope(claim);
+  clearAnswerClaim(claim);
+  ctx.room.has_answer=true;ctx.gameRenderKey='';renderGame();
+  if(ctx.mode==='game'){QwizStage.audio.play('accept');notice('gameNotice','');}
+  // The accepted receipt is already visible; reconcile independently.
+  void refreshRoom(false);
+ }catch(e){
+  if(!ownsAnswerClaim(claim))return;
+  claim.error=claim.controller.signal.aborted?'Не удалось подтвердить ответ. Можно отправить его ещё раз.':e.message;
+  claim.checking=true;
+  lockClaimControls(claim);
+  // Never resend on uncertainty. A read started after this failure (or any
+  // authoritative positive receipt) resolves the claim; older false reads cannot.
+  await refreshRoom(false);
+  if(!ownsAnswerClaim(claim)||ctx.mode!=='game')return;
+  if(ctx.room?.has_answer)notice('gameNotice','');
+ }
+}
+async function submitAnswer(choice){
+ const s=ctx.room;
+ if(Array.isArray(s?.penalty?.allowed_indices)&&!s.penalty.allowed_indices.includes(choice))return;
+ if($('gameContent').dataset.cinemaHold||(!cinemaAnswerOpen(s)&&remaining(s?.ends_at)===0))return;
+ if(ctx.mode!=='game'||!s||s.phase!=='question'||s.paused||s.has_answer||s.eligible===false||ctx.answerPending)return;
+ if(!navigator.onLine){updateConnectionHealth(false);return}
+ if(ctx.connectionStale)updateConnectionHealth(false);
+ const claim=startAnswerClaim(s);if(!claim)return;
  ctx.pickedAnswer={room_id:ctx.room.room_id,index:ctx.room.index,choice};
  const buttons=qa('#gameContent [data-answer]');
  buttons.forEach(x=>{
@@ -743,28 +839,16 @@ async function submitAnswer(choice){if(Array.isArray(ctx.room?.penalty?.allowed_
   }
   if(picked)x.style.setProperty('transition','none','important');
   else x.style.removeProperty('transition');
-  busy(x,true);
  });
- notice('gameNotice','');
- const sentRoom=ctx.room.room_id,sentIndex=ctx.room.index;
- try{
-  const result=await (['single','boolean','flag','portrait','image'].includes(ctx.room.question?.kind||'single')
-   ?sendAnswerOnce('org_next_answer',{p_room:sentRoom,p_choice:choice})
-   :sendAnswerOnce('qwiz_submit_answer',{p_room:sentRoom,p_payload:{index:choice}}));
-  if(result?.accepted===true&&ctx.room?.room_id===sentRoom&&ctx.room.index===sentIndex&&ctx.room.phase==='question'){
-   ctx.answerAck={room_id:sentRoom,index:sentIndex};
-   ctx.room.has_answer=true;ctx.gameRenderKey='';renderGame();
-  }
-  QwizStage.audio.play('accept');notice('gameNotice','');
-  await refreshRoom(false);
- }catch(e){
-   await refreshRoom(false);
-   if(ctx.room?.has_answer)notice('gameNotice','');
-   else notice('gameNotice',ctx.connectionStale?'Связь прервана. После восстановления проверьте ответ и отправьте его, если время ещё не вышло.':e.message,'error');
-  }finally{ctx.answerPending=false;buttons.forEach(x=>{busy(x,false);if(x.dataset.penaltyFrozen==='true'||ctx.room?.has_answer||(!cinemaAnswerOpen(ctx.room)&&remaining(ctx.room?.ends_at)===0))x.disabled=true;});lockDisconnectedAnswers()}}
+ const sentRoom=s.room_id,sentIndex=s.index;
+ const ordinary=['single','boolean','flag','portrait','image'].includes(s.question?.kind||'single');
+ return completeAnswerClaim(claim,ordinary?'org_next_answer':'qwiz_submit_answer',
+  ordinary?{p_room:sentRoom,p_choice:choice}:{p_room:sentRoom,p_payload:{index:choice}},
+  ()=>{ctx.answerAck={room_id:sentRoom,index:sentIndex};});
+}
 async function submitRichAnswer(){
  if($('gameContent').dataset.cinemaHold||(!cinemaAnswerOpen(ctx.room)&&remaining(ctx.room?.ends_at)===0))return;
- const s=ctx.room,q=s?.question;if(!s||!q||s.phase!=='question'||s.paused||s.has_answer||s.eligible===false||ctx.answerPending)return;if(!navigator.onLine){updateConnectionHealth(false);return}if(ctx.connectionStale)updateConnectionHealth(false);
+ const s=ctx.room,q=s?.question;if(ctx.mode!=='game'||!s||!q||s.phase!=='question'||s.paused||s.has_answer||s.eligible===false||ctx.answerPending)return;if(!navigator.onLine){updateConnectionHealth(false);return}if(ctx.connectionStale)updateConnectionHealth(false);
  const kind=q.kind||'single';let payload={};
  if(q.flag_assembly){
   QwizStage.cancelAssemblyDrag?.($('gameContent'));
@@ -791,21 +875,9 @@ async function submitRichAnswer(){
   if(!textAnswer){notice('gameNotice','Введите ответ.','error');return}
   payload={text:textAnswer};
  }
- ctx.answerPending=true;
- const button=document.querySelector('#gameContent [data-submit-rich]');if(button)busy(button,true);
- try{notice('gameNotice','');
-  const result=await sendAnswerOnce('qwiz_submit_answer',{p_room:s.room_id,p_payload:payload});
-  if(result?.accepted===true&&ctx.room?.room_id===s.room_id&&ctx.room.index===s.index&&ctx.room.phase==='question'){
-   ctx.answerAck={room_id:s.room_id,index:s.index};
-   ctx.room.has_answer=true;ctx.gameRenderKey='';renderGame();
-  }
-  QwizStage.audio.play('accept');notice('gameNotice','');await refreshRoom(false);
- }catch(e){
-  await refreshRoom(false);
-  if(ctx.room?.has_answer)notice('gameNotice','');
-  else notice('gameNotice',ctx.connectionStale?'Связь прервана. Отправка пока не подтверждена.':e.message,'error');
- }
- finally{ctx.answerPending=false;if(button)busy(button,false);lockDisconnectedAnswers()}
+ const claim=startAnswerClaim(s);if(!claim)return;
+ return completeAnswerClaim(claim,'qwiz_submit_answer',{p_room:s.room_id,p_payload:payload},
+  ()=>{ctx.answerAck={room_id:s.room_id,index:s.index};});
 }
 function exportResults(){const s=ctx.room;if(!s)return;const rows=[['Место','Команда','Игроков','Очков'],...s.teams.slice().sort((a,b)=>b.score-a.score).map((x,i)=>[i+1,x.name,x.players,x.score])];const csv='\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';')).join('\r\n');
  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='org-party-'+s.code+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
@@ -1150,11 +1222,11 @@ function initStudentPreview(){
     if(typeof previewRpc==='function')return previewRpc(name,args,false);
     return {data:null,error:{message:'Действие недоступно в тестовом экране'}};
    }};
-   ctx.roomCode=null;ctx.room={...state,activity:playerArcadeActivity(state.activity)};
+   clearAnswerClaim();ctx.roomCode=null;ctx.room={...state,activity:playerArcadeActivity(state.activity)};
    ctx.gameRenderKey='';ctx.pickedAnswer=null;ctx.answerAck=null;ctx.gameCue=state.phase+':'+state.index;
    showScreen('game');renderGame();
   },
-  clear(){stop();ctx.room=null;ctx.client=null;$('gameContent').replaceChildren();}
+  clear(){clearAnswerClaim();stop();ctx.room=null;ctx.client=null;$('gameContent').replaceChildren();}
  });
  $('leaveGame').onclick=()=>window.QwizStudentPreview.clear();
 }

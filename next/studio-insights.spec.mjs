@@ -77,7 +77,7 @@ for(const width of [320,768,1440]){
     ];
    };
    boundedRoomRpc=async(method,args)=>{
-    if(method!=='qwiz_party_state')throw Error('Unexpected method '+method);
+    if(method!=='qwiz_party_state_read')throw Error('Unexpected method '+method);
     const code=args.p_code;
     window.roomReads.snapshot.push(code);
     return {host:true,code,phase:'finished',teams:[{name:'Север',score:15},{name:'Юг',score:-2}],

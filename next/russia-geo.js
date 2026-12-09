@@ -80,7 +80,7 @@
     const css=right?'geo-option-correct':wrong?'geo-option-wrong':'';
     const explanation=right?'Правильный ответ':'Вариант ответа';
     return '<button type="button" data-geo-answer="'+esc(x.id)+'" class="'+css+'" aria-label="'+explanation+': '+esc(x.text)+'"'+
-      (feedbackActive?' disabled':'')+'><span class="geo-choice-number" aria-hidden="true">'+String.fromCharCode(65+index)+'</span><span class="geo-choice-label">'+esc(x.text)+'</span>'+(right?'<span class="geo-result-mark" aria-hidden="true">✓</span>':'')+'</button>';
+      (feedbackActive||t?.reconcile?' disabled':'')+'><span class="geo-choice-number" aria-hidden="true">'+String.fromCharCode(65+index)+'</span><span class="geo-choice-label">'+esc(x.text)+'</span>'+(right?'<span class="geo-result-mark" aria-hidden="true">✓</span>':'')+'</button>';
    }).join('')+'</div>';
  }
  function prompt(q){
@@ -96,6 +96,12 @@
    default:return 'Определите субъект';
   }
  }
+ // Include opaque option tokens so an open question in a different run
+ // cannot be mistaken for the previous question just because its title matches.
+ function questionKey(v){
+  const q=v?.question;
+  return q?JSON.stringify([v.index,q.mode,q.name,q.region,q.flag,q.options?.map(x=>x.id)]):null;
+ }
  function roundState(t){
   const v=t.view;if(!v)return;
   const root=t.root;
@@ -105,7 +111,7 @@
   if(!v.active&&!feedbackActive){root.innerHTML='<div class="geo-wait">Раунд карты завершён.</div>';return}
    const q=feedbackActive?(t.revealQuestion||v.question):v.question,done=!q||(!v.open&&!feedbackActive);
    const key=[v.index,q?.mode,q?.name,q?.region,feedbackActive,done].join(':');
-   const taskKey=[v.index,q?.mode,q?.name,q?.region].join(':');
+   const taskKey=questionKey({index:v.index,question:q});
    if(t.taskKey!==undefined&&t.taskKey!==taskKey&&!feedbackActive){t.selectedRegion=null;t.message='';t.pointers?.clear();}
    if(!feedbackActive)t.taskKey=taskKey;
    if(t.renderKey===key&&root.querySelector('.geo-game')){
@@ -138,7 +144,7 @@
    '<h2>'+esc(prompt(q))+'</h2>'+hint+visual+
    (showMap&&qmode!=='silhouette'?'<div class="geo-map-toolbar" aria-label="Масштаб карты"><button type="button" data-geo-zoom="in" aria-label="Увеличить">＋</button><button type="button" data-geo-zoom="out" aria-label="Уменьшить">−</button><button type="button" data-geo-zoom="reset">Вся карта</button></div>':'')+
    (interactive?'<p class="geo-tip">Коснитесь региона, затем подтвердите. Перемещайте карту пальцем, приближайте двумя или кнопкой «+».</p>'+
-     '<button type="button" class="geo-confirm" data-geo-confirm '+(feedbackActive||!t.selectedRegion||t.busy?'disabled':'')+' aria-label="Подтвердить выбранный регион">Подтвердить выбор</button>'
+     '<button type="button" class="geo-confirm" data-geo-confirm '+(feedbackActive||!t.selectedRegion||t.busy||t.reconcile?'disabled':'')+' aria-label="Подтвердить выбранный регион">Подтвердить выбор</button>'
     :options(q,t,feedbackActive)))+
    '<p class="geo-message" role="status" aria-live="polite">'+(feedbackActive?
     (interactive?'<span class="geo-confirm-result '+(t.lastAnswer.correct?'is-correct':'is-wrong')+'">'+(t.lastAnswer.correct?'Верно!':'Неверно!')+' Правильный ответ: '+esc(correctName||'выделенный зелёным регион')+'</span>':feedback+' Правильный ответ: '+esc(correctName||'см. выделенный вариант'))
@@ -174,42 +180,82 @@
    }
    if(showMap&&!geometry&&!done&&!t.mapPending&&!t.mapError){t.mapPending=true;loadMap().then(()=>{t.mapPending=false;t.renderKey=null;roundState(t)}).catch(e=>{t.mapPending=false;t.mapError=true;t.renderKey=null;t.message='Геометрия недоступна: '+e.message;roundState(t)})}
  }
+ async function boundedViewRequest(t,kind,invoke){
+  const controller=new AbortController(),slot=kind+'Controller';
+  t[slot]=controller;
+  let timer;
+  try{
+   const canceled=new Promise((_,reject)=>{
+    controller.signal.addEventListener('abort',()=>reject(Error('Сервер карты не ответил')),{once:true});
+    timer=setTimeout(()=>controller.abort(),4500);
+   });
+   const call=(name,args)=>{
+    if(t.closed||controller.signal.aborted)throw Error('Запрос отменён');
+    const request=t.client.rpc(name,args);
+    return typeof request?.abortSignal==='function'?request.abortSignal(controller.signal):request;
+   };
+   return await Promise.race([canceled,invoke(call)]);
+  }finally{clearTimeout(timer);if(t[slot]===controller)t[slot]=null;}
+ }
  async function fetchView(t,answer=null){
   if(t.closed||t.busy)return;
   if(answer===null){
    if(!t.reading)t.reading=queryView(t,null).finally(()=>{t.reading=null;});
    return t.reading;
   }
-  const taskKey=t.taskKey;
+  if(t.reconcile||t.roomPaused||t.view?.paused)return;
+  const key=questionKey(t.view),index=t.view?.index;
   t.busy=true;
   try{
-   // Do not let a delayed poll advance the question beneath a queued answer.
+   // A delayed poll can verify this question but must not send the answer to
+   // the next question. A transport timeout does not tell us what committed.
    await t.reading;
-   if(!t.closed&&t.view?.open&&t.taskKey===taskKey&&Date.now()>=t.feedbackUntil)await queryView(t,answer);
+   if(t.closed)return;
+   if(t.view?.open&&!t.view.paused&&!t.roomPaused&&questionKey(t.view)===key&&Date.now()>=t.feedbackUntil){
+    await queryView(t,answer);
+   }else{
+    t.renderKey=null;
+    t.busy=false;
+    roundState(t);
+   }
+  }catch{
+   if(t.closed)return;
+   t.reconcile={key,index};
+   t.message='Уточняем статус ответа…';
+   t.renderKey=null;
+   roundState(t);
   }finally{t.busy=false;}
+  // Never replay a possibly accepted write. A new snapshot alone decides
+  // whether this question is still open or the server has already moved on.
+  if(t.reconcile&&!t.closed&&navigator.onLine)void fetchView(t);
  }
  async function queryView(t,answer){
   try{
-   let result;
-    if(answer===null){
-     const controller=new AbortController();let timer;
-     t.readController=controller;
-     try{
-      const call=(name,args)=>{const request=t.client.rpc(name,args);return typeof request?.abortSignal==='function'?request.abortSignal(controller.signal):request;};
-      const pending=(async()=>{
-       const args={p_room:t.roomId};
-       if(t.legacyGeoRead)return call('qwiz_geo_play',{...args,p_answer:null});
-       let res=await call('qwiz_geo_read',args);
-       if(res.error?.code==='PGRST202'||res.error?.code==='42883'){t.legacyGeoRead=true;return call('qwiz_geo_play',{...args,p_answer:null});}
-       if(res.error||!res.data?._write_required||t.closed||controller.signal.aborted)return res;
-       return call('qwiz_geo_play',{...args,p_answer:null});
-      })();
-      result=await Promise.race([pending,new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('Сервер карты не ответил'));},4500);})]);
-     }finally{clearTimeout(timer);if(t.readController===controller)t.readController=null;}
-    }else result=await t.client.rpc('qwiz_geo_play',{p_room:t.roomId,p_answer:answer});
-    const {data,error}=result;
+   const read=answer===null,args={p_room:t.roomId};
+   const result=await boundedViewRequest(t,read?'read':'write',async call=>{
+    if(!read)return call('qwiz_geo_play',{...args,p_answer:answer});
+    if(t.legacyGeoRead)return call('qwiz_geo_play',{...args,p_answer:null});
+    const res=await call('qwiz_geo_read',args);
+    if(!t.closed&&(res.error?.code==='PGRST202'||res.error?.code==='42883')){
+     t.legacyGeoRead=true;return call('qwiz_geo_play',{...args,p_answer:null});
+    }
+    if(res.error||!res.data?._write_required)return res;
+    return call('qwiz_geo_play',{...args,p_answer:null});
+   });
    if(t.closed)return;
-   if(error)throw error;
+   if(result?.error)throw result.error;
+   const data=result?.data;
+   if(typeof data?.active!=='boolean')throw Error('Сервер карты не вернул состояние');
+   if(read&&t.reconcile){
+    const sameOpen=data.active&&data.open&&!data.paused&&!t.roomPaused&&Number(data.remaining)>0
+      &&questionKey(data)===t.reconcile.key;
+    const moved=Number.isInteger(data.index)&&Number.isInteger(t.reconcile.index)&&data.index>t.reconcile.index;
+    const ended=!data.active||data.finished||data.open===false;
+    if(sameOpen||moved||ended){
+     t.reconcile=null;t.renderKey=null;
+     t.message=sameOpen?'Не удалось подтвердить ответ. Можно ответить снова.':'';
+    }
+   }
    if(data.last_answer&&(answer!==null||data.timed_out===true)){
      t.revealQuestion=t.view?.question;
      t.lastAnswer=data.last_answer;t.feedbackUntil=Date.now()+1750;
@@ -227,13 +273,13 @@
    if(answer!==null)t.message=data.last_correct?'Верно! +10 очков':'Нет, этот ответ неверный.';
    roundState(t);
   }catch(e){
-    if(t.closed||(answer===null&&t.busy))return;
-    if(answer===null){t.failures=(t.failures||0)+1;t.lastRead=Date.now();}
-    t.message=e.message||'Нет связи. Попробуйте ещё раз.';
-    const notice=t.root?.querySelector('.geo-message');
-    if(notice)notice.textContent=t.message;
-    const buttons=t.root?.querySelectorAll('[data-geo-answer], [data-geo-confirm]');
-    buttons?.forEach(button=>{button.disabled=button.matches('[data-geo-confirm]')&&!t.selectedRegion;button.removeAttribute('aria-busy');button.classList.remove('geo-option-pending');if(button.matches('[data-geo-confirm]'))button.textContent='Подтвердить выбор'});
+   if(t.closed)return;
+   if(answer!==null)throw e;
+   if(t.busy)return;
+   t.failures=(t.failures||0)+1;t.lastRead=Date.now();
+   t.message=t.reconcile?'Не удалось проверить статус ответа. Ждём связи…':e.message||'Нет связи. Попробуйте ещё раз.';
+   const notice=t.root?.querySelector('.geo-message');
+   if(notice)notice.textContent=t.message;
   }
  }
  function bindZoom(root){
@@ -264,7 +310,7 @@
  }
  function selectRegion(t,node){
   const selected=node?.dataset?.region;
-  if(!selected||t.busy||!t.view?.open||t.view?.question?.mode!=='locate')return false;
+  if(!selected||t.busy||t.reconcile||t.view?.paused||t.roomPaused||!t.view?.open||t.view?.question?.mode!=='locate')return false;
   t.selectedRegion=selected;
   const previous=t.root.querySelector('.geo-region.geo-selected');
   if(previous!==node)previous?.classList.remove('geo-selected');
@@ -278,8 +324,8 @@
  }
  function mountPlayer(root,s,ctx){
   if(s.phase!=='intermission'||s.activity?.settings?.arcade_mode!=='russia_map')return false;
-  const key=s.code+':player',existing=sessions.get(key);
-  if(existing&&!existing.closed&&existing.root===root){if(existing.roomPaused!==!!s.paused){existing.roomPaused=!!s.paused;void fetchView(existing);}return true;}
+  const key=JSON.stringify([s.code,s.room_id,s.activity?.card_position,s.activity?.settings?.round_card,s.index,s.activity?.entered_at,s.me?.id,'player']),existing=sessions.get(key);
+  if(existing&&!existing.closed&&existing.root===root&&existing.client===(ctx.client||ctx.db)){if(existing.roomPaused!==!!s.paused){existing.roomPaused=!!s.paused;void fetchView(existing);}return true;}
   stop('player');
   const t={root,client:ctx.client||ctx.db,roomId:s.room_id,roomPaused:!!s.paused,kind:'player',closed:false,view:null,busy:false,message:'',mapPending:false,pointers:new Map(),suppressUntil:0,zoomBox:null,selectedRegion:null,lastAnswer:null,feedbackUntil:0,revealQuestion:null,renderKey:null,gestureMoved:false,focusKey:null};sessions.set(key,t);
   root.innerHTML='<section class="geo-game"><h2>Карта России</h2><p>Готовим вашу индивидуальную карту…</p></section>';
@@ -292,7 +338,7 @@
     else modifyView(svg,action==='in'?1/.72:1/1.38,0,0,t.zoomAnchor?.x??null,t.zoomAnchor?.y??null);
     t.zoomBox=svg.getAttribute('viewBox');return;
    }
-   if(Date.now()<t.feedbackUntil||t.busy)return;
+   if(Date.now()<t.feedbackUntil||t.busy||t.reconcile||t.view?.paused||t.roomPaused)return;
    // Map dragging suppression never blocks an ordinary answer or Confirm button.
    const confirm=e.target.closest('[data-geo-confirm]');
    if(confirm){
@@ -415,7 +461,7 @@
   // already advances the authoritative round; no additional RPC is needed.
   return true;
  }
- function stop(kind){for(const [key,t] of sessions){if(t.kind!==kind)continue;t.closed=true;t.readController?.abort();clearInterval(t.interval);if(t.feedbackTimer)clearTimeout(t.feedbackTimer);if(t.onClick)t.root?.removeEventListener('click',t.onClick);for(const [event,handler] of [['pointerdown',t.onPointerDown],['pointermove',t.onPointerMove],['pointerup',t.onPointerUp],['pointercancel',t.onPointerUp],['wheel',t.onWheel],['keydown',t.onKeyDown]])if(handler)t.root?.removeEventListener(event,handler);sessions.delete(key)}}
+ function stop(kind){for(const [key,t] of sessions){if(t.kind!==kind)continue;t.closed=true;t.readController?.abort();t.writeController?.abort();clearInterval(t.interval);if(t.feedbackTimer)clearTimeout(t.feedbackTimer);if(t.onClick)t.root?.removeEventListener('click',t.onClick);for(const [event,handler] of [['pointerdown',t.onPointerDown],['pointermove',t.onPointerMove],['pointerup',t.onPointerUp],['pointercancel',t.onPointerUp],['wheel',t.onWheel],['keydown',t.onKeyDown]])if(handler)t.root?.removeEventListener(event,handler);sessions.delete(key)}}
  function usePreviewGeometry(regions){
   if(window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1')geometry=regions;
  }
