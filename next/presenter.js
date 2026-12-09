@@ -127,7 +127,8 @@ function setup(){
   const api=client();if(!api){status.textContent='Подключение к серверу недоступно.';return}
   const stamp=++manualRequest;status.textContent='Проверяем другую комнату…';
   try{
-   const {data,error}=await api.rpc('qwiz_party_projection',{p_code:code});
+   let {data,error}=await api.rpc('qwiz_party_projection_read',{p_code:code});
+   if(error?.code==='PGRST202'||error?.code==='42883')({data,error}=await api.rpc('qwiz_party_projection',{p_code:code}));
    if(stamp!==manualRequest||input.value!==code)return;
    if(error||!data||data.code!==code||data.phase==='finished')throw Error('Комната недоступна');
    manualPinned=true;showRoom(code,data.title,'manual');status.textContent='Комната выбрана. Можно открыть игру или сканировать QR.';
