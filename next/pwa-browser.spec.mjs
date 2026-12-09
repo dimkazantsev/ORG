@@ -17,7 +17,7 @@ test('PWA installs static shell and opens after internet is disabled',async({bro
  await page.unroute('https://cdn.jsdelivr.net/**');
  await context.setOffline(true);
  await page.reload({waitUntil:'domcontentloaded'});
- await expect(page).toHaveTitle(/QWIZ-PARTY/);
+ await expect(page).toHaveTitle(/КВИЗ-ПРИЗ/);
  await expect(page.locator('#joinForm')).toBeVisible();
  const cacheHasApi=await page.evaluate(async()=>{
   const keys=await caches.keys();
