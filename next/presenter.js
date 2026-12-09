@@ -13,6 +13,7 @@ const ARCADE_VISIBLE_NAMES={tug:'Тап-баттл',blitz:'Русская рул
 const screenArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?.queued_settings?.arcade_mode;return mode&&ARCADE_VISIBLE_NAMES[mode]?{...a,title:ARCADE_VISIBLE_NAMES[mode],icon:mode==='blitz'?'arcade_roulette':a.icon}:a};
 const ctx={client:null,last:null,channel:null,local:null,checking:false,timer:null,previousQuestion:-2,finalStep:0,finalTimer:null,sound:false,audio:null,lastReleaseAttempt:0,verifiedAt:null,offset:0,renderKey:''};
 const seconds=t=>Math.max(0,Math.ceil((Date.parse(t)-Date.now()-ctx.offset)/1000))||0;
+function setCaption(id,value){const el=$(id),next=String(value);if(el&&el.textContent!==next)el.textContent=next}
 function showError(s){$('projectionError').textContent=s;$('projectionError').hidden=false}
 function clearError(){$('projectionError').hidden=true}
 function qr(div,url,size=240){if(typeof QRCode==='function'&&div){div.replaceChildren();new QRCode(div,{text:url,width:size,height:size,colorLight:'#fff',colorDark:'#342257',correctLevel:QRCode.CorrectLevel.M})}}
@@ -556,7 +557,7 @@ function render(state){
   if(window.QwizNoiseRound?.isNoise(state))window.QwizNoiseRound.mount('screen',main,state,ctx.client);
   syncQuestionAudio(state);
   if(state.phase==='intermission'&&state.activity?.type==='round_stats'&&$('projectorResultCountdown')){
-   $('projectorResultCountdown').textContent=state.ends_at?seconds(state.ends_at):'—';
+   setCaption('projectorResultCountdown',state.ends_at?seconds(state.ends_at):'—');
   }
   if(state.phase==='lobby'){if($('projectionTeamBoard'))QwizTeams.board($('projectionTeamBoard'),state.lobby_teams||[],state.code);scheduleFitProjection();}
   if(state.phase==='question'){QwizStage.patchTeams($('projectionMain'),state.teams);if($('teamAnswerCount'))$('teamAnswerCount').textContent=(typeof QwizStage.countLabel==='function'?QwizStage.countLabel((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0),{one:'ответ',few:'ответа',many:'ответов'}):((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0))+' ответов')+' получено'}
@@ -818,7 +819,7 @@ async function init(){
    syncQuestionAudio();
   if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0)refreshProjectionDeadline(s)}
   if((s.phase==='countdown'||(s.phase==='intermission'&&['card_intro','intro'].includes(s.activity?.type)))&&!s.paused){
-   const n=seconds(s.ends_at);if($('countdownNumber'))$('countdownNumber').textContent=n;
+   const n=seconds(s.ends_at);setCaption('countdownNumber',n);
    if(n===0)refreshProjectionDeadline(s)
   }
  },200);

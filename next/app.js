@@ -12,7 +12,7 @@ const playerArcadeActivity=a=>{const mode=a?.settings?.arcade_mode||a?.settings?
 const cardPreview=window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1';
 const storage={get(k){if(cardPreview)return null;try{return sessionStorage.getItem('org2:'+k)}catch{return null}},set(k,v){if(cardPreview)return;try{sessionStorage.setItem('org2:'+k,v)}catch{}},del(k){if(cardPreview)return;try{sessionStorage.removeItem('org2:'+k)}catch{}}};
 const ctx={client:null,role:'player',roomCode:null,room:null,quizzes:[],channel:null,refreshing:false,lastRefresh:0,releaseAttemptAt:0,refreshTimer:null,clock:null,mode:'home',visibleTab:'library',clockOffset:0,gameCue:'',get answerPending(){return ownsAnswerClaim(this.answerClaim)}};
-function text(id,value){if($(id))$(id).textContent=value==null?'':String(value)}
+function text(id,value){const el=$(id),next=value==null?'':String(value);if(el&&el.textContent!==next)el.textContent=next}
 const noticeTimers=new Map();
 function notice(id,value,type=''){
  const el=$(id);if(!el)return;
