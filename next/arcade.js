@@ -112,7 +112,7 @@ window.QwizArcade=(()=>{
       tr.memoryKey=null;if(tr.memory)tr.memory.runId+=1;tr.memory=null;tr.lastJumpTarget=null;tr.gameBusy=false;tr.visualTapCount=0;tr.localTaps=0;tr.secretAnswer=[];tr.secretState=null;tr.secretBusy=false;tr.secretBusyPoll=false;tr.secretPanelKey=null;
      if(tr.flushTimer){clearTimeout(tr.flushTimer);tr.flushTimer=null;}
    }
-   tr.failures=0;tr.lastRead=Date.now();tr.view=data;if(data.mode==='sequence_memory'&&data.secret_code)window.QwizSecretCode?.accept(tr,data.secret_code);tr.offset=Date.parse(data.server_now)-Date.now();paint(tr);if(tr.kind==='player')paintWallet(data);
+   tr.failures=0;tr.lastRead=Date.now();tr.view=data;if(data.mode==='sequence_memory'&&data.secret_code){if(window.QwizSecretCode?.accept)window.QwizSecretCode.accept(tr,data.secret_code);else tr.secretState=data.secret_code;}tr.offset=Date.parse(data.server_now)-Date.now();paint(tr);if(tr.kind==='player')paintWallet(data);
     if(tr.kind==='host')tr.observe?.();
   }catch(e){if(tr.closed)return;tr.failures=(tr.failures||0)+1;const status=tr.root?.querySelector('[data-arcade-personal]');if(status)status.textContent='Связь с серверным таймером прервана. Повторяем подключение…';showMessage(tr,e.message||'Состояние игры недоступно',true);
     if(!tr.closed&&tr.kind==='host')tr.observe?.();
@@ -837,14 +837,17 @@ window.QwizArcade=(()=>{
   }
  }
  async function gameAction(tr,action,tile=null){
-  if(tr.closed||tr.gameBusy||!tr.roomId)return;tr.gameBusy=true;
+  if(tr.closed||tr.gameBusy||!tr.roomId)return;
+  const card=tr.view?.card_position,token={};tr.gameBusy=token;
+  const current=()=>!tr.closed&&tr.view?.card_position===card&&tr.gameBusy===token;
   try{const {data,error}=await tr.client.rpc('qwiz_arcade_play',{p_room:tr.roomId,p_action:action,p_tile:tile});if(error)throw error;
+   if(!current())return;
    if(data?.early){tr.lastJumpTarget=null;showMessage(tr,'Рано! Прыгните ближе к препятствию.');}
    else if(data?.eliminated)showMessage(tr,'Столкновение. Попытка завершена.',true);
    else if(data?.completed)showMessage(tr,'Дуэль завершена. Результат зафиксирован.');
    await fetchState(tr);
-  }catch(e){showMessage(tr,e.message||'Действие не принято',true);tr.alertOverride=Date.now()+2600}
-  finally{tr.gameBusy=false}
+  }catch(e){if(current()){showMessage(tr,e.message||'Действие не принято',true);tr.alertOverride=Date.now()+2600}}
+  finally{if(current())tr.gameBusy=false}
  }
  function flip(tr,index){
   const v=tr.view,m=v?.extra;
@@ -874,12 +877,15 @@ window.QwizArcade=(()=>{
   if(sprite){sprite.classList.remove('runner-jump');void sprite.offsetWidth;sprite.classList.add('runner-jump');}
   gameAction(tr,'jump');
  }
- async function answer(tr,choice){if(tr.closed||tr.answerBusy)return;tr.answerBusy=true;
+ async function answer(tr,choice){if(tr.closed||tr.answerBusy)return;
+  const card=tr.view?.card_position,token={};tr.answerBusy=token;
+  const current=()=>!tr.closed&&tr.view?.card_position===card&&tr.answerBusy===token;
   try{const {data,error}=await tr.client.rpc('qwiz_arcade_action',{p_room:tr.roomId,p_action:'answer',p_choice:choice});if(error)throw error;
+   if(!current())return;
    showMessage(tr,data.correct?'Правильный ответ! +10 очков и достижение.':'Ответ неверный. Ход переходит следующей команде.',!data.correct);
    tr.alertOverride=Date.now()+3500;await fetchState(tr);
-  }catch(e){showMessage(tr,e.message||'Ответ отклонён',true);tr.alertOverride=Date.now()+3200}
-  finally{tr.answerBusy=false}
+  }catch(e){if(current()){showMessage(tr,e.message||'Ответ отклонён',true);tr.alertOverride=Date.now()+3200}}
+  finally{if(current())tr.answerBusy=false}
  }
  function mountPlayer(el,s,ctx){if(!isArcade(s.activity))return false;activate('player',el,s.code,s.room_id,ctx.client,s.activity.settings.arcade_mode);return true;}
  function mountProjector(el,s,client){if(!isArcade(s.activity))return false;activate('screen',el,s.code,null,client,s.activity.settings.arcade_mode);return true;}
