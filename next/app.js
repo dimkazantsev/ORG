@@ -808,16 +808,17 @@ function recentRoomReadDelay(state,now,cadence){
 function roomPollOffset(random=Math.random){return Math.floor(Math.max(0,Math.min(0.999999,Number(random())||0))*20000)}
 // A deadline can trigger at most one eager read per phase/client.
 // The normal staggered poll remains the fallback if Realtime disconnects.
-function scheduleDeadlineRefresh(delay=700){
+function deadlinePhaseKey(r){return r?[r.code,r.index,r.phase,r.activity?.type||'',r.ends_at||''].join(':'):null;}
+ function scheduleDeadlineRefresh(delay=700){
  const r=ctx.room;
  if(!r||!ctx.roomCode||ctx.connectionStale)return;
- const key=[r.code,r.index,r.phase,r.activity?.type||'',r.ends_at||''].join(':');
+ const key=deadlinePhaseKey(r);
  if(ctx.deadlineRefreshKey===key)return;
  ctx.deadlineRefreshKey=key;
  if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);
  ctx.releaseTimer=setTimeout(()=>{
   ctx.releaseTimer=null;
-  if(ctx.roomCode===r.code&&navigator.onLine)refreshRoom(false);
+  if(ctx.roomCode===r.code&&deadlinePhaseKey(ctx.room)===key&&!ctx.room?.paused&&!ctx.connectionStale&&navigator.onLine)refreshRoom(false);
  },delay+Math.floor(Math.random()*1500));
 }
 function updateClocks(){
