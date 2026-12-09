@@ -649,6 +649,7 @@ async function refresh({queueIfChecking=true}={}){
  if(!ctx.client||!room)return;
  // Never discard a live phase update that arrives while a slow poll is pending.
  if(ctx.checking){if(queueIfChecking)ctx.refreshQueued=true;return;}
+ if(presenterEventTimer){clearTimeout(presenterEventTimer);presenterEventTimer=null;}
  ctx.checking=true;
  try{
   const sentAt=Date.now(),controller=new AbortController();
@@ -669,7 +670,7 @@ async function refresh({queueIfChecking=true}={}){
 }
 let presenterEventTimer=null;
 function scheduleProjectionRefresh(){
- if(presenterEventTimer)clearTimeout(presenterEventTimer);
+ if(presenterEventTimer)return;
  presenterEventTimer=setTimeout(()=>{presenterEventTimer=null;refresh();},250+Math.floor(Math.random()*350));
 }
 const projectionPollMs=6500;
@@ -680,7 +681,7 @@ function scheduleProjectionPoll(delay=projectionPollMs){
    if(window.QwizNoiseRound?.isNoise(ctx.last)&&window.QwizNoiseRound.healthy('screen',room)&&age<14000){scheduleProjectionPoll(Math.min(projectionPollMs,14000-age));return;}
    // A successful fresh read already covered this timer tick. Keep the
    // fallback deadline anchored to that snapshot, not to the skipped tick.
-   if(age>=0&&age<3000){scheduleProjectionPoll(projectionPollMs-age);return;}
+   if(age>=0&&age<projectionPollMs){scheduleProjectionPoll(projectionPollMs-age);return;}
    void refresh({queueIfChecking:false});
   }
   scheduleProjectionPoll(projectionPollMs+Math.floor(Math.random()*900));
