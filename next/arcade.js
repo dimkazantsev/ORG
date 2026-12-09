@@ -86,8 +86,19 @@ window.QwizArcade=(()=>{
   try{
    // Abort a stalled snapshot read; otherwise 'fetching' could stay true forever.
    const ac=new AbortController();tr.readController=ac;
-   const query=tr.client.rpc('qwiz_party_arcade',{p_code:tr.code});
-   const request=typeof query?.abortSignal==='function'?query.abortSignal(ac.signal):query;
+   const call=(name)=>{const query=tr.client.rpc(name,{p_code:tr.code});return typeof query?.abortSignal==='function'?query.abortSignal(ac.signal):query;};
+   const request=(async()=>{
+    if(tr.legacyArcadeRead)return call('qwiz_party_arcade');
+    let result=await call('qwiz_party_arcade_read');
+    if(result.error?.code==='PGRST202'||result.error?.code==='42883'){tr.legacyArcadeRead=true;return call('qwiz_party_arcade');}
+    if(result.error||!result.data?._write_required||tr.closed||ac.signal.aborted)return result;
+    const prepared=await call('qwiz_arcade_prepare');
+    if(prepared.error)return prepared;
+    if(tr.closed||ac.signal.aborted)return result;
+    result=await call('qwiz_party_arcade_read');
+    if(result.data?._write_required&&!result.error)throw Error('Раунд инициализируется, повторяем подключение');
+    return result;
+   })();
    let timeout;
    let result;
    try{result=await Promise.race([request,new Promise((_,reject)=>{
