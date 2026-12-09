@@ -1,11 +1,14 @@
 import {test,expect} from '@playwright/test';
 import {createRequire} from 'node:module';
+import {legacyMemory} from './legacy-flag-memory.fixture.mjs';
 const {rows}=createRequire(import.meta.url)('./scripts/build-flags-six.cjs');
+test.use({serviceWorkers:'block'}); // Keep mocked RPCs under the browser test router.
 const base='http://127.0.0.1:8080/next/';
 async function setup(page){
- await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',body:'window.sent=[];window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})},rpc:async(name,args)=>{window.sent.push({name,args});return {data:name==="qwiz_party_arcade"&&window.arcadeFixture?window.arcadeFixture:window.fixture||{registered:false}}}})};'}));
+ await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',body:'window.sent=[];window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})},rpc:async(name,args)=>{window.sent.push({name,args});if(name==="qwiz_arcade_tap_once")return {data:{ok:true,batch_id:args.p_batch}};return {data:["qwiz_party_arcade_read","qwiz_party_arcade"].includes(name)&&window.arcadeFixture?window.arcadeFixture:window.fixture||{registered:false}}}})};'}));
  await page.route('https://dimkazantsev.github.io/ORG/next/assets/**',r=>r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#7040db"/></svg>'}));
  await page.goto(base);
+ await page.waitForFunction(()=>Boolean(ctx.client));
 }
 async function question(page,q,phase='question'){
  await page.evaluate(({q,phase})=>{window.fixture={code:'ABCDEF12',room_id:'room',title:'Флаги мира',phase,index:0,total:12,duration:60,ends_at:new Date(Date.now()+60000).toISOString(),question:q,teams:[{id:'t',name:'Исследователи',score:125,members:2}],public_stats:{teams:[{id:'t',name:'Исследователи',score:125,members:2}],players:[]},me:{id:'p',team_id:'t'},answer:phase==='result'?{text:'Франция'}:undefined};ctx.room=window.fixture;ctx.gameRenderKey='';showScreen('game');renderGame()},{q,phase});
@@ -23,7 +26,7 @@ async function fits(page){
 for(const [width,height] of [[320,480],[320,568],[390,844],[768,1024],[667,375],[568,320]])test('All flag answers fit one screen at '+width+'×'+height,async({page})=>{
  await page.setViewportSize({width,height});await setup(page);
  for(const mode of ['similar','assemble','multiple','memory','geo','history']){
-  const row=rows.find(x=>x.mode===mode),q={kind:row.kind,prompt:row.prompt,options:row.options,media_url:row.solution.media_url,flag_memory:row.solution.flag_memory,flag_assembly:row.solution.flag_assembly,memory_until:new Date(Date.now()-1).toISOString()};
+  const row=mode==='memory'?legacyMemory:rows.find(x=>x.mode===mode),q={kind:row.kind,prompt:row.prompt,options:row.options,media_url:row.solution.media_url,flag_memory:row.solution.flag_memory,flag_assembly:row.solution.flag_assembly,memory_until:new Date(Date.now()-1).toISOString()};
   await question(page,q);await fits(page);
   await page.evaluate(()=>{ctx.room.has_answer=true;ctx.gameRenderKey='';renderGame();notice('gameNotice','Ответ сохранён.','success')});await fits(page);await expect(page.locator('.player-responses .player-answer-confirmation')).toContainText('Ответ принят.');await expect(page.locator('#playerAccepted')).toHaveCount(0);
  }
@@ -55,12 +58,20 @@ test('Panel closes by its button, background tap and downward swipe',async({page
  await page.setViewportSize({width:390,height:700});await setup(page);await question(page,{prompt:'Выберите страну',options:['Франция','Италия','Канада','Греция']});
  for(const mode of ['button','backdrop','swipe']){await page.locator('#playerMore').click();if(mode==='button')await page.locator('#playerDetailsClose').click();else if(mode==='backdrop')await page.mouse.click(4,4);else await page.locator('.player-sheet-head').evaluate(el=>{el.dispatchEvent(new TouchEvent('touchstart',{touches:[new Touch({identifier:1,target:el,clientY:100})]}));el.dispatchEvent(new TouchEvent('touchend',{changedTouches:[new Touch({identifier:1,target:el,clientY:190})]}))});await expect(page.locator('#playerDetails')).not.toBeVisible()}
 });
-test('Team tapping controls stay on screen while fifteen live ranks remain in the panel',async({page})=>{
+test('Team tapping stays on screen and shows fifteen team scores only at the end',async({page})=>{
  await page.setViewportSize({width:320,height:480});await setup(page);await question(page,{});
  await page.evaluate(()=>{window.arcadeFixture={mode:'tug',running:true,server_now:new Date().toISOString(),ends_at:new Date(Date.now()+30000).toISOString(),teams:Array.from({length:15},(_,i)=>({id:'t'+i,name:'Команда '+(i+1),points:i,taps:i,place:i+1})),mine:{team_id:'t0',credits:0},awards:[]};ctx.room.phase='intermission';ctx.room.activity={title:'Командная тапалка',settings:{arcade_mode:'tug'}};ctx.gameRenderKey='';renderGame()});
- await expect(page.locator('[data-arcade-tap]')).toBeInViewport();await page.locator('#playerMore').click();await expect(page.locator('#playerArcadeDetails .arcade-rank')).toHaveCount(15);
- await page.evaluate(()=>{window.arcadeFixture.teams[0].taps=250});await expect(page.locator('#playerArcadeDetails .arcade-rank-score').first()).toHaveText('250 тапов');await page.locator('#playerDetailsClose').click();await page.locator('[data-arcade-tap]').click();
- await expect.poll(()=>page.evaluate(()=>window.sent.some(x=>x.name==='qwiz_arcade_action'&&x.args.p_action==='tap'))).toBe(true);expect(await page.evaluate(()=>scrollY)).toBe(0);
+ const tap=page.locator('[data-arcade-tap]'), ranks=page.locator('#gameContent [data-arcade-ranks]');
+ await expect(tap).toBeInViewport();await expect(ranks).toBeHidden();
+ await tap.click();
+ await expect.poll(()=>page.evaluate(()=>window.sent.some(x=>x.name==='qwiz_arcade_tap_once'&&x.args.p_count===1&&Boolean(x.args.p_batch)))).toBe(true);
+ await page.evaluate(()=>{window.arcadeFixture.teams[0].taps=250;window.arcadeFixture.running=false});
+ await page.locator('#playerMore').click();
+ const results=page.locator('#playerArcadeDetails [data-arcade-ranks]');
+ await expect(results).toBeVisible({timeout:9000});
+ await expect(results.locator('.team-matrix-card')).toHaveCount(15);
+ await expect(results.getByText('250 тапов',{exact:true})).toHaveCount(1);
+ expect(await page.evaluate(()=>scrollY)).toBe(0);
 });
 test('Rotation and desktop restore preserve controls and result details',async({page})=>{
  await page.setViewportSize({width:390,height:844});await setup(page);await question(page,{prompt:'Выберите страну',options:['Франция','Италия','Канада','Греция']},'result');await fits(page);
@@ -577,8 +588,9 @@ test('Captain name input matches the full save button width on phone',async({pag
    public_stats:{teams:[],players:[]}};
   ctx.gameRenderKey='';showScreen('game');renderGame();
  });
- const input=page.locator('#playerTeamPanel [data-captain-name]');
- const button=page.locator('#playerTeamPanel .captain-rename-form button');
+ await page.locator('#playerMore').click();
+ const input=page.locator('#playerDetails #playerTeamPanel [data-captain-name]');
+ const button=page.locator('#playerDetails #playerTeamPanel .captain-rename-form button');
  await expect(input).toBeVisible();
  await expect(button).toBeVisible();
  const a=await input.boundingBox(),b=await button.boundingBox();

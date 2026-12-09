@@ -47,23 +47,34 @@ for(const [width,height] of [[320,480],[360,640],[390,844],[430,932]]){
   await page.goto(FIXTURE);
   for(const kind of ['flag','silhouette']){
    await page.evaluate(k=>window.showGeoIllustrationFixture(k,false),kind);
+   if(kind==='flag')await page.locator('.geo-flag').evaluate(img=>img.decode());
    const initial=await page.evaluate(()=>{
     const media=document.querySelector('.geo-visual-slot').getBoundingClientRect();
+    const art=document.querySelector('.geo-visual-slot > :first-child').getBoundingClientRect();
     const choices=[...document.querySelectorAll('.geo-options button')].map(b=>b.getBoundingClientRect());
     const card=document.querySelector('#gameContent').getBoundingClientRect();
-    return {media,choices,card};
+    return {media,art,choices,card};
    });
    await page.evaluate(k=>window.showGeoIllustrationFixture(k,true),kind);
+   if(kind==='flag')await page.locator('.geo-flag').evaluate(img=>img.decode());
    const revealed=await page.evaluate(()=>{
     const media=document.querySelector('.geo-visual-slot').getBoundingClientRect();
+    const art=document.querySelector('.geo-visual-slot > :first-child').getBoundingClientRect();
     const choices=[...document.querySelectorAll('.geo-options button')].map(b=>b.getBoundingClientRect());
     const card=document.querySelector('#gameContent').getBoundingClientRect();
     const correct=document.querySelectorAll('.geo-option-correct').length;
-    return {media,choices,card,correct};
+    return {media,art,choices,card,correct};
    });
    expect(revealed.correct).toBe(1);
-   for(const prop of ['top','height','bottom']){
-    expect(Math.abs(revealed.media[prop]-initial.media[prop])).toBeLessThanOrEqual(1);
+   for(const prop of ['left','top','width','height']){
+    expect(Math.abs(revealed.media[prop]-initial.media[prop])).toBeLessThanOrEqual(.5);
+    expect(Math.abs(revealed.art[prop]-initial.art[prop])).toBeLessThanOrEqual(.5);
+   }
+   for(const {media,art} of [initial,revealed]){
+    expect(Math.abs(art.left+art.width/2-media.left-media.width/2)).toBeLessThanOrEqual(.5);
+    expect(Math.abs(art.top+art.height/2-media.top-media.height/2)).toBeLessThanOrEqual(.5);
+    expect(art.width).toBeLessThanOrEqual(media.width);
+    expect(art.height).toBeLessThanOrEqual(media.height);
    }
    expect(revealed.media.bottom).toBeLessThanOrEqual(revealed.card.bottom+1);
    for(let i=0;i<4;i++){
@@ -76,7 +87,7 @@ for(const [width,height] of [[320,480],[360,640],[390,844],[430,932]]){
  test('Bonus strategy and effect dialog fits viewport '+width+'×'+height,async({page})=>{
   await page.setViewportSize({width,height});
   await page.goto(FIXTURE);
-  for(const stage of ['strategy','effects']){
+  for(const stage of ['strategy','option']){
    await page.evaluate(value=>window.showBonusFixture(value),stage);
    const dialog=page.locator('.arcade-boost-dialog[open]');
    await expect(dialog).toBeVisible();

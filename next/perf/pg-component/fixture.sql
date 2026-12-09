@@ -89,4 +89,4 @@ BEGIN
  UPDATE public.org_next_rooms SET phase='question',ends_at=clock_timestamp()+interval '120 seconds' WHERE id=r.id;
  RETURN true;
 END $$;
-INSERT INTO auth.users(id) SELECT gen_random_uuid() FROM generate_series(1,41);
+INSERT INTO auth.users(id) SELECT gen_random_uuid() FROM generate_series(1,61);

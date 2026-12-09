@@ -1,4 +1,9 @@
 import {test,expect} from '@playwright/test';
+import {fileURLToPath} from 'node:url';
+
+// These browser fixtures must never use the live SDK after a reload.
+test.use({serviceWorkers:'block'});
+test.beforeEach(async ({context})=>{await context.route('https://**/*',route=>route.abort());});
 
 test.beforeEach(async({page})=>{
  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({
@@ -65,7 +70,7 @@ test('Home QR is generated locally and can be enlarged',async({page})=>{
  await page.locator('#homeQrOpen').click();
  await expect(page.locator('#qrDialog')).toBeVisible();
  await expect(page.locator('#qrLarge img')).toBeVisible({timeout:10000});
- await expect(page.locator('#qrDialogTitle')).toHaveText('Открыть QWIZ-PARTY');
+ await expect(page.locator('#qrDialogTitle')).toHaveText('Открыть КВИЗ-ПРИЗ');
  await page.locator('#qrClose').click();
  await expect(page.locator('#qrDialog')).toBeHidden();
 });
@@ -178,7 +183,7 @@ test('Local font is shared by all four screens',async({page})=>{
  }
 });
 
-test('Classic entry retains its form and new studio link',async({page})=>{
+test('Canonical entry keeps the join form and redirects retired legacy links',async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'});
  await page.goto('http://127.0.0.1:8080/');
  await expect(page).toHaveURL(/\/next\/$/);
@@ -188,8 +193,9 @@ test('Classic entry retains its form and new studio link',async({page})=>{
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(2);
  }
  await page.goto('http://127.0.0.1:8080/?legacy=1');
- await expect(page.locator('a.new-studio-link')).toHaveAttribute('href','./next/');
- await page.screenshot({path:'visual-artifacts/classic-lavender-1440.png',fullPage:true,animations:'disabled'});
+ await expect(page).toHaveURL(/\/next\/$/);
+ await expect(page.locator('#joinForm')).toBeVisible();
+ await expect(page.locator('a.new-studio-link')).toHaveCount(0);
 });
 
 test('Bank renders realistic long questions without overflowing on phones',async({page})=>{
@@ -336,11 +342,15 @@ test('Standalone teacher workspace is responsive and has two library sections',a
  await expect(page.locator('#roundCards .round-card')).toHaveCount(3);
  await expect(page.locator('#roundCards .round-card').last()).toHaveAttribute('data-type','finale');
 });
-test('Flag studio shows twelve working formats, without old question types',async({page})=>{
+test('Flag studio exposes eleven supported formats alongside general question types',async({page})=>{
  await page.goto('http://127.0.0.1:8080/next/workspace.html');
+ await page.evaluate(()=>{state.topics=[{id:'flags-topic',name:'Флаги мира'}];updateSelectors();$('bankTopic').value='flags-topic';});
  await page.locator('#newQuestion').click();
  await expect(page.locator('#questionDialog')).toBeVisible();
- await expect(page.locator('#editKind option')).toHaveCount(12);
+ const flagOptions=page.locator('#editKind optgroup[label="Специальные механики флагов"] option');
+ await expect(flagOptions).toHaveCount(11);
+ await expect(page.locator('#editKind option[value="memory"]')).toHaveCount(0);
+ await expect(page.locator('#editKind option[value="general:single"]')).toHaveCount(1);
  await expect(page.locator('#editKind option:disabled')).toHaveCount(0);
  await expect(page.locator('#editKind')).toHaveValue('country');
  await expect(page.locator('#answerEditor [data-option]')).toHaveCount(4);
@@ -374,6 +384,9 @@ test('Public display renders server countdown but no answers or admin controls',
 });
 
 test('Multiple-choice, matching, order and free text are playable at phone size',async({page})=>{
+ await page.route('https://example.com/photo.png',route=>route.fulfill({
+  contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#aca1db"/></svg>'
+ }));
  await page.setViewportSize({width:390,height:844});
  for(const question of [
   {kind:'multi',prompt:'Выберите два элемента',options:['А','Б','В']},
@@ -436,26 +449,30 @@ async function authFixture(page,{signedIn=true,admin=true}={}){
   if(localStorage.getItem('qa-auth')===null)localStorage.setItem('qa-auth',signedIn?'yes':'no');
  },{signedIn});
  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({status:200,contentType:'application/javascript',body:`
-  const session=()=>localStorage.getItem('qa-auth')==='yes'?{access_token:'fixture-only',user:{id:'qa-teacher',email:'teacher@example.test',is_anonymous:false}}:null;
+  (()=>{const admin=`+JSON.stringify(admin)+`;
+  const teacherSession=()=>localStorage.getItem('qa-auth')==='yes'?{access_token:'fixture-only',user:{id:'qa-teacher',email:'teacher@example.test',is_anonymous:false}}:null;
+  const playerSession=()=>({access_token:'player-fixture-only',user:{id:'qa-player',is_anonymous:true}});
   const query={select(){return this},eq(){return this},is(){return this},in(){return this},order(){return this},limit(){return this},maybeSingle:async()=>({data:null,error:null}),then(resolve,reject){return Promise.resolve({data:[],error:null}).then(resolve,reject)}};
-  window.supabase={createClient:()=>({
+  window.supabase={createClient:(_url,_key,options)=>{
+   const session=()=>options?.auth?.storageKey||!admin?playerSession():teacherSession();
+   return {
    auth:{
     getSession:async()=>({data:{session:session()},error:null}),
-    signInWithPassword:async()=>{localStorage.setItem('qa-auth','yes');return {data:{session:session(),user:session().user},error:null}},
+    signInWithPassword:async()=>{localStorage.setItem('qa-auth','yes');const signed=teacherSession();return {data:{session:signed,user:signed.user},error:null}},
     signOut:async(options)=>{localStorage.setItem('qa-signout-scope',options?.scope||'global');localStorage.setItem('qa-auth','no');return {error:null}}
    },
    rpc:async(name,args)=>{
-    if(name==='org_quiz_is_admin_check')return {data:`+JSON.stringify(admin)+`,error:null};
+    if(name==='org_quiz_is_admin_check')return {data:admin,error:null};
     if(name==='qwiz_studio')return {data:args.p_action==='overview'?{topics:[],builds:[]}:{items:[],total:0},error:null};
     if(name==='qwiz_host_rooms')return {data:[],error:null};
     if(name==='qwiz_student_identity')return {data:{registered:true,full_name:'Тестовый участник'},error:null};
-    if(name==='qwiz_party_state')return {data:{code:'ABCDEF12',room_id:'qa-room',title:'Проверка возврата',phase:'lobby',index:-1,total:4,teams:[{id:'qa-team',name:'Команда',players:1,score:0}],players:[],me:{id:'qa-player',team_id:'qa-team'}},error:null};
+    if(name==='qwiz_party_state_read')return {data:{code:'ABCDEF12',room_id:'qa-room',title:'Проверка возврата',phase:'lobby',index:-1,total:4,_transition:{action:'none'},teams:[{id:'qa-team',name:'Команда',players:1,score:0}],players:[],me:{id:'qa-player',team_id:'qa-team'}},error:null};
     return {data:[],error:null}
    },
    from:()=>query,
    channel:()=>({topic:'realtime:org-next-ABCDEF12',on(){return this},subscribe(){return this},send:async()=>({})}),
    removeChannel:async()=>({})
-  })};
+  }}};})();
  `}));
 }
 test('Saved teacher session keeps entry on reload and opens cabinet only by choice',async({page})=>{
@@ -506,27 +523,27 @@ test('Changing account stays on entry and signs out only the current session',as
  await expect(page.locator('#loginForm')).toBeVisible();
  await expect(page.locator('#homeView')).toBeVisible();
 });
-test('A saved student room is offered without taking over the entry page',async({page})=>{
+test('A saved student room restores only the original player after membership validation',async({page})=>{
  await authFixture(page,{admin:false});
  await page.goto('http://127.0.0.1:8080/next/');
- await page.evaluate(()=>sessionStorage.setItem('org2:room','ABCDEF12'));
+ await page.evaluate(()=>localStorage.setItem('org2:player-room',JSON.stringify({code:'ABCDEF12',user:'qa-player'})));
  await page.reload();
+ await expect(page.locator('#gameView')).toBeVisible();
+ expect(await page.evaluate(()=>ctx.room?.me?.id)).toBe('qa-player');
+ await expect(page.locator('#gameContent')).toContainText('Скоро начнём!');
+ await page.locator('#logoHome').click();
  await expect(page.locator('#homeView')).toBeVisible();
  await expect(page.locator('#resumeGame')).toBeVisible();
  await page.locator('#resumeGameButton').click();
  await expect(page.locator('#gameView')).toBeVisible();
- await expect(page.locator('#gameContent')).toContainText('Скоро начнём!');
- await page.locator('#logoHome').click();
- await expect(page.locator('#homeView')).toBeVisible();
- await page.reload();
- await expect(page.locator('#homeView')).toBeVisible();
- await expect(page.locator('#resumeGame')).toBeVisible();
+ expect(await page.evaluate(()=>ctx.room?.me?.id)).toBe('qa-player');
 });
 test('Explicit room QR links still connect registered players directly',async({page})=>{
  await authFixture(page,{admin:false});
  await page.goto('http://127.0.0.1:8080/next/?room=abcdef12');
  await expect(page.locator('#gameView')).toBeVisible();
  await expect(page.locator('#gameContent')).toContainText('Скоро начнём!');
+ expect(new URL(page.url()).searchParams.has('room')).toBe(false);
 });
 test('Non-admin session and rejected teacher login cannot open cabinet',async({page})=>{
  await authFixture(page,{admin:false});
@@ -678,17 +695,18 @@ test('Studio native animations respect reduced motion while controls still work'
  expect(await page.locator('.refresh-check').evaluate(el=>getComputedStyle(el).animationName)).toBe('none');
 });
 
-test('Round editor filters flags by twelve ready mechanics',async({page})=>{
+test('Round editor filters flags by eleven ready mechanics',async({page})=>{
  await page.goto('http://127.0.0.1:8080/next/workspace.html');
- await expect(page.locator('#bankMode option')).toHaveCount(13);
+ await page.evaluate(()=>{state.topics=[{id:'flags-topic',name:'Флаги мира'}];updateSelectors();$('bankTopic').value='flags-topic';configureBankModes()});
+ await expect(page.locator('#bankMode option')).toHaveCount(12);
  await page.locator('[data-section="builder"]').click();
  await page.locator('#newBuild').click();
  await page.evaluate(()=>{state.topics=[{id:'flags-topic',name:'Флаги мира'}];state.cards[1].topic_id='flags-topic';updateSelectors();renderCards();});
  await page.locator('#roundCards [data-edit-card="1"]').click();
  await expect(page.locator('#cardDialog')).toBeVisible();
  await expect(page.locator('#cardModesDetails')).toHaveAttribute('open','');
- await expect(page.locator('#cardFlagModes [data-card-mode]')).toHaveCount(12);
- await expect(page.locator('#cardFlagModes [data-card-mode]:not(:disabled)')).toHaveCount(12);
+ await expect(page.locator('#cardFlagModes [data-card-mode]')).toHaveCount(11);
+ await expect(page.locator('#cardFlagModes [data-card-mode]:not(:disabled)')).toHaveCount(11);
  await expect(page.locator('#cardFlagModes [data-card-mode]:checked')).toHaveCount(0);
  await page.locator('[data-card-mode="country"]').check();
  await page.locator('[data-card-mode="similar"]').check();
@@ -712,11 +730,10 @@ test('Standalone preview switches question with keyboard and mouse',async({page,
     {id:'00000000-0000-4000-8000-000000000101',kind:'flag',topic_id:'x',prompt:'Флаг какой страны?',options:['Франция','Россия','Италия','Германия'],solution:{flag_mode:'country',correct:1,media_url:'https://example.com/ru.svg'},tags:['fw:published'],difficulty:2},
     {id:'00000000-0000-4000-8000-000000000102',kind:'flag',topic_id:'x',prompt:'Какой порядок полос?',options:[{orientation:'horizontal',stripes:['#000000','#dd0000','#ffce00']},{orientation:'horizontal',stripes:['#ffce00','#dd0000','#000000']}],solution:{flag_mode:'colors',correct:0,option_labels:['чёрный — красный — жёлтый','жёлтый — красный — чёрный']},tags:['fw:published'],difficulty:2}
    ];
-   state.questionTotal=2;renderQuestions();
+   state.questionTotal=2;state.bankView={geo:false,args:{},offset:0,limit:25};renderQuestions();
  });
- const next=context.waitForEvent('page');
- await page.locator('[data-preview-question]').first().click();
- const preview=await next;await preview.waitForLoadState();
+ const [preview]=await Promise.all([context.waitForEvent('page'),page.locator('[data-preview-question]').first().click()]);
+ await preview.waitForLoadState();
  await expect(preview.locator('#previewPrompt')).toHaveText('Флаг какой страны?');
  await preview.keyboard.press('ArrowRight');
  await expect(preview.locator('#previewPrompt')).toHaveText('Какой порядок полос?');
@@ -803,6 +820,10 @@ test('Studio restores last section and scroll position after reload',async({page
  expect(await page.evaluate(()=>readPosition()?.scrollY)).toBeGreaterThanOrEqual(0);
 });
 test('Symbol and fragment choices render with focus and pixel effects',async({page})=>{
+ await page.route('https://dimkazantsev.github.io/ORG/next/assets/flags-world/mx.svg',route=>route.fulfill({
+  path:fileURLToPath(new URL('./assets/flags-world/mx.svg',import.meta.url)),contentType:'image/svg+xml',
+  headers:{'Access-Control-Allow-Origin':'*'}
+ }));
  await page.setViewportSize({width:390,height:844});
  await page.evaluate(()=>{
   ctx.room={code:'FRAGMENT',room_id:'00000000-0000-4000-8000-000000000055',title:'Задание с флагом',
@@ -869,14 +890,17 @@ test('Inline timing stays proportional and two-up on phones',async({page})=>{
   await page.setViewportSize({width,height});
   await page.goto('http://127.0.0.1:8080/next/workspace.html',{waitUntil:'domcontentloaded'});
   await page.evaluate(()=>{document.documentElement.classList.remove('studio-starting');document.getElementById('builderPage').hidden=false;document.getElementById('composer').hidden=false;setBuildEditorTab('check')});
-  const controls=await page.locator('.round-timing-grid input').evaluateAll(inputs=>inputs.map(e=>e.getBoundingClientRect().toJSON()));
-  expect(controls).toHaveLength(4);
+  const controls=await page.locator('#generalDialog .round-settings-grid :is(input, select)').evaluateAll(inputs=>inputs.map(e=>e.getBoundingClientRect().toJSON()));
+  expect(controls).toHaveLength(6);
   expect(controls.every(r=>r.left>=0&&r.right<=width&&r.height>=44)).toBe(true);
   expect(Math.abs(controls[0].top-controls[1].top)).toBeLessThanOrEqual(1);
   expect(Math.abs(controls[0].width-controls[1].width)).toBeLessThanOrEqual(1);
-  expect(Math.abs(controls[2].top-controls[3].top)).toBeLessThanOrEqual(1);
-  if(width<700)expect(controls[2].top).toBeGreaterThanOrEqual(controls[0].bottom);
-  else expect(Math.abs(controls[0].top-controls[2].top)).toBeLessThanOrEqual(1);
+  if(width<=600){
+   for(let i=2;i<controls.length;i+=2){
+    expect(Math.abs(controls[i].top-controls[i+1].top)).toBeLessThanOrEqual(1);
+    expect(controls[i].top).toBeGreaterThanOrEqual(controls[i-2].bottom);
+   }
+  }else expect(Math.abs(controls[0].top-controls[2].top)).toBeLessThanOrEqual(1);
  }
 });
 
@@ -893,7 +917,7 @@ test('Game buttons fit their full labels and the Games chevron stays inside its 
    document.getElementById('openGamesPalette').setAttribute('aria-expanded','true');
   });
   await page.evaluate(()=>document.fonts.ready);
-  const items=await page.locator('#arcadePalette button').evaluateAll(buttons=>buttons.map(button=>{
+  const items=await page.locator('#arcadePalette :is([data-geo="russia_map"],[data-arcade="tug"],[data-arcade="noise"],[data-arcade="captain"],[data-arcade="sequence_memory"])').evaluateAll(buttons=>buttons.map(button=>{
    const label=button.querySelector('span:last-child');
    const br=button.getBoundingClientRect(),lr=label.getBoundingClientRect();
    return {text:label.textContent.trim(),buttonWidth:br.width,
@@ -902,7 +926,7 @@ test('Game buttons fit their full labels and the Games chevron stays inside its 
     scrollWidth:label.scrollWidth,clientWidth:label.clientWidth,
     scrollHeight:label.scrollHeight,clientHeight:label.clientHeight};
   }));
-  expect(items.map(x=>x.text)).toEqual(['Карта регионов России','Блиц-консенсус','Тап-баттл','Дуэль капитанов','Секретный код']);
+  expect(items.map(x=>x.text)).toEqual(['Карта регионов России','Тап-баттл','Шум и гам','Дуэль капитанов','Секретный код']);
   for(const item of items){
    expect(item.labelLeft,'label starts inside button at '+width).toBeGreaterThanOrEqual(item.buttonLeft);
    expect(item.labelRight,'label ends inside button at '+width).toBeLessThanOrEqual(item.buttonRight+1);

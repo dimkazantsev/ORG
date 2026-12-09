@@ -1308,3 +1308,18 @@ html.player-compact #gameView{position:fixed;z-index:20;inset:var(--player-top,0
 .player-compact #gameView .rich-media.qwiz-cinema-fallback{width:min(100%,640px);max-height:clamp(116px,26vh,210px);max-height:clamp(116px,26dvh,210px);margin:0 auto}.player-compact #gameView .question-frame.flag-media-frame .question-picture{height:clamp(80px,23vh,180px);height:clamp(80px,23dvh,180px)}.player-compact #gameView .player-question-layout:has(.has-long-options) .question-frame.flag-media-frame .question-picture{height:clamp(64px,17dvh,125px)}
 
 #gameContent .round-intro h1{max-width:100%;min-width:0;overflow-wrap:anywhere;text-wrap:balance;font-size:clamp(20px,5.8vw,38px);line-height:1.15}
+
+/* Put the flag and its draggable colour palette side by side on short landscape screens. */
+@media (orientation:landscape) and (max-height:480px){
+ .player-compact #gameView #gameContent.game-card:has(.assembly-builder){padding:6px 12px 8px!important}
+ .player-compact #gameView #gameContent .player-question-top:has(+ .player-question-layout .assembly-builder){min-height:28px!important;margin:0 0 4px!important}
+ .player-compact #gameView #gameContent .player-question-layout:has(.assembly-builder){gap:4px!important}
+ .player-compact #gameView #gameContent .player-question-layout:has(.assembly-builder) .player-prompt h1{margin:0 0 3px!important}
+ .player-compact #gameView #gameContent .player-question-layout:has(.assembly-builder) .player-responses{gap:4px!important}
+ .player-compact #gameView #gameContent .assembly-builder{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:10px!important}
+ .player-compact #gameView #gameContent .assembly-builder .assembly-preview{width:min(100%,150px)!important;height:clamp(64px,22dvh,95px)!important;min-height:0!important;margin:0 auto!important}
+ .player-compact #gameView #gameContent .assembly-colors{grid-template-columns:repeat(auto-fit,minmax(44px,1fr));width:100%!important}
+ .player-compact #gameView #gameContent .assembly-color{min-height:44px!important;padding:4px!important;justify-content:center;gap:0}
+ .player-compact #gameView #gameContent .assembly-grip{display:none}
+ .player-compact #gameView #gameContent .assembly-submit{margin:2px auto!important}
+}

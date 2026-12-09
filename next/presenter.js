@@ -541,7 +541,8 @@ function render(state){
  $('projectionPlay').hidden=cardPreview||!state.code;$('projectionPlay').href=link(state.code);
  // Public display always has a single QR during lobby, including existing rooms.
  if(state.phase==='lobby'&&!state.team_lobby)state={...state,team_lobby:{mode:'legacy',confirmed:false,team_count:(state.lobby_teams||[]).length,captain_count:0,captains_ready:false}};
- const key=[state.code,state.phase,state.index,state.activity?.title,state.activity?.type,state.activity?.settings?.arcade_mode,state.activity?.settings?._noise_attempt,state.team_lobby?.mode,state.team_lobby?.team_count,state.team_lobby?.confirmed,state.team_lobby?.captains_ready,state.team_lobby?.captain_count,state.question?.prompt,state.question?.kind,state.question?.media_url,state.cinema_mode==='frame',state.cinema_wait_until||'', ...(state.phase==='lobby'?(state.lobby_teams||[]).map(t=>[t.id,t.name,t.members??t.players].join('/')):[])].join(':');
+ // Patch membership of QR-board cards in place to preserve their QR and keyboard focus.
+ const key=[state.code,state.phase,state.index,state.activity?.title,state.activity?.type,state.activity?.settings?.arcade_mode,state.activity?.settings?._noise_attempt,state.team_lobby?.mode,state.team_lobby?.team_count,state.team_lobby?.confirmed,state.team_lobby?.captains_ready,state.team_lobby?.captain_count,state.question?.prompt,state.question?.kind,state.question?.media_url,state.cinema_mode==='frame',state.cinema_wait_until||'', ...(state.phase==='lobby'?(state.lobby_teams||[]).map(t=>[t.id,t.name,t.position,state.team_lobby?.mode==='captain'?(t.members??t.players):''].join('/')):[])].join(':');
  if(key===ctx.renderKey){
   if(window.QwizNoiseRound?.isNoise(state))window.QwizNoiseRound.mount('screen',main,state,ctx.client);
   syncQuestionAudio(state);

@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+test.use({serviceWorkers:'block'}); // These route mocks are not PWA tests.
 const base='http://127.0.0.1:8080/next/';
 const uid=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const names=['Космические','Лавандовые','Невозмутимые','Бархатные','Зазеркальные','Гравитационные','Пружинистые','Невесомые','Молниеносные','Запредельные','Искристые','Неслучайные','Шелестящие','Фантастические','Непотопляемые'];
@@ -8,6 +9,7 @@ function fixture(count=5,people=30){const teams=Array.from({length:count},(_,i)=
  return {room_id:uid(999),code:'AABBCCDD',title:'Семинар · команды',phase:'lobby',index:-1,total:0,teams,players,host:true,team_mode:'random',unassigned_count:0,setup_issues:[{title:'Флаги стран',topic_id:uid(555),reason:'Нет игровых вопросов с выбранного номера'}],me:null};
 }
 async function mock(page,room,{host=true,registered=false}={}){
+ await page.unroute('https://cdn.jsdelivr.net/**');
  await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',body:`
  window.fixture=${JSON.stringify(room)};window.actions=[];window.fixtureHost=${host};window.registered=${registered};window.joined=false;
  window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:window.fixtureHost||window.registered?{user:{id:'host'}}:null}}),signInAnonymously:async()=>({data:{session:{}},error:null}),signOut:async()=>({})},
@@ -163,14 +165,16 @@ test('Shared classroom QR enlarges without consuming a team slot',async({page})=
 test('Classroom membership refresh keeps QR elements stable',async({page})=>{
  const state=fixture();state.team_lobby={mode:'random',confirmed:true,team_count:5,captain_count:0,captains_ready:false};
  await mock(page,state,{host:false});await page.goto(base+'presenter.html?room=AABBCCDD');await expect(page.locator('.team-board-card')).toHaveCount(5);
+ await page.locator('.team-board-card').first().focus();
  await page.evaluate(()=>{window.firstQr=document.querySelector('.team-board-qr canvas');window.fixture.lobby_teams=window.fixture.teams.map((t,i)=>({...t,members:i===0?7:6}));render(window.fixture);});
  await expect(page.locator('.board-count').first()).toHaveText('7 участников');expect(await page.evaluate(()=>window.firstQr===document.querySelector('.team-board-qr canvas'))).toBe(true);
+ await expect(page.locator('.team-board-card').first()).toBeFocused();
 });
 test('Captain QR link joins the intended team, ordinary members have no own QR',async({page})=>{
  await mock(page,fixture(5,0),{host:false});await page.goto(base+'?room=AABBCCDD&team='+uid(3)+'&via='+uid(111));await expect(page.locator('#teamInvitationNotice')).toBeVisible();
  await page.locator('#joinName').fill('Тестовый Участник');await page.locator('#joinButton').click();await expect(page.locator('#gameView')).toBeVisible();
  const request=await page.evaluate(()=>window.actions.find(([n])=>n==='qwiz_join_team'));expect(request[1].p_team).toBe(uid(3));expect(request[1].p_inviter).toBe(uid(111));
- await expect(page.locator('#playerTeamPanel .captain-qr-image')).toHaveCount(0);
+ await expect(page.locator('#gameContent .captain-qr-image')).toHaveCount(0);
 });
 test('Saved student profile autojoins a QR link without losing team intent',async({page})=>{
  await mock(page,fixture(5,0),{host:false,registered:true});await page.goto(base+'?room=AABBCCDD&team='+uid(2));await expect(page.locator('#gameView')).toBeVisible();
@@ -275,18 +279,22 @@ test('Captain signup and QR are directly visible on mobile, not hidden in statis
  await mock(page,s,{host:false});await page.setViewportSize({width:390,height:844});
  await page.goto(base);
  await page.evaluate(()=>{ctx.roomCode='AABBCCDD';ctx.room=window.fixture;showScreen('game');renderGame()});
- await expect(page.locator('#playerTeamPanel [data-captain-claim]')).toBeVisible();
- await page.locator('#playerTeamPanel [data-captain-claim]').click();
+ await expect(page.locator('#gameContent [data-claim-captain]')).toBeVisible();
+ await page.locator('#gameContent [data-claim-captain]').click();
  await expect.poll(()=>page.evaluate(()=>window.actions.some(([n,a])=>n==='qwiz_lobby_action'&&a.p_action==='claim'))).toBe(true);
  await page.evaluate(()=>{window.fixture.team_lobby.captains_ready=true;window.fixture.team_lobby.captain_count=2;dataState(window.fixture)});
- await expect(page.locator('#playerTeamPanel .captain-qr-image img')).toHaveCount(1);
- const rect=await page.locator('#playerTeamPanel .captain-qr-image').boundingBox();
- expect(rect.width).toBeGreaterThan(230);
+ await expect(page.locator('#gameContent .captain-qr-image img')).toHaveCount(1);
+ const qr=page.locator('#gameContent .captain-qr-image');
+ await expect(qr).toBeInViewport({ratio:1});
+ const rect=await qr.boundingBox(), viewport=page.viewportSize();
+ expect(rect.width).toBeGreaterThanOrEqual(220);
+ expect(Math.abs(rect.width-rect.height)).toBeLessThanOrEqual(1);
+ expect(Math.abs(rect.x+rect.width/2-viewport.width/2)).toBeLessThanOrEqual(2);
  await page.evaluate(()=>{
    window.fixture.phase='countdown';
-   QwizTeams.playerPanel(document.getElementById('playerTeamPanel'),window.fixture);
+   dataState(window.fixture);
  });
- await expect(page.locator('#playerTeamPanel .captain-qr-hero')).toHaveCount(0);
+ await expect(page.locator('#gameContent .captain-scene-qr')).toHaveCount(0);
 });
 
 test('Legacy audience also uses one central room QR, never team links before play',async({page})=>{
@@ -312,7 +320,7 @@ test('Switching lobby from random to captain updates the phone and projector wit
  await expect(page.locator('#gameContent')).toContainText('Создаю команды');
  await page.evaluate(()=>{window.fixture.team_mode='captain';window.fixture.team_lobby.mode='captain';window.fixture.team_lobby.can_claim=true;dataState(window.fixture)});
  await expect(page.locator('#gameContent')).toContainText('Выбираем капитанов');
- await expect(page.locator('#playerTeamPanel [data-captain-claim]')).toBeVisible();
+ await expect(page.locator('#gameContent [data-claim-captain]')).toBeVisible();
  s.team_mode='captain';s.team_lobby.mode='captain';s.team_lobby.can_claim=true;
  await page.setViewportSize({width:1280,height:720});
  await mock(page,s,{host:false});await page.goto(base+'presenter.html?room=AABBCCDD');

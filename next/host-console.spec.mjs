@@ -22,7 +22,7 @@ async function boot(page,width=1440){
  await page.evaluate(s=>{
   window.roomFixture=s;window.hostCalls=[];window.audioCalls=[];
   const mockState=()=>{
-   window.hostCalls.push('state');return {data:window.roomFixture};
+   window.hostCalls.push('state');return {data:{...window.roomFixture,_transition:{action:'none'}}};
   };
   state.db={rpc:async(name,args)=>{
    if(name==='qwiz_projector_settings'){
@@ -152,21 +152,29 @@ test('Opening a different room hides the previous ranking and controls until a f
  await boot(page);
  await page.evaluate(()=>{
   const old=state.db.rpc;
-  state.db.rpc=(name,args)=>(name==='qwiz_party_state'||name==='qwiz_party_state_read')&&args.p_code==='1234ABCD'?
-   new Promise(resolve=>{window.resolveRoom=()=>resolve({data:{
-    ...window.roomFixture,code:'1234ABCD',room_id:'new-room',phase:'lobby',title:'Другая игра',public_stats:{},players:[]
-   }})}):old(name,args);
+  window.roomSwitchReads=[];
+  state.db.rpc=(name,args)=>{
+   if(args?.p_code!=='1234ABCD'||!['qwiz_party_state','qwiz_party_state_read'].includes(name))return old(name,args);
+   window.roomSwitchReads.push(name);
+   if(name!=='qwiz_party_state_read')return Promise.resolve({error:{message:'Unexpected legacy room RPC'}});
+   return new Promise(resolve=>{window.resolveRoom=()=>resolve({data:{
+    ...window.roomFixture,code:'1234ABCD',room_id:'new-room',phase:'lobby',title:'Другая игра',public_stats:{},players:[],
+    _transition:{action:'none'}
+   }})});
+  };
   void selectRoom('1234ABCD');
  });
  await expect(page.locator('.host-live-grid')).toBeHidden();
  await expect(page.locator('#hostRoomSettings')).toBeHidden();
  await expect(page.locator('#liveNext')).toBeHidden();
+ await expect.poll(()=>page.evaluate(()=>window.roomSwitchReads)).toEqual(['qwiz_party_state_read']);
  await page.evaluate(()=>window.resolveRoom());
  await expect(page.locator('#activeRoomName')).toHaveText('Другая игра');
  await expect(page.locator('#hostRoomSettings')).toBeVisible();
  await expect.poll(()=>page.evaluate(()=>window.audioCalls.map(x=>x.p_room))).toEqual(['sample-room','new-room']);
  await expect(page.locator('#hostPlayerTop')).not.toContainText('Анна Михайлова');
  await expect(page.locator('#liveStart')).toBeDisabled();
+ expect(await page.evaluate(()=>window.roomSwitchReads)).toEqual(['qwiz_party_state_read']);
 });
 
 test('Lobby, directory and tools do not stack or repeat',async({page})=>{
