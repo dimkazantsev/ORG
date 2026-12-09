@@ -1674,7 +1674,14 @@ async function launch(forceNew=false){if(launchRequestBusy)return;launchRequestB
  await loadRooms();await selectRoom(created.code);if(audienceWindow&&!audienceWindow.closed){const url=new URL('./presenter.html',location.href);url.searchParams.set('room',created.code);if(state.room?.cinema_control_key)url.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);audienceWindow.location.href=url.toString()}}
  catch(e){msg('launchMessage',e.message,true)}finally{launchRequestBusy=false;disable('launchButton',false);disable('restartLaunchButton',false)}}
 let roomEventTimer=null;
-function scheduleRoomRefresh(){
+function refreshHostDeadline(s){
+  if(!s||s.paused||!s.ends_at||!navigator.onLine)return;
+  const key=[s.code,s.room_id,s.index,s.phase,s.activity?.type||'',s.ends_at].join(':');
+  if(state.deadlineReadKey===key)return;
+  state.deadlineReadKey=key;
+  refreshLive();
+ }
+ function scheduleRoomRefresh(){
  if(roomEventTimer)return;
  const code=state.roomCode;
  roomEventTimer=setTimeout(()=>{roomEventTimer=null;if(code&&code===state.roomCode)refreshLive(true);},
@@ -1708,7 +1715,7 @@ function showRoomDirectory({deliberate=false}={}){
  if($('hostRanksDialog').open)$('hostRanksDialog').close();
  resetHostRoomSettings();
  setHostRoomView(false);
- state.roomCode=null;state.room=null;state.hostRoomError=null;
+ state.roomCode=null;state.room=null;state.hostRoomError=null;state.deadlineReadKey=null;state.hostRoomVerifiedAt=null;
  if(state.channel)state.db?.removeChannel?.(state.channel);
  state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
  window.QwizArcade?.stop('host');window.QwizNoiseRound?.stop('host');
@@ -2719,7 +2726,7 @@ async function init(){
   };
   hostPoll();
   document.addEventListener('qwiz-noise-boundary',e=>{if(e.detail?.role==='host'&&e.detail.code===state.roomCode)scheduleRoomRefresh();});
-  setInterval(()=>{if(!state.room||document.hidden)return;const s=state.room;if(s.phase==='intermission'&&s.activity?.type==='card_intro'&&!s.paused){const left=Math.max(0,Math.ceil((Date.parse(s.ends_at)-Date.now()-state.clockOffset)/1000))||0;const clock=$('hostRulesClock');if(clock)clock.textContent=left;if(left===0&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}}if(['question','result'].includes(s.phase)&&!s.paused){const left=QwizStage.updateClock(s,state.clockOffset,document,'liveTimer');if(left===0&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}}else if(s.phase==='countdown'&&!s.paused&&Date.parse(s.ends_at)<=Date.now()+state.clockOffset&&Date.now()-state.lastDeadlineRefresh>1500){state.lastDeadlineRefresh=Date.now();refreshLive()}},250);
+  setInterval(()=>{if(!state.room||document.hidden)return;const s=state.room;if(s.phase==='intermission'&&s.activity?.type==='card_intro'&&!s.paused){const left=Math.max(0,Math.ceil((Date.parse(s.ends_at)-Date.now()-state.clockOffset)/1000))||0;const clock=$('hostRulesClock');if(clock)clock.textContent=left;if(left===0)refreshHostDeadline(s)}if(['question','result'].includes(s.phase)&&!s.paused){const left=QwizStage.updateClock(s,state.clockOffset,document,'liveTimer');if(left===0)refreshHostDeadline(s)}else if(s.phase==='countdown'&&!s.paused&&Date.parse(s.ends_at)<=Date.now()+state.clockOffset)refreshHostDeadline(s)},250);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.roomCode)refreshLive()});
   window.addEventListener('online',()=>{if(state.roomCode)refreshLive()});
   }catch(e){
