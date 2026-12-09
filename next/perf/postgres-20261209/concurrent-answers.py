@@ -134,9 +134,53 @@ def run(n, hold_ms=0, device_alias=False):
             conn.execute("DELETE FROM public.org_next_quizzes WHERE id=%s AND title=%s",(qid,title))
             assert conn.execute("SELECT NOT EXISTS(SELECT 1 FROM public.org_next_rooms WHERE id=%s)",(rid,)).fetchone()[0]
 
+def verify_identity_regressions():
+    """Check duplicate and unauthorized responses while the question remains open."""
+    rid, qid = uuid.uuid4(), uuid.uuid4()
+    code = uuid.uuid4().hex[:8].upper()
+    title = "QWIZ disposable identity test " + str(rid)
+    try:
+        actors = fixture(6, rid, qid, code, title, device_alias=True)
+        with connect() as conn:
+            primary = conn.execute(
+                """SELECT p.user_id FROM public.qwiz_player_device_access d
+                   JOIN public.org_next_players p ON p.id=d.player_id AND p.room_id=d.room_id
+                   WHERE d.room_id=%s AND d.user_id=%s""", (rid, actors[0])
+            ).fetchone()[0]
+            owner = conn.execute("SELECT owner_id FROM public.org_next_rooms WHERE id=%s", (rid,)).fetchone()[0]
+        assert answer(rid, actors[0], threading.Barrier(1), 0)["accepted"]
+        for actor, message in ((primary, "Ответ уже принят"), (owner, "Участник не найден")):
+            with connect() as conn:
+                conn.execute("SELECT set_config('request.jwt.claim.sub',%s,true),set_config('request.jwt.claims',%s,true)",
+                             (str(actor), json.dumps({"sub":str(actor),"role":"authenticated"})))
+                try:
+                    conn.execute("SELECT public.qwiz_submit_answer(%s,%s::jsonb)", (rid, '{"index":0}'))
+                except psycopg.errors.RaiseException as exc:
+                    assert exc.diag.message_primary == message, exc.diag.message_primary
+                    conn.rollback()
+                else:
+                    raise AssertionError("Unexpected duplicate or unauthorized acceptance")
+        with connect() as conn:
+            assert conn.execute("SELECT phase FROM public.org_next_rooms WHERE id=%s",(rid,)).fetchone()[0] == "question"
+            assert conn.execute("SELECT count(*),sum(points) FROM public.org_next_answers WHERE room_id=%s",(rid,)).fetchone() == (1,10)
+            assert conn.execute("SELECT sum(score) FROM public.org_next_teams WHERE room_id=%s",(rid,)).fetchone()[0] == 10
+        for actor in actors[1:]:
+            assert answer(rid,actor,threading.Barrier(1),0)["accepted"]
+        with connect() as conn:
+            assert conn.execute("SELECT phase FROM public.org_next_rooms WHERE id=%s",(rid,)).fetchone()[0] == "result"
+            assert conn.execute("SELECT count(*),sum(points) FROM public.org_next_answers WHERE room_id=%s",(rid,)).fetchone() == (6,60)
+            assert conn.execute("SELECT sum(score) FROM public.org_next_teams WHERE room_id=%s",(rid,)).fetchone()[0] == 60
+        print(json.dumps({"players":6,"artificial_hold_ms":-1,"identity_regression":True,
+                          "accepted":6,"duplicate_rejected":True,"unauthorized_rejected":True}),flush=True)
+    finally:
+        with connect() as conn:
+            conn.execute("DELETE FROM public.org_next_rooms WHERE id=%s AND quiz_id=%s AND title=%s",(rid,qid,title))
+            conn.execute("DELETE FROM public.org_next_quizzes WHERE id=%s AND title=%s",(qid,title))
+
 if __name__ == "__main__":
     for count in (6,15,30,40):
         run(count)
     # Separate artificial contention probe; do not confuse with production latency.
     # Include a legitimate secondary-device identity in the isolated contention probe.
     run(6,hold_ms=100,device_alias=True)
+    verify_identity_regressions()
