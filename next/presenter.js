@@ -653,8 +653,13 @@ async function refresh({queueIfChecking=true}={}){
  ctx.checking=true;
  try{
   const sentAt=Date.now(),controller=new AbortController();
-  const q=ctx.client.rpc('qwiz_party_projection',{p_code:room});
-  const request=typeof q?.abortSignal==='function'?q.abortSignal(controller.signal):q;
+  const code=room;
+  const call=(method,args)=>{const q=ctx.client.rpc(method,args);return typeof q?.abortSignal==='function'?q.abortSignal(controller.signal):q;};
+  const request=globalThis.QwizRoomRead
+   ?(ctx.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_projection_read',legacy:'qwiz_party_projection',leader:true}))({
+    rpc:call,code,previous:ctx.last,current:()=>room===code&&!controller.signal.aborted
+   })
+   :call('qwiz_party_projection',{p_code:code});
   let timer;
   let result;
   try{result=await Promise.race([request,new Promise((_,reject)=>{
