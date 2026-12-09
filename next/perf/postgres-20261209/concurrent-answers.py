@@ -178,7 +178,10 @@ def verify_identity_regressions():
             conn.execute("DELETE FROM public.org_next_quizzes WHERE id=%s AND title=%s",(qid,title))
 
 if __name__ == "__main__":
-    for count in (6,15,30,40):
+    tiers = tuple(int(n) for n in os.environ.get("QWIZ_COMPONENT_TIERS", "6,15,30,40").split(","))
+    if not tiers or any(n < 2 or n > 60 for n in tiers) or len(set(tiers)) != len(tiers):
+        raise SystemExit("QWIZ_COMPONENT_TIERS must be unique counts from 2 to 60.")
+    for count in tiers:
         run(count)
     # Separate artificial contention probe; do not confuse with production latency.
     # Include a legitimate secondary-device identity in the isolated contention probe.

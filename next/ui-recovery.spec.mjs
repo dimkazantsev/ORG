@@ -1,11 +1,16 @@
 import {test,expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+
+// These browser fixtures must never use the live SDK after a reload.
+test.use({serviceWorkers:'block'});
+test.beforeEach(async ({context})=>{await context.route('https://**/*',route=>route.abort());});
+
 const base='http://127.0.0.1:8080/next/';
 async function studio(page,{delay=0}={}){
  await page.route('https://cdn.jsdelivr.net/**',async route=>{
   if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
-  await route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:{user:{id:"host"}}}})},rpc:async(name,args)=>{if(name==="org_quiz_is_admin_check")return {data:true};if(name==="qwiz_host_rooms")return {data:[{id:"room",code:"ABCDEF12",title:"Демо",phase:"lobby",players:0,teams:1}]};if(name==="qwiz_studio"&&args.p_action==="overview")return {data:{topics:[],builds:[{id:"build",title:"Демо"}]}};if(name==="qwiz_studio"&&args.p_action==="questions")return {data:{total:0,items:[]}};return {data:[]}},channel:()=>({on(){return this},subscribe(){return this}})})};'});
+  await route.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:{user:{id:"host"}}}})},rpc:async(name,args)=>{if(name==="org_quiz_is_admin_check")return {data:true};if(name==="qwiz_host_rooms")return {data:[{id:"room",code:"ABCDEF12",title:"Демо",phase:"lobby",players:0,teams:1}]};if(name==="qwiz_studio"&&args.p_action==="overview")return {data:{topics:[],builds:[{id:"build",title:"Демо"}]}};if(name==="qwiz_studio"&&args.p_action==="questions")return {data:{total:0,items:[]}};if(name==="qwiz_studio"&&args.p_action==="build_get"){window.buildFixtureReads=(window.buildFixtureReads||0)+1;return {data:null}};return {data:[]}},channel:()=>({on(){return this},subscribe(){return this}})})};'});
  });
 }
 test('Saved section never flashes Questions before the application finishes loading',async({page})=>{
@@ -15,6 +20,8 @@ test('Saved section never flashes Questions before the application finishes load
   const inspect=()=>{for(const id of ['bank','builder','rooms','insights']){const el=document.getElementById(id+'Page');if(el&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible'&&Number(getComputedStyle(el).opacity)>.01)window.paintedSections.push(id)}requestAnimationFrame(inspect)};requestAnimationFrame(inspect);
  });
  await studio(page,{delay:700});await page.goto(base+'workspace.html');await expect(page.locator('#builderPage')).toBeVisible();
+ await expect(page.locator('#savedBuildNotice')).toContainText('Сервер не вернул содержание сохранённой игры');
+ expect(await page.evaluate(()=>window.buildFixtureReads)).toBe(1);
  expect(await page.evaluate(()=>window.paintedSections)).not.toContain('bank');
  await page.reload();await expect(page.locator('#builderPage')).toBeVisible();expect(await page.evaluate(()=>window.paintedSections)).not.toContain('bank');
 });
@@ -69,5 +76,5 @@ test('Russian labels keep capitalization and count forms without changing assemb
  await expect(page.locator('#teamCount')).toHaveAttribute('max','15');
  expect(await page.evaluate(()=>[0,1,2,5,11,21,24].map(n=>QwizStage.countLabel(n,{one:'команда',few:'команды',many:'команд',other:'команды'})))).toEqual(['0 команд','1 команда','2 команды','5 команд','11 команд','21 команда','24 команды']);
  expect(await page.evaluate(()=>['lobby','question','result','finished','countdown','intermission','unknown'].map(QwizStage.phaseLabel))).toEqual(['Ожидание участников','Вопрос','Разбор ответа','Игра завершена','Подготовка','Перерыв','Ожидание данных']);
- expect(await page.evaluate(()=>{const q={options:['белый','синий','красный'],flag_assembly:{orientation:'horizontal',colors:{белый:'#ffffff',синий:'#0000ff',красный:'#ff0000'}}};const root=document.createElement('div');root.innerHTML=QwizStage.assemblyMarkup(q);return {text:Array.from(root.querySelectorAll('select:first-of-type option')).slice(1).map(o=>o.textContent).slice(0,3),options:q.options}})).toEqual({text:['Белый','Синий','Красный'],options:['белый','синий','красный']});
+ expect(await page.evaluate(()=>{const q={options:['белый','синий','красный'],flag_assembly:{orientation:'horizontal',colors:{белый:'#ffffff',синий:'#0000ff',красный:'#ff0000'}}};const root=document.createElement('div');root.innerHTML=QwizStage.assemblyMarkup(q);const slots=[...root.querySelectorAll('[data-assembly-slot]')];slots.forEach((el,i)=>{el.dataset.value=String(i)});return {text:[...root.querySelectorAll('[data-assembly-color]')].map(el=>el.getAttribute('aria-label')),options:QwizStage.assemblyItems(root,q)}})).toEqual({text:['Цветная полоса A','Цветная полоса B','Цветная полоса C'],options:['белый','синий','красный']});
 });

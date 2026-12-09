@@ -41,7 +41,7 @@ window.showGeoIllustrationFixture=(kind='silhouette',revealed=false)=>{
  QwizArcade?.stop?.('player');
  const picture=kind==='silhouette'?
   '<svg class="geo-map-svg geo-silhouette" viewBox="0 0 120 100"><path d="M35 7L75 12 87 29 108 36 96 55 110 87 70 90 47 71 19 77 27 44 13 28Z"/></svg>':
-  '<svg class="geo-flag" viewBox="0 0 120 80" role="img" aria-label="Флаг"><rect width="120" height="80" fill="#e9ebf0"/><rect y="0" width="120" height="25" fill="#e52632"/><rect y="25" width="120" height="30" fill="#fff"/><rect y="55" width="120" height="25" fill="#2875b9"/></svg>';
+  '<img class="geo-flag" alt="Флаг" src="data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><path stroke="blue" stroke-width="80" d="M0 40h120"/><path stroke="white" stroke-width="28" d="M0 40h120"/></svg>')+'">';
  const labels=['Республика Коми','Орловская область','Омская область','Запорожская область'];
  document.getElementById('gameContent').innerHTML='<section class="geo-game">'+
  '<div class="geo-header"><span>КАРТА РОССИИ / УЗНАЙ</span><strong>3 / 10 · 10 очков</strong></div>'+
@@ -51,19 +51,20 @@ window.showGeoIllustrationFixture=(kind='silhouette',revealed=false)=>{
  '<div class="geo-options'+(revealed?' is-revealed':'')+'">'+
  labels.map((label,i)=>'<button type="button" class="'+(revealed&&i===1?'geo-option-correct':'')+'">'+
  '<span class="geo-choice-number">'+String.fromCharCode(65+i)+'</span><span class="geo-choice-label">'+label+(revealed&&i===1?' ✓':'')+'</span></button>').join('')+
- '</div><p class="geo-message">'+(revealed?'<span class="geo-result-label is-correct">Верно!</span>':'')+
+ '</div><p class="geo-message">'+(revealed?'<span class="geo-result-label is-correct">Верно!</span> Правильный ответ: Кабардино-Балкарская Республика':'')+
  '</p><div class="geo-footer"><span>Осталось 8 сек.</span><small>Результат каждого игрока индивидуален</small></div></section>';
 };
-window.showBonusFixture=(stage='effects')=>{
+window.showBonusFixture=(stage='option')=>{
  const now=new Date();
  const fake={mode:'tug',running:false,card_position:1,
   started_at:now.toISOString(),ends_at:now.toISOString(),server_now:now.toISOString(),
-  teams:[{id:'team1',name:'Пушистые',points:159,taps:159,place:1}],
+  teams:[{id:'team1',name:'Пушистые',points:159,taps:159,place:1},
+   {id:'team2',name:'Быстрые',points:104,taps:104,place:2}],
   mine:{team_id:'team1',player_id:'player1',captain:false,credits:0,achievements:[]},
   awards:[],extra:{},awarded_at:now.toISOString(),
-  vote:{winner_team:'team1',stage, strategy:'support',open:true,can_vote:true,
+  vote:{winner_team:'team1',target_name:'Быстрые',stage,strategy:stage==='strategy'?null:'support',open:true,can_vote:true,
    counts:{},my_choice:null, vote_ends_at:new Date(Date.now()+30000).toISOString()}};
- const client={rpc:async(method)=>method==='qwiz_party_arcade'
+ const client={rpc:async(method)=>(method==='qwiz_party_arcade'||method==='qwiz_party_arcade_read')
   ?{data:{...fake,server_now:new Date().toISOString()},error:null}:{data:{ok:true},error:null}};
  const root=document.getElementById('gameContent');
  QwizArcade.stop('player');

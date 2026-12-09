@@ -36,12 +36,15 @@ test('A 90-minute outage keeps the draft and locks answers until fresh state is 
  await expect(page.locator('#richTextAnswer')).toBeDisabled();
  await expect(page.locator('#gameContent [data-submit-rich]')).toBeDisabled();
  await expect(page.locator('#gameNotice')).toContainText('Нет интернета.');
+ // Startup reads can finish before the browser transitions offline. Only count during the outage.
+ expect(await page.evaluate(()=>navigator.onLine)).toBe(false);
+ const readsBeforeOutage=await page.evaluate(()=>window.stateCalls);
  await page.clock.fastForward(90*60*1000);
  await expect(page.locator('#richTextAnswer')).toHaveValue('Москва');
- expect(await page.evaluate(()=>window.stateCalls)).toBe(0);
+ expect(await page.evaluate(()=>window.stateCalls)).toBe(readsBeforeOutage);
  await page.context().setOffline(false);
  await page.clock.fastForward(500);
- await expect.poll(()=>page.evaluate(()=>window.stateCalls)).toBeGreaterThanOrEqual(1);
+ await expect.poll(()=>page.evaluate(()=>window.stateCalls)).toBeGreaterThan(readsBeforeOutage);
  await expect(page.locator('#richTextAnswer')).toBeEnabled();
  await expect(page.locator('#gameContent [data-submit-rich]')).toBeEnabled();
  await expect(page.locator('#richTextAnswer')).toHaveValue('Москва');

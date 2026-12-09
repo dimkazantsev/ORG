@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+test.use({serviceWorkers:'block'}); // Keep mocked RPCs under the browser test router.
 const base='http://127.0.0.1:8080/next/';
 const names=['Несгибаемые','Космические','Невесомые','Искристые','Парадоксальные','Безмятежные','Сверхзвуковые','Непредсказуемые','Бархатные','Лучезарные','Молниеносные','Таинственные','Неукротимые','Зазеркальные','Фантастические'];
 const teams=()=>names.map((name,i)=>({id:'team-'+i,name,position:i+1,rank:i+1,members:5,answered:i%6,score:500-i*20,mean_seconds:8+i/2,speed_delta:i===0?null:i%2?12.5:-6.7}));
@@ -11,7 +12,7 @@ async function projector(page,data){
 }
 async function workspace(page){
  await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',body:
- 'window.savedBuild=null;window.actions=[];window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:{user:{id:"host"}}}}),signOut:async()=>({})},rpc:async(name,args)=>{window.actions.push([name,args]);if(name==="org_quiz_is_admin_check")return {data:true};if(name==="qwiz_studio"&&args.p_action==="overview")return {data:{topics:[],builds:[],total_questions:0}};if(name==="qwiz_studio"&&args.p_action==="questions")return {data:{items:[],total:0}};if(name==="qwiz_studio"&&args.p_action==="build_save"){window.savedBuild=args.p_input;return {data:{id:"saved"}}}if(name==="qwiz_host_rooms")return {data:[]};if(name==="qwiz_party_state")return {data:window.fixture};if(name==="qwiz_party_control_checked"){window.fixture={...window.fixture,phase:window.fixture.phase==="question"?"result":"question",ends_at:new Date(Date.now()+10000).toISOString()};return {data:window.fixture.phase}}return {data:{items:[],total:0}}},channel:()=>({on(){return this},subscribe(){return this}}),removeChannel:()=>{}})};'}));
+ 'window.savedBuild=null;window.actions=[];window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:{user:{id:"host"}}}}),signOut:async()=>({})},rpc:async(name,args)=>{window.actions.push([name,args]);if(name==="org_quiz_is_admin_check")return {data:true};if(name==="qwiz_studio"&&args.p_action==="overview")return {data:{topics:[],builds:[],total_questions:0}};if(name==="qwiz_studio"&&args.p_action==="questions")return {data:{items:[],total:0}};if(name==="qwiz_studio"&&args.p_action==="build_save"){window.savedBuild=args.p_input;return {data:{id:"saved"}}}if(name==="qwiz_host_rooms")return {data:[]};if(name==="qwiz_party_state_read")return {data:{...window.fixture,_transition:{action:"none"}}};if(name==="qwiz_party_state")return {data:window.fixture};if(name==="qwiz_party_control_checked"){window.fixture={...window.fixture,phase:window.fixture.phase==="question"?"result":"question",ends_at:new Date(Date.now()+10000).toISOString()};return {data:window.fixture.phase}}return {data:{items:[],total:0}}},channel:()=>({on(){return this},subscribe(){return this}}),removeChannel:()=>{}})};'}));
  await page.goto(base+'workspace.html');await expect(page.locator('#connText')).toHaveAttribute('data-state','ready');
 }
 test('Question screen remains readable without leaking team standings or fallback decorations',async({page})=>{
@@ -72,19 +73,18 @@ test('Question expiry reveals the answer and advances to the next server questio
  await page.clock.fastForward(5600);await expect(page.locator('.question-step')).toContainText('Вопрос 3');
  await expect(page.locator('.projection-answer-reveal')).toHaveCount(0);
 });
-test('Finale keeps all participants counted but displays a readable top six on the projector',async({page})=>{
+test('Finale fits every team and the top six players on the projector',async({page})=>{
  await page.setViewportSize({width:1440,height:1000});await projector(page,state('finished'));
  const finale=page.locator('.projection-finale-compact');
  await expect(finale).toBeVisible();
  await expect(finale).toContainText('15 команд · 40 участников');
  await expect(finale.locator('.finale-summary')).toContainText('8');
- await expect(finale.locator('.projection-round-columns .stage-team-results li')).toHaveCount(6);
+ await expect(finale.locator('.projection-round-columns .stage-team-results li')).toHaveCount(15);
  await expect(finale.locator('.projection-round-columns .stage-player-results li')).toHaveCount(6);
  await expect(finale.locator('.projection-round-columns .stage-team-results li').first()).toContainText('Несгибаемые');
  await expect(finale.locator('.projection-round-columns .stage-player-results li').first()).toContainText('Участник 1');
- await expect(finale.locator('.projection-rank-more')).toHaveCount(2);
- await expect(finale.locator('.projection-rank-more').first()).toContainText('Ещё 9');
- await expect(finale.locator('.projection-rank-more').last()).toContainText('Ещё 34');
+ await expect(finale.locator('.projection-rank-more')).toHaveCount(1);
+ await expect(finale.locator('.projection-rank-more')).toContainText('Ещё 34');
  const report=finale.locator('.projection-finale-report');
  await expect(report).not.toHaveAttribute('open');
  await expect(finale.locator('.projection-answer-reveal')).toHaveCount(0);
@@ -95,8 +95,8 @@ test('Finale keeps all participants counted but displays a readable top six on t
  // Complete results remain available on demand, without compressing the short public finale.
  await report.locator('summary').first().click();
  await expect(report).toHaveAttribute('open');
- await expect(report.locator('.habitat-team')).toHaveCount(15);
- await expect(report.locator('.player-leaderboard li')).toHaveCount(40);
+ await expect(report.getByRole('list',{name:'Рейтинг команд'}).getByRole('listitem')).toHaveCount(15);
+ await expect(report.getByRole('list',{name:'Личный рейтинг'}).getByRole('listitem')).toHaveCount(40);
  await expect(report.locator('.question-insights section')).toHaveCount(2);
  await report.locator('.all-question-stats summary').click();
  await expect(report.locator('.all-question-stats li')).toHaveCount(8);
@@ -153,7 +153,7 @@ test('Hotspot answer marker follows the displayed aspect ratio of the image',asy
 test('Participant sees answer and the same real team and individual results at phone width',async({page})=>{
  await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})},rpc:async()=>({data:{}})})}'}));await page.setViewportSize({width:390,height:900});await page.goto(base);
  await page.evaluate(s=>{ctx.room={...s,room_id:'r',public_stats:{teams:s.teams,players:s.players,question_stats:[]},me:{id:'me',team_id:'team-1'}};showScreen('game');renderGame()},state('result'));
- await expect(page.locator('.player-answer h2')).toHaveText('Меркурий');await expect(page.locator('.personal-results .habitat-team')).toHaveCount(15);await expect(page.locator('.personal-results .player-leaderboard li')).toHaveCount(10);expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await page.screenshot({path:'visual-artifacts/player-answer-390.png',fullPage:true,animations:'disabled'});
+ await expect(page.locator('.player-answer h2')).toHaveText('Меркурий');await expect(page.locator('#gameContent .personal-results .habitat-team')).toHaveCount(15);await expect(page.locator('#gameContent .personal-results .player-leaderboard li')).toHaveCount(10);expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await page.screenshot({path:'visual-artifacts/player-answer-390.png',fullPage:true,animations:'disabled'});
 });
 
 
@@ -196,14 +196,14 @@ test('Switching rooms rejects the previous room late response and reads the sele
  });
  await expect.poll(()=>page.evaluate(()=>window.pendingReads.length)).toBe(1);
  await page.evaluate(()=>{
-  const old={code:'ABCDEF12',title:'Старая комната',phase:'lobby',index:0,total:1,teams:[],me:null};
+  const old={code:'ABCDEF12',_transition:{action:'none'},title:'Старая комната',phase:'lobby',index:0,total:1,teams:[],me:null};
   window.pendingReads[0].resolve({data:old,error:null});
  });
  await expect.poll(()=>page.evaluate(()=>window.pendingReads.length)).toBe(2);
  expect(await page.evaluate(()=>ctx.room)).toBeNull();
  expect(await page.evaluate(()=>window.pendingReads[1].args.p_code)).toBe('1234ABCD');
  await page.evaluate(()=>{
-  const room={code:'1234ABCD',room_id:'room-B',phase:'lobby',index:0,total:1,title:'Новая комната',
+  const room={code:'1234ABCD',_transition:{action:'none'},room_id:'room-B',phase:'lobby',index:0,total:1,title:'Новая комната',
    teams:[],public_stats:{teams:[]},me:{id:'player',team_id:'team-1'}};
   window.pendingReads[1].resolve({data:room,error:null});
  });
@@ -270,7 +270,7 @@ test('Moderator Next in Russia geography opens results and clearly signals the t
   renderLive(window.fixture);
  },state());
  await expect(page.locator('#liveNext')).toBeEnabled();
- await expect(page.locator('#liveNext')).toContainText('Показать итоги');
+ await expect(page.locator('#liveNext')).toContainText('Следующий вопрос');
  await page.locator('#liveNext').click();
  await expect(page.locator('#liveQuestion')).toContainText('Итоги раунда');
  await expect(page.locator('#liveMessage')).toContainText('Раунд «Регионы» завершён');
@@ -315,7 +315,7 @@ test('Four indie-inspired game stages use distinct palettes and never clip at mo
 test('Unstarted lobby cannot be finished accidentally, but active games can be ended',async({page})=>{
  await workspace(page);
  await page.evaluate(s=>{
-  window.fixture={...s,phase:'lobby',room_id:'room',players:[],teams:[],control_revision:'test-lobby'};
+  window.fixture={...s,phase:'lobby',room_id:'room',players:[{id:'player',team_id:'team-one'}],teams:[{id:'team-one',name:'Команда'}],team_lobby:{mode:'random',confirmed:true,team_count:1},control_revision:'test-lobby'};
   state.roomCode=s.code;state.room=window.fixture;
   document.getElementById('liveConsole').hidden=false;section('rooms');renderLive(window.fixture);
  },state());

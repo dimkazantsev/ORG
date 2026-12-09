@@ -1,5 +1,9 @@
 import {test,expect} from '@playwright/test';
 
+// These browser fixtures must never use the live SDK after a reload.
+test.use({serviceWorkers:'block'});
+test.beforeEach(async ({context})=>{await context.route('https://**/*',route=>route.abort());});
+
 test.beforeEach(async({page})=>{
  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({
   status:200,contentType:'application/javascript',
@@ -389,7 +393,7 @@ test('Finished rooms are stored only in a collapsed history, while active rooms 
  await page.evaluate(()=>section('rooms'));
  await page.locator('#hostRoomList .rooms-history summary').click();
  await expect(page.locator('#hostRoomList .rooms-history .room-row')).toHaveCount(2);
- await expect(page.locator('#hostRoomList .rooms-history [data-room="D9F77416"]')).toContainText('Результаты');
+ await expect(page.locator('#hostRoomList .rooms-history [data-room="D9F77416"]')).toContainText('Итоги');
  await expect(page.locator('#hostRoomList .rooms-history [data-delete-room="old-1"]')).toHaveCount(1);
 });
 
@@ -632,15 +636,16 @@ test('Arcade-only lobby enables Start without a standard question, after captain
   };
   window.__arcadeStartTestState=s;
   state.room=s;state.roomCode=s.code;
+  setHostRoomView(true);
   window.__controlCalls=[];
   // Simulate successful host RPC; no personal account or real rooms required.
-  rpc=async(method,args)=>{
+  state.db.rpc=async(method,args)=>{
    window.__controlCalls.push({method,args});
-   if(method==='qwiz_party_control_checked')return {phase:'intermission'};
-   return {};
+   if(method==='qwiz_party_control_checked')return {data:{phase:'intermission'},error:null};
+   return {data:{},error:null};
   };
   projection=()=>true;
-  refreshLive=async()=>{};
+  refreshLive=async()=>state.room={...s,phase:'intermission'};
   renderLive(s);
  });
  const start=page.locator('#liveStart');
@@ -650,7 +655,8 @@ test('Arcade-only lobby enables Start without a standard question, after captain
  await start.click();
  await expect.poll(()=>page.evaluate(()=>window.__controlCalls
    .filter(x=>x.method==='qwiz_party_control_checked'&&x.args.p_action==='start').length)).toBe(1);
- await expect(start).toBeEnabled();
+ await expect(page.locator('#liveMessage')).toContainText('Запуск подтверждён сервером');
+ await expect(start).toBeDisabled();
 });
 
 test('Arcade-only host Start explains when teams or participants are not ready',async({page})=>{

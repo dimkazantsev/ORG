@@ -5,7 +5,7 @@ const base=(process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8080')+'/next/worksp
 const saved='CAFE0001', linked='CAFE0002', old='CAFE0003';
 const key='qwiz-studio-last-opened-room-v1:teacher-A';
 const fixture=code=>({code,room_id:code,host:true,title:'Комната '+code,phase:'lobby',total:3, index:-1,teams:[],players:[]});
-async function mock(page,{known=[saved,linked],seed=saved,section=null,status='Комната не найдена'}={}){
+async function mock(page,{known=[saved,linked],seed=saved,section=null,status='Комната не найдена',legacy=false}={}){
  const log=[];
  await page.context().route('https://cdn.jsdelivr.net/**',route=>route.fulfill({
   contentType:'application/javascript',
@@ -25,8 +25,10 @@ async function mock(page,{known=[saved,linked],seed=saved,section=null,status='�
   if(command==='qwiz_studio')data={topics:[],builds:[]};
   if(command==='qwiz_host_rooms')data=known.map(fixture);
   if(command==='qwiz_clear_finished_rooms')data={count:0};
-  if(command==='qwiz_party_state'){
-   if(known.includes(input.p_code))data=fixture(input.p_code);
+  if(command==='qwiz_party_state_read'||command==='qwiz_party_state'){
+   if(command==='qwiz_party_state_read'&&legacy){data=null;error={code:'PGRST202',message:'RPC unavailable'};}
+   else if(command==='qwiz_party_state'&&!legacy){data=null;error={message:'Unexpected legacy room RPC'};}
+   else if(known.includes(input.p_code))data={...fixture(input.p_code),_transition:{action:'none'}};
    else{data=null;error={message:status};}
   }
   await route.fulfill({json:{data,error}});
@@ -52,7 +54,8 @@ test('known last room opens on ordinary entry without loading a directory or rep
  await page.goto(base);
  await opened(page,saved);
  await page.waitForTimeout(800); // The initial socket-subscribe must not duplicate the fresh read.
- expect(calls(log,'qwiz_party_state')).toEqual([saved]);
+ expect(calls(log,'qwiz_party_state_read')).toEqual([saved]);
+ expect(calls(log,'qwiz_party_state')).toHaveLength(0);
  expect(calls(log,'qwiz_host_rooms')).toHaveLength(0);
  expect(calls(log,'qwiz_clear_finished_rooms')).toHaveLength(0);
 });
@@ -62,7 +65,7 @@ test('an explicit room link overrides saved room and saved builder',async({page}
  await page.goto(base+'?room='+linked.toLowerCase()+'#builder');
  await opened(page,linked);
  expect(await page.evaluate(key=>localStorage.getItem(key),key)).toBe(linked);
- expect(calls(log,'qwiz_party_state')).toEqual([linked]);
+ expect(calls(log,'qwiz_party_state_read')).toEqual([linked]);
  expect(calls(log,'qwiz_host_rooms')).toHaveLength(0);
 });
 
@@ -73,7 +76,7 @@ test('removed remembered room falls back to the directory with one load',async({
  await expect(page.locator('#hostRoomDirectory')).toBeVisible();
  await expect(page.locator('#launchMessage')).toContainText('Комната не найдена');
  expect(await page.evaluate(key=>localStorage.getItem(key),key)).toBeNull();
- expect(calls(log,'qwiz_party_state')).toEqual([old]);
+ expect(calls(log,'qwiz_party_state_read')).toEqual([old]);
  expect(calls(log,'qwiz_host_rooms')).toHaveLength(1);
 });
 
@@ -83,7 +86,7 @@ test('temporary failed direct link does not erase another last room',async({page
  await expect(page.locator('#hostRoomDirectory')).toBeVisible();
  await expect(page.locator('#launchMessage')).toContainText('Network request failed');
  expect(await page.evaluate(key=>localStorage.getItem(key),key)).toBe(saved);
- expect(calls(log,'qwiz_party_state')).toEqual([old]);
+ expect(calls(log,'qwiz_party_state_read')).toEqual([old]);
 });
 
 test('the back button keeps explicit directory after an ordinary refresh',async({page})=>{
@@ -95,7 +98,7 @@ test('the back button keeps explicit directory after an ordinary refresh',async(
  await page.reload();
  await expect(page.locator('#workspaceLoading')).toBeHidden();
  await expect(page.locator('#hostRoomDirectory')).toBeVisible();
- expect(calls(log,'qwiz_party_state')).toEqual([saved]);
+ expect(calls(log,'qwiz_party_state_read')).toEqual([saved]);
  expect(await page.evaluate(key=>localStorage.getItem(key),key)).toBe(saved);
 });
 
@@ -108,6 +111,17 @@ test('deliberately leaving an explicitly linked room removes the link for refres
  await page.reload();
  await expect(page.locator('#workspaceLoading')).toBeHidden();
  await expect(page.locator('#hostRoomDirectory')).toBeVisible();
- expect(calls(log,'qwiz_party_state')).toEqual([linked]);
+ expect(calls(log,'qwiz_party_state_read')).toEqual([linked]);
  expect(await page.evaluate(key=>localStorage.getItem(key),key)).toBe(linked);
+});
+
+
+test('remembered room still opens when the read-first RPC is not installed',async({page})=>{
+ const log=await mock(page,{legacy:true});
+ await page.goto(base);
+ await opened(page,saved);
+ expect(log.filter(([command])=>command==='qwiz_party_state_read'||command==='qwiz_party_state')).toEqual([
+  ['qwiz_party_state_read',saved],['qwiz_party_state',saved],
+ ]);
+ expect(calls(log,'qwiz_host_rooms')).toHaveLength(0);
 });

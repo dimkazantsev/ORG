@@ -1,8 +1,10 @@
 import {test,expect} from '@playwright/test';
 import {createRequire} from 'node:module';
+import {legacyMemory} from './legacy-flag-memory.fixture.mjs';
 const {rows}=createRequire(import.meta.url)('./scripts/build-flags-six.cjs');
+test.use({serviceWorkers:'block'}); // Keep mocked RPCs under the browser test router.
 const base='http://127.0.0.1:8080/next/';
-const sample=mode=>rows.find(x=>x.mode===mode);
+const sample=mode=>mode==='memory'?legacyMemory:rows.find(x=>x.mode===mode);
 const snapshot=q=>({kind:q.kind,prompt:q.prompt,options:q.kind==='order'?q.options.slice().reverse():q.options,media_url:q.solution.media_url,flag_memory:q.solution.flag_memory,flag_assembly:q.solution.flag_assembly,memory_until:new Date(Date.now()+5000).toISOString()});
 async function stub(page){
  await page.route('https://dimkazantsev.github.io/ORG/next/**',route=>route.fulfill({status:200,contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#c4b0e6"/></svg>'}));
@@ -12,10 +14,11 @@ async function player(page,q){
  await stub(page);await page.goto(base);
  await page.evaluate(question=>{ctx.room={code:'ABCDEF12',room_id:'room',title:'Флаги мира',phase:'question',index:0,total:1,duration:30,ends_at:new Date(Date.now()+30000).toISOString(),question,teams:[],public_stats:{teams:[]},me:{id:'player',team_id:'team'},eligible:true};ctx.gameRenderKey='';showScreen('game');renderGame()},snapshot(q));
 }
-test('All six new editors preserve their answer formats when saved',async({page})=>{
+test('Five active flag editors preserve their answer formats when saved',async({page})=>{
  await stub(page);await page.goto(base+'workspace.html');await expect(page.locator('#connText')).toHaveAttribute('data-state','ready');
- await expect(page.locator('#editKind option')).toHaveCount(12);await expect(page.locator('#editKind option:disabled')).toHaveCount(0);
- for(const mode of ['similar','assemble','multiple','memory','geo','history']){
+ await expect(page.locator('#editKind optgroup[label="Специальные механики флагов"] option')).toHaveCount(11);
+ await expect(page.locator('#editKind option[value="memory"]')).toHaveCount(0);
+ for(const mode of ['similar','assemble','multiple','geo','history']){
   const q=sample(mode);await page.evaluate(question=>{state.questions=[{...question,topic_id:'flags',difficulty:3}];editQuestion(question.id)},q);
   await page.locator('#questionSubmit').click();await expect(page.locator('#questionDialog')).not.toBeVisible();
   const saved=await page.evaluate(()=>window.sent.filter(x=>x.args?.p_action==='question_save').at(-1)?.args.p_input);
@@ -43,16 +46,20 @@ test('Memory conceals the image and unlocks choices at the absolute deadline, in
  await expect(page.locator('[data-memory-study]')).toBeHidden();await expect(page.locator('[data-memory-answer]')).toBeVisible();
 });
 test('Public projector hides memory choices while the flag is studied, then reveals them at the shared deadline',async({page})=>{
- await page.clock.install();
+ const start=new Date('2026-12-09T12:00:00Z');
+ await page.clock.install({time:start});
  await page.setViewportSize({width:1280,height:720});
  await stub(page);
  await page.goto(base+'presenter.html?room=ABCDEF12');
+ await page.waitForFunction(()=>Boolean(ctx.client));
+ await page.clock.pauseAt(new Date(start.getTime()+60000));
  const memory=snapshot(sample('memory'));
  // Stress the adaptive projector fit when a short study image becomes eight long choices.
  memory.options=Array.from({length:8},(_,i)=>'Вариант '+(i+1)+': расширенное описание страны, её государственных символов и особенностей флага.');
  await page.evaluate(question=>{
   const data={code:'ABCDEF12',title:'Флаги мира',phase:'question',index:0,total:1,duration:30,
-   ends_at:new Date(Date.now()+30000).toISOString(),question,teams:[],
+   ends_at:new Date(Date.now()+30000).toISOString(),
+   question:{...question,memory_until:new Date(Date.now()+5000).toISOString()},teams:[],
    screen_settings:{sound_enabled:false,volume:0}};
   window.fixture=data;ctx.client.rpc=async()=>({data:window.fixture,error:null});
   ctx.last=data;ctx.renderKey='';render(data);
@@ -65,6 +72,7 @@ test('Public projector hides memory choices while the flag is studied, then reve
  await expect(choices).toHaveAttribute('aria-hidden','true');
  await page.clock.fastForward(5500);
  await page.evaluate(()=>QwizStage.updateClock(ctx.last,ctx.offset));
+ await page.clock.runFor(160);
  await expect(study).toBeHidden();
  await expect(choices).toBeVisible();
  await expect(choices).toHaveAttribute('aria-hidden','false');

@@ -188,8 +188,12 @@ async function restorePosition(last=readPosition()){
   if(last.section==='bank')await loadQuestions();
   if(last.section==='builder'){
    const id=last.buildId&&state.builds.some(b=>b.id===last.buildId)?last.buildId:lastAvailableBuild();
-   if(id)await loadBuild(id);
-   else section('builder');
+   if(!id)section('builder');
+   else if(!await loadBuild(id)){
+    // Keep the builder open without repeating a failed saved-build read.
+    state.browsingBuilds=true;
+    section('builder');
+   }
   }else if(last.section==='rooms')await enterHostRooms(last);
   else await section(last.section);
   const target=Math.max(0,Number(last.scrollY)||0);
@@ -2115,8 +2119,25 @@ function renderModeratorArcadeStats(target,d){
    '<p>Ожидаем результаты команд…</p>';
  if(target.innerHTML!==markup)target.innerHTML=markup;
 }
+const HOST_ARCADE_STATUS_MODES=new Set(['tug','rocket','captain','sequence_memory']);
+const HOST_ARCADE_WAITING='Раунд идёт · итоги появятся после завершения';
+function moderatorArcadeStatus(s,slide){
+ const activeMode=s.activity?.settings?.arcade_mode;
+ if(!HOST_ARCADE_STATUS_MODES.has(activeMode)||slide?.mode!==activeMode||!Number.isInteger(slide.card_position))return HOST_ARCADE_WAITING;
+ const view=window.QwizArcade?.hostSnapshot?.(s,state.db)?.view;
+ const finished=view?.mode===activeMode&&view.card_position===slide.card_position&&
+   (view.running===false||Boolean(view.awarded_at)||Boolean(view.vote));
+ return finished?'Итоги доступны в статистике игры':HOST_ARCADE_WAITING;
+}
 function refreshModeratorArcadeSlide(){
- if(moderatorSlideSelected===1&&state.room)void updateModeratorLiveStats(state.room);
+ if(moderatorSlideSelected!==1||!state.room)return;
+ const s=state.room;
+ const status=$('hostSlideContent')?.querySelector('[data-host-arcade-status]');
+ if(status?.dataset?.hostArcadeStatus!==undefined&&moderatorDeck?.state.room_id===s.room_id){
+  const message=moderatorArcadeStatus(s,moderatorDeck.slides[1]);
+  if(status.textContent!==message)status.textContent=message;
+ }
+ void updateModeratorLiveStats(s);
 }
 async function updateModeratorLiveStats(s){
  const host=$('moderatorSlides');
@@ -2178,8 +2199,10 @@ function moderatorSlideMarkup(slide,s,total,live){
  }).join(''):'';
  const map=live&&slide.mode==='russia_map';
  const mode=slide.mode&&slide.mode!=='russia_map';
+ const sharedStatus=HOST_ARCADE_STATUS_MODES.has(slide.mode);
  const status=live&&s.phase==='intermission'&&(map||mode)
-   ?(map?'':'<div class="round-live-art" aria-hidden="true">'+(window.QwizArcade?.previewArt?.(slide.mode)||QwizStage.roundIconSvg('flag'))+'</div>')+'<p>Раунд идёт · итоги появятся после завершения</p>':'';
+   ?(map?'':'<div class="round-live-art" aria-hidden="true">'+(window.QwizArcade?.previewArt?.(slide.mode)||QwizStage.roundIconSvg('flag'))+'</div>')+
+    '<p'+(sharedStatus?' data-host-arcade-status=""':'')+'>'+(sharedStatus?moderatorArcadeStatus(s,slide):HOST_ARCADE_WAITING)+'</p>':'';
  const roundStats=live&&s.phase==='intermission'&&s.activity?.type==='round_stats';
  const roundRows=s.round_results||{};
  const rankRows=(rows,label)=>'<section class="moderator-round-rank"><h5>'+label+'</h5><div class="moderator-slide-metrics">'+(rows||[]).map((x,i)=>'<div><span>'+esc((i+1)+'. '+(x.nickname||x.name||'Участник'))+'</span><b>'+Number(x.score||0).toLocaleString('ru-RU')+'</b></div>').join('')+'</div></section>';

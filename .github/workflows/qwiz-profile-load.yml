@@ -1,0 +1,90 @@
+name: QWIZ / isolated CPU, RAM, media and load profiles
+
+on:
+  pull_request:
+    paths:
+      - 'next/app.js'
+      - 'next/presenter.js'
+      - 'next/room-read.js'
+      - 'next/stage.js'
+      - 'next/perf/browser/**'
+      - 'next/perf/pg-component/**'
+      - 'next/perf/postgres-20261209/concurrent-answers.py'
+      - 'next/perf/postgres-20261209/answer-critical-section.rollback.sql'
+      - '.github/workflows/qwiz-profile-load.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qwiz-isolated-profile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Metric unit tests
+        run: node --test next/perf/browser/metrics.test.mjs
+      - name: Install pinned Chromium tooling
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Profile 6, 15, 30, 40 and 60 isolated browser clients
+        run: |
+          set -o pipefail
+          node next/perf/browser/profile.mjs | tee "$RUNNER_TEMP/qwiz-browser-profile.jsonl"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qwiz-browser-profile
+          path: ${{ runner.temp }}/qwiz-browser-profile.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
+
+  pg17-answer-load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable-only-test-password
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 4s --health-timeout 4s --health-retries 12
+    env:
+      QWIZ_TEST_DATABASE_URL: postgresql://postgres:disposable-only-test-password@127.0.0.1:5432/postgres
+      QWIZ_CONFIRM_DISPOSABLE_DB: 'YES'
+      QWIZ_COMPONENT_TIERS: '6,15,30,40,60'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize disposable fixture with the original SQL answer implementation
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -U postgres --single-transaction -v ON_ERROR_STOP=1 < next/perf/pg-component/fixture.sql
+          docker exec -i "$PG_CONTAINER" psql -X -U postgres --single-transaction -v ON_ERROR_STOP=1 < next/perf/postgres-20261209/answer-critical-section.rollback.sql
+      - name: Install pinned PostgreSQL client
+        run: |
+          python3 -m venv "$RUNNER_TEMP/qwiz-pg-venv"
+          "$RUNNER_TEMP/qwiz-pg-venv/bin/pip" install 'psycopg[binary]==3.2.12'
+      - name: Run five independent-session tiers
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/qwiz-pg-venv/bin/python" next/perf/postgres-20261209/concurrent-answers.py | tee "$RUNNER_TEMP/qwiz-pg17-load.jsonl"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qwiz-pg17-answer-load
+          path: ${{ runner.temp }}/qwiz-pg17-load.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
