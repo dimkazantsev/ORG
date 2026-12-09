@@ -48,6 +48,16 @@ test('An event snapshot leaves no duplicate timer read and the fallback returns 
   console.log('same 8.6 s projection fixture: '+before.reads.length+' → 1 projection RPCs');
  }
 });
+test('A phase snapshot 4 seconds before the watchdog postpones the redundant read',async()=>{
+ const f=fixture();await f.move(2250);f.api.scheduleProjectionRefresh();await f.move(8999);
+ assert.deepEqual(f.reads,[2500]);await f.move(9000);assert.deepEqual(f.reads,[2500,9000]);
+});
+test('A burst of events shares a single bounded refresh',async()=>{
+ const f=fixture();await f.move(1000);f.api.scheduleProjectionRefresh();await f.move(1100);f.api.scheduleProjectionRefresh();await f.move(1250);assert.deepEqual(f.reads,[1250]);
+});
+test('A direct refresh covers a pending phase notification',async()=>{
+ const f=fixture();await f.move(1000);f.api.scheduleProjectionRefresh();await f.move(1100);await f.api.refresh();await f.move(1300);assert.deepEqual(f.reads,[1100]);
+});
 test('Quiet projection keeps the 6.5 s fallback',async()=>{
  const f=fixture();await f.move(12999);assert.deepEqual(f.reads,[6500]);
  await f.move(13000);assert.deepEqual(f.reads,[6500,13000]);
