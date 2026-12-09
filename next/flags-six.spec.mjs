@@ -46,16 +46,20 @@ test('Memory conceals the image and unlocks choices at the absolute deadline, in
  await expect(page.locator('[data-memory-study]')).toBeHidden();await expect(page.locator('[data-memory-answer]')).toBeVisible();
 });
 test('Public projector hides memory choices while the flag is studied, then reveals them at the shared deadline',async({page})=>{
- await page.clock.install();
+ const start=new Date('2026-12-09T12:00:00Z');
+ await page.clock.install({time:start});
  await page.setViewportSize({width:1280,height:720});
  await stub(page);
  await page.goto(base+'presenter.html?room=ABCDEF12');
+ await page.waitForFunction(()=>Boolean(ctx.client));
+ await page.clock.pauseAt(new Date(start.getTime()+60000));
  const memory=snapshot(sample('memory'));
  // Stress the adaptive projector fit when a short study image becomes eight long choices.
  memory.options=Array.from({length:8},(_,i)=>'Вариант '+(i+1)+': расширенное описание страны, её государственных символов и особенностей флага.');
  await page.evaluate(question=>{
   const data={code:'ABCDEF12',title:'Флаги мира',phase:'question',index:0,total:1,duration:30,
-   ends_at:new Date(Date.now()+30000).toISOString(),question,teams:[],
+   ends_at:new Date(Date.now()+30000).toISOString(),
+   question:{...question,memory_until:new Date(Date.now()+5000).toISOString()},teams:[],
    screen_settings:{sound_enabled:false,volume:0}};
   window.fixture=data;ctx.client.rpc=async()=>({data:window.fixture,error:null});
   ctx.last=data;ctx.renderKey='';render(data);
@@ -68,6 +72,7 @@ test('Public projector hides memory choices while the flag is studied, then reve
  await expect(choices).toHaveAttribute('aria-hidden','true');
  await page.clock.fastForward(5500);
  await page.evaluate(()=>QwizStage.updateClock(ctx.last,ctx.offset));
+ await page.clock.runFor(160);
  await expect(study).toBeHidden();
  await expect(choices).toBeVisible();
  await expect(choices).toHaveAttribute('aria-hidden','false');
