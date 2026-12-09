@@ -7,10 +7,10 @@ const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
 const stage=readFileSync(new URL('./stage.js',import.meta.url),'utf8');
 const pollCode=src=>src.slice(src.indexOf('const periodicPoll='),src.indexOf('if(!cardPreview)setTimeout',src.indexOf('const periodicPoll=')));
 const helper=app.slice(app.indexOf('function recentRoomReadDelay'),app.indexOf('function roomPollOffset'));
-function phone(src,{events=true,oldRoom=false,noise=false,mini=false,answered=false,eventAt=5500}={}){
+function phone(src,{events=true,oldRoom=false,noise=false,mini=false,answered=false,eventAt=5500,realtime=false}={}){
  let now=0,reads=0,eventReads=0,sequence=0;
  const timers=[];
- const ctx={mode:'game',room:{phase:noise||mini?'intermission':'question',has_answer:answered,activity:mini?{type:'round',settings:{arcade_mode:'russia_map'}}:null},roomCode:'ABCD0123',connectionEpoch:1,lastRefresh:0};
+ const ctx={mode:'game',room:{phase:noise||mini?'intermission':'question',has_answer:answered,ends_at:realtime?'2026-12-09T12:00:00Z':null,activity:mini?{type:'round',settings:{arcade_mode:'russia_map'}}:null},roomCode:'ABCD0123',connectionEpoch:1,lastRefresh:0,lastRealtimeStatus:realtime?'SUBSCRIBED':null};
  const snapshot=()=>{ctx.lastRefresh=now;ctx.lastRefreshCode=ctx.roomCode;ctx.lastRefreshEpoch=ctx.connectionEpoch};
  const setTimeout=(fn,delay)=>timers.push({fn,t:now+delay,sequence:sequence++});
  const DateMock={now:()=>now};const math=Object.create(Math);math.random=()=>1/3;
@@ -194,4 +194,13 @@ test('Leaving the player room stops every background game and invalidates the ol
  const calls=[],ctx={roomCode:'ABCD0123',connectionEpoch:7,deadlineRefreshKey:'old',lastRefreshCode:'ABCD0123'};
  const api=runInNewContext(block+'\ncleanupRoom;',{ctx,window:{QwizArcade:{stop:()=>calls.push('arcade')},QwizGeo:{stop:()=>calls.push('geo')},QwizNoiseRound:{stop:()=>calls.push('noise')}},forgetPlayerRoom(){},renderQrPanels(){},clearTimeout(){}});
  api();assert.deepEqual(calls,['arcade','geo','noise']);assert.equal(ctx.connectionEpoch,8);assert.equal(ctx.roomCode,null);assert.equal(ctx.lastRefreshCode,null);assert.equal(ctx.deadlineRefreshKey,null);
+});
+
+test('Healthy Realtime substantially reduces ordinary timed-question snapshots with unchanged offline fallback',()=>{
+ for(const count of [6,40]){
+  const reads=opts=>Array.from({length:count},()=>phone(app,{events:false,...opts})).reduce((a,p)=>a+p.advance(60000),0);
+  const ordinary=reads({}),live=reads({realtime:true}),answered=reads({realtime:true,answered:true});
+  assert.ok(live<=ordinary/2);assert.ok(answered<live);
+  console.log(`60s timed-question watchdog: ${count} clients, fallback ${ordinary}, Realtime ${live}, answered ${answered}`);
+ }
 });
