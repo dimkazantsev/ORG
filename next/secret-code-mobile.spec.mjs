@@ -101,3 +101,32 @@ test('Repeated Secret Code symbols have distinct frame transitions and preparati
  });
  expect(value).toEqual({prep:'3 с',animations:2,frame:'2',progress:'2 / 8'});
 });
+
+test('Secret Code rejects stale snapshots, skips an already current frame and isolates pending requests by card',async({page})=>{
+ await page.goto(URL);
+ const result=await page.evaluate(async()=>{
+  const now=Date.now(),iso=n=>new Date(n).toISOString();
+  const state={phase:'show',index:2,length:8,show_ms:2000,ready_ms:5000,started_at:iso(now-7500),server_now:iso(now)};
+  let calls=0,resolve;
+  const tr={root:document.createElement('div'),mode:'sequence_memory',offset:0,view:{mode:'sequence_memory',running:true,card_position:1},client:{rpc:()=>{calls++;return new Promise(r=>resolve=r)}}};
+  QwizSecretCode.accept(tr,state);
+  await QwizSecretCode.refresh(tr);
+  const skipped=calls===0;
+  const rejectedOld= !QwizSecretCode.accept(tr,{...state,index:1,server_now:iso(now-2000)});
+  const rejectedEarlierPhase= !QwizSecretCode.accept(tr,{...state,phase:'prepare'});
+  tr.secretState={...state,index:1};
+  const pending=QwizSecretCode.refresh(tr);
+  tr.view={...tr.view,card_position:2};
+  tr.secretBusyPoll=false;tr.secretState=null;
+  QwizSecretCode.accept(tr,{phase:'prepare',started_at:iso(now+1000)});
+  resolve({data:state,error:null});await pending;
+  const isolated=tr.secretState.phase==='prepare';
+  QwizSecretCode.accept(tr,{phase:'answer',submitted:true});
+  QwizSecretCode.accept(tr,{phase:'answer',submitted:false});
+  const submitted=tr.secretState.submitted;
+  QwizSecretCode.accept(tr,{phase:'result'});
+  const noReopen=!QwizSecretCode.accept(tr,{phase:'answer'});
+  return {skipped,rejectedOld,rejectedEarlierPhase,isolated,submitted,noReopen,calls};
+ });
+ expect(result).toEqual({skipped:true,rejectedOld:true,rejectedEarlierPhase:true,isolated:true,submitted:true,noReopen:true,calls:1});
+});
