@@ -16,7 +16,7 @@ function fixture(read,write){
  const vm=runInNewContext(source.slice(source.indexOf('async function refreshLive('),source.indexOf('function updateLiveMarkup'))+
  source.slice(source.indexOf('let controlRequestBusy='),source.indexOf('let audienceWindow='))+
  '\n;({refreshLive,control,isBusy:()=>controlRequestBusy})',{
-  state,AbortController,queueMicrotask,confirm:()=>true,disable(){},roomReadiness(){},
+  state,roomEventTimer:null,AbortController,queueMicrotask,confirm:()=>true,disable(){},roomReadiness(){},
   setTimeout(fn,ms){const id=Symbol();deadlines.set(id,{fn,ms});return id;},
   clearTimeout(id){deadlines.delete(id)},
   renderLive(s){updates.push(s)},msg(id,text,error){messages.push({id,text,error})},
@@ -92,7 +92,7 @@ test('projector skips overlapping background polls but preserves a phase signal'
  let reads=0;
  const ctx={client:{rpc(){return ++reads===1?first.promise:next.promise;}}};
  const {refresh}=runInNewContext(src.slice(src.indexOf('async function refresh('),src.indexOf('let presenterEventTimer'))+'\n;({refresh})',{
-  ctx,room:code,AbortController,queueMicrotask,setTimeout,clearTimeout,
+  ctx,room:code,presenterEventTimer:null,AbortController,queueMicrotask,setTimeout,clearTimeout,
   render:data=>seen.push(data.phase),clearError(){},showError:e=>assert.fail(e)
  });
  let pending=refresh();
