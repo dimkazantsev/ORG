@@ -260,7 +260,7 @@ test('Audience setup compact layout keeps automatic code and QR aligned across f
 
 test('Audience QR appears immediately and switches to automatic game code without typing',async({page})=>{
  await page.route('https://cdn.jsdelivr.net/**',route=>route.fulfill({contentType:'application/javascript',body:
-  'window.fixtureRoom=null;window.supabase={createClient:()=>({rpc:async(name,args)=>{if(name==="qwiz_audience_active_room")return {data:window.fixtureRoom?{code:window.fixtureRoom,phase:"question",title:"Учебный квиз"}:{code:null,phase:null},error:null};if(name==="qwiz_party_projection")return {data:args.p_code==="A1B2C3D4"?{code:args.p_code,phase:"lobby",title:"Другая комната"}:null,error:args.p_code==="A1B2C3D4"?null:{message:"not found"}};return {data:null,error:null}}})};'}));
+  'window.fixtureRoom=null;window.supabase={createClient:()=>({rpc:async(name,args)=>{if(name==="qwiz_audience_active_room")return {data:window.fixtureRoom?{code:window.fixtureRoom,phase:"question",title:"Учебный квиз"}:{code:null,phase:null},error:null};if(name==="qwiz_party_projection_read"||name==="qwiz_party_projection")return {data:args.p_code==="A1B2C3D4"?{code:args.p_code,phase:"lobby",title:"Другая комната"}:null,error:args.p_code==="A1B2C3D4"?null:{message:"not found"}};return {data:null,error:null}}})};'}));
  await page.setViewportSize({width:1440,height:900});
  await page.goto('http://127.0.0.1:8080/next/presenter.html');
  await expect(page.locator('#projectionSetupQrOpen')).toBeEnabled();
