@@ -1,7 +1,7 @@
 export function parseTiers(value='6,15,30,40,60'){
  const result=value.split(',').map(item=>Number(item));
- if(!result.length||result.some(item=>!Number.isInteger(item)||item<1||item>60)||new Set(result).size!==result.length)
-  throw Error('Load tiers must be unique integers between 1 and 60');
+ if(!result.length||result.some(item=>!Number.isInteger(item)||item<1||item>100)||new Set(result).size!==result.length)
+  throw Error('Load tiers must be unique integers between 1 and 100');
  return result;
 }
 export function percentile(values,fraction){

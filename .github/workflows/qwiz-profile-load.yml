@@ -5,9 +5,11 @@ on:
     paths:
       - 'next/app.js'
       - 'next/presenter.js'
+      - 'next/workspace.js'
       - 'next/room-read.js'
       - 'next/stage.js'
       - 'next/perf/browser/**'
+      - 'next/perf/mixed/**'
       - 'next/perf/pg-component/**'
       - 'next/perf/postgres-20261209/concurrent-answers.py'
       - 'next/perf/postgres-20261209/answer-critical-section.rollback.sql'
@@ -22,6 +24,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  mixed-room-requests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify real room request functions at 6 and 100 logical players plus teacher and projector
+        run: |
+          set -o pipefail
+          node --test next/perf/mixed/mixed-room.test.mjs
+          node next/perf/mixed/mixed-room.mjs | tee "$RUNNER_TEMP/qwiz-mixed-room.jsonl"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qwiz-mixed-room
+          path: ${{ runner.temp }}/qwiz-mixed-room.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
+
   browser-profile:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -36,7 +59,9 @@ jobs:
         run: |
           npm install --no-save playwright@1.56.1
           npx playwright install --with-deps chromium
-      - name: Profile 6, 15, 30, 40 and 60 isolated browser clients
+      - name: Profile 6, 15, 30, 40, 60 and 100 isolated browser tabs
+        env:
+          QWIZ_PROFILE_TIERS: '6,15,30,40,60,100'
         run: |
           set -o pipefail
           node next/perf/browser/profile.mjs | tee "$RUNNER_TEMP/qwiz-browser-profile.jsonl"
@@ -63,9 +88,24 @@ jobs:
     env:
       QWIZ_TEST_DATABASE_URL: postgresql://postgres:disposable-only-test-password@127.0.0.1:5432/postgres
       QWIZ_CONFIRM_DISPOSABLE_DB: 'YES'
-      QWIZ_COMPONENT_TIERS: '6,15,30,40,60'
+      QWIZ_COMPONENT_TIERS: '6,15,30,40,60,100'
     steps:
       - uses: actions/checkout@v4
+      - name: Reserve capacity for 100 local answer sessions plus observers
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -U postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_connections = 120'
+          docker restart "$PG_CONTAINER" >/dev/null
+          for _ in {1..30}; do
+            if [[ "$(docker exec -i "$PG_CONTAINER" psql -X -U postgres -At -c 'SHOW max_connections' 2>/dev/null)" == 120 ]]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo 'Disposable PostgreSQL failed to start with max_connections=120.'
+          exit 1
       - name: Initialize disposable fixture with the original SQL answer implementation
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -77,7 +117,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/qwiz-pg-venv"
           "$RUNNER_TEMP/qwiz-pg-venv/bin/pip" install 'psycopg[binary]==3.2.12'
-      - name: Run five independent-session tiers
+      - name: Run six independent-session tiers
         run: |
           set -o pipefail
           "$RUNNER_TEMP/qwiz-pg-venv/bin/python" next/perf/postgres-20261209/concurrent-answers.py | tee "$RUNNER_TEMP/qwiz-pg17-load.jsonl"
