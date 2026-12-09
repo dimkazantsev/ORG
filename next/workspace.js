@@ -1806,10 +1806,14 @@ async function refreshLive(afterChange=false){
  current.promise=readLiveRoom(code).finally(()=>{if(state.roomRead===current)state.roomRead=null;});
  return current.promise;
 }
-async function boundedRoomRpc(method,args,timeoutMessage){
+async function boundedRoomRpc(method,args,timeoutMessage,roomRead=false){
  const controller=new AbortController();
- const query=state.db.rpc(method,args);
- const request=typeof query?.abortSignal==='function'?query.abortSignal(controller.signal):query;
+ const call=(name,params)=>{const query=state.db.rpc(name,params);return typeof query?.abortSignal==='function'?query.abortSignal(controller.signal):query;};
+ const request=roomRead&&globalThis.QwizRoomRead
+  ?(state.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_state_read',legacy:'qwiz_party_state',leader:true}))({
+   rpc:call,code:args.p_code,previous:state.room,current:()=>state.roomCode===args.p_code&&!controller.signal.aborted
+  })
+  :call(method,args);
  let timer;
  try{
   const result=await Promise.race([request,new Promise((_,reject)=>{
@@ -1824,7 +1828,7 @@ async function boundedRoomRpc(method,args,timeoutMessage){
 }
 async function readLiveRoom(code){
  try{
-  const s=await boundedRoomRpc('qwiz_party_state',{p_code:code},'Сервер не ответил за 10 секунд');
+  const s=await boundedRoomRpc('qwiz_party_state',{p_code:code},'Сервер не ответил за 10 секунд',true);
   if(code!==state.roomCode||s?.code!==code)return null;
   if(s.host===false)throw Error('Нет доступа к комнате');
   state.hostRoomError=null;state.hostRoomVerifiedAt=Date.now();
