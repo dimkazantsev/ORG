@@ -20,7 +20,10 @@ for(const [width,height] of [[390,844],[1280,720]]){
   await expect(button).toBeEnabled();
   await button.click();
   await expect.poll(()=>page.evaluate(()=>window.accepted.some(x=>x.action==='tap'&&x.count>0))).toBe(true);
-  await expect(page.locator('.arcade-rank-score')).toContainText(/тапов/);
+  // During play the live ranking is intentionally hidden; only personal taps are shown.
+  await expect(page.locator('[data-arcade-personal]')).toContainText('Нажатия: 1');
+  await expect(page.locator('[data-arcade-ranks]')).toBeHidden();
+  expect(await page.evaluate(()=>window.accepted.filter(x=>x.action==='tap').reduce((n,x)=>n+x.count,0))).toBe(1);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(2);
  });
 }
