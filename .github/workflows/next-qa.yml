@@ -19,6 +19,8 @@ jobs:
           node-version: '22'
       - name: Validate new app
         run: node --test next/test.mjs next/arcade-20261025.spec.mjs next/flags-six.test.cjs
+      - name: Verify room traffic and projection request coalescing
+        run: node --test next/night-perf.test.mjs next/projection-reads.test.mjs
       - name: Validate new PostgreSQL migration syntax (no production writes)
         run: |
           python -m pip install --quiet pglast

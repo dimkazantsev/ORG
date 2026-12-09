@@ -207,14 +207,17 @@ function updateConnectionHealth(connected){
   delete input.dataset.connectionHold;
  }
 }
-function cleanupRoom(){if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
-function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.channel.topic==='realtime:org-next-'+code)return;if(ctx.channel)ctx.client.removeChannel(ctx.channel);
+function cleanupRoom(){window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
+function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.channel.topic==='realtime:org-next-'+code)return;ctx.lastRealtimeStatus=null;const generation=ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;
+ const current=()=>ctx.roomCode===code&&ctx.roomChannelGeneration===generation;
+ if(ctx.channel)ctx.client.removeChannel(ctx.channel);
  ctx.channel=ctx.client.channel('org-next-'+code,{config:{broadcast:{ack:false}}})
- .on('broadcast',{event:'phase'},()=>scheduleRefresh(350+Math.floor(Math.random()*850)))
- .on('broadcast',{event:'team'},()=>scheduleRefresh(500+Math.floor(Math.random()*1000)))
- .on('broadcast',{event:'answer'},()=>{if(ctx.mode==='studio')scheduleRefresh(1300)})
+ .on('broadcast',{event:'phase'},()=>{if(current())scheduleRefresh(350+Math.floor(Math.random()*850))})
+ .on('broadcast',{event:'team'},()=>{if(current())scheduleRefresh(500+Math.floor(Math.random()*1000))})
+ .on('broadcast',{event:'answer'},()=>{if(current()&&ctx.mode==='studio')scheduleRefresh(1300)})
  .subscribe((status,error)=>{
-   if(code!==ctx.roomCode)return;
+   if(!current())return;
+   ctx.lastRealtimeStatus=status;
    if(status==='SUBSCRIBED')scheduleRefresh(250+Math.floor(Math.random()*450));
    else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){
     // Supabase handles WS reconnection. HTTP state polling remains authoritative.
@@ -231,13 +234,20 @@ function signal(event){
    channel.postMessage({event,code:ctx.roomCode}); channel.close();
  }
 }
-function scheduleRefresh(delay=800){if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=setTimeout(()=>refreshRoom(false),delay)}
+function scheduleRefresh(delay=800){
+  if(!ctx.roomCode)return;
+ // Coalesce notifications without extending the first pending deadline.
+ if(ctx.refreshTimer)return;
+ const code=ctx.roomCode;
+ ctx.refreshTimer=setTimeout(()=>{ctx.refreshTimer=null;if(code===ctx.roomCode)refreshRoom(false)},delay);
+}
 async function refreshRoom(showError=true,{queueIfChecking=true}={}){
  if(!ctx.roomCode||!ctx.client)return;
  if(!navigator.onLine){updateConnectionHealth(false);return null;}
  // Keep one request in flight. Events received during it request one fresh read,
  // rather than being lost until the next poll. A periodic poll is not an event.
  if(ctx.refreshPromise){if(queueIfChecking)ctx.refreshQueued=true;return ctx.refreshPromise;}
+ if(ctx.refreshTimer){clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;}
  ctx.refreshing=true;
  const task=(async()=>{
   let latest=null;
@@ -797,21 +807,22 @@ function recentRoomReadDelay(state,now,cadence){
  if(state.mode!=='game'||state.roomCode!==state.lastRefreshCode||
     state.connectionEpoch!==state.lastRefreshEpoch||state.reconnectRequiresState||state.snapshotFailures)return 0;
  const age=now-state.lastRefresh;
- return age>=0&&age<1600?Math.max(0,cadence-age):0;
+ return age>=0&&age<cadence?cadence-age:0;
 }
 function roomPollOffset(random=Math.random){return Math.floor(Math.max(0,Math.min(0.999999,Number(random())||0))*20000)}
 // A deadline can trigger at most one eager read per phase/client.
 // The normal staggered poll remains the fallback if Realtime disconnects.
-function scheduleDeadlineRefresh(delay=700){
+function deadlinePhaseKey(r){return r?[r.code,r.index,r.phase,r.activity?.type||'',r.ends_at||''].join(':'):null;}
+ function scheduleDeadlineRefresh(delay=700){
  const r=ctx.room;
  if(!r||!ctx.roomCode||ctx.connectionStale)return;
- const key=[r.code,r.index,r.phase,r.activity?.type||'',r.ends_at||''].join(':');
+ const key=deadlinePhaseKey(r);
  if(ctx.deadlineRefreshKey===key)return;
  ctx.deadlineRefreshKey=key;
  if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);
  ctx.releaseTimer=setTimeout(()=>{
   ctx.releaseTimer=null;
-  if(ctx.roomCode===r.code&&navigator.onLine)refreshRoom(false);
+  if(ctx.roomCode===r.code&&deadlinePhaseKey(ctx.room)===key&&!ctx.room?.paused&&!ctx.connectionStale&&navigator.onLine)refreshRoom(false);
  },delay+Math.floor(Math.random()*1500));
 }
 function updateClocks(){
@@ -974,7 +985,12 @@ function attach(){q('#logoHome').addEventListener('click',home);
   // watchdog, but don't duplicate that traffic at question cadence.
   const mini=room?.phase==='intermission'&&room.activity?.type!=='card_intro'&&['russia_map','rocket','blitz','tug','captain','sequence_memory'].includes(room.activity?.settings?.arcade_mode);
   const quiet=room?.phase==='question'&&room.has_answer&&!room.paused;
-  const delay=(noise?14500:mini?10500:quiet?8500:active?5400:13000)+Math.floor(Math.random()*(noise?3500:mini||quiet?2500:active?1800:3500));
+  // Server broadcasts phase changes (including the last accepted answer).
+  // Slow the heavy snapshot only for a timed ordinary question with a
+  // subscribed socket; keep the original cadence for cinema, paused,
+  // mini-game and disconnected states. Deadline checks remain independent.
+  const liveQuestion=ctx.lastRealtimeStatus==='SUBSCRIBED'&&!ctx.connectionStale&&!ctx.reconnectRequiresState&&room?.phase==='question'&&!!room.ends_at&&!room.paused;
+  const delay=(noise?14500:mini?10500:liveQuestion?(quiet?16000:11500):quiet?8500:active?5400:13000)+Math.floor(Math.random()*(noise?3500:liveQuestion?2500:mini||quiet?2500:active?1800:3500));
   const tick=()=>{
    if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer){
     const defer=recentRoomReadDelay(ctx,Date.now(),delay);

@@ -81,18 +81,18 @@ window.QwizArcade=(()=>{
   '<div class="arcade-alert" role="status" aria-live="polite" data-arcade-alert>Подключаем результаты…</div><div class="arcade-badges" data-arcade-badges></div><section class="arcade-vote" data-arcade-vote hidden></section></div>'+
   (kind==='screen'?'<section class="arcade-vote-projection" data-arcade-vote-screen hidden role="region" aria-label="Голосование за бонус или штраф"></section>':'');
  }
- function stop(kind){const tr=ui[kind];if(!tr)return;if(tr.interval)clearTimeout(tr.interval);if(tr.clock)clearInterval(tr.clock);if(tr.flushTimer)clearTimeout(tr.flushTimer);if(tr.finalRefreshTimer)clearTimeout(tr.finalRefreshTimer);if(tr.messageTimer)clearTimeout(tr.messageTimer);if(tr.voteTimer)clearTimeout(tr.voteTimer);window.QwizSecretCode?.stop(tr);if(tr.onClick)tr.root?.removeEventListener('click',tr.onClick);if(tr.onPointerDown)tr.root?.removeEventListener('pointerdown',tr.onPointerDown);if(tr.memory)tr.memory.runId+=1;if(tr.voteDialog){if(tr.voteDialog.open)tr.voteDialog.close();tr.voteDialog.remove();tr.voteDialog=null;}tr.closed=true;ui[kind]=null;}
+ function stop(kind){const tr=ui[kind];if(!tr)return;tr.closed=true;tr.readController?.abort();if(tr.interval)clearTimeout(tr.interval);if(tr.clock)clearInterval(tr.clock);if(tr.flushTimer)clearTimeout(tr.flushTimer);if(tr.finalRefreshTimer)clearTimeout(tr.finalRefreshTimer);if(tr.messageTimer)clearTimeout(tr.messageTimer);if(tr.voteTimer)clearTimeout(tr.voteTimer);window.QwizSecretCode?.stop(tr);if(tr.onClick)tr.root?.removeEventListener('click',tr.onClick);if(tr.onPointerDown)tr.root?.removeEventListener('pointerdown',tr.onPointerDown);if(tr.memory)tr.memory.runId+=1;if(tr.voteDialog){if(tr.voteDialog.open)tr.voteDialog.close();tr.voteDialog.remove();tr.voteDialog=null;}tr.closed=true;ui[kind]=null;}
  async function fetchState(tr){if(tr.closed||tr.fetching||!navigator.onLine)return;tr.fetching=true;const id=tr.key;
   try{
    // Abort a stalled snapshot read; otherwise 'fetching' could stay true forever.
-   const ac=new AbortController();
+   const ac=new AbortController();tr.readController=ac;
    const query=tr.client.rpc('qwiz_party_arcade',{p_code:tr.code});
    const request=typeof query?.abortSignal==='function'?query.abortSignal(ac.signal):query;
    let timeout;
    let result;
    try{result=await Promise.race([request,new Promise((_,reject)=>{
     timeout=setTimeout(()=>{ac.abort();reject(Error('Сервер не ответил за 9 секунд'));},9000);
-   })]);}finally{clearTimeout(timeout);}
+   })]);}finally{clearTimeout(timeout);if(tr.readController===ac)tr.readController=null;}
    const {data,error}=result;if(error)throw error;if(tr.closed||tr.key!==id)return;
    // A repeated mechanic in a later card is a new game, not a continuation
    // of the previous card's taps, question, selection or pending work.
@@ -103,7 +103,7 @@ window.QwizArcade=(()=>{
    }
    tr.failures=0;tr.lastRead=Date.now();tr.view=data;if(data.mode==='sequence_memory'&&data.secret_code)tr.secretState=data.secret_code;tr.offset=Date.parse(data.server_now)-Date.now();paint(tr);if(tr.kind==='player')paintWallet(data);
     if(tr.kind==='host')tr.observe?.();
-  }catch(e){tr.failures=(tr.failures||0)+1;const status=tr.root?.querySelector('[data-arcade-personal]');if(status)status.textContent='Связь с серверным таймером прервана. Повторяем подключение…';showMessage(tr,e.message||'Состояние игры недоступно',true);
+  }catch(e){if(tr.closed)return;tr.failures=(tr.failures||0)+1;const status=tr.root?.querySelector('[data-arcade-personal]');if(status)status.textContent='Связь с серверным таймером прервана. Повторяем подключение…';showMessage(tr,e.message||'Состояние игры недоступно',true);
     if(!tr.closed&&tr.kind==='host')tr.observe?.();
    }finally{tr.fetching=false}
  }
@@ -691,10 +691,15 @@ window.QwizArcade=(()=>{
   // Actions still refresh immediately. Transient failures back off, preserving the last view.
   const poll=()=>{if(tr.closed)return;const base=tr.view?.mode==='blitz'?(tr.kind==='player'?2400:3300):tr.view?.vote?.open?(tr.kind==='player'?2400:3200):tr.kind==='player'?6200:tr.kind==='screen'?4800:tr.observe?5500:7000;
    const retry=Math.min(20000,base*Math.pow(1.6,Math.min(tr.failures||0,4)));
-   tr.interval=setTimeout(async()=>{if(tr.closed)return;
-    if(navigator.onLine&&document.visibilityState!=='hidden'&&Date.now()-(tr.lastRead||0)>=Math.min(base/2,2200))await fetchState(tr);
+   const tick=async()=>{if(tr.closed)return;
+    if(navigator.onLine&&document.visibilityState!=='hidden'){
+     const age=Date.now()-(tr.lastRead||0);
+     if(!tr.failures&&tr.lastRead&&age>=0&&age<base){tr.interval=setTimeout(tick,base-age);return;}
+     await fetchState(tr);
+    }
     poll();
-   },retry+Math.floor(Math.random()*900));};
+   };
+   tr.interval=setTimeout(tick,retry+Math.floor(Math.random()*900));};
   fetchState(tr);poll();window.QwizSecretCode?.start(tr);
   tr.clock=setInterval(()=>tick(tr),mode==='rocket'?250:500);
  }

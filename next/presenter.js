@@ -649,6 +649,7 @@ async function refresh({queueIfChecking=true}={}){
  if(!ctx.client||!room)return;
  // Never discard a live phase update that arrives while a slow poll is pending.
  if(ctx.checking){if(queueIfChecking)ctx.refreshQueued=true;return;}
+ if(presenterEventTimer){clearTimeout(presenterEventTimer);presenterEventTimer=null;}
  ctx.checking=true;
  try{
   const sentAt=Date.now(),controller=new AbortController();
@@ -669,7 +670,7 @@ async function refresh({queueIfChecking=true}={}){
 }
 let presenterEventTimer=null;
 function scheduleProjectionRefresh(){
- if(presenterEventTimer)clearTimeout(presenterEventTimer);
+ if(presenterEventTimer)return;
  presenterEventTimer=setTimeout(()=>{presenterEventTimer=null;refresh();},250+Math.floor(Math.random()*350));
 }
 const projectionPollMs=6500;
@@ -680,13 +681,20 @@ function scheduleProjectionPoll(delay=projectionPollMs){
    if(window.QwizNoiseRound?.isNoise(ctx.last)&&window.QwizNoiseRound.healthy('screen',room)&&age<14000){scheduleProjectionPoll(Math.min(projectionPollMs,14000-age));return;}
    // A successful fresh read already covered this timer tick. Keep the
    // fallback deadline anchored to that snapshot, not to the skipped tick.
-   if(age>=0&&age<3000){scheduleProjectionPoll(projectionPollMs-age);return;}
+   if(age>=0&&age<projectionPollMs){scheduleProjectionPoll(projectionPollMs-age);return;}
    void refresh({queueIfChecking:false});
   }
   scheduleProjectionPoll(projectionPollMs+Math.floor(Math.random()*900));
  },delay);
 }
-function subscribe(){if(ctx.channel)ctx.client.removeChannel(ctx.channel);
+function refreshProjectionDeadline(s){
+  if(!s||s.paused||!s.ends_at||!navigator.onLine)return;
+  const key=[s.code,s.room_id,s.index,s.phase,s.activity?.type||'',s.ends_at].join(':');
+  if(ctx.deadlineReadKey===key)return;
+  ctx.deadlineReadKey=key;
+  refresh();
+ }
+ function subscribe(){if(ctx.channel?.topic==='realtime:org-next-'+room)return;if(ctx.channel)ctx.client.removeChannel(ctx.channel);if(ctx.local){ctx.local.close();ctx.local=null;}
  ctx.channel=ctx.client.channel('org-next-'+room,{config:{broadcast:{ack:false}}});
  for(const event of ['phase','team'])ctx.channel.on('broadcast',{event},scheduleProjectionRefresh);
  ctx.channel.subscribe(status=>{
@@ -723,10 +731,10 @@ async function init(){
  setInterval(()=>{
   const s=ctx.last;if(!s||document.hidden)return;
    syncQuestionAudio();
-  if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0&&Date.now()-ctx.lastReleaseAttempt>2600){ctx.lastReleaseAttempt=Date.now();refresh()}}
+  if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0)refreshProjectionDeadline(s)}
   if((s.phase==='countdown'||(s.phase==='intermission'&&['card_intro','intro'].includes(s.activity?.type)))&&!s.paused){
    const n=seconds(s.ends_at);if($('countdownNumber'))$('countdownNumber').textContent=n;
-   if(n===0&&Date.now()-ctx.lastReleaseAttempt>2500){ctx.lastReleaseAttempt=Date.now();refresh()}
+   if(n===0)refreshProjectionDeadline(s)
   }
  },200);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
