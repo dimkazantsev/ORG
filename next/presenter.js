@@ -687,7 +687,14 @@ function scheduleProjectionPoll(delay=projectionPollMs){
   scheduleProjectionPoll(projectionPollMs+Math.floor(Math.random()*900));
  },delay);
 }
-function subscribe(){if(ctx.channel?.topic==='realtime:org-next-'+room)return;if(ctx.channel)ctx.client.removeChannel(ctx.channel);if(ctx.local){ctx.local.close();ctx.local=null;}
+function refreshProjectionDeadline(s){
+  if(!s||s.paused||!s.ends_at||!navigator.onLine)return;
+  const key=[s.code,s.room_id,s.index,s.phase,s.activity?.type||'',s.ends_at].join(':');
+  if(ctx.deadlineReadKey===key)return;
+  ctx.deadlineReadKey=key;
+  refresh();
+ }
+ function subscribe(){if(ctx.channel?.topic==='realtime:org-next-'+room)return;if(ctx.channel)ctx.client.removeChannel(ctx.channel);if(ctx.local){ctx.local.close();ctx.local=null;}
  ctx.channel=ctx.client.channel('org-next-'+room,{config:{broadcast:{ack:false}}});
  for(const event of ['phase','team'])ctx.channel.on('broadcast',{event},scheduleProjectionRefresh);
  ctx.channel.subscribe(status=>{
@@ -724,10 +731,10 @@ async function init(){
  setInterval(()=>{
   const s=ctx.last;if(!s||document.hidden)return;
    syncQuestionAudio();
-  if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0&&Date.now()-ctx.lastReleaseAttempt>2600){ctx.lastReleaseAttempt=Date.now();refresh()}}
+  if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0)refreshProjectionDeadline(s)}
   if((s.phase==='countdown'||(s.phase==='intermission'&&['card_intro','intro'].includes(s.activity?.type)))&&!s.paused){
    const n=seconds(s.ends_at);if($('countdownNumber'))$('countdownNumber').textContent=n;
-   if(n===0&&Date.now()-ctx.lastReleaseAttempt>2500){ctx.lastReleaseAttempt=Date.now();refresh()}
+   if(n===0)refreshProjectionDeadline(s)
   }
  },200);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
