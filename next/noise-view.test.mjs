@@ -24,3 +24,14 @@ test('Rank presentation preserves ties, separates zero from absent and rejects i
  assert.deepEqual(JSON.parse(JSON.stringify(rows.map(x=>[x.id,x.place,x.score]))),[['b',1,80],['a',1,80],['c',3,0],['d',null,null],['e',null,null]]);
  assert.equal(n.rankRows(null).length,0);
 });
+
+test('Equalizer distinguishes local samples, preview, idle devices and blocked phases',()=>{
+ const st={phase:'measure'};
+ assert.equal(n.meterMode({role:'screen',micState:'off'},st,false),'idle');
+ assert.equal(n.meterMode({role:'player',micState:'ready'},st,false),'local');
+ assert.equal(n.meterMode({role:'host',micState:'ready',error:true},st,false),'idle');
+ assert.equal(n.meterMode({preview:true},st,false),'preview');
+ assert.equal(n.meterMode({micState:'ready'},{phase:'calibration'},false),'local');
+ assert.equal(n.meterMode({micState:'ready'},st,true),'hidden');
+ assert.equal(n.meterMode({micState:'ready'},{phase:'results'},false),'hidden');
+});

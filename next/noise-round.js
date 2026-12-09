@@ -61,17 +61,24 @@ globalThis.QwizNoiseRound=(()=>{
     ['Тишина','Не разговаривайте и не перемещайте устройства.'],['Тихий фон','Определяем относительный порог тишины.'],['Далее','Замер начнётся автоматически.']
    ]},clockLabel:'ДО НАЧАЛА',eyebrow:'КВИЗ-ПРИЗ · КАЛИБРОВКА',foot:'Сохраняйте тишину до конца игры.'};
  }
- function markup(role='player'){return '<section class="noise-round arcade-shell arcade-'+role+(role==='screen'?' arcade-projection':'')+'" aria-label="Шум и гам"><header class="arcade-head"><div><span class="arcade-kicker">КВИЗ-ПРИЗ · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>Шум и гам</h2></div><span class="arcade-countdown"><strong data-noise-clock>—</strong><small> сек.</small></span></header><p class="arcade-lead noise-mode" data-noise-mode></p><div class="arcade-scene noise-scene"><div class="noise-symbol">'+micIcon+'</div><span class="arcade-kicker noise-phase" data-noise-phase role="status">СИНХРОНИЗАЦИЯ</span><h3 data-noise-title>Подключаем игру</h3><p class="noise-detail" data-noise-detail></p><p class="noise-hint" data-noise-hint></p><div class="noise-visual" data-noise-visual hidden><div class="noise-meter-label"><span data-noise-meter-label>Локальный уровень</span><span>Порог</span></div><div class="noise-meter" aria-hidden="true">'+Array.from({length:12},()=>'<i></i>').join('')+'</div><p class="noise-live" data-noise-live></p></div></div>'+controls()+'</section>';}
+ const meterMarkup=()=> '<div class="noise-visual" data-noise-visual hidden><div class="noise-meter-label"><span data-noise-meter-label>Локальный уровень</span><span data-noise-threshold>Порог</span></div><div class="noise-meter" aria-hidden="true">'+Array.from({length:12},()=>'<i></i>').join('')+'</div><p class="noise-live" data-noise-live></p></div>';
+ function meterMode(v,st,blocked){
+  if(blocked||!['permission','calibration','measure'].includes(st.phase))return 'hidden';
+  if(v.preview)return 'preview';
+  if(v.micState==='ready'&&!v.error)return 'local';
+  return st.phase==='permission'?'hidden':'idle';
+ }
+ function markup(role='player'){return '<section class="noise-round arcade-shell arcade-'+role+(role==='screen'?' arcade-projection':'')+'" aria-label="Шум и гам"><header class="arcade-head"><div><span class="arcade-kicker">КВИЗ-ПРИЗ · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>Шум и гам</h2></div><span class="arcade-countdown"><strong data-noise-clock>—</strong><small> сек.</small></span></header><p class="arcade-lead noise-mode" data-noise-mode></p><div class="arcade-scene noise-scene"><div class="noise-symbol">'+micIcon+'</div><span class="arcade-kicker noise-phase" data-noise-phase role="status">СИНХРОНИЗАЦИЯ</span><h3 data-noise-title>Подключаем игру</h3><p class="noise-detail" data-noise-detail></p><p class="noise-hint" data-noise-hint></p>'+meterMarkup()+'</div>'+controls()+'</section>';}
  function resultsMarkup(role){
   const screen=role==='screen';
-  return '<section class="noise-round '+(screen?'projection-round-results':'round-results-page is-arcade')+'" aria-label="Итоги мини-игры"><span class="'+(screen?'projection-eyebrow':'eyebrow')+'" data-noise-phase>ИТОГИ</span><h1 data-noise-title>Итоги мини-игры</h1><p class="round-results-note">Шум и гам · процент тишины</p><div class="round-self-summary noise-self" data-noise-self hidden></div><div class="'+(screen?'projection-round-columns':'round-results-grid')+' noise-result-columns"><section aria-label="Результаты команд"><h2>Команды <small>· % тишины</small></h2><div data-noise-ranks></div></section></div><p class="'+(screen?'':'round-results-next')+'">Следующий этап через <strong data-noise-clock>—</strong> сек.</p></section>';
+  return '<section class="noise-round '+(screen?'projection-round-results':'round-results-page is-arcade')+'" aria-label="Итоги мини-игры"><span class="'+(screen?'projection-eyebrow':'eyebrow')+'" data-noise-phase>ИТОГИ</span><h1 data-noise-title>Итоги мини-игры</h1><p class="round-results-note">Шум и гам · процент тишины</p><div class="round-self-summary noise-self" data-noise-self hidden></div><div class="'+(screen?'projection-round-columns':'round-results-grid')+' noise-result-columns"><section aria-label="Результаты команд"><h2>Команды <small>· % тишины</small></h2><div data-noise-ranks></div></section></div><p class="noise-next '+(screen?'':'round-results-next')+'">Следующий этап через <strong data-noise-clock>—</strong> сек.</p></section>';
  }
  function text(node,value){if(node&&node.textContent!==value)node.textContent=value;}
  function hidden(node,value){if(node)node.hidden=value;}
  function bind(v){
   const $=x=>v.root.querySelector('[data-noise-'+x+']');
   for(const k of ['clock','mode','phase','title','detail','hint','visual','live','allow','status','ranks','self'])v[k]=$(k);
-  v.meterLabel=$('meter-label');v.bars=[...v.root.querySelectorAll('.noise-meter i')];
+  v.meterLabel=$('meter-label');v.threshold=$('threshold');v.bars=[...v.root.querySelectorAll('.noise-meter i')];
   v.allow?.addEventListener('click',()=>void consent(v));
  }
  function scene(v,key,d){
@@ -85,7 +92,7 @@ globalThis.QwizNoiseRound=(()=>{
    root.querySelector('.mini-rules-timer strong').setAttribute('data-noise-clock','');
    root.querySelector('.mini-rules-title>span').setAttribute('data-noise-phase','');
    root.querySelector('.mini-rules-title h1').setAttribute('data-noise-title','');
-   root.insertAdjacentHTML('beforeend',controls());
+   root.insertAdjacentHTML('beforeend',(key==='rules'?'':meterMarkup())+controls());
   }else template.innerHTML=key==='results'?resultsMarkup(v.role):markup(v.role);
   const next=template.content.firstElementChild;next.dataset.role=v.role;
   v.root.replaceWith(next);v.root=next;v.scene=key;v.ranking=undefined;bind(v);
@@ -119,10 +126,14 @@ globalThis.QwizNoiseRound=(()=>{
    onState(state){v.micState=state;if(['hidden','interrupted'].includes(state))capture.invalidate(Date.now()+v.offset);},
    onSample(frame){
     if(v.closed||v.capture!==capture)return;
-    const level=capture.add(frame,performance.timeOrigin+frame.end+v.offset);if(!level)return;
+    const measured=capture.add(frame,performance.timeOrigin+frame.end+v.offset);
+    const setup=v.snapshot&&['rules','permission','calibration'].includes(phase(v).phase);
+    // Setup uses local signal strength only, without changing scoring.
+    const level=measured||(setup&&Number.isFinite(frame.power)&&frame.power>=0?{relativeDb:Math.max(-70,10*Math.log10(Math.max(1e-10,frame.power))),loud:false,setup:true}:null);
+    if(!level)return;
     v.levels.push(level);v.levels.splice(0,Math.max(0,v.levels.length-12));
-    v.bars.forEach((bar,i)=>{const x=v.levels[i+v.levels.length-12];bar.style.setProperty('--level',x?Math.min(1,Math.max(.08,.5+(x.relativeDb-3)/26)):.08);bar.classList.toggle('is-loud',!!x?.loud);});
-    text(v.live,level.loud?'Выше порога тишины':'В пределах тихого фона');
+    v.bars.forEach((bar,i)=>{const x=v.levels[i+v.levels.length-12];bar.style.setProperty('--level',x?Math.min(1,Math.max(.08,x.setup?(x.relativeDb+70)/70:.5+(x.relativeDb-3)/26)):.08);bar.classList.toggle('is-loud',!!x?.loud);});
+    text(v.live,level.setup?'Локальный сигнал микрофона':level.loud?'Выше порога тишины':'В пределах тихого фона');
    },
   });v.mic=mic;
   if(!await mic.start()||v.closed||v.mic!==mic)return;
@@ -192,12 +203,22 @@ globalThis.QwizNoiseRound=(()=>{
   if(!setup)text(v.title,paused?'Игра на паузе':d.cancelled?'Нет зачёта':ending?'Итоги мини-игры':p.title);
   text(v.detail,paused?'Замер прерван. Дождитесь продолжения игры.':d.cancelled?'Результаты этой попытки не засчитываются.':p.detail);
   text(v.hint,blocked?'':p.hint);
-  const showMeter=!blocked&&st.phase==='measure'&&(v.preview||v.micState==='ready');
-  hidden(v.visual,!showMeter);
-  text(v.meterLabel,v.preview?'Демонстрация':d.mode==='hall'&&v.role==='host'&&v.claimed?'Зачётный микрофон':'Локальный уровень');
-  if(v.preview&&showMeter){
-   for(const [i,bar] of v.bars.entries()){bar.style.setProperty('--level',i===7?.8:.15+(i*7%11)/40);bar.classList.toggle('is-loud',i===7);}
-   text(v.live,'Пример уровня относительно порога');
+  const meter=meterMode(v,st,blocked);
+  hidden(v.visual,meter==='hidden');
+  if(v.visual){
+   const changed=v.visual.dataset.meterMode!==meter;
+   v.visual.dataset.meterMode=meter;
+   if(changed&&meter!=='local')resetMeter(v);
+   const measuring=st.phase==='measure';
+   text(v.meterLabel,meter==='preview'?'Демонстрация':meter==='idle'?'Эквалайзер':d.mode==='hall'&&v.role==='host'&&v.claimed?'Зачётный микрофон':'Локальный уровень');
+   text(v.threshold,measuring&&meter!=='idle'?'Порог тишины':'');
+   v.visual.classList.toggle('has-threshold',measuring&&meter!=='idle');
+   if(meter==='preview'){
+    for(const [i,bar] of v.bars.entries()){bar.style.setProperty('--level',i===7?.8:.15+(i*7%11)/40);bar.classList.toggle('is-loud',measuring&&i===7);}
+    text(v.live,measuring?'Пример уровня относительно порога':'Пример сигнала микрофона');
+   }else if(meter==='idle'){
+    text(v.live,v.role==='screen'||v.role==='host'&&d.mode==='devices'?'Замер на устройствах · без передачи уровня звука':'Нет локального сигнала микрофона');
+   }
   }
   hidden(v.allow,v.preview||blocked||v.error||!!v.mic||!canConsent(v.role,d.mode,st.phase));
   text(v.allow,d.mode==='hall'&&v.role==='player'?'Включить личный индикатор':'Включить микрофон');
@@ -210,5 +231,5 @@ globalThis.QwizNoiseRound=(()=>{
   }
   hidden(v.ranks,!ending||paused);if(ending&&!paused&&v.ranks)renderRanks(v,d);
  }
- return Object.freeze({isNoise,mount,stop,markup,presentation,rankRows,canConsent});
+ return Object.freeze({isNoise,mount,stop,markup,presentation,rankRows,canConsent,meterMode});
 })();

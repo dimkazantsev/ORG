@@ -421,7 +421,7 @@ function questionScene(state){
   // Grow sparse slides for TVs; shrink only when actual content would overflow.
   const ideal=Math.min(availW/Math.max(1,m.w),availH/Math.max(1,m.h));
   // UHD screens need proportionally larger slide elements, not a tiny 1080p island.
-  const maxGrow=window.innerWidth>=3800?3.0:window.innerWidth>=2500?2.0:sparse?1.26:1.07;
+  const maxGrow=scene.matches('.noise-round')?1:window.innerWidth>=3800?3.0:window.innerWidth>=2500?2.0:sparse?1.26:1.07;
   let zoom=Math.min(maxGrow,Math.max(.08,ideal));
   scene.style.zoom=String(zoom);
   // Browser zoom may alter line wrapping. Check real dimensions and shrink a second time.
