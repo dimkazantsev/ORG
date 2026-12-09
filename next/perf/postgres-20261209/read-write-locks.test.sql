@@ -23,8 +23,10 @@ BEGIN
   IF public.qwiz_party_state_read(v_code)->>'phase'<>'countdown' THEN RAISE EXCEPTION 'Player read changed phase'; END IF;
   IF public.qwiz_party_projection_read(v_code)->>'phase'<>'countdown' THEN RAISE EXCEPTION 'Projector read changed phase'; END IF;
   IF (SELECT phase FROM public.org_next_rooms WHERE id=v_room)<>'countdown' THEN RAISE EXCEPTION 'Read changed DB phase'; END IF;
+  IF public.qwiz_party_state_read(v_code)#>>'{_transition,action}'<>'tick' OR public.qwiz_party_projection_read(v_code)#>>'{_transition,action}'<>'tick' THEN RAISE EXCEPTION 'Expired countdown hint missing'; END IF;
   IF NOT public.qwiz_tick(v_code) THEN RAISE EXCEPTION 'Explicit tick failed'; END IF;
   v_snapshot:=public.qwiz_party_state_read(v_code);
+  IF v_snapshot#>>'{_transition,action}'<>'none' THEN RAISE EXCEPTION 'Unexpected tick during active question'; END IF;
   IF v_snapshot->>'phase'<>'question' OR v_snapshot->'question' ? 'correct' OR v_snapshot->'question' ? 'solution' THEN RAISE EXCEPTION 'Question snapshot/redaction invalid'; END IF;
   IF (public.qwiz_party_projection_read(v_code)->'question') ? 'correct' THEN RAISE EXCEPTION 'Public solution leaked'; END IF;
   FOR j IN 0..12 LOOP
