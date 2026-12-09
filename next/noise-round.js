@@ -6,6 +6,40 @@ globalThis.QwizNoiseRound=(()=>{
  const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
  const captions={waiting:'СИНХРОНИЗАЦИЯ',rules:'ПРАВИЛА',permission:'ПОДГОТОВКА',calibration:'КАЛИБРОВКА',measure:'ИДЁТ ЗАМЕР',change:'СМЕНА КОМАНД',settle:'ПРОВЕРКА РЕЗУЛЬТАТОВ',results:'ИТОГИ',done:'ЭТАП ЗАВЕРШЁН'};
  const steps=['rules','permission','calibration','measure','results'];
+ // Local clock drives the scene. The lightweight RPC only verifies the attempt,
+ // pause/cancel state and final scores. Spread requests between clients.
+ function pollDelay(v,now,random=Math.random){
+  const jitter=Math.floor(random()*900);
+  if(v.preview)return v.schedule?(now>=v.schedule.results?650:Math.min(2000,Math.max(300,v.schedule.results-now))):850;
+  if(v.failures)return Math.min(12000,1500*2**Math.min(3,v.failures-1))+jitter;
+  if(v.missing&&v.snapshot)return null;
+  if(!v.schedule)return 1000+jitter;
+  const d=v.snapshot,s=v.schedule;
+  if(d?.paused||v.pauseHint)return 4000+jitter;
+  if(now>=s.done)return null;
+  if(now>=s.results)return Array.isArray(d?.rating)?null:1000+jitter;
+  // Always make a read just after the authoritative result boundary.
+  return Math.min(4500+jitter,Math.max(250,s.results-now+150+Math.floor(random()*650)));
+ }
+ function healthy(role,code){
+  const v=views.get(role);
+  return !!(v&&!v.closed&&!v.preview&&v.code===code&&v.snapshot&&!v.error&&!v.missing&&!v.pauseHint&&!v.snapshot.paused&&serverNow(v)<v.schedule.done&&
+    (Date.now()-v.lastGood<11000||Array.isArray(v.snapshot.rating)));
+ }
+ function boundary(v,kind){
+  if(v.preview||v.boundary===kind)return;
+  v.boundary=kind;
+  document.dispatchEvent(new CustomEvent('qwiz-noise-boundary',{detail:{role:v.role,code:v.code,kind}}));
+ }
+ function queuePoll(v,delay){
+  clearTimeout(v.poll);v.poll=null;
+  if(v.closed||delay==null)return;
+  v.poll=setTimeout(()=>{v.poll=null;void poll(v);},delay);
+ }
+ function wake(v){
+  if(v.closed||v.preview||v.polling)return;
+  queuePoll(v,150+Math.floor(Math.random()*350));
+ }
  const statuses={off:'',requesting:'Подтвердите доступ в браузере',ready:'Микрофон включён. Аудио не записывается.',denied:'Доступ не предоставлен. Замер не засчитывается.',unavailable:'Микрофон недоступен. Замер не засчитывается.',hidden:'Вкладка скрыта. Замер прерван.',interrupted:'Микрофон отключён. Замер прерван.'};
  const canConsent=(role,mode,phase)=>role!=='screen'&&(role!=='host'||mode==='hall')&&['rules','permission'].includes(phase);
  function presentation(role,d,st,teamId){
@@ -43,7 +77,7 @@ globalThis.QwizNoiseRound=(()=>{
  }
  function stop(role){
   const v=views.get(role);if(!v)return;
-  views.delete(role);v.closed=true;clearTimeout(v.poll);clearInterval(v.ticker);v.mic?.destroy();
+  views.delete(role);v.closed=true;clearTimeout(v.poll);clearInterval(v.ticker);v.pollController?.abort();document.removeEventListener('visibilitychange',v.visibility);v.mic?.destroy();
  }
  const micIcon='<svg viewBox="0 0 96 96" fill="none" aria-hidden="true"><rect x="35" y="12" width="26" height="44" rx="13" fill="#e8dfff" stroke="currentColor" stroke-width="3"/><path d="M25 44v3a23 23 0 0 0 46 0v-3M48 70v14m-14 0h28" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M13 38v13m70-13v13" stroke="#b28ef2" stroke-width="3" stroke-linecap="round"/></svg>';
  const controls=()=>'<button class="noise-allow primary" type="button" data-noise-allow hidden>Включить микрофон</button><p class="arcade-alert noise-status" data-noise-status role="status" hidden></p>';
@@ -92,7 +126,7 @@ globalThis.QwizNoiseRound=(()=>{
   return '<section class="noise-round '+(screen?'projection-round-results':'round-results-page is-arcade')+'" aria-label="Итоги мини-игры"><span class="'+(screen?'projection-eyebrow':'eyebrow')+'" data-noise-phase>ИТОГИ</span><h1 data-noise-title>Итоги мини-игры</h1><p class="round-results-note">Шум и гам · процент тишины</p><div class="round-self-summary noise-self" data-noise-self hidden></div><div class="'+(screen?'projection-round-columns':'round-results-grid')+' noise-result-columns"><section aria-label="Результаты команд"><h2>Команды <small>· % тишины</small></h2><div data-noise-ranks></div></section></div><p class="noise-next '+(screen?'':'round-results-next')+'">Следующий этап через <strong data-noise-clock>—</strong> сек.</p></section>';
  }
  function text(node,value){if(node&&node.textContent!==value)node.textContent=value;}
- function hidden(node,value){if(node)node.hidden=value;}
+ function hidden(node,value){if(node&&node.hidden!==value)node.hidden=value;}
  function bind(v){
   const $=x=>v.root.querySelector('[data-noise-'+x+']');
   for(const k of ['clock','mode','phase','title','detail','hint','visual','live','allow','status','ranks','self'])v[k]=$(k);
@@ -119,17 +153,26 @@ globalThis.QwizNoiseRound=(()=>{
  function mount(role,el,s,client){
   if(!isNoise(s)||!el||!client){stop(role);return false;}
   const marker=s.activity.settings._noise_attempt||'pending';let v=views.get(role);
-  if(v?.el===el&&v.marker===marker&&v.code===s.code&&el.contains(v.root)){v.pauseHint=!!s.paused;v.teamId=s.me?.team_id;return true;}
+  if(v?.el===el&&v.marker===marker&&v.code===s.code&&el.contains(v.root)){const changed=v.pauseHint!==!!s.paused;v.pauseHint=!!s.paused;v.teamId=s.me?.team_id;if(changed)wake(v);return true;}
   stop(role);el.hidden=false;el.innerHTML=markup(role);
   const root=el.firstElementChild;
   root.dataset.role=role;
   v={role,el,root,marker,preview:!!s.activity.settings.noise_preview,code:s.code,teamId:s.me?.team_id,
-   scene:'live',levels:[],micState:'off',sent:new Set(),pending:new Map(),nextSend:new Map(),closed:false,offset:0,source:crypto.randomUUID(),client,pauseHint:!!s.paused};
+   scene:'live',levels:[],micState:'off',sent:new Set(),pending:new Map(),nextSend:new Map(),firstSend:new Map(),closed:false,offset:0,failures:0,lastGood:0,source:crypto.randomUUID(),client,pauseHint:!!s.paused};
   views.set(role,v);bind(v);
-  v.ticker=setInterval(()=>paint(v),100);void poll(v);return true;
+  v.visibility=()=>{if(!document.hidden)wake(v);};document.addEventListener('visibilitychange',v.visibility);
+  v.ticker=setInterval(()=>paint(v),250);void poll(v);return true;
  }
- async function request(v,method,data){
-  const r=await v.client.rpc(method,data);if(r?.error)throw Error(r.error.message||'Связь недоступна');return r?.data;
+ async function request(v,method,data,timeout=5000,controller=new AbortController()){
+  const query=v.client.rpc(method,data),abortable=typeof query?.abortSignal==='function';
+  const pending=abortable?query.abortSignal(controller.signal):query;
+  let timer;
+  try{
+   // Supabase's abortSignal cancels a stale HTTP request instead of leaving it
+   // running behind a retry. Preview fixtures are immediate, non-abortable promises.
+   const r=await Promise.race([pending,new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('timeout'));},timeout);})]);
+   if(r?.error)throw Error(r.error.message||'Связь недоступна');return r?.data;
+  }finally{clearTimeout(timer);}
  }
  function serverNow(v){return v.preview?Date.parse(v.snapshot.now):Date.now()+v.offset;}
  function phase(v){return QwizNoiseScore.phaseAt(v.schedule,serverNow(v));}
@@ -164,9 +207,11 @@ globalThis.QwizNoiseRound=(()=>{
   }
  }
  async function poll(v){
-  if(v.closed)return;const t0=Date.now();
+  if(v.closed||v.polling)return;
+  if(!v.preview&&(document.hidden||!navigator.onLine)){queuePoll(v,5000+Math.floor(Math.random()*1500));return;}
+  v.polling=true;const t0=Date.now(),controller=new AbortController();v.pollController=controller;
   try{
-   const data=await request(v,'qwiz_noise_snapshot',{p_code:v.code});if(v.closed)return;
+   const data=await request(v,'qwiz_noise_snapshot',{p_code:v.code},5000,controller);if(v.closed)return;
    if(data){
     const offset=Date.parse(data.now)-(t0+Date.now())/2,rtt=Date.now()-t0;
     // Lock the sample clock before calibration; changing it mid-measurement skips or duplicates bins.
@@ -174,26 +219,32 @@ globalThis.QwizNoiseRound=(()=>{
     if(fresh){v.bestRtt=Infinity;v.offset=0;}
     if(Number.isFinite(offset)&&(fresh||Date.now()+v.offset<(v.schedule?.calibration??Infinity)&&rtt<v.bestRtt)){v.offset=offset;v.bestRtt=rtt;}
     if(!v.snapshot||v.snapshot.attempt!==data.attempt||v.snapshot.start!==data.start){
-     if(v.snapshot){v.scene=null;v.mic?.destroy();v.mic=null;v.micState='off';v.sent.clear();v.pending.clear();v.nextSend.clear();v.claimed=false;v.note='';v.lastPhase=null;v.ranking=undefined;resetMeter(v);}
+     if(v.snapshot){v.scene=null;v.mic?.destroy();v.mic=null;v.micState='off';v.sent.clear();v.pending.clear();v.nextSend.clear();v.firstSend.clear();v.boundary=null;v.claimed=false;v.note='';v.lastPhase=null;v.ranking=undefined;resetMeter(v);}
      v.schedule=QwizNoiseScore.timeline(Date.parse(data.start),data.mode,data.teams.map(t=>t.id),data.seconds,data.settle_ms);
      v.capture=QwizNoiseCapture.create(v.schedule);
     }
-    v.snapshot=data;v.missing=false;
+    v.snapshot=data;v.missing=false;v.lastGood=Date.now();v.failures=0;
     if(data.paused||data.cancelled){v.capture.invalidate(serverNow(v));v.mic?.stop();}
-   }else{v.missing=true;if(v.snapshot){v.capture.invalidate(Date.now()+v.offset);v.mic?.stop();}}
+   }else{v.missing=true;if(v.snapshot){v.capture.invalidate(Date.now()+v.offset);v.mic?.stop();boundary(v,'missing');}}
    v.error=false;
-  }catch{v.error=true;}
-  finally{if(!v.closed){paint(v);v.poll=setTimeout(()=>void poll(v),v.schedule?(Date.now()+v.offset>=v.schedule.results?650:Math.min(2000,Math.max(300,v.schedule.results-(Date.now()+v.offset)))):850);}}
+  }catch{v.error=true;v.failures++;}
+  finally{
+   v.polling=false;v.pollController=null;
+   if(!v.closed){paint(v);queuePoll(v,pollDelay(v,Date.now()+v.offset));}
+  }
  }
  async function submit(v,slot){
   if(v.sent.has(slot.index)||v.pending.has(slot.index)||Date.now()<(v.nextSend.get(slot.index)||0)||v.preview||v.role==='screen'||v.role==='host'&&!v.claimed||v.role==='player'&&v.snapshot.mode!=='devices')return;
+  if(!navigator.onLine)return;
+  if(!v.firstSend.has(slot.index))v.firstSend.set(slot.index,Date.now()+Math.floor(Math.random()*450));
+  if(Date.now()<v.firstSend.get(slot.index))return;
   const counts=v.capture.snapshot(slot.index);if(!counts){v.note=v.capture.diagnostic?.(slot.index)||'Нет зачётного замера';return;}
-  const attempt=v.snapshot.attempt,token=Symbol();v.pending.set(slot.index,token);v.nextSend.set(slot.index,Date.now()+300);
-  let timer;try{
-   const accepted=await Promise.race([request(v,'qwiz_noise_submit',{p_attempt:attempt,p_slot:slot.index,p_quiet:counts.quiet,p_observed:counts.observed,p_instance:v.source}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),1200);})]);
+  const attempt=v.snapshot.attempt,token=Symbol();v.pending.set(slot.index,token);v.nextSend.set(slot.index,Date.now()+1200+Math.floor(Math.random()*450));
+  try{
+   const accepted=await request(v,'qwiz_noise_submit',{p_attempt:attempt,p_slot:slot.index,p_quiet:counts.quiet,p_observed:counts.observed,p_instance:v.source},2000);
    if(!v.closed&&v.snapshot.attempt===attempt){if(accepted===true){v.sent.add(slot.index);v.note='Замер принят сервером.';}else v.note='Ожидаем подтверждения замера сервером.';}
   }catch{if(!v.closed&&v.snapshot.attempt===attempt)v.note='Повторная отправка замера…';}
-  finally{clearTimeout(timer);if(v.pending.get(slot.index)===token)v.pending.delete(slot.index);}
+  finally{if(v.pending.get(slot.index)===token)v.pending.delete(slot.index);}
  }
  function renderRanks(v,d){
   const key=JSON.stringify([d.cancelled,d.rating,d.teams,v.teamId,v.note]);if(v.ranking===key)return;v.ranking=key;
@@ -213,8 +264,9 @@ globalThis.QwizNoiseRound=(()=>{
   if(!v.snapshot||v.missing){scene(v,'live');text(v.phase,v.error?'НЕТ СВЯЗИ':v.missing&&v.snapshot?'ЭТАП ЗАВЕРШЁН':'СИНХРОНИЗАЦИЯ');text(v.title,v.error?'Восстанавливаем связь':v.missing&&v.snapshot?'Ожидаем следующий этап':'Подключаем игру');text(v.clock,'—');hidden(v.allow,true);hidden(v.visual,true);hidden(v.ranks,true);hidden(v.status,true);text(v.detail,'');text(v.hint,'');return;}
   const d=v.snapshot,st=phase(v),now=serverNow(v),paused=d.paused||v.pauseHint;
   const ending=['results','done'].includes(st.phase),blocked=paused||d.cancelled;
+  if(st.phase==='done'&&!paused)boundary(v,'done');
   scene(v,ending&&!paused?'results':!blocked&&['rules','permission','calibration'].includes(st.phase)?st.phase:'live',d);
-  v.root.dataset.phase=st.phase;v.root.dataset.paused=String(paused);
+  if(v.root.dataset.phase!==st.phase)v.root.dataset.phase=st.phase;if(v.root.dataset.paused!==String(paused))v.root.dataset.paused=String(paused);
   if(blocked){v.mic?.stop();v.capture.invalidate(now);}
   if(v.lastPhase!==st.phase||v.lastSlot!==st.slot?.index){resetMeter(v);v.lastPhase=st.phase;v.lastSlot=st.slot?.index;}
   if(v.micState==='requesting'&&!canConsent(v.role,d.mode,st.phase)){v.mic?.stop();v.note='Время подготовки истекло. Замер не начат.';}
@@ -230,7 +282,7 @@ globalThis.QwizNoiseRound=(()=>{
   hidden(v.visual,meter==='hidden');
   if(v.visual){
    const changed=v.visual.dataset.meterMode!==meter;
-   v.visual.dataset.meterMode=meter;
+   if(changed)v.visual.dataset.meterMode=meter;
    if(changed&&meter!=='local')resetMeter(v);
    const measuring=st.phase==='measure';
    text(v.meterLabel,meter==='preview'?'Демонстрация':meter==='idle'?'Эквалайзер':d.mode==='hall'&&v.role==='host'&&v.claimed?'Зачётный микрофон':'Локальный уровень');
@@ -240,8 +292,8 @@ globalThis.QwizNoiseRound=(()=>{
     for(const [i,bar] of v.bars.entries()){bar.style.setProperty('--level',i===7?.8:.15+(i*7%11)/40);bar.classList.toggle('is-loud',measuring&&i===7);}
     text(v.live,measuring?'Пример уровня относительно порога':'Пример сигнала микрофона');
    }else if(meter==='local'){
-    if(v.lastSignalAt&&performance.now()-v.lastSignalAt<=1200)paintSignal(v);
-    else{resetMeter(v);text(v.live,'Нет свежего сигнала микрофона');}
+    if(v.lastSignalAt&&performance.now()-v.lastSignalAt<=1200){if(changed)paintSignal(v);}
+    else{if(v.lastSignalAt)resetMeter(v);text(v.live,'Нет свежего сигнала микрофона');}
    }else if(meter==='idle'){
     text(v.live,'Нет локального сигнала микрофона');
    }
@@ -257,5 +309,5 @@ globalThis.QwizNoiseRound=(()=>{
   }
   hidden(v.ranks,!ending||paused);if(ending&&!paused&&v.ranks)renderRanks(v,d);
  }
- return Object.freeze({isNoise,mount,stop,markup,presentation,rankRows,canConsent,meterMode,signalLevel});
+ return Object.freeze({isNoise,mount,stop,markup,presentation,rankRows,canConsent,meterMode,signalLevel,pollDelay,healthy});
 })();

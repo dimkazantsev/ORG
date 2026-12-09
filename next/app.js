@@ -957,6 +957,7 @@ function attach(){q('#logoHome').addEventListener('click',home);
  $('gameSound').onclick=async()=>{const on=await QwizStage.audio.toggle();QwizStage.iconLabel($('gameSound'),on?'Звук включён':'Звук выключен',on?'volume':'muted');$('gameSound').setAttribute('aria-pressed',String(on))};
  QwizStage.bindFullscreen($('gameFullscreen'));
  $('leaveGame').onclick=async()=>{await QwizStage.exitFullscreen();cleanupRoom();home()};
+ document.addEventListener('qwiz-noise-boundary',e=>{if(e.detail?.role==='player'&&e.detail.code===ctx.roomCode)scheduleRefresh(900+Math.floor(Math.random()*1700));});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ctx.roomCode)scheduleRefresh(200)});
  window.addEventListener('offline',()=>{if(ctx.roomCode){ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;updateConnectionHealth(false)}});
  window.addEventListener('online',()=>{if(ctx.roomCode){updateConnectionHealth(false);scheduleRefresh(100)}});
@@ -968,7 +969,8 @@ function attach(){q('#logoHome').addEventListener('click',home);
  const periodicPoll=()=>{
   const room=ctx.room;
   const active=ctx.mode==='game'&&room&&['question','result','countdown','intermission'].includes(room.phase);
-  const delay=(active?5400:13000)+Math.floor(Math.random()*(active?1800:3500));
+  const noise=globalThis.QwizNoiseRound?.isNoise(room)&&globalThis.QwizNoiseRound.healthy('player',ctx.roomCode);
+  const delay=(noise?14500:active?5400:13000)+Math.floor(Math.random()*(noise?3500:active?1800:3500));
   const tick=()=>{
    if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer){
     const defer=recentRoomReadDelay(ctx,Date.now(),delay);

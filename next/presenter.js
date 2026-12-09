@@ -677,6 +677,7 @@ function scheduleProjectionPoll(delay=projectionPollMs){
  setTimeout(()=>{
   if(!document.hidden&&navigator.onLine){
    const age=ctx.verifiedAt==null?Infinity:Date.now()-ctx.verifiedAt;
+   if(window.QwizNoiseRound?.isNoise(ctx.last)&&window.QwizNoiseRound.healthy('screen',room)&&age<14000){scheduleProjectionPoll(Math.min(projectionPollMs,14000-age));return;}
    // A successful fresh read already covered this timer tick. Keep the
    // fallback deadline anchored to that snapshot, not to the skipped tick.
    if(age>=0&&age<1200){scheduleProjectionPoll(projectionPollMs-age);return;}
@@ -733,6 +734,7 @@ async function init(){
 }
 window.addEventListener('resize',scheduleFitProjection,{passive:true});
  document.addEventListener('qwiz-noise-layout',scheduleFitProjection);
+ document.addEventListener('qwiz-noise-boundary',e=>{if(e.detail?.role==='screen'&&e.detail.code===room)scheduleProjectionRefresh();});
  document.addEventListener('load',e=>{if(e.target?.closest?.('#projectionMain'))scheduleFitProjection()},true);
  function initAudiencePreview(){
   // Match the real audience page, including TV overscan and footer.

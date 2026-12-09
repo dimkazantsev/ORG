@@ -45,3 +45,37 @@ test('Raw signal remains responsive without a valid calibration or scoring bin',
  assert.equal(n.signalLevel({power:.01},{loud:true}).loud,true);
  assert.equal(n.meterMode({role:'player',micState:'ready',error:true},{phase:'measure'},false),'local');
 });
+
+test('Noise snapshot watchdog backs off, requests results at the boundary, stops after confirmation',()=>{
+ const s={results:45000,done:53000},v={schedule:s,snapshot:{rating:null},failures:0};
+ assert.equal(n.pollDelay(v,1000,()=>0),4500);
+ assert.equal(n.pollDelay(v,44800,()=>0),350);
+ assert.equal(n.pollDelay(v,45100,()=>0),1000);
+ assert.equal(n.pollDelay({...v,snapshot:{rating:[]}},45100,()=>0),null);
+ assert.equal(n.pollDelay(v,54000,()=>0),null);
+ assert.equal(n.pollDelay({...v,missing:true},1000,()=>0),null);
+ assert.equal(n.pollDelay({...v,failures:3},1000,()=>0),6000);
+ assert.equal(n.pollDelay({...v,failures:7},1000,()=>0),12000);
+ assert.equal(n.pollDelay({...v,pauseHint:true},1000,()=>0),4000);
+});
+test('Six and forty clients: adaptive reads are fewer than the old fixed 2s/650ms polling',()=>{
+ const schedule={results:45000,done:53000};
+ const reads=(clients,adaptive)=>{
+  let count=0;
+  for(let i=0;i<clients;i++){
+   let now=0;
+   while(now<schedule.done){
+    count++;
+    const v={schedule,snapshot:{rating:now>=schedule.results?[]:null},failures:0};
+    const delay=adaptive?n.pollDelay(v,now,()=>i/clients):now>=schedule.results?650:Math.min(2000,Math.max(300,schedule.results-now));
+    if(delay===null)break;now+=delay;
+   }
+  }
+  return count;
+ };
+ for(const clients of [6,40]){
+  const old=reads(clients,false),next=reads(clients,true);
+  assert.ok(next<old*.45,`clients=${clients}, before=${old}, after=${next}`);
+  console.log(`Noise snapshot simulation: ${clients} clients, ${old} -> ${next}`);
+ }
+});

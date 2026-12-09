@@ -7,15 +7,15 @@ const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
 const stage=readFileSync(new URL('./stage.js',import.meta.url),'utf8');
 const pollCode=src=>src.slice(src.indexOf('const periodicPoll='),src.indexOf('if(!cardPreview)setTimeout',src.indexOf('const periodicPoll=')));
 const helper=app.slice(app.indexOf('function recentRoomReadDelay'),app.indexOf('function roomPollOffset'));
-function phone(src,{events=true,oldRoom=false}={}){
+function phone(src,{events=true,oldRoom=false,noise=false}={}){
  let now=0,reads=0,eventReads=0,sequence=0;
  const timers=[];
- const ctx={mode:'game',room:{phase:'question'},roomCode:'ABCD0123',connectionEpoch:1,lastRefresh:0};
+ const ctx={mode:'game',room:{phase:noise?'intermission':'question'},roomCode:'ABCD0123',connectionEpoch:1,lastRefresh:0};
  const snapshot=()=>{ctx.lastRefresh=now;ctx.lastRefreshCode=ctx.roomCode;ctx.lastRefreshEpoch=ctx.connectionEpoch};
  const setTimeout=(fn,delay)=>timers.push({fn,t:now+delay,sequence:sequence++});
  const DateMock={now:()=>now};const math=Object.create(Math);math.random=()=>1/3;
  runInNewContext(helper+pollCode(src)+'periodicPoll();',{
-  Date:DateMock,Math:math,ctx,navigator:{onLine:true},document:{hidden:false},setTimeout,
+  Date:DateMock,Math:math,ctx,QwizNoiseRound:noise?{isNoise:()=>true,healthy:()=>true}:undefined,navigator:{onLine:true},document:{hidden:false},setTimeout,
   refreshRoom:(show,{queueIfChecking})=>{assert.equal(queueIfChecking,false);reads++;snapshot();}
  });
  if(events)setTimeout(()=>{eventReads++;snapshot();if(oldRoom)ctx.connectionEpoch=2;},5500);
@@ -72,5 +72,14 @@ test('Team progress indexes one grid and skips writes for repeated snapshots',()
   for(let i=0;i<40;i++)e.window.QwizStage.patchTeams(root,rows);
   assert.equal(query,600);
   assert.equal(writes,1800);
+ }
+});
+
+test('Healthy noise scene reduces full-room fallback reads without changing normal-question cadence',()=>{
+ for(const count of [6,40]){
+  const regular=Array.from({length:count},()=>phone(app,{events:false})).reduce((a,p)=>a+p.advance(53000),0);
+  const noise=Array.from({length:count},()=>phone(app,{events:false,noise:true})).reduce((a,p)=>a+p.advance(53000),0);
+  assert.ok(noise<regular/2);
+  console.log(`Full room watchdog simulation: ${count} clients, ${regular} -> ${noise}`);
  }
 });
