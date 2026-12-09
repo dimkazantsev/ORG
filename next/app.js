@@ -207,14 +207,15 @@ function updateConnectionHealth(connected){
   delete input.dataset.connectionHold;
  }
 }
-function cleanupRoom(){window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
-function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.channel.topic==='realtime:org-next-'+code)return;if(ctx.channel)ctx.client.removeChannel(ctx.channel);
+function cleanupRoom(){window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
+function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.channel.topic==='realtime:org-next-'+code)return;ctx.lastRealtimeStatus=null;if(ctx.channel)ctx.client.removeChannel(ctx.channel);
  ctx.channel=ctx.client.channel('org-next-'+code,{config:{broadcast:{ack:false}}})
  .on('broadcast',{event:'phase'},()=>scheduleRefresh(350+Math.floor(Math.random()*850)))
  .on('broadcast',{event:'team'},()=>scheduleRefresh(500+Math.floor(Math.random()*1000)))
  .on('broadcast',{event:'answer'},()=>{if(ctx.mode==='studio')scheduleRefresh(1300)})
  .subscribe((status,error)=>{
    if(code!==ctx.roomCode)return;
+   ctx.lastRealtimeStatus=status;
    if(status==='SUBSCRIBED')scheduleRefresh(250+Math.floor(Math.random()*450));
    else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){
     // Supabase handles WS reconnection. HTTP state polling remains authoritative.
@@ -982,7 +983,12 @@ function attach(){q('#logoHome').addEventListener('click',home);
   // watchdog, but don't duplicate that traffic at question cadence.
   const mini=room?.phase==='intermission'&&room.activity?.type!=='card_intro'&&['russia_map','rocket','blitz','tug','captain','sequence_memory'].includes(room.activity?.settings?.arcade_mode);
   const quiet=room?.phase==='question'&&room.has_answer&&!room.paused;
-  const delay=(noise?14500:mini?10500:quiet?8500:active?5400:13000)+Math.floor(Math.random()*(noise?3500:mini||quiet?2500:active?1800:3500));
+  // Server broadcasts phase changes (including the last accepted answer).
+  // Slow the heavy snapshot only for a timed ordinary question with a
+  // subscribed socket; keep the original cadence for cinema, paused,
+  // mini-game and disconnected states. Deadline checks remain independent.
+  const liveQuestion=ctx.lastRealtimeStatus==='SUBSCRIBED'&&!ctx.connectionStale&&!ctx.reconnectRequiresState&&room?.phase==='question'&&!!room.ends_at&&!room.paused;
+  const delay=(noise?14500:mini?10500:liveQuestion?(quiet?16000:11500):quiet?8500:active?5400:13000)+Math.floor(Math.random()*(noise?3500:liveQuestion?2500:mini||quiet?2500:active?1800:3500));
   const tick=()=>{
    if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer){
     const defer=recentRoomReadDelay(ctx,Date.now(),delay);
