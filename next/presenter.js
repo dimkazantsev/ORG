@@ -468,9 +468,9 @@ function syncQuestionAudio(state=questionAudioState,retry=false){
  }
  if(!node)return;
  const allowed=questionAudioAllowed(state);
- node.volume=QwizStage.audio.volume;
- node.controls=allowed;
- if(!allowed){node.pause();questionAudioAttempted=false;questionAudioRetryAt=0;return}
+ if(node.volume!==QwizStage.audio.volume)node.volume=QwizStage.audio.volume;
+ if(node.controls!==allowed)node.controls=allowed;
+ if(!allowed){if(!node.paused)node.pause();questionAudioAttempted=false;questionAudioRetryAt=0;return}
  if(retry)questionAudioBlocked=false;
  if(node.paused&&(retry||(!questionAudioBlocked&&(!questionAudioAttempted||Date.now()>=questionAudioRetryAt)))){
   questionAudioAttempted=true;questionAudioRetryAt=Date.now()+1800;
@@ -742,7 +742,7 @@ async function init(){
    syncQuestionAudio();
   if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0)refreshProjectionDeadline(s)}
   if((s.phase==='countdown'||(s.phase==='intermission'&&['card_intro','intro'].includes(s.activity?.type)))&&!s.paused){
-   const n=seconds(s.ends_at);if($('countdownNumber'))$('countdownNumber').textContent=n;
+   const n=seconds(s.ends_at),number=$('countdownNumber');if(number&&number.textContent!==String(n))number.textContent=String(n);
    if(n===0)refreshProjectionDeadline(s)
   }
  },200);

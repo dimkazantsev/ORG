@@ -1957,7 +1957,7 @@ function renderLive(s){
  const liveClockOn=['question','result'].includes(s.phase),clockKey=liveClockOn?[s.code,s.phase,s.index,s.ends_at,s.paused].join(':'):'';
  if(state.liveClockKey!==clockKey){$('liveClock').innerHTML=liveClockOn?QwizStage.clockMarkup(s,'liveTimer'):'';state.liveClockKey=clockKey;}
  if(liveClockOn)QwizStage.updateClock(s,state.clockOffset,document,'liveTimer',false);
-$('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
+updateHostText('activeRoomName',s.title);updateHostText('activeRoomCode',s.code);
  updateHostText('livePlayers',(s.players||[]).length);updateHostText('liveTeams',(s.teams||[]).length);
  updateHostText('livePhase',s.phase==='intermission'?(s.activity?.title||QwizStage.phaseLabel(s.phase)):QwizStage.phaseLabel(s.phase));
  updateHostText('liveAnswers',s.answers_count||0);
