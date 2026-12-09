@@ -38,16 +38,38 @@ jobs:
           spec=importlib.util.spec_from_file_location('pooler','next/isolation/safe-session-pooler.py')
           mod=importlib.util.module_from_spec(spec)
           spec.loader.exec_module(mod)
-          user,password,host,_=mod.credentials('QWIZ_TARGET_DB_URL')
+          user,password,host,raw_password=mod.credentials('QWIZ_TARGET_DB_URL')
           env=os.environ.copy()
           env.pop('QWIZ_TARGET_DB_URL',None)
           env.update(PGHOST=host,PGUSER=user,PGPASSWORD=password,PGPORT='5432',
                      PGDATABASE='postgres',PGSSLMODE='require',PGCONNECT_TIMEOUT='8',
                      PGOPTIONS='-c default_transaction_read_only=on -c lock_timeout=2000 -c statement_timeout=60000')
           path=Path(os.environ['RUNNER_TEMP'])/'qwiz-schema.sql'
-          with path.open('wb') as output:
-              result=subprocess.run(['docker','run','--rm',*[arg for key in ('PGHOST','PGUSER','PGPASSWORD','PGPORT','PGDATABASE','PGSSLMODE','PGCONNECT_TIMEOUT','PGOPTIONS') for arg in ('-e',key)],'postgres:17','pg_dump','--schema-only','--no-owner','--no-acl','--no-publications','--no-subscriptions','--schema=public','--schema=qwiz_internal','--schema=quiz_private'],env=env,stdout=output,stderr=subprocess.DEVNULL)
+          for attempt, candidate in enumerate(dict.fromkeys((password,raw_password)),1):
+              env['PGPASSWORD']=candidate
+              with path.open('wb') as output:
+                  result=subprocess.run(['docker','run','--rm',*[arg for key in ('PGHOST','PGUSER','PGPASSWORD','PGPORT','PGDATABASE','PGSSLMODE','PGCONNECT_TIMEOUT','PGOPTIONS') for arg in ('-e',key)],'postgres:17','pg_dump','--schema-only','--no-owner','--no-acl','--no-publications','--no-subscriptions','--schema=public','--schema=qwiz_internal','--schema=quiz_private'],env=env,stdout=output,stderr=subprocess.PIPE)
+              if not result.returncode: break
+              # Classify diagnostics without ever logging original stderr, SQL, host or password.
+              error=result.stderr.decode('utf-8','replace').lower()
+              categories=[label for token,label in (
+                  ('password authentication failed','authentication rejected'),
+                  ('tenant or user not found','pooler tenant rejected'),
+                  ('could not translate host','DNS resolution'),
+                  ('timeout','connection or statement timeout'),
+                  ('permission denied','catalog permission denied'),
+                  ('read-only transaction','read-only operation rejected'),
+                  ('version mismatch','server/client version mismatch'),
+                  ('invalid option','unsupported command option'),
+                  ('connection refused','connection refused'),
+                  ('could not connect','connection failed'),
+                  ('query failed','catalog query failed'),
+                  ('error during connect','docker daemon connection failed'),
+                  ('could not find','missing schema/object')
+              ) if token in error]
+              print('Schema dump attempt',attempt,'failed:',', '.join(categories) or 'unclassified error')
           if result.returncode:
+              path.unlink(missing_ok=True)
               raise SystemExit('Read-only QWIZ schema dump failed. No source data copied.')
           print('Schema-only dump complete; no source rows, Auth accounts or credentials exported.')
           PY
