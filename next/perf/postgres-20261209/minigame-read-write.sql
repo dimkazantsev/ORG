@@ -319,7 +319,7 @@ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
 DECLARE a public.qwiz_room_activity%rowtype; v public.qwiz_arcade_runs%rowtype; md text;
 BEGIN
  SELECT * INTO a FROM public.qwiz_room_activity WHERE room_id=p_room;
- IF NOT FOUND OR a.kind='card_intro' OR NOT EXISTS(SELECT 1 FROM public.org_next_rooms WHERE id=p_room AND phase='intermission') THEN RETURN false; END IF;
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM public.org_next_rooms WHERE id=p_room AND phase='intermission') THEN RETURN false; END IF;
  md:=a.settings->>'arcade_mode';
  IF md IS NULL OR md NOT IN ('rocket','blitz','tug','captain','sequence_memory') THEN RETURN false; END IF;
  SELECT * INTO v FROM public.qwiz_arcade_runs WHERE room_id=p_room AND card_position=a.card_position;
@@ -360,3 +360,48 @@ REVOKE ALL ON FUNCTION qwiz_internal.qwiz_secret_code_state_read(text),qwiz_inte
 REVOKE ALL ON FUNCTION public.qwiz_party_arcade_read(text),public.qwiz_arcade_prepare(text),public.qwiz_geo_read(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_party_arcade_read(text),public.qwiz_arcade_prepare(text) TO anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.qwiz_geo_read(uuid) TO authenticated,service_role;
+
+DO $check$
+DECLARE rid uuid; qid uuid; owner uuid; tm uuid; actor uuid; v_code text:=upper(substr(md5(gen_random_uuid()::text),1,8)); mode text; snap jsonb; old jsonb; pos int:=0;
+BEGIN
+ BEGIN
+  IF EXISTS(SELECT 1 FROM public.org_next_rooms WHERE phase<>'finished') THEN RAISE EXCEPTION 'Active room: deferred'; END IF;
+  SELECT owner_id INTO owner FROM public.org_next_rooms LIMIT 1;
+  SELECT user_id INTO actor FROM public.org_next_players WHERE user_id<>owner LIMIT 1;
+  INSERT INTO public.org_next_quizzes(owner_id,title,questions) VALUES(owner,'Mini-game rollback fixture','[]') RETURNING id INTO qid;
+  INSERT INTO public.org_next_rooms(quiz_id,owner_id,code,title) VALUES(qid,owner,v_code,'Mini-game rollback fixture') RETURNING id INTO rid;
+  INSERT INTO public.org_next_teams(room_id,position,name) VALUES(rid,1,'Test') RETURNING id INTO tm;
+  INSERT INTO public.org_next_players(room_id,user_id,name,team_id) VALUES(rid,actor,'Test player',tm);
+  PERFORM set_config('request.jwt.claim.sub',actor::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated')::text,true);
+  UPDATE public.org_next_rooms SET phase='intermission' WHERE id=rid;
+  FOREACH mode IN ARRAY ARRAY['tug','captain','sequence_memory','blitz','rocket','russia_map'] LOOP
+    pos:=pos+1;
+    INSERT INTO public.qwiz_room_activity(room_id,card_position,title,kind,settings,entered_at)
+     VALUES(rid,pos,'Test','round',jsonb_build_object('arcade_mode',mode,'geo_modes',jsonb_build_array('identify'),'geo_count',3),clock_timestamp())
+     ON CONFLICT(room_id) DO UPDATE SET card_position=excluded.card_position,settings=excluded.settings,entered_at=excluded.entered_at;
+    IF mode='russia_map' THEN
+      IF public.qwiz_geo_read(rid)->>'_write_required'<>'true' THEN RAISE EXCEPTION 'Geo init hint missing'; END IF;
+      IF EXISTS(SELECT 1 FROM public.qwiz_geo_runs WHERE room_id=rid) THEN RAISE EXCEPTION 'Geo read initialized run'; END IF;
+      old:=public.qwiz_geo_play(rid,NULL);
+      snap:=public.qwiz_geo_read(rid);
+      IF snap->>'active'<>'true' OR snap->'question' ? 'answer' OR snap->'question' IS DISTINCT FROM old->'question' THEN RAISE EXCEPTION 'Geo reader mismatch'; END IF;
+    ELSE
+      IF public.qwiz_party_arcade_read(v_code)->>'_write_required'<>'true' THEN RAISE EXCEPTION 'Arcade init hint missing %',mode; END IF;
+      IF EXISTS(SELECT 1 FROM public.qwiz_arcade_runs WHERE room_id=rid AND card_position=pos) THEN RAISE EXCEPTION 'Read initialized %',mode; END IF;
+      IF NOT public.qwiz_arcade_prepare(v_code) THEN RAISE EXCEPTION 'Prepare failed %',mode; END IF;
+      snap:=public.qwiz_party_arcade_read(v_code);
+      IF snap->>'mode' IS DISTINCT FROM mode OR snap ? '_write_required' THEN RAISE EXCEPTION 'Snapshot mismatch %',mode; END IF;
+      IF mode='captain' AND (snap#>>'{extra,captain}')<>'true' THEN RAISE EXCEPTION 'Captain not initialized'; END IF;
+      IF mode='sequence_memory' AND (snap#>'{secret_code,solution}') IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'Secret solution revealed'; END IF;
+      IF mode='blitz' AND (snap#>'{roulette,blocked_slots}') IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'Roulette solution revealed'; END IF;
+      IF NOT public.qwiz_arcade_prepare(v_code) THEN RAISE EXCEPTION 'Repeated prepare failed'; END IF;
+      IF (SELECT count(*) FROM public.qwiz_arcade_runs WHERE room_id=rid AND card_position=pos)<>1 THEN RAISE EXCEPTION 'Duplicate run %',mode; END IF;
+    END IF;
+  END LOOP;
+  RAISE EXCEPTION USING ERRCODE='ZX001',MESSAGE='rollback fixture';
+ EXCEPTION WHEN SQLSTATE 'ZX001' THEN
+  IF SQLERRM<>'rollback fixture' THEN RAISE; END IF;
+ END;
+ IF EXISTS(SELECT 1 FROM public.org_next_rooms r WHERE r.code=v_code) THEN RAISE EXCEPTION 'Fixture persisted'; END IF;
+END $check$;
