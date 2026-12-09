@@ -16,7 +16,7 @@ concurrency:
 jobs:
   pg17:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     services:
       postgres:
         image: postgres:17
@@ -40,11 +40,55 @@ jobs:
           docker exec -i "$PG_CONTAINER" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < next/perf/postgres-20261209/answer-critical-section.rollback.sql
       - name: Install pinned PostgreSQL client
         run: python3 -m pip install 'psycopg[binary]==3.2.12'
-      - name: Real independent baseline transactions (component fixture)
-        run: python3 next/perf/postgres-20261209/concurrent-answers.py
-      - name: Apply exact late-lock candidate in disposable PG17 only
+      - name: Five paired independent concurrency series (alternating order)
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -U postgres -d postgres --single-transaction -v ON_ERROR_STOP=1 < next/perf/postgres-20261209/answer-critical-section.sql
-      - name: Real independent candidate transactions (component fixture)
-        run: python3 next/perf/postgres-20261209/concurrent-answers.py
+        run: |
+          set -euo pipefail
+          folder=next/perf/postgres-20261209
+          for rep in 1 2 3 4 5; do
+            if (( rep % 2 )); then order="baseline candidate"; else order="candidate baseline"; fi
+            for variant in $order; do
+              # Reset exact original definition first, then apply guarded candidate as needed.
+              docker exec -i "$PG_CONTAINER" psql -X -U postgres -d postgres --single-transaction -v ON_ERROR_STOP=1 < "$folder/answer-critical-section.rollback.sql"
+              if [[ "$variant" == candidate ]]; then
+                docker exec -i "$PG_CONTAINER" psql -X -U postgres -d postgres --single-transaction -v ON_ERROR_STOP=1 < "$folder/answer-critical-section.sql"
+              fi
+              echo "REPETITION=$rep VARIANT=$variant"
+              python3 "$folder/concurrent-answers.py" | tee "$RUNNER_TEMP/$variant-$rep.jsonl"
+            done
+          done
+      - name: Summarize paired p95 and sampled contention; no artificial holds in comparison
+        run: |
+          python3 - <<'PY'
+          import json, os, statistics
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])
+          result={}
+          for n in (6,15,30,40):
+              data={}
+              for variant in ('baseline','candidate'):
+                  rows=[x for i in range(1,6) for x in map(json.loads,(root/f'{variant}-{i}.jsonl').read_text().splitlines()) if x['players']==n and not x['artificial_hold_ms']]
+                  assert len(rows)==5 and all(x['duplicate_rejected'] and x['accepted']==n for x in rows)
+                  data[variant]=rows
+              b,c=data['baseline'],data['candidate']
+              p='p95_rpc_roundtrip_ms'
+              w='sampled_waiter_ms'
+              result[n]={
+                  'baseline_p95_median':statistics.median(x[p] for x in b),
+                  'candidate_p95_median':statistics.median(x[p] for x in c),
+                  'baseline_p95_range':[min(x[p] for x in b),max(x[p] for x in b)],
+                  'candidate_p95_range':[min(x[p] for x in c),max(x[p] for x in c)],
+                  'candidate_faster_pairs':sum(y[p]<x[p] for x,y in zip(b,c)),
+                  'baseline_sampled_waiter_ms_median':statistics.median(x[w] for x in b),
+                  'candidate_sampled_waiter_ms_median':statistics.median(x[w] for x in c),
+                  'candidate_less_contention_pairs':sum(y[w]<x[w] for x,y in zip(b,c)),
+              }
+          print('PAIRED_RESULTS='+json.dumps(result))
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+              out.write('### Component-only results, five pairs per load\n\n')
+              out.write('|Players|Baseline median p95 (ms)|Candidate median p95 (ms)|Faster pairs|Baseline sampled waiter-ms|Candidate sampled waiter-ms|Less contention pairs|\n|---:|---:|---:|---:|---:|---:|---:|\n')
+              for n,v in result.items():
+                  out.write(f"|{n}|{v['baseline_p95_median']}|{v['candidate_p95_median']}|{v['candidate_faster_pairs']}/5|{v['baseline_sampled_waiter_ms_median']}|{v['candidate_sampled_waiter_ms_median']}|{v['candidate_less_contention_pairs']}/5|\n")
+              out.write('\nSampled waiter-ms is an approximation, not exact lock duration. Synthetic dependencies; not full-schema performance.\n')
+          PY
