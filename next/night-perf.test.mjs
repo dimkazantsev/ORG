@@ -204,3 +204,33 @@ test('Healthy Realtime substantially reduces ordinary timed-question snapshots w
   console.log(`60s timed-question watchdog: ${count} clients, fallback ${ordinary}, Realtime ${live}, answered ${answered}`);
  }
 });
+
+test('Old Realtime channels cannot trigger reads after room switch or rejoining the same room',()=>{
+ for(const [file,start,end,stateName,fn,dbName] of [
+  ['app.js','function connectRoom(','function signal(','ctx','connectRoom','client'],
+  ['workspace.js','function subscribeRoom(','function setHostRoomView','state','subscribeRoom','db']
+ ]){
+  const src=readFileSync(new URL('./'+file,import.meta.url),'utf8');
+  const block=src.slice(src.indexOf(start),src.indexOf(end,src.indexOf(start)));
+  const channels=[];let reads=0;
+  const db={channel(topic){const c={topic:'realtime:'+topic,events:{},on(type,{event},cb){this.events[event]=cb;return this;},subscribe(cb){this.status=cb;return this;}};channels.push(c);return c;},removeChannel(){}};
+  const state={roomCode:'ABCD0123',mode:'studio',[dbName]:db};
+  const connect=runInNewContext(block+'\n'+fn+';',{[stateName]:state,Math,Date:{now:()=>2000},roomEventTimer:null,clearTimeout(){},scheduleRefresh:()=>reads++,scheduleRoomRefresh:()=>reads++});
+  connect(state.roomCode);connect(state.roomCode);assert.equal(channels.length,1);
+  channels[0].events.phase();assert.equal(reads,1);
+  state.roomCode='ABCD0124';connect(state.roomCode);
+  channels[0].events.phase();channels[0].events.team();channels[0].status('CLOSED');assert.equal(reads,1);
+  channels[1].events.phase();assert.equal(reads,2);
+  state.roomCode='ABCD0123';connect(state.roomCode);
+  channels[0].events.phase();channels[0].status('CLOSED');assert.equal(reads,2);
+  channels[2].events.phase();assert.equal(reads,3);
+  assert.equal(channels.length,3);
+ }
+});
+test('Closing arcade cancels its pending snapshot without changing confirmed actions',()=>{
+ const src=readFileSync(new URL('./arcade.js',import.meta.url),'utf8');
+ const block=src.slice(src.indexOf('function stop(kind)'),src.indexOf('async function fetchState'));
+ let cancelled=0;const tr={readController:{abort(){cancelled++;}},closed:false};
+ const ui={player:tr};const stop=runInNewContext(block+'\nstop;',{ui,window:{},clearTimeout(){},clearInterval(){}});
+ stop('player');assert.equal(cancelled,1);assert.equal(tr.closed,true);assert.equal(ui.player,null);
+});
