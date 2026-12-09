@@ -1,4 +1,4 @@
-"""Run ONLY on a dedicated disposable staging database seeded with >=41 test auth users.
+"""Run ONLY on a dedicated disposable staging database seeded with at least one synthetic identity per player plus one host.
 Install psycopg 3 (with binary extra). Set QWIZ_TEST_DATABASE_URL to its direct DB
 connection and QWIZ_CONFIRM_DISPOSABLE_DB=YES. No credentials in this repository.
 """
@@ -35,7 +35,7 @@ def fixture(n, rid, qid, code, title, device_alias=False):
                      (qid, owner, title, json.dumps(question)))
         conn.execute("INSERT INTO public.org_next_rooms(id,quiz_id,owner_id,code,title) VALUES(%s,%s,%s,%s,%s)",
                      (rid,qid,owner,code,title))
-        teams = [uuid.uuid4() for _ in range(4)]
+        teams = [uuid.uuid4() for _ in range(max(4, math.ceil(n / 15)))]
         for i, team in enumerate(teams,1):
             conn.execute("INSERT INTO public.org_next_teams(id,room_id,position,name) VALUES(%s,%s,%s,%s)",
                          (team,rid,i,f"Test {i}"))
@@ -179,8 +179,8 @@ def verify_identity_regressions():
 
 if __name__ == "__main__":
     tiers = tuple(int(n) for n in os.environ.get("QWIZ_COMPONENT_TIERS", "6,15,30,40").split(","))
-    if not tiers or any(n < 2 or n > 60 for n in tiers) or len(set(tiers)) != len(tiers):
-        raise SystemExit("QWIZ_COMPONENT_TIERS must be unique counts from 2 to 60.")
+    if not tiers or any(n < 2 or n > 100 for n in tiers) or len(set(tiers)) != len(tiers):
+        raise SystemExit("QWIZ_COMPONENT_TIERS must be unique counts from 2 to 100.")
     for count in tiers:
         run(count)
     # Separate artificial contention probe; do not confuse with production latency.

@@ -190,14 +190,16 @@ test('Geography watchdog checks each expired question once before reverting to b
  t.reading=null;t.view.finished=true;tick();assert.equal(reads.length,3);
 });
 test('Leaving the player room stops every background game and invalidates the old connection epoch',()=>{
- const block=app.slice(app.indexOf('function cleanupRoom(){'),app.indexOf('function connectRoom('));
- const calls=[],ctx={roomCode:'ABCD0123',connectionEpoch:7,deadlineRefreshKey:'old',lastRefreshCode:'ABCD0123'};
+ const block=app.slice(app.indexOf('function clearAnswerClaim('),app.indexOf('function lockClaimControls('))+
+  app.slice(app.indexOf('function cleanupRoom(){'),app.indexOf('function connectRoom('));
+ const calls=[],ctx={roomCode:'ABCD0123',connectionEpoch:7,deadlineRefreshKey:'old',lastRefreshCode:'ABCD0123',
+  answerClaim:{controller:{abort:()=>calls.push('abort-answer')}}};
  const api=runInNewContext(block+'\ncleanupRoom;',{ctx,window:{QwizArcade:{stop:()=>calls.push('arcade')},QwizGeo:{stop:()=>calls.push('geo')},QwizNoiseRound:{stop:()=>calls.push('noise')}},forgetPlayerRoom(){},renderQrPanels(){},clearTimeout(){}});
- api();assert.deepEqual(calls,['arcade','geo','noise']);assert.equal(ctx.connectionEpoch,8);assert.equal(ctx.roomCode,null);assert.equal(ctx.lastRefreshCode,null);assert.equal(ctx.deadlineRefreshKey,null);
+ api();assert.deepEqual(calls,['abort-answer','arcade','geo','noise']);assert.equal(ctx.answerClaim,null);assert.equal(ctx.connectionEpoch,8);assert.equal(ctx.roomCode,null);assert.equal(ctx.lastRefreshCode,null);assert.equal(ctx.deadlineRefreshKey,null);
 });
 
 test('Healthy Realtime substantially reduces ordinary timed-question snapshots with unchanged offline fallback',()=>{
- for(const count of [6,40]){
+ for(const count of [6,40,100]){
   const reads=opts=>Array.from({length:count},()=>phone(app,{events:false,...opts})).reduce((a,p)=>a+p.advance(60000),0);
   const ordinary=reads({}),live=reads({realtime:true}),answered=reads({realtime:true,answered:true});
   assert.ok(live<=ordinary/2);assert.ok(answered<live);

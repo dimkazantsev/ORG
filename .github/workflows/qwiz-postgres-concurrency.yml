@@ -73,6 +73,21 @@ jobs:
               raise SystemExit('Read-only QWIZ schema dump failed. No source data copied.')
           print('Schema-only dump complete; no source rows, Auth accounts or credentials exported.')
           PY
+      - name: Reserve capacity for 100 local answer sessions plus observers
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -U postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_connections = 120'
+          docker restart "$PG_CONTAINER" >/dev/null
+          for _ in {1..30}; do
+            if [[ "$(docker exec -i "$PG_CONTAINER" psql -X -U postgres -At -c 'SHOW max_connections' 2>/dev/null)" == 120 ]]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo 'Disposable PostgreSQL failed to start with max_connections=120.'
+          exit 1
       - name: Restore schema into disposable local PG17 and seed synthetic identities
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -99,15 +114,19 @@ jobs:
             echo 'Scratch schema restore failed (schema details kept private).'
             exit 1
           }
-          docker exec -i "$PG_CONTAINER" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c "INSERT INTO auth.users(id) SELECT gen_random_uuid() FROM generate_series(1,41)"
+          docker exec -i "$PG_CONTAINER" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c "INSERT INTO auth.users(id) SELECT gen_random_uuid() FROM generate_series(1,101)"
           echo 'Synthetic fixture ready. Auth/Realtime adapter stubs; actual QWIZ SQL schema, constraints and triggers.'
       - name: Install Python PostgreSQL driver
-        run: python3 -m pip install 'psycopg[binary]==3.2.12'
-      - name: Baseline independent transactions 6, 15, 30, 40
+        run: |
+          python3 -m venv "$RUNNER_TEMP/qwiz-full-pg-venv"
+          "$RUNNER_TEMP/qwiz-full-pg-venv/bin/pip" install 'psycopg[binary]==3.2.12'
+      - name: Baseline independent transactions 6, 15, 30, 40, 60, 100
         env:
           QWIZ_TEST_DATABASE_URL: postgresql://postgres:disposable-only-test-password@127.0.0.1:5432/postgres
           QWIZ_CONFIRM_DISPOSABLE_DB: 'YES'
-        run: python3 next/perf/postgres-20261209/concurrent-answers.py
+          QWIZ_COMPONENT_TIERS: '6,15,30,40,60,100'
+        run: |
+          "$RUNNER_TEMP/qwiz-full-pg-venv/bin/python" next/perf/postgres-20261209/concurrent-answers.py
       - name: Apply candidate only in scratch PG17
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -115,8 +134,10 @@ jobs:
           set -euo pipefail
           docker exec -i "$PG_CONTAINER" psql -X -U postgres -d postgres --single-transaction -v ON_ERROR_STOP=1 < next/perf/postgres-20261209/answer-critical-section.sql
           docker exec -i "$PG_CONTAINER" psql -X -U postgres -d postgres --single-transaction -v ON_ERROR_STOP=1 < next/perf/postgres-20261209/intermission-transition-hint.sql
-      - name: Candidate independent transactions 6, 15, 30, 40
+      - name: Candidate independent transactions 6, 15, 30, 40, 60, 100
         env:
           QWIZ_TEST_DATABASE_URL: postgresql://postgres:disposable-only-test-password@127.0.0.1:5432/postgres
           QWIZ_CONFIRM_DISPOSABLE_DB: 'YES'
-        run: python3 next/perf/postgres-20261209/concurrent-answers.py
+          QWIZ_COMPONENT_TIERS: '6,15,30,40,60,100'
+        run: |
+          "$RUNNER_TEMP/qwiz-full-pg-venv/bin/python" next/perf/postgres-20261209/concurrent-answers.py

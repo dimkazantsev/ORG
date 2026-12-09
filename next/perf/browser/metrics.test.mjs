@@ -32,4 +32,6 @@ test('uses nearest-rank percentiles and bounds requested tiers',()=>{
  assert.deepEqual(parseTiers(),[6,15,30,40,60]);
  assert.throws(()=>parseTiers('6,6'),/unique/);
  assert.throws(()=>parseTiers('0,71'),/unique/);
+ assert.deepEqual(parseTiers('6,100'),[6,100]);
+ assert.throws(()=>parseTiers('101'),/unique/);
 });

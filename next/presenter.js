@@ -40,12 +40,12 @@ function openJoinQr(code=''){
  $('projectionQrCopyStatus').textContent='';
  if(!dialog.open)dialog.showModal();
 }
-function setup(){
+function setup({manualRecovery=false}={}){
  $('projectionRoom').textContent='';
  $('projectionJoinQr').hidden=true;
  const root=$('projectionMain');
  root.innerHTML='<section class="projection-setup"><div class="projection-eyebrow">КВИЗ-ПРИЗ / ЭКРАН АУДИТОРИИ</div>'+
- '<h1>Присоединяйтесь к игре!</h1><p>Наведите камеру телефона на QR-код. Код комнаты появится автоматически, когда преподаватель создаст игру.</p>'+
+ '<h1>Присоединяйтесь к игре!</h1><p>'+(manualRecovery?'Укажите другой код комнаты, чтобы вернуться к игре.':'Наведите камеру телефона на QR-код. Код комнаты появится автоматически, когда преподаватель создаст игру.')+'</p>'+
  '<div class="projection-setup-grid"><section class="projection-setup-form" aria-labelledby="projectionActiveTitle">'+
  '<div class="projection-current-room"><span id="projectionActiveTitle" class="projection-active-label">ТЕКУЩАЯ ИГРА</span>'+
  '<strong id="projectionActiveCode" class="projection-active-code" aria-live="polite">— — — — — — — —</strong>'+
@@ -74,7 +74,7 @@ function setup(){
   $('projectionSetupQrLink').href=href;
   hint.textContent=selectedCode
    ?'Сканируйте: телефон откроет комнату '+selectedCode+'.'
-   :'QR работает без кода и открывает вход в КВИЗ-ПРИЗ. Ссылка обновится при создании игры.';
+   :manualRecovery?'QR ведёт на страницу входа. После проверки нового кода он откроет выбранную комнату.':'QR работает без кода и открывает вход в КВИЗ-ПРИЗ. Ссылка обновится при создании игры.';
  }
  function showRoom(code,title='',source='auto'){
   if(!roomPattern.test(code||''))return;
@@ -135,8 +135,16 @@ function setup(){
   }catch{if(stamp===manualRequest)status.textContent='Комната не найдена или уже завершена.'}
  };
  paintQr(); // Always draw a useful QR immediately, without entering a code.
- void discover();
- setInterval(discover,8000); // Lightweight one-RPC check, only while the setup screen is visible.
+ if(manualRecovery){
+  root.querySelector('.projection-manual-choice').open=true;
+  $('projectionAutoStatus').textContent='Не знаете код?';
+  const auto=document.createElement('a');auto.href=location.href;auto.textContent='Найти игру автоматически';
+  $('projectionAutoStatus').append(' ',auto);
+  input.focus({preventScroll:true});
+ }else{
+  void discover();
+  setInterval(discover,8000); // Lightweight one-RPC check, only on the setup screen.
+ }
 }
 function tone(kind){QwizStage.audio.play(kind==='end'?'timeup':kind)}
 function ranking(rows,key){
@@ -522,6 +530,7 @@ async function reportCinemaReady(mode){
 }
 $('projectionMain').addEventListener('qwiz-cinema-ready',e=>{void reportCinemaReady(e.detail.mode);});
 function render(state){
+ if(!state)return;
  latestCinemaProjectionState=state;
  if(!window.QwizNoiseRound?.isNoise(state))window.QwizNoiseRound?.stop('screen');
  const main=$('projectionMain');
@@ -647,17 +656,57 @@ function render(state){
 
  updateProjectorClock(state);QwizStage.hydrateIllustrations($('projectionMain'));scheduleFitProjection();
 }
+let presenterEventTimer=null,projectionPollTimer=null,projectionClockTimer=null;
+const projectionPollMs=6500;
+function roomFailure(result){
+ const status=Number(result?.status??result?.error?.status),error=result?.error;
+ if(!error||status>=500)return '';
+ if(status===401||status===403||error.code==='42501')return 'Доступ к комнате закрыт.';
+ if(error.code!=='P0001')return '';
+ const message=String(error.message||'').trim().replace(/[.!]$/,'');
+ if(message==='Нет доступа к комнате'||message==='Комната недоступна')return 'Доступ к комнате закрыт.';
+ if(message==='Комната не найдена'||message==='Комната не найдена или закрыта')return 'Комната не найдена или уже закрыта.';
+ return '';
+}
+function leaveUnavailableProjection(code,message){
+ room='';ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;
+ ctx.last=null;ctx.verifiedAt=null;ctx.refreshQueued=false;ctx.deadlineReadKey=null;
+ ctx.retryAt=0;ctx.retryDelay=0;ctx.roomReader=null;ctx.renderKey='';
+ clearTimeout(presenterEventTimer);presenterEventTimer=null;
+ clearTimeout(projectionPollTimer);projectionPollTimer=null;
+ clearInterval(projectionClockTimer);projectionClockTimer=null;
+ clearTimeout(ctx.finalTimer);ctx.finalTimer=null;
+ ctx.local?.close();ctx.local=null;
+ const channel=ctx.channel;ctx.channel=null;
+ if(channel){try{const closing=ctx.client?.removeChannel?.(channel);closing?.catch?.(()=>{});}catch{}}
+ latestCinemaProjectionState=null;questionAudioState=null;
+ questionAudioNode?.pause();questionAudioNode=null;
+ QwizStage.audio.stop();
+ window.QwizArcade?.stop('screen');window.QwizGeo?.stop('screen');window.QwizNoiseRound?.stop('screen');
+ const main=$('projectionMain');delete main.dataset.cinemaManaged;delete main.dataset.cinemaHold;
+ document.body.classList.remove('projection-screen-ready');
+ $('projectionPaused').hidden=true;$('projectionPlay').hidden=true;
+ $('projectionPlay').href=joinHref();delete $('projectionJoinQr').dataset.room;
+ const qrModal=$('projectionQrDialog');if(qrModal.open)qrModal.close();
+ try{if(sessionStorage.getItem(recentRoomKey)===code)sessionStorage.removeItem(recentRoomKey)}catch{}
+ const next=new URL(location.href);next.searchParams.delete('room');next.hash='';
+ history.replaceState(history.state,'',next.href);
+ setup({manualRecovery:true});
+ showError(message+' Введите код действующей игры.');
+}
 async function refresh({queueIfChecking=true}={}){
- if(!ctx.client||!room)return;
+ if(!ctx.client||!room||!navigator.onLine||(ctx.retryAt||0)>Date.now())return;
  // Never discard a live phase update that arrives while a slow poll is pending.
  if(ctx.checking){if(queueIfChecking)ctx.refreshQueued=true;return;}
  if(presenterEventTimer){clearTimeout(presenterEventTimer);presenterEventTimer=null;}
  ctx.checking=true;
+ const code=room,client=ctx.client,epoch=ctx.connectionEpoch;
+ const stillSelected=()=>room===code&&ctx.client===client&&ctx.connectionEpoch===epoch;
  try{
   const sentAt=Date.now(),controller=new AbortController();
-  const code=room,client=ctx.client,epoch=ctx.connectionEpoch;
-  const current=()=>room===code&&ctx.client===client&&ctx.connectionEpoch===epoch&&!controller.signal.aborted;
-  const call=(method,args)=>{const q=client.rpc(method,args);return typeof q?.abortSignal==='function'?q.abortSignal(controller.signal):q;};
+  const current=()=>stillSelected()&&!controller.signal.aborted;
+  let latestMethod='';
+  const call=(method,args)=>{latestMethod=method;const q=client.rpc(method,args);return typeof q?.abortSignal==='function'?q.abortSignal(controller.signal):q;};
   const request=globalThis.QwizRoomRead
    ?(ctx.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_projection_read',legacy:'qwiz_party_projection',leader:true}))({
     rpc:call,code,previous:ctx.last,current
@@ -669,32 +718,54 @@ async function refresh({queueIfChecking=true}={}){
    timer=setTimeout(()=>{controller.abort();reject(Error('Сервер долго не отвечает'));},9500);
   })]);}finally{clearTimeout(timer);}
   if(!current())return;
+  // Denial of the separate transition backstop does not revoke read access.
+  const permanent=['qwiz_party_projection_read','qwiz_party_projection'].includes(latestMethod)?roomFailure(result):'';
+  if(permanent){leaveUnavailableProjection(code,permanent);return;}
   const {data,error}=result;if(error)throw Error(error.message);
   if(!data||data.code!==code)throw Error('Не удалось подтвердить состояние выбранной комнаты');
-  if(data.server_now)ctx.offset=Date.parse(data.server_now)-(sentAt+Date.now())/2;ctx.last=data;render(data);clearError();ctx.verifiedAt=Date.now();
- }catch(e){ctx.verifiedAt=null;showError('Связь с игрой прервана. Пробуем восстановить: '+e.message)}
- finally{
+  if(data.server_now)ctx.offset=Date.parse(data.server_now)-(sentAt+Date.now())/2;
+  ctx.last=data;render(data);clearError();ctx.verifiedAt=Date.now();ctx.retryAt=0;ctx.retryDelay=0;
+  // Completed results stay visible without routine reads. Realtime, visibility
+  // and explicit reconnect can still recheck the room and restart polling.
+  if(data.phase==='finished'){clearTimeout(projectionPollTimer);projectionPollTimer=null;}
+  else scheduleProjectionPoll();
+ }catch(e){
+  if(!stillSelected())return;
+  ctx.verifiedAt=null;ctx.refreshQueued=false;
+  ctx.retryDelay=Math.min((ctx.retryDelay||1000)*2,20000);
+  ctx.retryAt=Date.now()+ctx.retryDelay;
+  showError('Связь с игрой прервана. Пробуем восстановить…');
+  scheduleProjectionPoll(ctx.retryDelay,true);
+ }finally{
   ctx.checking=false;
   if(ctx.refreshQueued){ctx.refreshQueued=false;queueMicrotask(()=>refresh());}
  }
 }
-let presenterEventTimer=null;
 function scheduleProjectionRefresh(){
- if(presenterEventTimer||document.hidden||!navigator.onLine)return;
+ if(!room||presenterEventTimer||document.hidden||!navigator.onLine||(ctx.retryAt||0)>Date.now())return;
  presenterEventTimer=setTimeout(()=>{
   presenterEventTimer=null;
   if(!document.hidden&&navigator.onLine)refresh();
  },250+Math.floor(Math.random()*350));
 }
-const projectionPollMs=6500;
-function scheduleProjectionPoll(delay=projectionPollMs){
- setTimeout(()=>{
+function scheduleProjectionPoll(delay=projectionPollMs,replace=false){
+ if(!room||(!ctx.retryAt&&ctx.last?.phase==='finished'))return;
+ if(projectionPollTimer){
+  if(!replace)return;
+  clearTimeout(projectionPollTimer);
+ }
+ projectionPollTimer=setTimeout(()=>{
+  projectionPollTimer=null;
+  if(!room)return;
+  const retryWait=(ctx.retryAt||0)-Date.now();
+  if(retryWait>0){scheduleProjectionPoll(retryWait);return;}
   if(!document.hidden&&navigator.onLine){
-   const age=ctx.verifiedAt==null?Infinity:Date.now()-ctx.verifiedAt;
-   if(window.QwizNoiseRound?.isNoise(ctx.last)&&window.QwizNoiseRound.healthy('screen',room)&&age<14000){scheduleProjectionPoll(Math.min(projectionPollMs,14000-age));return;}
-   // A successful fresh read already covered this timer tick. Keep the
-   // fallback deadline anchored to that snapshot, not to the skipped tick.
-   if(age>=0&&age<projectionPollMs){scheduleProjectionPoll(projectionPollMs-age);return;}
+   if(!ctx.retryAt){
+    const age=ctx.verifiedAt==null?Infinity:Date.now()-ctx.verifiedAt;
+    if(window.QwizNoiseRound?.isNoise(ctx.last)&&window.QwizNoiseRound.healthy('screen',room)&&age<14000){scheduleProjectionPoll(Math.min(projectionPollMs,14000-age));return;}
+    // Anchor the watchdog to the last accepted snapshot, not a skipped tick.
+    if(age>=0&&age<projectionPollMs){scheduleProjectionPoll(projectionPollMs-age);return;}
+   }
    void refresh({queueIfChecking:false});
   }
   scheduleProjectionPoll(projectionPollMs+Math.floor(Math.random()*900));
@@ -739,9 +810,10 @@ async function init(){
  if(!window.supabase?.createClient){showError('Не удалось подключиться к игре');return}
  ctx.client=window.supabase.createClient(SUPABASE_URL,KEY);
  subscribe();await refresh();
+ if(!room)return;
  // Realtime phase broadcasts remain immediate; HTTP is a staggered recovery fallback.
  scheduleProjectionPoll();
- setInterval(()=>{
+ projectionClockTimer=setInterval(()=>{
   const s=ctx.last;if(!s||document.hidden)return;
    syncQuestionAudio();
   if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0)refreshProjectionDeadline(s)}

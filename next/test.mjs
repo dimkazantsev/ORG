@@ -882,7 +882,8 @@ test('Audience quick-join QR requires a verified active room and links to the st
  const html=readFileSync(new URL('./presenter.html',import.meta.url),'utf8');
  const js=readFileSync(new URL('./presenter.js',import.meta.url),'utf8');
  const css=readFileSync(new URL('./presenter.css',import.meta.url),'utf8');
- assert.match(js,/function setup\(\)/);
+ assert.match(js,/function setup\(\{manualRecovery=false\}=\{\}\)/);
+ assert.match(js,/setup\(\{manualRecovery:true\}\)/);
  assert.match(js,/qwiz_party_projection/);
  assert.match(js,/qwiz_audience_active_room/);
  assert.match(js,/paintQr\(\)/);

@@ -1404,7 +1404,7 @@ async function deleteRoom(id){
   const result=await rpc('qwiz_remove_room',{p_room:id});
   forgetHostRoom(room.code);
   if(state.roomCode===room.code){showRoomDirectory()}
-  await loadRooms();
+  await loadRooms(true);
   msg('launchMessage','Комната и все её игровые данные удалены.');
  }catch(error){msg('launchMessage',error.message,true)}
 }
@@ -1436,7 +1436,7 @@ async function clearFinishedArchive(){
    forgetHostRoom(state.roomCode);
    showRoomDirectory();
   }
-  await loadRooms();
+  await loadRooms(true);
   msg('launchMessage','Архив очищен: '+QwizStage.countLabel(deleted,{one:'игра удалена',few:'игры удалены',many:'игр удалено',other:'игр удалено'})+'.');
  }catch(error){
   msg('launchMessage',error.message||'Не удалось очистить архив.',true);
@@ -1573,31 +1573,40 @@ function roomsListMarkup(rooms,archiveCount=null){
   (archiveEmpty?'hidden disabled ':archiveBusy?'disabled ':'')+(archiveBusy?'aria-busy="true" ':'')+'>'+
   trashSvg+'<span>Очистить архив</span></button></div>';
 }
-let roomsLoadRevision=0, hostRoomListRead=null;
-function readHostRoomList(){
- if(!hostRoomListRead)hostRoomListRead=rpc('qwiz_host_rooms').then(rooms=>{
-  state.hostRooms=Array.isArray(rooms)?rooms:[];
-  return state.hostRooms;
- }).finally(()=>{hostRoomListRead=null});
+let roomsLoadRevision=0, hostRoomListRead=null, hostDirectoryRead=null;
+function readHostRoomList(fresh=false){
+ if(!hostRoomListRead||fresh){
+  const read=rpc('qwiz_host_rooms').then(rooms=>{
+   const list=Array.isArray(rooms)?rooms:[];
+   if(hostRoomListRead===read)state.hostRooms=list;
+   return list;
+  }).finally(()=>{if(hostRoomListRead===read)hostRoomListRead=null;});
+  hostRoomListRead=read;
+ }
  return hostRoomListRead;
 }
-async function loadRooms(){
+function loadRooms(fresh=false){
+ if(hostDirectoryRead&&!fresh)return hostDirectoryRead;
  const revision=++roomsLoadRevision;
- try{
-  // The host list is capped; the archive count must come from the server.
-  // A failed count request must not hide the button or break room management.
-  const [roomResult,countResult]=await Promise.allSettled([
-   readHostRoomList(),
-   rpc('qwiz_clear_finished_rooms',{p_confirm:false})
-  ]);
-  if(revision!==roomsLoadRevision)return;
-  if(roomResult.status==='rejected')throw roomResult.reason;
-  const list=Array.isArray(roomResult.value)?roomResult.value:[];
-  const raw=countResult.status==='fulfilled'?countResult.value?.count:null;
-  const archiveCount=raw!==null&&Number.isInteger(Number(raw))?Math.max(0,Number(raw)):null;
-  state.hostRooms=list;state.roomsDirectoryLoaded=true;
-  $('hostRoomList').innerHTML=roomsListMarkup(list,archiveCount);
- }catch(e){if(revision===roomsLoadRevision)msg('launchMessage',e.message,true)}
+ const read=(async()=>{
+  try{
+   // Share both in-flight reads, not just the capped room list. A known
+   // mutation still requires a post-write snapshot even if a read is pending.
+   const [roomResult,countResult]=await Promise.allSettled([
+    readHostRoomList(fresh),
+    rpc('qwiz_clear_finished_rooms',{p_confirm:false})
+   ]);
+   if(revision!==roomsLoadRevision)return;
+   if(roomResult.status==='rejected')throw roomResult.reason;
+   const list=Array.isArray(roomResult.value)?roomResult.value:[];
+   const raw=countResult.status==='fulfilled'?countResult.value?.count:null;
+   const archiveCount=raw!==null&&Number.isInteger(Number(raw))?Math.max(0,Number(raw)):null;
+   state.hostRooms=list;state.roomsDirectoryLoaded=true;
+   $('hostRoomList').innerHTML=roomsListMarkup(list,archiveCount);
+  }catch(e){if(revision===roomsLoadRevision)msg('launchMessage',e.message,true)}
+ })().finally(()=>{if(hostDirectoryRead===read)hostDirectoryRead=null;});
+ hostDirectoryRead=read;
+ return read;
 }
 // Preview the *entire* saved build, not just the currently edited card.
 // In particular, map modes and normal Geography of Russia question modes
@@ -1675,7 +1684,7 @@ async function launch(forceNew=false){if(launchRequestBusy)return;launchRequestB
  const created=forceNew?await rpc('qwiz_prepare_room_mode',{...args,p_force_new:true}):await rpc('qwiz_prepare_room',args);
  if(!created?.code)throw Error('Сервер не подтвердил создание комнаты. Повторите попытку.');
  msg('launchMessage','Комната '+created.code+(created.reused?' уже подготовлена — открываем существующую, без дубликата.':' создана.')+' Вопросов: '+created.total_questions+'. Пригласите участников и затем начните игру.');
- await loadRooms();await selectRoom(created.code);if(audienceWindow&&!audienceWindow.closed){const url=new URL('./presenter.html',location.href);url.searchParams.set('room',created.code);if(state.room?.cinema_control_key)url.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);audienceWindow.location.href=url.toString()}}
+ await loadRooms(true);await selectRoom(created.code);if(audienceWindow&&!audienceWindow.closed){const url=new URL('./presenter.html',location.href);url.searchParams.set('room',created.code);if(state.room?.cinema_control_key)url.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);audienceWindow.location.href=url.toString()}}
  catch(e){msg('launchMessage',e.message,true)}finally{launchRequestBusy=false;disable('launchButton',false);disable('restartLaunchButton',false)}}
 let roomEventTimer=null;
 function refreshHostDeadline(s){
@@ -2315,7 +2324,7 @@ async function repeatFinishedRoom(){
  try{
   const created=await rpc('qwiz_repeat_finished_room',{p_room:source.room_id});
   if(!created?.code)throw Error('Сервер не вернул код новой игры');
-  await loadRooms();await selectRoom(created.code);
+  await loadRooms(true);await selectRoom(created.code);
   if(audienceWindow&&!audienceWindow.closed){
    const url=new URL('./presenter.html',location.href);
    url.searchParams.set('room',created.code);if(state.room?.cinema_control_key)url.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);audienceWindow.location.href=url.toString();
