@@ -13,7 +13,7 @@ test('Host slide and arcade panel render one response without refetching when pr
   const s={room_id:'fixture-id',code:'AABBCCDD',title:'Испытание',phase:'intermission',index:1,total:3,teams:[],players:[],
    activity:{type:'round',title:'Тап-баттл',settings:{arcade_mode:'tug'}},ends_at:new Date(Date.now()+90000).toISOString()};
   state.db={rpc:async(name)=>{
-   if(name==='qwiz_party_arcade'){
+   if((name==='qwiz_party_arcade'||name==='qwiz_party_arcade_read')){
     ++window.arcadeRequests;
     return {data:{mode:'tug',running:true,card_position:2,server_now:new Date().toISOString(),ends_at:s.ends_at,
      teams:[{id:'t',name:'Север',points:17,taps:17}]}};
