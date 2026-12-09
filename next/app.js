@@ -141,7 +141,15 @@ async function selectPlayerClient(primary,create=false){
  const client=isolated?(ctx.isolatedPlayerClient??=window.supabase.createClient(URL_SUPABASE,KEY_SUPABASE,{auth:{storageKey:PLAYER_AUTH_KEY}})):ctx.teacherClient;
  let session=isolated?await authSession(client):primary;
  if(namedSession(session))throw Error('Не удалось отделить сессию участника. Войдите повторно.');
- if(!session&&create){const r=await client.auth.signInAnonymously();if(r.error)throw Error(r.error.message);session=r.data.session;if(!session||namedSession(session))throw Error('Не удалось создать сессию участника.')}
+ if(!session&&create){
+  const r=await client.auth.signInAnonymously();
+  if(r.error){
+   const error=Error(r.error.message);
+   if(r.error.status===429||r.error.code==='over_request_rate_limit')error.authRateLimited=true;
+   throw error;
+  }
+  session=r.data.session;if(!session||namedSession(session))throw Error('Не удалось создать сессию участника.');
+ }
  return {client,session};
 }
 function usePlayerClient(client){if(ctx.client!==client){clearAnswerClaim();ctx.answerAck=null;ctx.pickedAnswer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomReader=null;ctx.client=client}}
@@ -328,13 +336,27 @@ function exitUnavailablePlayerRoom(code){
  home();
  notice('joinNotice','Вход в эту игру больше недоступен на этом устройстве.','error');
 }
-async function joinRoom(event){event.preventDefault();const button=$('joinButton');busy(button,true);notice('joinNotice','Подключение…');
- try{const session=await ensureAuth();const code=$('joinCode').value.trim().toUpperCase();const name=$('joinName').value.trim();const group=$('joinGroup').value.trim();
+let joinRequestBusy=false;
+async function joinRoom(event){
+ event.preventDefault();
+ if(joinRequestBusy)return;
+ joinRequestBusy=true;
+ const button=$('joinButton');busy(button,true);notice('joinNotice','Подключение…');
+ try{
+  const code=$('joinCode').value.trim().toUpperCase(),name=$('joinName').value.trim(),group=$('joinGroup').value.trim();
   if(!/^[A-F0-9]{8}$/.test(code))throw Error('Код комнаты должен содержать восемь символов.');
-  const request=QwizTeams.joinRequest(code,name,group);await rpc(request.method,request.args);
-  ctx.roomCode=code;ctx.resumePlayer=false;rememberPlayerRoom(code,session);consumePlayerInvite(code);showScreen('game');await refreshRoom(); // Join is persisted by RPC; no 40-player broadcast storm.
+  const nameLength=Array.from(name).length;
+  if(nameLength<2||nameLength>100)throw Error('Укажите имя и фамилию (от 2 до 100 символов).');
+  // Reject malformed input locally before spending a new anonymous session.
+  const request=QwizTeams.joinRequest(code,name,group);
+  const session=await ensureAuth();
+  await rpc(request.method,request.args);
+  ctx.roomCode=code;ctx.resumePlayer=false;rememberPlayerRoom(code,session);consumePlayerInvite(code);showScreen('game');await refreshRoom();
   notice('joinNotice','');
- }catch(error){notice('joinNotice',error.message,'error')}finally{busy(button,false)}}
+ }catch(error){
+  notice('joinNotice',error.authRateLimited?'Слишком много новых входов с этой сети. Если вы уже играли, откройте игру в том же браузере. Если нет, попросите преподавателя помочь.':error.message,'error');
+ }finally{joinRequestBusy=false;busy(button,false);}
+}
 async function login(event){event.preventDefault();busy($('loginButton'),true);notice('loginNotice','Проверка доступа…');
  try{const {data,error}=await ctx.teacherClient.auth.signInWithPassword({email:$('loginEmail').value.trim(),password:$('loginPassword').value});if(error)throw Error(error.message);
   const check=await ctx.teacherClient.rpc('org_quiz_is_admin_check');if(check.error)throw Error(check.error.message);
