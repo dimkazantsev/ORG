@@ -2004,7 +2004,7 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
  if(s.phase!=='lobby')renderHostRanks(s);
  else if(hostRanks.room!==(s.room_id||s.code)||hostRanks.teamKey!==null||hostRanks.playerKey!==null)resetHostRanks(s.room_id||s.code);
  $('hostPreviewBack').hidden=['lobby','finished'].includes(s.phase);
- $('hostPreviewBack').disabled=controlRequestBusy||!['question','result','countdown'].includes(s.phase)||Number(s.index)<1;
+ $('hostPreviewBack').disabled=controlBusyFor(s)||!['question','result','countdown'].includes(s.phase)||Number(s.index)<1;
  renderTeamManager(s);
  if(projectorSettingsRoom!==s.code){
   resetHostRoomSettings();
@@ -2013,7 +2013,7 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
  }
  if(window.QwizNoiseRound?.isNoise(s)){window.QwizArcade?.stop('host');QwizStage.audio.stop();window.QwizNoiseRound.mount('host',$('arcadeHostPanel'),s,state.db);}
  else{window.QwizNoiseRound?.stop('host');window.QwizArcade?.mountHost($('arcadeHostPanel'),s,state.db,refreshModeratorArcadeSlide);}
- if(controlRequestBusy)for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish','hostPreviewBack'])disable(id,true);
+ if(controlBusyFor(s))for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish','hostPreviewBack'])disable(id,true);
  if(['lobby','finished'].includes(s.phase))resetModeratorDeck();
  else void updateModeratorSlides(s);
 }
@@ -2240,7 +2240,7 @@ function chooseModeratorSlide(slot){
  const d=moderatorDeck;
  if(!d||!d.slides[slot]||d.slides[slot].kind==='empty')return;
  moderatorSlideSelected=slot;
- $('hostPreviewBack').disabled=controlRequestBusy||!['question','result','countdown'].includes(d.state.phase)||Number(d.state.index)<1;
+ $('hostPreviewBack').disabled=controlBusyFor(d.state)||!['question','result','countdown'].includes(d.state.phase)||Number(d.state.index)<1;
  for(const [id,index] of [['hostSlidePrev',0],['hostSlideNext',2]]){
   $(id).setAttribute('aria-pressed',String(index===slot));
  }
@@ -2367,11 +2367,15 @@ async function repeatFinishedRoom(){
  }catch(error){msg('liveMessage','Не удалось повторить игру: '+error.message,true)}
  finally{repeatRoomBusy=false;if(state.room)renderLive(state.room)}
 }
-let controlRequestBusy=false;
+const pendingRoomControls=new Set();
+const controlBusyFor=room=>pendingRoomControls.has(room?.room_id);
 async function control(action){
- if(!state.room||controlRequestBusy)return;
- controlRequestBusy=true;
- const roomId=state.room.room_id,roomCode=state.roomCode,revision=state.room.control_revision;
+ const room=state.room;
+ if(!room?.room_id||controlBusyFor(room))return;
+ const roomId=room.room_id,roomCode=state.roomCode,revision=room.control_revision,generation=state.roomChannelGeneration;
+ const current=()=>roomCode===state.roomCode&&roomId===state.room?.room_id&&generation===state.roomChannelGeneration;
+ // Keep writes serialized in their own room, including if the host returns before an old command completes.
+ pendingRoomControls.add(roomId);
  for(const id of ['liveStart','livePause','liveReveal','liveNext','liveFinish','hostPreviewBack'])disable(id,true);
  try{
   if(action==='finish'&&!confirm('Завершить игру?'))return;
@@ -2387,10 +2391,10 @@ async function control(action){
    timedOut=true;
   }
   // Never repeat a write that may already have been applied by the server.
-  if(roomCode===state.roomCode){
+  if(current()){
    if(!timedOut)state.channel?.send({type:'broadcast',event:'phase',payload:{room:roomCode}})?.catch(()=>{});
    const latest=await refreshLive(true);
-   if(roomCode!==state.roomCode)return;
+   if(!current())return;
    if(timedOut){
     if(action!=='start'||latest?.room_id!==roomId||latest.phase==='lobby')
      throw Error('Сервер не подтвердил команду. Проверьте текущую фазу игры перед повторным нажатием.');
@@ -2406,14 +2410,14 @@ async function control(action){
     msg('liveMessage','Испытание запущено. Время отсчитывается на сервере.');
   }
  }catch(e){
-  if(roomCode===state.roomCode){
+  if(current()){
    if(/Состояние игры изменилось/.test(e.message))await refreshLive(true);
-   msg('liveMessage',e.message,true);
+   if(current())msg('liveMessage',e.message,true);
   }
  }
  finally{
-  controlRequestBusy=false;
-  if(state.room){roomReadiness(state.room);renderLive(state.room)}
+  pendingRoomControls.delete(roomId);
+  if(state.room?.room_id===roomId){roomReadiness(state.room);renderLive(state.room)}
  }
 }
 let audienceWindow=null;

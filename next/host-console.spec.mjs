@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-const base='http://127.0.0.1:8080/next/';
+const base=(process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8080')+'/next/';
 const teams=['Космос','Север','Горизонт','Полюс'].map((name,i)=>({id:'team'+i,name,score:240-i*25}));
 const people=['Анна Михайлова','Иван Соколов','Лев Ёлкин','Виктория Васильева'].map((nickname,i)=>({nickname,score:80-i*10,position:i+1,answers:6,correct:5-i}));
 const room={
@@ -609,4 +609,68 @@ test('Identical lobby and question snapshots do not rewrite team controls',async
   return {lobby,question,confirmed};
  });
  expect(data).toEqual({lobby:{length:0,attributes:0},question:{length:0,attributes:0},confirmed:{hidden:true,ready:true,text:'Распределение подтверждено.'}});
+});
+
+test('A pending command in another room does not lock Next or publish an obsolete update',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>{
+  const old=state.db.rpc;window.commands=[];window.commandReads=[];
+  window.releaseCommand={};
+  state.db.rpc=(name,args)=>{
+   if(name==='qwiz_party_control_checked'){
+    window.commands.push([args.p_room,args.p_action]);
+    return new Promise(resolve=>window.releaseCommand[args.p_room]=()=>resolve({data:{}}));
+   }
+   if(name==='qwiz_party_state_read'){
+    window.commandReads.push(args.p_code);
+    if(args.p_code==='1234ABCD')return Promise.resolve({data:{
+     ...window.roomFixture,code:'1234ABCD',room_id:'new-room',title:'Другая игра',_transition:{action:'none'}
+    }});
+   }
+   return old(name,args);
+  };
+ });
+ await page.locator('#liveNext').click();
+ await expect.poll(()=>page.evaluate(()=>window.commands)).toEqual([['sample-room','next']]);
+ await page.evaluate(()=>{void selectRoom('1234ABCD')});
+ await expect(page.locator('#activeRoomName')).toHaveText('Другая игра');
+ await expect(page.locator('#liveNext')).toBeEnabled({timeout:1500});
+ await page.locator('#liveNext').click();
+ await expect.poll(()=>page.evaluate(()=>window.commands)).toEqual([['sample-room','next'],['new-room','next']]);
+ await page.evaluate(()=>window.releaseCommand['sample-room']());
+ await expect(page.locator('#liveNext')).toBeDisabled();
+ await page.evaluate(()=>window.releaseCommand['new-room']());
+ await expect(page.locator('#liveNext')).toBeEnabled();
+ expect(await page.evaluate(()=>window.commandReads)).toEqual(['1234ABCD','1234ABCD']);
+ await expect(page.locator('#activeRoomName')).toHaveText('Другая игра');
+});
+
+test('Reopening the same room while Next is pending does not send it twice or display its old error',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>{
+  const old=state.db.rpc;window.commands=[];window.commandReads=[];
+  state.db.rpc=(name,args)=>{
+   if(name==='qwiz_party_control_checked'){
+    window.commands.push([args.p_room,args.p_action]);
+    return new Promise(resolve=>{window.finishOld=()=>resolve({error:{message:'Состояние игры изменилось'}})});
+   }
+   if(name==='qwiz_party_state_read'){
+    window.commandReads.push(args.p_code);
+    if(args.p_code==='1234ABCD')return Promise.resolve({data:{
+     ...window.roomFixture,code:'1234ABCD',room_id:'new-room',title:'Другая игра',_transition:{action:'none'}
+    }});
+   }
+   return old(name,args);
+  };
+ });
+ await page.locator('#liveNext').click();
+ await expect.poll(()=>page.evaluate(()=>window.commands)).toEqual([['sample-room','next']]);
+ await page.evaluate(async()=>{await selectRoom('1234ABCD');await selectRoom('AABBCCDD')});
+ await expect(page.locator('#activeRoomName')).toHaveText('Семинар · ОРГ');
+ await expect(page.locator('#liveNext')).toBeDisabled();
+ await page.evaluate(async()=>{await control('next');window.finishOld()});
+ await expect(page.locator('#liveNext')).toBeEnabled();
+ await expect(page.locator('#liveMessage')).not.toContainText('Состояние игры изменилось');
+ const result=await page.evaluate(()=>({commands:window.commands,reads:window.commandReads}));
+ expect(result).toEqual({commands:[['sample-room','next']],reads:['1234ABCD','AABBCCDD']});
 });
