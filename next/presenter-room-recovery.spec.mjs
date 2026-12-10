@@ -182,3 +182,56 @@ test('Projector reconnect supersedes an obsolete pending snapshot without blanki
  await page.evaluate(()=>window.completeOldProjection());
  expect(await page.evaluate(()=>[window.pendingProjectionCalls,window.projectionAbortSignal.aborted,ctx.last.phase])).toEqual([2,true,'result']);
 });
+
+test('A pending projector read leaves queued work until the window is visible again',async({page,context})=>{
+ await page.addInitScript(()=>{
+  window.fixtureHidden=false;
+  Object.defineProperty(document,'hidden',{get:()=>window.fixtureHidden});
+ });
+ await open(page,context,active);
+ const frame=page.locator('main h1');
+ await expect(frame).toHaveText('Какой это экран?');
+ await page.evaluate(()=>{
+  const original=ctx.client.rpc;
+  let hold=true;
+  ctx.client.rpc=(name,args)=>{
+   if(!hold||name!=='qwiz_party_projection_read')return original(name,args);
+   hold=false;
+   const oldResponse=original(name,args);
+   return new Promise(resolve=>window.releaseProjectorRead=()=>resolve(oldResponse));
+  };
+  window.firstProjectorRead=refresh();
+ });
+ await expect.poll(async()=>(await reads(page)).length).toBe(2);
+ await page.evaluate(()=>window.projectorQA.listeners.find(l=>l.event==='phase').callback());
+ await page.clock.runFor(650);
+ expect(await page.evaluate(()=>ctx.refreshQueued)).toBe(true);
+ await page.evaluate(async()=>{
+  window.fixtureHidden=true;document.dispatchEvent(new Event('visibilitychange'));
+  window.projectorQA.scene='result';
+  window.releaseProjectorRead();await window.firstProjectorRead;
+ });
+ await page.clock.runFor(1000);
+ expect(await reads(page)).toHaveLength(2);
+ await expect(frame).toHaveText('Какой это экран?');
+ await page.evaluate(()=>{window.fixtureHidden=false;document.dispatchEvent(new Event('visibilitychange'))});
+ await expect.poll(async()=>(await reads(page)).length).toBe(3);
+});
+
+test('The background projector waits until it is visible to read after a network reconnect',async({page,context})=>{
+ await page.addInitScript(()=>{
+  window.fixtureHidden=false;
+  Object.defineProperty(document,'hidden',{get:()=>window.fixtureHidden});
+ });
+ await open(page,context,active);
+ await expect(page.locator('main h1')).toHaveText('Какой это экран?');
+ await page.evaluate(()=>{window.fixtureHidden=true;document.dispatchEvent(new Event('visibilitychange'))});
+ await context.setOffline(true);
+ await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+ await context.setOffline(false);
+ await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(true);
+ await page.clock.runFor(1200);
+ expect(await reads(page)).toHaveLength(1);
+ await page.evaluate(()=>{window.fixtureHidden=false;document.dispatchEvent(new Event('visibilitychange'))});
+ await expect.poll(async()=>(await reads(page)).length).toBe(2);
+});

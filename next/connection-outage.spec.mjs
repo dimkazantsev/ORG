@@ -276,3 +276,38 @@ test('Real reconnect supersedes a stalled pre-offline snapshot and confirms the 
  await expect(page.locator('.player-answer h2')).toHaveText('Текущий этап');
  expect(await page.evaluate(()=>[window.recoveryCalls,window.staleRequestSignal.aborted])).toEqual([2,true]);
 });
+
+test('A pending read does not start its queued follow-up after the phone is hidden',async({page})=>{
+ await page.clock.install();
+ await page.addInitScript(()=>{
+  window.fixtureHidden=false;
+  Object.defineProperty(document,'hidden',{get:()=>window.fixtureHidden});
+ });
+ await ready(page);
+ await page.evaluate(room=>{
+  window.phaseReads=0;
+  ctx.roomCode=room.code;ctx.room=room;showScreen('game');renderGame();
+  const snapshot=(phase)=>({data:{...room,phase,answer:phase==='result'?{text:'Москва'}:null,
+    server_now:new Date(Date.now()).toISOString(),ends_at:new Date(Date.now()+30000).toISOString()},error:null});
+  ctx.client.rpc=name=>{
+   if(name!=='qwiz_party_state_read')return Promise.resolve({data:null,error:null});
+   if(++window.phaseReads===1)return new Promise(resolve=>{window.releaseRoomRead=()=>resolve(snapshot('question'))});
+   return Promise.resolve(snapshot('result'));
+  };
+  window.firstRead=refreshRoom(false);
+ },fixture());
+ await expect.poll(()=>page.evaluate(()=>window.phaseReads)).toBe(1);
+ await page.evaluate(()=>scheduleRefresh(200));
+ await page.clock.fastForward(220);
+ expect(await page.evaluate(()=>ctx.refreshQueued)).toBe(true);
+ await page.evaluate(async()=>{
+  window.fixtureHidden=true;document.dispatchEvent(new Event('visibilitychange'));
+  window.releaseRoomRead();await window.firstRead;
+ });
+ await page.clock.fastForward(1200);
+ expect(await page.evaluate(()=>window.phaseReads)).toBe(1);
+ await page.evaluate(()=>{window.fixtureHidden=false;document.dispatchEvent(new Event('visibilitychange'))});
+ await page.clock.fastForward(350);
+ await expect.poll(()=>page.evaluate(()=>window.phaseReads)).toBe(2);
+ await expect(page.locator('.player-answer h2')).toHaveText('Москва');
+});
