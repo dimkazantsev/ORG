@@ -559,7 +559,7 @@ function render(state){
   if(state.phase==='intermission'&&state.activity?.type==='round_stats'&&$('projectorResultCountdown')){
    setCaption('projectorResultCountdown',state.ends_at?seconds(state.ends_at):'—');
   }
-  if(state.phase==='lobby'){if($('projectionTeamBoard'))QwizTeams.board($('projectionTeamBoard'),state.lobby_teams||[],state.code);scheduleFitProjection();}
+  if(state.phase==='lobby'&&QwizTeams.board($('projectionTeamBoard'),state.lobby_teams||[],state.code))scheduleFitProjection();
   if(state.phase==='question'){QwizStage.patchTeams($('projectionMain'),state.teams);if($('teamAnswerCount'))$('teamAnswerCount').textContent=(typeof QwizStage.countLabel==='function'?QwizStage.countLabel((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0),{one:'ответ',few:'ответа',many:'ответов'}):((state.teams||[]).reduce((a,t)=>a+Number(t.answered||0),0))+' ответов')+' получено'}
   if(!state.paused){updateProjectorClock(state);const media=main.querySelector('[data-cinema-signal]');if(media)void reportCinemaReady(media.dataset.cinemaSignal);}return;
  }
