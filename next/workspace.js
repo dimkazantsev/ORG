@@ -2008,9 +2008,10 @@ $('activeRoomName').textContent=s.title;$('activeRoomCode').textContent=s.code;
  if(['lobby','finished'].includes(s.phase))resetModeratorDeck();
  else void updateModeratorSlides(s);
 }
-let moderatorDeckKey='',moderatorDeckBusy=false,moderatorDeckPending=null,moderatorDeck=null,moderatorSlideSelected=1;
+let moderatorDeckKey='',moderatorDeckFlight=null,moderatorDeckRetry=null,moderatorDeck=null,moderatorSlideSelected=1;
 function resetModeratorDeck(){
- moderatorDeckPending=null;
+ moderatorDeckFlight?.controller.abort();
+ moderatorDeckFlight=null;moderatorDeckRetry=null;
  moderatorDeckKey='';moderatorDeck=null;moderatorSlideSelected=1;
  $('hostPreviewBack').disabled=true;
  if($('hostSlideContent').hasChildNodes())$('hostSlideContent').replaceChildren();
@@ -2264,10 +2265,33 @@ function renderModeratorTile(id,slide,index){
  tile.innerHTML='<span class="host-slide-direction">'+(index===0?'‹ ':'')+direction+(index===2?' ›':'')+'</span>'+
   '<strong>'+esc(label)+'</strong>';
 }
+async function readModeratorDeck(code,controller){
+ const signal=controller.signal;
+ const query=state.db.rpc('qwiz_host_slide_deck',{p_code:code});
+ const request=typeof query?.abortSignal==='function'?query.abortSignal(signal):query;
+ const timeout=setTimeout(()=>controller.abort(new Error('Сервер не ответил за 5 секунд')),5000);
+ let abort;
+ try{
+  const cancelled=new Promise((_,reject)=>{
+   abort=()=>reject(signal.reason);
+   signal.addEventListener('abort',abort,{once:true});
+  });
+  const result=await Promise.race([request,cancelled]);
+  if(result?.error)throw Error(result.error.message||'Ошибка базы данных');
+  return result?.data;
+ }finally{
+  clearTimeout(timeout);
+  signal.removeEventListener('abort',abort);
+ }
+}
 async function updateModeratorSlides(s){
  if(!s?.code)return;
- const key=[s.code,s.phase,s.index,s.activity?.title,s.activity?.type,s.activity?.settings?.arcade_mode].join(':');
- moderatorDeckPending={key,state:s};
+ const key=JSON.stringify([s.room_id,s.code,s.phase,s.index,s.activity?.title,s.activity?.type,s.activity?.settings?.arcade_mode]);
+ // Never let an older stalled read block a newer phase or room.
+ if(moderatorDeckFlight?.key===key){moderatorDeckFlight.state=s;return;}
+ if(moderatorDeckFlight){moderatorDeckFlight.controller.abort();moderatorDeckFlight=null;}
+ if(moderatorDeckRetry?.key===key&&Date.now()<moderatorDeckRetry.after)return;
+ moderatorDeckRetry=null;
  if(key===moderatorDeckKey){
   const changed=moderatorDeck&&s.activity?.type==='round_stats'&&JSON.stringify(moderatorDeck.state.round_results)!==JSON.stringify(s.round_results);
   if(moderatorDeck)moderatorDeck.state=s;
@@ -2275,17 +2299,19 @@ async function updateModeratorSlides(s){
   if(moderatorSlideSelected===1)void updateModeratorLiveStats(s);
   return;
  }
- if(moderatorDeckBusy)return;
- moderatorDeckBusy=true;
+ const flight={key,state:s,controller:new AbortController()};
+ moderatorDeckKey=''; // The cached deck is no longer mounted once the loading placeholder replaces it.
+ moderatorDeckFlight=flight;
+ const current=()=>state.roomCode===s.code&&moderatorDeckFlight===flight;
  // Keep the stage footprint while the new snapshot is being fetched.
  $('moderatorSlides').hidden=false;
  $('hostSlideContent').innerHTML='<p class="host-stage-status" role="status">Загрузка текущего этапа…</p>';
  for(const id of ['hostSlidePrev','hostSlideNext','hostSlideCurrent'])$(id).hidden=true;
  try{
-  const deck=await rpc('qwiz_host_slide_deck',{p_code:s.code});
-  if(state.roomCode!==s.code||moderatorDeckPending?.key!==key)return;
+  const deck=await readModeratorDeck(s.code,flight.controller);
+  if(!current())return;
   const slides=Array.isArray(deck?.slides)?deck.slides:[];
-  moderatorDeck={slides,total:deck?.total??s.total,state:moderatorDeckPending.state};
+  moderatorDeck={slides,total:deck?.total??s.total,state:flight.state};
   moderatorDeckKey=key;
   renderModeratorTile('hostSlidePrev',slides[0],0);
   renderModeratorTile('hostSlideNext',slides[2],2);
@@ -2301,7 +2327,8 @@ async function updateModeratorSlides(s){
    content.replaceChildren(notice);
   }
  }catch(err){
-  if(state.roomCode===s.code&&moderatorDeckPending?.key===key){
+  if(current()){
+   moderatorDeckRetry={key,after:Date.now()+2000};
    const notice=document.createElement('p');
    notice.className='small-help';notice.textContent='Предпросмотр недоступен: '+err.message;
    $('hostSlideContent').replaceChildren(notice);
@@ -2309,9 +2336,7 @@ async function updateModeratorSlides(s){
    $('moderatorSlides').hidden=false;
   }
  }finally{
-  moderatorDeckBusy=false;
-  const queued=moderatorDeckPending;
-  if(queued&&queued.key!==key&&state.roomCode===queued.state.code)void updateModeratorSlides(queued.state);
+  if(moderatorDeckFlight===flight)moderatorDeckFlight=null;
  }
 }
 // Repeat is a fresh session: never reset the completed game's answer archive.

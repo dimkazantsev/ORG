@@ -527,3 +527,86 @@ test('Changing 100 answers does not recreate the 100 roster rows',async({page})=
  expect(result).toEqual({replacements:0,same:true,accessible:'Лес: 7 из 7 ответили',liveAnswers:'100',setup:{changed:true,name:'Новое название',effect:true},differentRoom:true});
  expect(errors).toEqual([]);expect(liveRequests).toEqual([]);
 });
+test('A stalled slide preview cannot block moving forward or returning to a previously loaded question',async({page})=>{
+ const {errors,liveRequests}=await boot(page);
+ await page.evaluate(()=>{
+  let deckCalls=0;
+  window.deckCalls=()=>deckCalls;
+  const old=state.db.rpc;
+  state.db.rpc=(name,args)=>{
+   if(name!=='qwiz_host_slide_deck')return old(name,args);
+   const result={data:{total:12,slides:[{kind:'empty'},{kind:'question',index:state.room.index,prompt:'Этап '+state.room.index,options:['Да','Нет']},{kind:'empty'}]}};
+   if([1,3].includes(++deckCalls))return new Promise(resolve=>{window.resolveOldPreview=()=>resolve(result);});
+   return Promise.resolve(result);
+  };
+  window.advancePreview=i=>{
+   const s={...window.roomFixture,phase:'question',index:i,question:{prompt:'Фаза '+i}};
+   state.room=s;renderLive(s);
+  };
+  window.advancePreview(6);
+  window.advancePreview(7);
+ });
+ const content=page.locator('#hostSlideContent');
+ await expect(content).toContainText('Этап 7',{timeout:2300});
+ await page.evaluate(async()=>{
+  window.resolveOldPreview();
+  await new Promise(r=>setTimeout(r,40));
+  window.advancePreview(7);window.advancePreview(7);
+ });
+ await expect(content).toContainText('Этап 7');
+ expect(await page.evaluate(()=>window.deckCalls())).toBe(2);
+ await page.evaluate(()=>{window.advancePreview(8);window.advancePreview(7);});
+ await expect(content).toContainText('Этап 7');
+ await page.evaluate(()=>window.resolveOldPreview());
+ await expect(content).toContainText('Этап 7');
+ expect(await page.evaluate(()=>window.deckCalls())).toBe(4);
+ expect(errors).toEqual([]);expect(liveRequests).toEqual([]);
+});
+test('A stalled current preview times out without a tight retry loop',async({page})=>{
+ const {errors,liveRequests}=await boot(page);
+ await page.clock.install();
+ await page.evaluate(()=>{
+  let requests=0;
+  const old=state.db.rpc;
+  window.previewRequests=()=>requests;
+  state.db.rpc=(name,args)=>{
+   if(name!=='qwiz_host_slide_deck')return old(name,args);
+   requests++;
+   if(requests===1)return {abortSignal(signal){signal.addEventListener('abort',()=>{window.previewAborted=true;});return new Promise(()=>{});}};
+   return Promise.resolve({data:{total:12,slides:[{kind:'empty'},{kind:'question',index:6,prompt:'Предпросмотр вернулся',options:['Да','Нет']},{kind:'empty'}]}});
+  };
+  state.room={...window.roomFixture,phase:'question',index:6};renderLive(state.room);
+ });
+ const content=page.locator('#hostSlideContent');
+ await expect(content).toContainText('Загрузка текущего этапа');
+ await page.clock.fastForward(5050);
+ await expect(content).toContainText('Сервер не ответил за 5 секунд');
+ await page.evaluate(()=>{for(let i=0;i<75;i++)renderLive(state.room);});
+ expect(await page.evaluate(()=>[window.previewRequests(),window.previewAborted])).toEqual([1,true]);
+ await page.clock.fastForward(2000);
+ await page.evaluate(()=>renderLive(state.room));
+ await expect(content).toContainText('Предпросмотр вернулся');
+ expect(await page.evaluate(()=>window.previewRequests())).toBe(2);
+ expect(errors).toEqual([]);expect(liveRequests).toEqual([]);
+});
+
+test('Identical lobby and question snapshots do not rewrite team controls',async({page})=>{
+ await boot(page);
+ const data=await page.evaluate(()=>{
+  const s={...window.roomFixture,phase:'lobby',total:3,team_mode:'random',team_lobby:{mode:'random',confirmed:false,election_supported:true}};
+  const read=fixture=>{
+   renderTeamManager(fixture);
+   const nodes=[$('teamSettings'),$('roomReadiness'),$('teamEditHint'),$('confirmTeams'),$('liveStart'),$('liveControlsHint')];
+   const observer=new MutationObserver(()=>{});
+   for(const node of nodes)observer.observe(node,{subtree:true,childList:true,attributes:true,characterData:true});
+   for(let i=0;i<30;i++)renderTeamManager(fixture);
+   const records=observer.takeRecords();observer.disconnect();
+   return {length:records.length,attributes:records.filter(r=>r.type==='attributes').length};
+  };
+  const lobby=read(s),question=read({...s,phase:'question'});
+  renderTeamManager({...s,team_lobby:{...s.team_lobby,confirmed:true}});
+  const confirmed={hidden:$('confirmTeams').hidden,ready:!$('liveStart').disabled,text:$('teamEditHint').textContent};
+  return {lobby,question,confirmed};
+ });
+ expect(data).toEqual({lobby:{length:0,attributes:0},question:{length:0,attributes:0},confirmed:{hidden:true,ready:true,text:'Распределение подтверждено.'}});
+});

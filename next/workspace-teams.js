@@ -7,6 +7,12 @@ const teamSetupHints={
  manual:'Распределите участников вручную.'
 };
 const teamWheelRow=44;
+function setTeamUiProperty(node,key,value){if(node[key]!==value)node[key]=value;}
+function setTeamUiAttribute(node,key,value){if(node.getAttribute(key)!==value)node.setAttribute(key,value);}
+function setTeamOptionAvailability(option,unavailable){
+ setTeamUiProperty(option,'hidden',unavailable);
+ setTeamUiProperty(option,'disabled',unavailable);
+}
 function teamWheelItems(id){
  if(id==='teamCount')return Array.from({length:15},(_,i)=>[String(i+1),String(i+1)]);
  return Array.from($('teamMode').options).filter(o=>!o.hidden&&!o.disabled).map(o=>[o.value,o.textContent]);
@@ -15,9 +21,9 @@ function markTeamWheel(id,index,scroll=false){
  const input=$(id),wheel=$(id+'Wheel'),rows=[...wheel.children];
  index=Math.min(rows.length-1,Math.max(0,index));
  if(index<0)return;
- input.value=rows[index].dataset.value;
- wheel.setAttribute('aria-activedescendant',rows[index].id);
- for(let i=0;i<rows.length;i++)rows[i].setAttribute('aria-selected',String(i===index));
+ setTeamUiProperty(input,'value',rows[index].dataset.value);
+ setTeamUiAttribute(wheel,'aria-activedescendant',rows[index].id);
+ for(let i=0;i<rows.length;i++)setTeamUiAttribute(rows[i],'aria-selected',String(i===index));
  if(scroll&&wheel.clientHeight&&Math.abs(wheel.scrollTop-index*teamWheelRow)>1)wheel.scrollTop=index*teamWheelRow;
  if(id==='teamMode'){
   const help=teamSetupHints[input.value]||'';
@@ -34,9 +40,9 @@ function refreshTeamWheels(){
     option.dataset.value=value;option.setAttribute('role','option');option.textContent=text;return option;
    }));
   }
-  wheel.setAttribute('aria-disabled',String(input.disabled));
-  wheel.tabIndex=input.disabled?-1:0;
-  wheel.nextElementSibling.disabled=input.disabled;
+  setTeamUiAttribute(wheel,'aria-disabled',String(input.disabled));
+  setTeamUiProperty(wheel,'tabIndex',input.disabled?-1:0);
+  setTeamUiProperty(wheel.nextElementSibling,'disabled',input.disabled);
   markTeamWheel(id,items.findIndex(([value])=>value===input.value),true);
  }
 }
@@ -87,18 +93,17 @@ function roomReadiness(s){
   teamUI.busy?'Применяем настройки команд…':'Все условия выполнены. Можно запускать игру.';
  // A ready room needs no banner; reserve this block for content that needs fixing.
  const showSetupIssue=s.phase==='lobby'&&!ready;
- $('roomReadiness').hidden=!showSetupIssue;
- $('roomReadinessTitle').textContent=showSetupIssue?'Подготовка не завершена':'';
- $('roomReadinessText').textContent=showSetupIssue?missing:'';
- $('addRoomQuestions').hidden=ready;
- $('refreshRoomContent').hidden=s.phase!=='lobby'||ready;
- $('liveStart').disabled=!(replay||canStart);
+ if($('roomReadiness').hidden===showSetupIssue)$('roomReadiness').hidden=!showSetupIssue;
+ updateHostText('roomReadinessTitle',showSetupIssue?'Подготовка не завершена':'');
+ updateHostText('roomReadinessText',showSetupIssue?missing:'');
+ setTeamUiProperty($('addRoomQuestions'),'hidden',ready);
+ setTeamUiProperty($('refreshRoomContent'),'hidden',s.phase!=='lobby'||ready);
+ if($('liveStart').disabled===(replay||canStart))$('liveStart').disabled=!(replay||canStart);
  const hint=replay?'Создать новую игровую комнату. Результаты завершённой игры сохранятся.':
   canStart?'Начать текущую игру':missing;
- $('liveStart').title=hint;
+ setTeamUiProperty($('liveStart'),'title',hint);
  if(s.phase==='lobby'){
-  $('liveControlsHint').textContent=canStart?
-   'Комнаты и команды готовы — можно начинать.':missing;
+  updateHostText('liveControlsHint',canStart?'Комнаты и команды готовы — можно начинать.':missing);
  }
 }
 
@@ -134,27 +139,28 @@ function renderTeamManager(s){
   teamUI.setupKey=setupKey;
   $('teamCount').value=count;select.value=mode;
  }
- for(const id of ['teamCount','teamMode','applyTeamSettings'])$(id).disabled=!editable||teamUI.busy;
- const manual=select.querySelector('option[value="manual"]');manual.hidden=manual.disabled=!!lobby&&mode!=='manual';
- const captain=select.querySelector('option[value="captain"]');captain.hidden=captain.disabled=!lobby;
- const election=select.querySelector('option[value="election"]');election.hidden=election.disabled=!lobby?.election_supported&&mode!=='election';
+ for(const id of ['teamCount','teamMode','applyTeamSettings'])setTeamUiProperty($(id),'disabled',!editable||teamUI.busy);
+ setTeamOptionAvailability(select.querySelector('option[value="manual"]'),!!lobby&&mode!=='manual');
+ setTeamOptionAvailability(select.querySelector('option[value="captain"]'),!lobby);
+ setTeamOptionAvailability(select.querySelector('option[value="election"]'),!lobby?.election_supported&&mode!=='election');
  refreshTeamWheels();
  const auto=['random','election'].includes(mode);
- $('shuffleTeams').hidden=!auto||!!lobby?.confirmed;
- $('shuffleTeams').disabled=!editable||teamUI.busy;
- $('confirmTeams').hidden=!lobby||!auto||!!lobby.confirmed||s.phase!=='lobby';
- $('confirmTeams').disabled=teamUI.busy||!(s.players||[]).length||(mode==='election'&&s.players.length<count);
- $('confirmTeams').textContent=mode==='election'?'Открыть выборы':'Подтвердить команды';
- const restart=$('hostRestartElection');restart.hidden=!(s.phase==='lobby'&&mode==='election'&&lobby?.confirmed&&!lobby.captains_ready);
- restart.disabled=teamUI.busy;
- $('teamEditHint').textContent=lobby?
+ setTeamUiProperty($('shuffleTeams'),'hidden',!auto||!!lobby?.confirmed);
+ setTeamUiProperty($('shuffleTeams'),'disabled',!editable||teamUI.busy);
+ setTeamUiProperty($('confirmTeams'),'hidden',!lobby||!auto||!!lobby.confirmed||s.phase!=='lobby');
+ setTeamUiProperty($('confirmTeams'),'disabled',teamUI.busy||!(s.players||[]).length||(mode==='election'&&s.players.length<count));
+ updateHostText('confirmTeams',mode==='election'?'Открыть выборы':'Подтвердить команды');
+ const restart=$('hostRestartElection');
+ setTeamUiProperty(restart,'hidden',!(s.phase==='lobby'&&mode==='election'&&lobby?.confirmed&&!lobby.captains_ready));
+ setTeamUiProperty(restart,'disabled',teamUI.busy);
+ updateHostText('teamEditHint',lobby?
   mode==='captain'?
    'Капитаны: '+lobby.captain_count+'/'+lobby.team_count+'. QR команд появятся после набора всех капитанов.':
   mode==='election'?
    lobby.captains_ready?'Капитаны избраны во всех командах.':lobby.confirmed?'Капитаны избраны: '+lobby.captain_count+'/'+lobby.team_count+'. Для победы нужно больше половины голосов команды.':
     'После распределения откройте выборы. Участники проголосуют в своих командах.':
   lobby.confirmed?'Распределение подтверждено.':'После подключения студентов перемешайте или подтвердите составы.':
-  mode==='manual'?'Ручная расстановка: участников можно перетаскивать.':'В прежних комнатах действует первоначальное распределение.';
+  mode==='manual'?'Ручная расстановка: участников можно перетаскивать.':'В прежних комнатах действует первоначальное распределение.');
  const players=s.players||[],teams=s.teams||[];
  const effects=s.team_effects||lobby?.effects_history||[];
  const key=JSON.stringify([s.room_id,s.code,s.phase,mode,lobby?.mode,!!lobby,!!lobby?.confirmed,teamUI.busy,
