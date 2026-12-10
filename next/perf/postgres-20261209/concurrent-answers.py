@@ -125,7 +125,10 @@ def run(n, hold_ms=0, device_alias=False):
             assert conn.execute("SELECT count(*),sum(points) FROM public.org_next_answers WHERE room_id=%s",(rid,)).fetchone() == (n,10*n)
             assert conn.execute("SELECT sum(score) FROM public.org_next_teams WHERE room_id=%s",(rid,)).fetchone()[0] == 10*n
         ms = sorted(x["rpc_ms"] for x in results)
-        print(json.dumps({"players":n,"artificial_hold_ms":hold_ms,"p95_rpc_roundtrip_ms":round(ms[math.ceil(.95*n)-1],2),
+        print(json.dumps({"players":n,"artificial_hold_ms":hold_ms,
+                          "p50_rpc_roundtrip_ms":round(ms[math.ceil(.50*n)-1],2),
+                          "p95_rpc_roundtrip_ms":round(ms[math.ceil(.95*n)-1],2),
+                          "p99_rpc_roundtrip_ms":round(ms[math.ceil(.99*n)-1],2),
                           "max_rpc_roundtrip_ms":round(ms[-1],2),"peak_sampled_lock_waiters":max(samples,default=0),
                           "accepted":count,"score":score,"phase":phase,"overlap":overlap,"duplicate_rejected":True, "lock_samples":len(samples), "sampled_waiter_ms":25*sum(samples)}),flush=True)
     finally:
