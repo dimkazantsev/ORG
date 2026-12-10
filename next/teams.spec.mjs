@@ -328,3 +328,41 @@ test('Switching lobby from random to captain updates the phone and projector wit
  await page.evaluate(()=>{window.fixture.team_mode='random';window.fixture.team_lobby.mode='random';render(window.fixture)});
  await expect(page.locator('.lobby-cinema-instructions')).toContainText('Преподаватель распределит');
 });
+
+test('@steadyBoard repeat snapshots do not repaint the classroom roster or re-fit it',async({page})=>{
+ const state=fixture(15,100);
+ state.team_lobby={mode:'random',confirmed:true,team_count:15,captain_count:0,captains_ready:false};
+ await mock(page,state,{host:false});
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto(base+'presenter.html?room=AABBCCDD');
+ await expect(page.locator('.team-board-card')).toHaveCount(15);
+ const summary=await page.evaluate(async()=>{
+  const frames=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await frames();
+  const board=document.querySelector('#projectionTeamBoard');
+  const qr=board.querySelector('canvas'),card=board.querySelector('button');
+  card.focus();
+  let fits=0;
+  const original=fitProjectionScene;
+  fitProjectionScene=()=>{fits++;original();};
+  const boardObserver=new MutationObserver(()=>{});
+  boardObserver.observe(board,{childList:true,subtree:true});
+  const input={...window.fixture,lobby_teams:window.fixture.teams.map(t=>({...t,members:t.players}))};
+  // Real render calls, interspersed frame boundaries (so pending fit cannot hide repeats).
+  let sameLabels=0;
+  for(let i=0;i<100;i++){
+   render(input);
+   sameLabels+=boardObserver.takeRecords().filter(r=>r.target.matches?.('.board-count')).length;
+   if(i%20===19)await frames();
+  }
+  const sameFits=fits;
+  const updated={...input,lobby_teams:input.lobby_teams.map((t,i)=>i===0?{...t,members:21}:t)};
+  render(updated);
+  const actualLabels=boardObserver.takeRecords().filter(r=>r.target.matches?.('.board-count')).length;
+  await frames();
+  boardObserver.disconnect();
+  return {sameLabels,sameFits,actualLabels,actualFits:fits-sameFits,firstText:board.querySelector('.board-count').textContent,
+   sameQr:qr===board.querySelector('canvas'),sameFocus:document.activeElement===card};
+ });
+ expect(summary).toEqual({sameLabels:0,sameFits:0,actualLabels:1,actualFits:1,firstText:'21 участник',sameQr:true,sameFocus:true});
+});
