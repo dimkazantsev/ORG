@@ -13,8 +13,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: pages
-  cancel-in-progress: true
+  # PR builds validate the package but must never cancel a production deployment.
+  group: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'pages-production' || format('pages-validation-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
