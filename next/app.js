@@ -87,23 +87,28 @@ async function rpc(name,params={}){if(!ctx.client)throw Error('Нет соеди
 async function fetchRoomSnapshot(code,timeoutMs=10000){
  if(!ctx.client)throw Error('Нет соединения с игрой.');
  const controller=new AbortController();
- let timer=null;
+ ctx.roomSnapshotController=controller;
+ let timer=null,onAbort;
  const client=ctx.client,epoch=ctx.connectionEpoch;
  const current=()=>ctx.client===client&&ctx.connectionEpoch===epoch&&code===ctx.roomCode&&!controller.signal.aborted;
  const call=(method,args)=>{const request=client.rpc(method,args);return typeof request?.abortSignal==='function'?request.abortSignal(controller.signal):request;};
- const pending=globalThis.QwizRoomRead
-  ?(ctx.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_state_read',legacy:'qwiz_party_state'}))({
-   rpc:call,code,previous:ctx.room,current,
-   defer:delay=>{if(current())scheduleRefresh(delay);}
-  })
-  :call('qwiz_party_state',{p_code:code});
  try{
-  const result=await Promise.race([pending,new Promise((_,reject)=>{
+  const pending=globalThis.QwizRoomRead
+   ?(ctx.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_state_read',legacy:'qwiz_party_state'}))({
+    rpc:call,code,previous:ctx.room,current,
+    defer:delay=>{if(current())scheduleRefresh(delay);}
+   })
+   :call('qwiz_party_state',{p_code:code});
+  const cancelled=new Promise((_,reject)=>{
+   onAbort=()=>reject(Error('Чтение предыдущего подключения отменено.'));
+   if(controller.signal.aborted){onAbort();return;}
+   controller.signal.addEventListener('abort',onAbort,{once:true});
    timer=setTimeout(()=>{
     reject(Error('Сервер игры не ответил за 10 секунд. Пробуем восстановить соединение.'));
     controller.abort();
    },timeoutMs);
-  })]);
+  });
+  const result=await Promise.race([pending,cancelled]);
   if(result?.error){
    const error=Error(result.error.message||'Ошибка получения состояния комнаты');
    // Domain errors from the room RPC, not transport errors or expired tokens.
@@ -112,7 +117,11 @@ async function fetchRoomSnapshot(code,timeoutMs=10000){
   }
   if(!result?.data||result.data.code!==code)throw Error('Не удалось подтвердить состояние выбранной комнаты');
   return result.data;
- }finally{if(timer!==null)clearTimeout(timer)}
+ }finally{
+  if(timer!==null)clearTimeout(timer);
+  if(onAbort)controller.signal.removeEventListener('abort',onAbort);
+  if(ctx.roomSnapshotController===controller)ctx.roomSnapshotController=null;
+ }
 }
 async function sendAnswerOnce(name,params,claim){
  const controller=claim.controller;
@@ -152,7 +161,7 @@ async function selectPlayerClient(primary,create=false){
  }
  return {client,session};
 }
-function usePlayerClient(client){if(ctx.client!==client){clearAnswerClaim();ctx.answerAck=null;ctx.pickedAnswer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomReader=null;ctx.client=client}}
+function usePlayerClient(client){if(ctx.client!==client){clearAnswerClaim();ctx.answerAck=null;ctx.pickedAnswer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.roomReader=null;ctx.client=client}}
 async function ensureAuth(){const primary=await authSession(ctx.teacherClient);const {client,session}=await selectPlayerClient(primary,true);usePlayerClient(client);return session}
 function dataState(room,answerCheck=null){
  if(room?.activity)room={...room,activity:playerArcadeActivity(room.activity)};
@@ -234,7 +243,7 @@ function updateConnectionHealth(connected){
   delete input.dataset.connectionHold;
  }
 }
-function cleanupRoom(){ctx.assemblyVerdictRead=null;clearAnswerClaim();window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
+function cleanupRoom(){ctx.assemblyVerdictRead=null;clearAnswerClaim();window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
 function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.channel.topic==='realtime:org-next-'+code)return;ctx.lastRealtimeStatus=null;const generation=ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;
  const current=()=>ctx.roomCode===code&&ctx.roomChannelGeneration===generation;
  if(ctx.channel)ctx.client.removeChannel(ctx.channel);
@@ -1105,8 +1114,8 @@ function attach(){q('#logoHome').addEventListener('click',home);
  $('leaveGame').onclick=async()=>{await QwizStage.exitFullscreen();cleanupRoom();home()};
  document.addEventListener('qwiz-noise-boundary',e=>{if(e.detail?.role==='player'&&e.detail.code===ctx.roomCode)scheduleRefresh(900+Math.floor(Math.random()*1700));});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ctx.roomCode)scheduleRefresh(200)});
- window.addEventListener('offline',()=>{if(ctx.roomCode){ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;ctx.refreshTimerDue=null;updateConnectionHealth(false)}});
- window.addEventListener('online',()=>{if(ctx.roomCode){updateConnectionHealth(false);scheduleRefresh(100)}});
+ window.addEventListener('offline',()=>{if(ctx.roomCode){ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;ctx.refreshTimerDue=null;updateConnectionHealth(false)}});
+ window.addEventListener('online',()=>{if(ctx.roomCode){updateConnectionHealth(false);scheduleRefresh(100+Math.floor(Math.random()*300))}});
  addQuestion();
  // Spread otherwise synchronized room polls across a full period. With 40 phones,
  // this avoids a burst of 40 requests every 20 seconds without polling more often.

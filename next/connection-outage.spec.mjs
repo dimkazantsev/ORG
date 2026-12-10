@@ -250,3 +250,29 @@ test('A background phone skips phase-event reads and catches up as soon as it is
  await expect.poll(()=>page.evaluate(()=>window.phaseReads)).toBe(1);
  await expect(page.locator('.player-answer h2')).toHaveText('Москва');
 });
+
+test('Real reconnect supersedes a stalled pre-offline snapshot and confirms the current phase',async({page})=>{
+ await page.clock.install();await ready(page);
+ await page.evaluate(room=>{
+  ctx.roomCode=room.code;ctx.room=room;showScreen('game');renderGame();
+  window.recoveryCalls=0;window.staleRequestSignal=null;
+  ctx.client.rpc=(name)=>{
+   if(name!=='qwiz_party_state_read')return Promise.resolve({data:null,error:null});
+   if(++window.recoveryCalls===1)return {abortSignal(signal){
+    window.staleRequestSignal=signal;
+    return new Promise(resolve=>{window.finishOldRequest=()=>resolve({data:room,error:null});});
+   }};
+   return Promise.resolve({data:{...room,phase:'result',answer:{text:'Текущий этап'},server_now:new Date(Date.now()).toISOString()},error:null});
+  };
+  void refreshRoom(false);
+ },fixture());
+ await expect.poll(()=>page.evaluate(()=>window.recoveryCalls)).toBe(1);
+ await page.context().setOffline(true);
+ await expect(page.locator('#richTextAnswer')).toBeDisabled();
+ await page.context().setOffline(false);
+ await page.clock.fastForward(500);
+ await expect(page.locator('.player-answer h2')).toHaveText('Текущий этап',{timeout:2000});
+ await page.evaluate(()=>window.finishOldRequest());
+ await expect(page.locator('.player-answer h2')).toHaveText('Текущий этап');
+ expect(await page.evaluate(()=>[window.recoveryCalls,window.staleRequestSignal.aborted])).toEqual([2,true]);
+});
