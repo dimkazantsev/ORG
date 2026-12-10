@@ -329,7 +329,7 @@ async function refreshRoom(showError=true,{queueIfChecking=true}={}){
     updateConnectionHealth(false);
     if(showError)notice('hostNotice',error.message,'error');
    }
-  }while(ctx.refreshQueued&&ctx.roomCode);
+  }while(ctx.refreshQueued&&ctx.roomCode&&!document.hidden);
   return latest;
  })();
  ctx.refreshPromise=task;
@@ -337,7 +337,8 @@ async function refreshRoom(showError=true,{queueIfChecking=true}={}){
  finally{
   ctx.refreshPromise=null;ctx.refreshing=false;
   // Handle an event arriving at the very end of the promise lifecycle too.
-  if(ctx.refreshQueued&&ctx.roomCode)queueMicrotask(()=>refreshRoom(false));
+  if(ctx.refreshQueued&&ctx.roomCode&&!document.hidden)queueMicrotask(()=>{if(!document.hidden)refreshRoom(false)});
+  else ctx.refreshQueued=false;
  }
 }
 function exitUnavailablePlayerRoom(code){

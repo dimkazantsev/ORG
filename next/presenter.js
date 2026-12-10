@@ -745,7 +745,7 @@ async function refresh({queueIfChecking=true}={}){
  }finally{
   if(ctx.projectionSnapshotController===controller)ctx.projectionSnapshotController=null;
   ctx.checking=false;
-  if(ctx.refreshQueued){ctx.refreshQueued=false;queueMicrotask(()=>refresh());}
+  if(ctx.refreshQueued){ctx.refreshQueued=false;if(!document.hidden)queueMicrotask(()=>{if(!document.hidden)refresh()});}
  }
 }
 function scheduleProjectionRefresh(){
@@ -836,7 +836,7 @@ async function init(){
  });
  window.addEventListener('online',()=>{
   if(ctx.projectionWasOffline&&navigator.onLine){ctx.projectionWasOffline=false;ctx.retryAt=0;ctx.retryDelay=0;}
-  void refresh();
+  if(!document.hidden)void refresh();
  });
 }
 window.addEventListener('resize',scheduleFitProjection,{passive:true});
