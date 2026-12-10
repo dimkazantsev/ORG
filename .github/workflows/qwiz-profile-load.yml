@@ -13,6 +13,7 @@ on:
       - 'next/perf/pg-component/**'
       - 'next/perf/postgres-20261209/concurrent-answers.py'
       - 'next/perf/postgres-20261209/answer-critical-section.rollback.sql'
+      - 'next/perf/postgres-20261209/answer-critical-section.sql'
       - '.github/workflows/qwiz-profile-load.yml'
   workflow_dispatch:
 
@@ -59,9 +60,9 @@ jobs:
         run: |
           npm install --no-save playwright@1.56.1
           npx playwright install --with-deps chromium
-      - name: Profile 6, 15, 30, 40, 60 and 100 isolated browser tabs
+      - name: Profile 6, 15, 30, 40, 60, 80 and 100 isolated browser tabs
         env:
-          QWIZ_PROFILE_TIERS: '6,15,30,40,60,100'
+          QWIZ_PROFILE_TIERS: '6,15,30,40,60,80,100'
         run: |
           set -o pipefail
           node next/perf/browser/profile.mjs | tee "$RUNNER_TEMP/qwiz-browser-profile.jsonl"
@@ -88,7 +89,7 @@ jobs:
     env:
       QWIZ_TEST_DATABASE_URL: postgresql://postgres:disposable-only-test-password@127.0.0.1:5432/postgres
       QWIZ_CONFIRM_DISPOSABLE_DB: 'YES'
-      QWIZ_COMPONENT_TIERS: '6,15,30,40,60,100'
+      QWIZ_COMPONENT_TIERS: '6,15,30,40,60,80,100'
     steps:
       - uses: actions/checkout@v4
       - name: Reserve capacity for 100 local answer sessions plus observers
@@ -117,10 +118,29 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/qwiz-pg-venv"
           "$RUNNER_TEMP/qwiz-pg-venv/bin/pip" install 'psycopg[binary]==3.2.12'
-      - name: Run six independent-session tiers
+      - name: Compare baseline and candidate in alternating order on disposable PG17
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          set -o pipefail
-          "$RUNNER_TEMP/qwiz-pg-venv/bin/python" next/perf/postgres-20261209/concurrent-answers.py | tee "$RUNNER_TEMP/qwiz-pg17-load.jsonl"
+          set -euo pipefail
+          out="$RUNNER_TEMP/qwiz-pg17-load.jsonl"
+          : > "$out"
+          for pair in 1 2 3; do
+            if [[ "$pair" == 2 ]]; then variants=(candidate baseline); else variants=(baseline candidate); fi
+            for variant in "${variants[@]}"; do
+              if [[ "$variant" == baseline ]]; then
+                sql=next/perf/postgres-20261209/answer-critical-section.rollback.sql
+              else
+                # Re-establish the guarded source definition before applying the candidate.
+                docker exec -i "$PG_CONTAINER" psql -X -U postgres --single-transaction -v ON_ERROR_STOP=1 < next/perf/postgres-20261209/answer-critical-section.rollback.sql
+                sql=next/perf/postgres-20261209/answer-critical-section.sql
+              fi
+              docker exec -i "$PG_CONTAINER" psql -X -U postgres --single-transaction -v ON_ERROR_STOP=1 < "$sql"
+              printf '{"pair":%s,"variant":"%s"}\n' "$pair" "$variant" | tee -a "$out"
+              "$RUNNER_TEMP/qwiz-pg-venv/bin/python" next/perf/postgres-20261209/concurrent-answers.py | tee -a "$out"
+            done
+          done
+          docker exec -i "$PG_CONTAINER" psql -X -U postgres --single-transaction -v ON_ERROR_STOP=1 < next/perf/postgres-20261209/answer-critical-section.rollback.sql
       - uses: actions/upload-artifact@v4
         if: always()
         with:
