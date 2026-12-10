@@ -824,6 +824,11 @@ async function init(){
   const s=ctx.last;if(!s||document.hidden)return;
    syncQuestionAudio();
   if(['question','result'].includes(s.phase)&&!s.paused){const left=updateProjectorClock(s);if(left===0)refreshProjectionDeadline(s)}
+  if(s.phase==='intermission'&&s.activity?.type==='round_stats'&&!s.paused&&Number.isFinite(Date.parse(s.ends_at))){
+   const left=seconds(s.ends_at);
+   setCaption('projectorResultCountdown',left);
+   if(left===0)refreshProjectionDeadline(s);
+  }
   if((s.phase==='countdown'||(s.phase==='intermission'&&['card_intro','intro'].includes(s.activity?.type)))&&!s.paused){
    const n=seconds(s.ends_at);setCaption('countdownNumber',n);
    if(n===0)refreshProjectionDeadline(s)

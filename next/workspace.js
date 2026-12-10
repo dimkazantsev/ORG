@@ -2805,7 +2805,22 @@ async function init(){
   };
   hostPoll();
   document.addEventListener('qwiz-noise-boundary',e=>{if(e.detail?.role==='host'&&e.detail.code===state.roomCode)scheduleRoomRefresh();});
-  setInterval(()=>{if(!state.room||document.hidden)return;const s=state.room;if(s.phase==='intermission'&&s.activity?.type==='card_intro'&&!s.paused){const left=Math.max(0,Math.ceil((Date.parse(s.ends_at)-Date.now()-state.clockOffset)/1000))||0;const clock=$('hostRulesClock');if(clock)clock.textContent=left;if(left===0)refreshHostDeadline(s)}if(['question','result'].includes(s.phase)&&!s.paused){const left=QwizStage.updateClock(s,state.clockOffset,document,'liveTimer');if(left===0)refreshHostDeadline(s)}else if(s.phase==='countdown'&&!s.paused&&Date.parse(s.ends_at)<=Date.now()+state.clockOffset)refreshHostDeadline(s)},250);
+  setInterval(()=>{
+   const s=state.room;
+   if(!s||document.hidden||s.paused)return;
+   if(s.phase==='intermission'&&['card_intro','intro','round_stats'].includes(s.activity?.type)){
+    const deadline=Date.parse(s.ends_at);
+    if(!Number.isFinite(deadline))return;
+    const left=Math.max(0,Math.ceil((deadline-Date.now()-state.clockOffset)/1000));
+    const clock=$('hostRulesClock');
+    if(clock&&clock.textContent!==String(left))clock.textContent=left;
+    if(left===0)refreshHostDeadline(s);
+   }else if(['question','result'].includes(s.phase)){
+    if(QwizStage.updateClock(s,state.clockOffset,document,'liveTimer')===0)refreshHostDeadline(s);
+   }else if(s.phase==='countdown'&&Date.parse(s.ends_at)<=Date.now()+state.clockOffset){
+    refreshHostDeadline(s);
+   }
+  },250);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.roomCode)refreshLive()});
   window.addEventListener('offline',()=>{state.connectionEpoch=(state.connectionEpoch||0)+1;state.hostRoomVerifiedAt=null;state.hostSnapshotController?.abort();});
   window.addEventListener('online',()=>{if(state.roomCode)refreshLive(true)});

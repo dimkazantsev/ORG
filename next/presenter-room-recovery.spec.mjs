@@ -235,3 +235,30 @@ test('The background projector waits until it is visible to read after a network
  await page.evaluate(()=>{window.fixtureHidden=false;document.dispatchEvent(new Event('visibilitychange'))});
  await expect.poll(async()=>(await reads(page)).length).toBe(2);
 });
+
+test('Projector advances round standings promptly at zero without waiting for a socket event',async({page,context})=>{
+ await open(page,context,active);
+ await expect(page.locator('main h1')).toHaveText('Какой это экран?');
+ await page.evaluate(code=>{
+  window.boundaryTrace=[];
+  const deadline=new Date(Date.now()+3200).toISOString();
+  ctx.client.rpc=async(name)=>{
+   window.boundaryTrace.push([name,Date.now()]);
+   const due=Date.now()>=Date.parse(deadline);
+   const common={code,room_id:'fixture-'+code,index:0,total:2,title:'Тест перехода',teams:[],server_now:new Date().toISOString()};
+   if(name==='qwiz_party_projection'&&due)return {data:{...common,index:1,phase:'question',
+    question:{kind:'single',prompt:'Следующий вопрос',options:['Да','Нет']},ends_at:new Date(Date.now()+60000).toISOString()},error:null};
+   return {data:{...common,phase:'intermission',activity:{type:'round_stats'},round_results:{teams:[],players:[]},
+    ends_at:deadline,_transition:{action:'legacy'}},error:null};
+  };
+  return refresh();
+ },active);
+ await expect(page.locator('main h1')).toHaveText('Итоги раунда');
+ await page.clock.runFor(1500);
+ expect.soft(await page.locator('#projectorResultCountdown').textContent()).toBe('2');
+ await page.clock.runFor(2100);
+ expect.soft(await page.locator('main h1').textContent()).toBe('Следующий вопрос');
+ expect(await page.evaluate(()=>window.boundaryTrace.map(x=>x[0]))).toEqual([
+  'qwiz_party_projection_read','qwiz_party_projection','qwiz_party_projection_read','qwiz_party_projection'
+ ]);
+});

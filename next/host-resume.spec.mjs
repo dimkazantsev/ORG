@@ -153,3 +153,33 @@ test('Teacher reconnect supersedes an obsolete pending snapshot without repeatin
  await page.evaluate(()=>window.completeOldHost());
  expect(await page.evaluate(()=>[window.obsoleteHostReads,window.hostAbortSignal.aborted,state.room.title])).toEqual([2,true,'Свежий снимок']);
 });
+
+test('Host round-statistics timeout opens the next question without a socket or periodic fallback',async({page})=>{
+ await mock(page);
+ await page.clock.install({time:new Date('2026-12-10T10:00:00Z')});
+ await page.goto(base+'?room='+saved);
+ await opened(page,saved);
+ await page.evaluate(code=>{
+  window.boundaryTrace=[];
+  const deadline=new Date(Date.now()+3200).toISOString();
+  const backup=state.db.rpc;
+  state.db.rpc=async(name,args)=>{
+   if(name==='qwiz_party_state_read'||name==='qwiz_party_state'){
+    window.boundaryTrace.push(name);
+    const common={code,room_id:code,host:true,index:0,total:2,title:'Комната '+code,teams:[],players:[],server_now:new Date().toISOString()};
+    if(name==='qwiz_party_state'&&Date.now()>=Date.parse(deadline))return {data:{...common,index:1,phase:'question',
+     question:{kind:'single',prompt:'Следующий вопрос',options:['Да','Нет']},ends_at:new Date(Date.now()+60000).toISOString()},error:null};
+    return {data:{...common,phase:'intermission',activity:{type:'round_stats'},round_results:{teams:[],players:[]},
+     ends_at:deadline,_transition:{action:'legacy'}},error:null};
+   }
+   return backup(name,args);
+  };
+  return refreshLive(true);
+ },saved);
+ expect(await page.evaluate(()=>state.room?.activity?.type)).toBe('round_stats');
+ await page.clock.runFor(3550);
+ expect.soft(await page.evaluate(()=>state.room?.phase)).toBe('question');
+ expect(await page.evaluate(()=>window.boundaryTrace)).toEqual([
+  'qwiz_party_state_read','qwiz_party_state','qwiz_party_state_read','qwiz_party_state'
+ ]);
+});
