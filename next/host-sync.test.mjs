@@ -92,7 +92,7 @@ test('projector skips overlapping background polls but preserves a phase signal'
  let reads=0;
  const ctx={client:{rpc(){return ++reads===1?first.promise:next.promise;}}};
  const {refresh}=runInNewContext(src.slice(src.indexOf('async function refresh('),src.indexOf('function scheduleProjectionRefresh('))+'\n;({refresh})',{
-  ctx,room:code,presenterEventTimer:null,projectionPollTimer:null,navigator:{onLine:true},
+  ctx,room:code,presenterEventTimer:null,projectionPollTimer:null,navigator:{onLine:true},document:{hidden:false},
   roomFailure:()=>'',scheduleProjectionPoll(){},AbortController,queueMicrotask,setTimeout,clearTimeout,
   render:data=>seen.push(data.phase),clearError(){},showError:e=>assert.fail(e)
  });
@@ -116,7 +116,7 @@ test('player keeps answers locked until a snapshot requested after reconnection'
  let reads=0;
  const ctx={roomCode:code,client:{},connectionEpoch:0},navigator={onLine:true};
  const {refreshRoom}=runInNewContext(src.slice(src.indexOf('async function refreshRoom('),src.indexOf('async function joinRoom('))+'\n;({refreshRoom})',{
-  ctx,navigator,queueMicrotask,notice(){}, updateConnectionHealth:ok=>health.push(ok),
+  ctx,navigator,document:{hidden:false},queueMicrotask,notice(){}, updateConnectionHealth:ok=>health.push(ok),
   fetchRoomSnapshot:()=>++reads===1?old.promise:fresh.promise,dataState:data=>seen.push(data.phase)
  });
  const pending=refreshRoom(false);
@@ -138,7 +138,7 @@ test('periodic player polling does not queue while a snapshot is pending, but a 
  const ctx={roomCode:code,client:{},connectionEpoch:0};
  const seen=[], pendingReads=[];
  const {refreshRoom}=runInNewContext(src.slice(src.indexOf('async function refreshRoom('),src.indexOf('async function joinRoom('))+'\n;({refreshRoom})',{
-  ctx,navigator:{onLine:true},queueMicrotask,notice(){},updateConnectionHealth(){},
+  ctx,navigator:{onLine:true},document:{hidden:false},queueMicrotask,notice(){},updateConnectionHealth(){},
   fetchRoomSnapshot:()=>{const next=deferred();pendingReads.push(next);return next.promise},
   dataState:data=>seen.push(data.phase)
  });
@@ -187,7 +187,7 @@ test('projector ignores a snapshot from before a reconnect',async()=>{
  const old=deferred(),fresh=deferred(),seen=[];let reads=0;
  const ctx={client:{rpc(){return ++reads===1?old.promise:fresh.promise;}}};
  const {refresh}=runInNewContext(src.slice(src.indexOf('async function refresh('),src.indexOf('function scheduleProjectionRefresh('))+'\n;({refresh})',{
-  ctx,room:code,presenterEventTimer:null,projectionPollTimer:null,navigator:{onLine:true},
+  ctx,room:code,presenterEventTimer:null,projectionPollTimer:null,navigator:{onLine:true},document:{hidden:false},
   roomFailure:()=>'',scheduleProjectionPoll(){},AbortController,queueMicrotask,setTimeout,clearTimeout,
   render:data=>seen.push(data.phase),clearError(){},showError:e=>assert.fail(e)
  });
