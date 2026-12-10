@@ -5,7 +5,7 @@ const ordinary='[data-answer="0"]',rich='#gameContent [data-submit-rich]',receip
 async function boot(page){
  await page.route('https://*.supabase.co/**',r=>r.abort());
  await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',
-  body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})},rpc:async()=>({data:null,error:null}),channel:name=>({topic:"realtime:"+name,on(){return this},subscribe(){return this}}),removeChannel(){}})};'}));
+  body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})},rpc:async()=>({data:null,error:null}),channel:name=>({topic:"realtime:"+name,on(kind,filter,cb){if(filter?.event==="phase")window.testPhaseChange=cb;return this},subscribe(){return this}}),removeChannel(){}})};'}));
  const now=new Date('2026-12-09T12:00:00Z');
  await page.clock.install({time:now});
  await page.clock.pauseAt(new Date(+now+1000));
@@ -122,4 +122,55 @@ test('after a failed reconciliation only a successful negative read reopens the 
  await page.locator(rich).click();
  expect(await count(page)).toBe(2);
  expect(await page.evaluate(()=>answerLab.writes.map(x=>x.args.p_payload))).toEqual([{indices:[1]},{indices:[1]}]);
+});
+
+test('an accepted ordinary answer and early phase signal share one state read',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>{ctx.lastRealtimeStatus='SUBSCRIBED';ctx.lastRefresh=Date.now();});
+ await page.locator(ordinary).click();
+ await page.evaluate(()=>{answerLab.snapshot={...answerLab.snapshot,has_answer:true};});
+ await resolveWrite(page,0,true);
+ await expect(page.locator(receipt)).toContainText('Ответ принят');
+ expect(await page.evaluate(()=>answerLab.reads)).toEqual([]);
+ await page.clock.runFor(200);
+ await page.evaluate(()=>{
+  answerLab.snapshot={...answerLab.snapshot,phase:'result',answer:{text:'А'}};
+  window.testPhaseChange();
+ });
+ await page.clock.runFor(1300);
+ await expect.poll(()=>page.evaluate(()=>ctx.room.phase)).toBe('result');
+ await page.clock.runFor(1300);
+ expect(await page.evaluate(()=>answerLab.reads)).toEqual([0]);
+ expect(await count(page)).toBe(1);
+});
+test('an accepted answer still checks by 2.5 seconds when no phase signal arrives',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>{ctx.lastRealtimeStatus='SUBSCRIBED';ctx.lastRefresh=Date.now();});
+ await page.locator(ordinary).click();
+ await page.evaluate(()=>{answerLab.snapshot={...answerLab.snapshot,phase:'result',has_answer:true,answer:{text:'А'}};});
+ await resolveWrite(page,0,true);
+ await expect(page.locator(receipt)).toContainText('Ответ принят');
+ await page.clock.runFor(1600);
+ expect(await page.evaluate(()=>answerLab.reads)).toEqual([]);
+ await page.clock.runFor(900);
+ await expect.poll(()=>page.evaluate(()=>ctx.room.phase)).toBe('result');
+ expect(await page.evaluate(()=>answerLab.reads)).toEqual([0]);
+});
+for(const risk of ['socket-lost','near-deadline','rich','uncertain'])test('answers still read immediately when '+risk,async({page})=>{
+ await boot(page);
+ await page.evaluate(risk=>{
+  if(risk==='rich')answerLab.set(0,'multi');
+  ctx.lastRealtimeStatus=risk==='socket-lost'?'CHANNEL_ERROR':'SUBSCRIBED';
+  if(risk==='near-deadline'){
+   const ends_at=new Date(Date.now()+2100).toISOString();
+   ctx.room.ends_at=ends_at;answerLab.snapshot.ends_at=ends_at;
+  }
+  answerLab.holdReads=true;
+ },risk);
+ if(risk==='rich'){await page.locator('[data-multi="0"]').check();await page.locator(rich).click();}
+ else await page.locator(ordinary).click();
+ await resolveWrite(page,0,risk!=='uncertain');
+ await expect.poll(()=>page.evaluate(()=>answerLab.heldReads.length)).toBe(1);
+ expect(await count(page)).toBe(1);
+ await resolveRead(page,0,risk!=='uncertain');
 });

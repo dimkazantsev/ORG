@@ -850,8 +850,13 @@ async function completeAnswerClaim(claim,method,args,accept){
   clearAnswerClaim(claim);
   ctx.room.has_answer=true;ctx.gameRenderKey='';renderGame();
   if(ctx.mode==='game'){QwizStage.audio.play('accept');notice('gameNotice','');}
-  // The accepted receipt is already visible; reconcile independently.
-  void refreshRoom(false);
+  // Reuse the phase-event read when a healthy socket reports early completion.
+  // Keep a short, jittered backup in case the broadcast is late or lost.
+  const timeLeft=Date.parse(ctx.room.ends_at)-Date.now()-ctx.clockOffset;
+  if(method==='org_next_answer'&&ctx.lastRealtimeStatus==='SUBSCRIBED'&&
+     !ctx.connectionStale&&!ctx.reconnectRequiresState&&!ctx.room.paused&&timeLeft>2500){
+   scheduleRefresh(1700+Math.floor(Math.random()*800));
+  }else void refreshRoom(false);
  }catch(e){
   if(!ownsAnswerClaim(claim))return;
   claim.error=claim.controller.signal.aborted?'Не удалось подтвердить ответ. Можно отправить его ещё раз.':e.message;
