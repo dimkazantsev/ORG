@@ -77,6 +77,7 @@ jobs:
             grep -Fq "$release" "_site/next/$page.html"
           done
           printf '{"version":"%s"}\n' "$release" > _site/next/release.json
+          node tools/pack-qwiz-shell.mjs _site "$release"
           test -s _site/next/app.js
           test -s _site/next/index.html
           for page in _site/index.html _site/next/index.html _site/next/workspace.html _site/next/presenter.html _site/next/profile.html _site/next/manifest.webmanifest; do
