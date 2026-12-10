@@ -1,6 +1,7 @@
 /* КВИЗ-ПРИЗ PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
-const VERSION='qwiz-pwa-shell-20261209-clock-dom-v1';
+const PACKAGED_SHELL=null; // Populated only by the Pages build.
+const VERSION='qwiz-pwa-shell-20261210-v2'+(PACKAGED_SHELL?'-'+PACKAGED_SHELL.release:'');
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const FRAMES=VERSION+'-frames';
@@ -9,11 +10,48 @@ const ROOT=new URL('./',self.registration.scope);
 const SHELL=['./noise-score.js','./noise-mic.js','./noise-meter-worklet.js','./noise-capture.js','./noise-round.js','./noise-round.css','./','./index.html','./workspace.html','./presenter.html','./profile.html','./manifest.webmanifest','./pwa.js','./pwa-icon.svg','../favicon.svg','./assets/manrope-variable.woff2','./theme.css','./stage.css','./stage.js','./room-read.js','./app.js','./app.css','./arcade.js','./secret-code.js','./arcade.css','./qa-polish.css','./round-results.css','./card-sandbox.js','./card-geo-preview.js','./memory-challenges.plan.json','./player-layout.js','./player-layout.css','./russia-geo.js','./russia-geo.css','./lobby.css','./motion.css','./teams.js','./teams.css','./avatar-art.js','./workspace.js','./workspace.css','./workspace-teams.js','./team-lab.js','./team-lab-bonuses.js','./bonus-rules.js','./team-lab.css','./presenter.js','./presenter.css','./profile.js','./profile.css','./vendor/qrcode.min.js'];
 const assetPaths=new Set(SHELL.map(p=>new URL(p,ROOT).pathname));
 const pagePaths=new Set(['./','./index.html','./workspace.html','./presenter.html','./profile.html'].map(p=>new URL(p,ROOT).pathname));
+async function installExactShell({paths,assets,home,prior,next,subtle,fetcher}){
+ const count={reused:0,fetched:0};
+ if(paths.some(path=>!/^[a-f0-9]{64}$/.test(assets?.[path]||'')))throw Error('Invalid shell manifest');
+ const digest=async res=>Array.from(new Uint8Array(await subtle.digest('SHA-256',await res.clone().arrayBuffer())),byte=>byte.toString(16).padStart(2,'0')).join('');
+ // Small worker pool avoids 51 concurrent fetches on a cold install.
+ let cursor=0;
+ const work=async()=>{
+  while(cursor<paths.length){
+   const path=paths[cursor++],url=new URL(path,home).href,expected=assets[path];
+   let verified=null;
+   for(const previous of prior){
+    const hit=await previous.match(url);
+    if(hit?.ok&&await digest(hit)===expected){verified=hit;count.reused++;break;}
+   }
+   if(!verified){
+    verified=await fetcher(url,{cache:'no-cache'});
+    if(!verified.ok||await digest(verified)!==expected)throw Error('Shell digest mismatch: '+path);
+    count.fetched++;
+   }
+   await next.put(url,verified);
+  }
+ };
+ const results=await Promise.allSettled(Array.from({length:Math.min(paths.length,6)},work));
+ const failed=results.find(result=>result.status==='rejected');if(failed)throw failed.reason;
+ return count;
+}
 self.addEventListener('install',event=>{
  event.waitUntil((async()=>{
   const cache=await caches.open(STATIC);
   // Static shell must be complete before an offline install is usable.
-  await cache.addAll(SHELL.map(p=>new URL(p,ROOT).href));
+  if(PACKAGED_SHELL&&self.crypto?.subtle){
+   try{
+    const keys=(await caches.keys()).filter(key=>key!==STATIC&&key.startsWith('qwiz-pwa-shell-')&&key.endsWith('-static')).slice(-2).reverse();
+    const prior=await Promise.all(keys.map(key=>caches.open(key)));
+    await installExactShell({paths:SHELL,assets:PACKAGED_SHELL.hashes,home:ROOT,prior,next:cache,subtle:self.crypto.subtle,fetcher:(url,opts)=>fetch(url,opts)});
+   }catch(error){
+    // Do not leave a partial new cache or disturb the active release.
+    await caches.delete(STATIC);throw error;
+   }
+  }else{
+   await cache.addAll(SHELL.map(p=>new URL(p,ROOT).href));
+  }
   // Only the public JS SDK (never Supabase API data) can be available offline.
   try{const sdk=await fetch(SDK,{mode:'no-cors',signal:AbortSignal.timeout(4500)});await cache.put(SDK,sdk);}catch{ /* Optional CDN cache may fail without blocking PWA installation. */ }
   // No skipWaiting: an active game must not swap worker versions mid-round.

@@ -8,11 +8,24 @@ on:
       - 'next/pwa-icon.svg'
       - 'next/pwa.test.mjs'
       - 'next/pwa-browser.spec.mjs'
+      - 'next/pwa-shell-update.spec.mjs'
+      - 'tools/pack-qwiz-shell.mjs'
+      - 'tools/qwiz-shell-qa-fixtures.mjs'
+      - '.github/workflows/pages.yml'
       - 'next/index.html'
       - 'next/workspace.html'
       - 'next/presenter.html'
       - 'next/profile.html'
       - '.github/workflows/pwa-qa.yml'
+  pull_request:
+    paths:
+      - 'next/sw.js'
+      - 'next/pwa.js'
+      - 'next/pwa-shell-update.spec.mjs'
+      - 'tools/pack-qwiz-shell.mjs'
+      - 'tools/qwiz-shell-qa-fixtures.mjs'
+      - '.github/workflows/pwa-qa.yml'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 jobs:
   offline-shell:
@@ -47,4 +60,11 @@ jobs:
           npm install --no-save @playwright/test@1.56.1
           npx playwright install chromium --with-deps
           python3 -m http.server 8080 --bind 127.0.0.1 >/tmp/qwiz-pwa-http.log 2>&1 &
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8080/next/index.html -o /dev/null && break; sleep .1; done
           npx playwright test next/pwa-browser.spec.mjs --reporter=list --workers=1
+      - name: Verify packaged update, cache reuse and rollback on stale bytes
+        run: |
+          fixture="$RUNNER_TEMP/qwiz-shell-packages"
+          node tools/qwiz-shell-qa-fixtures.mjs "$fixture"
+          QWIZ_PWA_FIRST="$fixture/legacy" QWIZ_PWA_SECOND="$fixture/candidate" \
+            npx playwright test next/pwa-shell-update.spec.mjs --reporter=list --workers=1
