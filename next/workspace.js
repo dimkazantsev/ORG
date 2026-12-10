@@ -1731,6 +1731,7 @@ function showRoomDirectory({deliberate=false}={}){
  resetHostRoomSettings();
  setHostRoomView(false);
  state.roomChannelGeneration=(state.roomChannelGeneration||0)+1;
+ state.hostSnapshotController?.abort();
  state.roomCode=null;state.room=null;state.hostRoomError=null;state.deadlineReadKey=null;state.hostRoomVerifiedAt=null;
  if(state.channel)state.db?.removeChannel?.(state.channel);
  state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
@@ -1749,7 +1750,7 @@ function selectRoom(code){
 async function openHostRoom(code){
  if(state.roomCode===code&&state.room)return state.room;
  if(state.roomCode!==code){
-  state.roomChannelGeneration=(state.roomChannelGeneration||0)+1;state.hostRoomVerifiedAt=null;state.deadlineReadKey=null;
+  state.roomChannelGeneration=(state.roomChannelGeneration||0)+1;state.hostRoomVerifiedAt=null;state.deadlineReadKey=null;state.hostSnapshotController?.abort();
   if(state.channel)state.db.removeChannel(state.channel);
   state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
   if($('hostRanksDialog').open)$('hostRanksDialog').close();
@@ -1822,6 +1823,7 @@ async function refreshLive(afterChange=false){
 }
 async function boundedRoomRpc(method,args,timeoutMessage,roomRead=false){
  const controller=new AbortController();
+ if(roomRead)state.hostSnapshotController=controller;
  const db=state.db,epoch=state.connectionEpoch,generation=state.roomChannelGeneration;
  const current=()=>state.db===db&&state.connectionEpoch===epoch&&state.roomChannelGeneration===generation&&state.roomCode===args.p_code&&!controller.signal.aborted;
  const call=(name,params)=>{const query=db.rpc(name,params);return typeof query?.abortSignal==='function'?query.abortSignal(controller.signal):query;};
@@ -1830,9 +1832,12 @@ async function boundedRoomRpc(method,args,timeoutMessage,roomRead=false){
    rpc:call,code:args.p_code,previous:state.room,current
   })
   :call(method,args);
- let timer;
+ let timer,onAbort;
  try{
   const result=await Promise.race([request,new Promise((_,reject)=>{
+   onAbort=()=>reject(Error('Чтение предыдущего подключения отменено.'));
+   if(controller.signal.aborted){onAbort();return;}
+   controller.signal.addEventListener('abort',onAbort,{once:true});
    timer=setTimeout(()=>{
     const error=Object.assign(Error(timeoutMessage),{roomRequestTimedOut:true});
     reject(error);controller.abort();
@@ -1840,7 +1845,11 @@ async function boundedRoomRpc(method,args,timeoutMessage,roomRead=false){
   })]);
   if(result?.error)throw Error(result.error.message);
   return result?.data;
- }finally{clearTimeout(timer);}
+ }finally{
+  clearTimeout(timer);
+  if(onAbort)controller.signal.removeEventListener('abort',onAbort);
+  if(state.hostSnapshotController===controller)state.hostSnapshotController=null;
+ }
 }
 async function readLiveRoom(code){
  const epoch=state.connectionEpoch,generation=state.roomChannelGeneration;
@@ -2798,7 +2807,7 @@ async function init(){
   document.addEventListener('qwiz-noise-boundary',e=>{if(e.detail?.role==='host'&&e.detail.code===state.roomCode)scheduleRoomRefresh();});
   setInterval(()=>{if(!state.room||document.hidden)return;const s=state.room;if(s.phase==='intermission'&&s.activity?.type==='card_intro'&&!s.paused){const left=Math.max(0,Math.ceil((Date.parse(s.ends_at)-Date.now()-state.clockOffset)/1000))||0;const clock=$('hostRulesClock');if(clock)clock.textContent=left;if(left===0)refreshHostDeadline(s)}if(['question','result'].includes(s.phase)&&!s.paused){const left=QwizStage.updateClock(s,state.clockOffset,document,'liveTimer');if(left===0)refreshHostDeadline(s)}else if(s.phase==='countdown'&&!s.paused&&Date.parse(s.ends_at)<=Date.now()+state.clockOffset)refreshHostDeadline(s)},250);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.roomCode)refreshLive()});
-  window.addEventListener('offline',()=>{state.connectionEpoch=(state.connectionEpoch||0)+1;state.hostRoomVerifiedAt=null;});
+  window.addEventListener('offline',()=>{state.connectionEpoch=(state.connectionEpoch||0)+1;state.hostRoomVerifiedAt=null;state.hostSnapshotController?.abort();});
   window.addEventListener('online',()=>{if(state.roomCode)refreshLive(true)});
   }catch(e){
   restoringView=false;connection('error',e.message);

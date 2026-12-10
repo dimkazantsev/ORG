@@ -125,3 +125,31 @@ test('remembered room still opens when the read-first RPC is not installed',asyn
  ]);
  expect(calls(log,'qwiz_host_rooms')).toHaveLength(0);
 });
+
+test('Teacher reconnect supersedes an obsolete pending snapshot without repeating a write',async({page,context})=>{
+ await mock(page);
+ await page.goto(base);
+ await opened(page,saved);
+ const epoch=await page.evaluate(()=>{
+  const old=state.db.rpc;
+  window.obsoleteHostReads=0;
+  state.db.rpc=(name,args)=>{
+   if(name!=='qwiz_party_state_read')return old(name,args);
+   if(++window.obsoleteHostReads===1)return {abortSignal(signal){
+    window.hostAbortSignal=signal;
+    return new Promise(resolve=>{window.completeOldHost=()=>resolve({data:{...state.room,title:'Старый снимок'},error:null});});
+   }};
+   return old(name,args).then(r=>({...r,data:{...r.data,title:'Свежий снимок'}}));
+  };
+  void refreshLive();
+  return state.connectionEpoch||0;
+ });
+ await expect.poll(()=>page.evaluate(()=>window.obsoleteHostReads)).toBe(1);
+ await context.setOffline(true);
+ await expect.poll(()=>page.evaluate(()=>state.connectionEpoch)).toBe(epoch+1);
+ await expect(page.locator('#activeRoomName')).toHaveText('Комната '+saved);
+ await context.setOffline(false);
+ await expect(page.locator('#activeRoomName')).toHaveText('Свежий снимок',{timeout:2800});
+ await page.evaluate(()=>window.completeOldHost());
+ expect(await page.evaluate(()=>[window.obsoleteHostReads,window.hostAbortSignal.aborted,state.room.title])).toEqual([2,true,'Свежий снимок']);
+});
