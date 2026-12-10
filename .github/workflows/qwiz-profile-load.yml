@@ -12,6 +12,7 @@ on:
       - 'next/perf/mixed/**'
       - 'next/perf/pg-component/**'
       - 'next/perf/postgres-20261209/concurrent-answers.py'
+      - 'next/perf/postgres-20261209/compare-load.py'
       - 'next/perf/postgres-20261209/answer-critical-section.rollback.sql'
       - 'next/perf/postgres-20261209/answer-critical-section.sql'
       - '.github/workflows/qwiz-profile-load.yml'
@@ -141,10 +142,16 @@ jobs:
             done
           done
           docker exec -i "$PG_CONTAINER" psql -X -U postgres --single-transaction -v ON_ERROR_STOP=1 < next/perf/postgres-20261209/answer-critical-section.rollback.sql
+      - name: Summarize paired latency and lock waits
+        run: |
+          set -o pipefail
+          python3 next/perf/postgres-20261209/compare-load.py "$RUNNER_TEMP/qwiz-pg17-load.jsonl" | tee "$RUNNER_TEMP/qwiz-pg17-comparison.jsonl"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: qwiz-pg17-answer-load
-          path: ${{ runner.temp }}/qwiz-pg17-load.jsonl
+          path: |
+            ${{ runner.temp }}/qwiz-pg17-load.jsonl
+            ${{ runner.temp }}/qwiz-pg17-comparison.jsonl
           if-no-files-found: ignore
           retention-days: 14
