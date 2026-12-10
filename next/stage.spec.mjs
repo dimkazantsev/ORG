@@ -278,12 +278,12 @@ test('Moderator Next in Russia geography opens results and clearly signals the t
  expect(await page.evaluate(()=>window.actions.some(([name,args])=>name==='qwiz_party_control_checked'&&args.p_action==='next'))).toBe(true);
 });
 
-test('Four indie-inspired game stages use distinct palettes and never clip at mobile width',async({page})=>{
+test('Four supported game scenes stay within the mobile viewport',async({page})=>{
  await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})},rpc:async()=>({data:{registered:false},error:null}),channel:()=>({on(){return this},subscribe(){return this}})})};'}));
  await page.setViewportSize({width:390,height:850});
  await page.goto(base);
- for(const mode of ['rocket','tug','captain','blitz']){
-  await page.evaluate(mode=>{
+ for(const mode of ['tug','captain','blitz','sequence_memory']){
+  const mounted=await page.evaluate(mode=>{
    QwizArcade.stop('player');document.getElementById('arcadeStyleFixture')?.remove();
    const root=document.createElement('section');root.id='arcadeStyleFixture';root.style.width='min(100%,390px)';
    document.querySelector('#mainContent').append(root);
@@ -292,20 +292,25 @@ test('Four indie-inspired game stages use distinct palettes and never clip at mo
    const view={code:'ABCDEF12',mode,running:true,server_now:new Date(now).toISOString(),
     started_at:new Date(now-2000).toISOString(),ends_at:new Date(now+30000).toISOString(),
     teams:[],mine:{team_id:'t',credits:0},awards:[]};
-   QwizArcade.mountPlayer(root,state,{client:{rpc:async()=>({data:view,error:null})}});
+   return QwizArcade.mountPlayer(root,state,{client:{rpc:async()=>({data:view,error:null})}});
   },mode);
-  const parts={rocket:'.arcade-runner-world',tug:'.arcade-tap-stage',captain:'.arcade-memory-hero',blitz:'.arcade-3d-world'};
+  expect(mounted,mode+' must mount').toBe(true);
+  const parts={tug:'.arcade-tap-stage',captain:'.captain-hero',blitz:'.consensus-hero',sequence_memory:'.arcade-secret-scene'};
   const world=page.locator('#arcadeStyleFixture '+parts[mode]);
   await expect(world).toBeVisible();
   const computed=await world.evaluate(el=>{
    const r=el.getBoundingClientRect(),s=getComputedStyle(el);
-   return {width:r.width,height:r.height,right:r.right,background:s.backgroundImage,
+   return {width:r.width,height:r.height,left:r.left,right:r.right,background:s.backgroundImage,
     scene:getComputedStyle(el.closest('.arcade-scene')).borderTopWidth}
   });
   expect(computed.width).toBeGreaterThan(220);
-  expect(computed.height).toBeGreaterThanOrEqual(mode==='captain'?80:150);
-  expect(computed.right).toBeLessThanOrEqual(392);
-  if(mode!=='captain')expect(computed.background).not.toBe('none');
+  const minimumSceneHeight={tug:150,captain:75,blitz:60,sequence_memory:70};
+  expect(computed.height,mode+' scene stays usable').toBeGreaterThanOrEqual(minimumSceneHeight[mode]);
+  expect(computed.left).toBeGreaterThanOrEqual(-1);
+  expect(computed.right).toBeLessThanOrEqual(391);
+  if(mode==='sequence_memory'){
+   await expect(world.locator('.arcade-secret-eyebrow')).toBeVisible();
+  }else expect(computed.background).toContain('gradient');
   expect(Number.parseInt(computed.scene,10)).toBeGreaterThanOrEqual(0);
   await page.locator('#arcadeStyleFixture .arcade-scene').screenshot({path:'visual-artifacts/indie-arcade-'+mode+'-390.png',animations:'disabled'});
  }
