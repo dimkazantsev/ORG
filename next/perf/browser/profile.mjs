@@ -199,7 +199,9 @@ async function profile(n){
   return {scope:'local chromium clients + simulated HTTP RPC; no real Supabase',browser:browser.version(),players:n,
    answers:state.answers.size,duplicates:state.duplicates,fixture_score:state.answers.size*10,result_phase:true,
    concurrent_rpc_peak:state.peakInFlight,room_snapshot_reads:state.reads,
+   synthetic_ui_ack_p50_ms:+percentile(latency.map(x=>x.elapsedMs),.50).toFixed(2),
    synthetic_ui_ack_p95_ms:+percentile(latency.map(x=>x.elapsedMs),.95).toFixed(2),
+   synthetic_ui_ack_p99_ms:+percentile(latency.map(x=>x.elapsedMs),.99).toFixed(2),
    browser_tree:browserMetrics,sampled_phone_tab:sampleRole(0),projector_tab:sampleRole(1),
    media:{phone:phoneMedia,projector:projectorMedia,decoded_projector_video:video}};
  }finally{
