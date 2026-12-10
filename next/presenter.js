@@ -670,7 +670,7 @@ function roomFailure(result){
  return '';
 }
 function leaveUnavailableProjection(code,message){
- room='';ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;
+ room='';ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.projectionSnapshotController?.abort();
  ctx.last=null;ctx.verifiedAt=null;ctx.refreshQueued=false;ctx.deadlineReadKey=null;
  ctx.retryAt=0;ctx.retryDelay=0;ctx.roomReader=null;ctx.renderKey='';
  clearTimeout(presenterEventTimer);presenterEventTimer=null;
@@ -703,8 +703,10 @@ async function refresh({queueIfChecking=true}={}){
  ctx.checking=true;
  const code=room,client=ctx.client,epoch=ctx.connectionEpoch;
  const stillSelected=()=>room===code&&ctx.client===client&&ctx.connectionEpoch===epoch;
+ const controller=new AbortController();
+ ctx.projectionSnapshotController=controller;
  try{
-  const sentAt=Date.now(),controller=new AbortController();
+  const sentAt=Date.now();
   const current=()=>stillSelected()&&!controller.signal.aborted;
   let latestMethod='';
   const call=(method,args)=>{latestMethod=method;const q=client.rpc(method,args);return typeof q?.abortSignal==='function'?q.abortSignal(controller.signal):q;};
@@ -713,11 +715,14 @@ async function refresh({queueIfChecking=true}={}){
     rpc:call,code,previous:ctx.last,current
    })
    :call('qwiz_party_projection',{p_code:code});
-  let timer;
+  let timer,onAbort;
   let result;
   try{result=await Promise.race([request,new Promise((_,reject)=>{
-   timer=setTimeout(()=>{controller.abort();reject(Error('Сервер долго не отвечает'));},9500);
-  })]);}finally{clearTimeout(timer);}
+   onAbort=()=>reject(Error('Чтение предыдущего подключения отменено.'));
+   if(controller.signal.aborted){onAbort();return;}
+   controller.signal.addEventListener('abort',onAbort,{once:true});
+   timer=setTimeout(()=>{reject(Error('Сервер долго не отвечает'));controller.abort();},9500);
+  })]);}finally{clearTimeout(timer);if(onAbort)controller.signal.removeEventListener('abort',onAbort);}
   if(!current())return;
   // Denial of the separate transition backstop does not revoke read access.
   const permanent=['qwiz_party_projection_read','qwiz_party_projection'].includes(latestMethod)?roomFailure(result):'';
@@ -738,6 +743,7 @@ async function refresh({queueIfChecking=true}={}){
   showError('Связь с игрой прервана. Пробуем восстановить…');
   scheduleProjectionPoll(ctx.retryDelay,true);
  }finally{
+  if(ctx.projectionSnapshotController===controller)ctx.projectionSnapshotController=null;
   ctx.checking=false;
   if(ctx.refreshQueued){ctx.refreshQueued=false;queueMicrotask(()=>refresh());}
  }
@@ -824,8 +830,14 @@ async function init(){
   }
  },200);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
- window.addEventListener('offline',()=>{ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.verifiedAt=null;});
- window.addEventListener('online',()=>refresh());
+ window.addEventListener('offline',()=>{
+  ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.verifiedAt=null;ctx.projectionSnapshotController?.abort();
+  ctx.projectionWasOffline=true;
+ });
+ window.addEventListener('online',()=>{
+  if(ctx.projectionWasOffline&&navigator.onLine){ctx.projectionWasOffline=false;ctx.retryAt=0;ctx.retryDelay=0;}
+  void refresh();
+ });
 }
 window.addEventListener('resize',scheduleFitProjection,{passive:true});
  document.addEventListener('qwiz-noise-layout',scheduleFitProjection);

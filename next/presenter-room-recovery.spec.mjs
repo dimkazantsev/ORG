@@ -154,3 +154,31 @@ test('A denied transition does not eject a projector that still has read access'
  await expect(page.locator('#projectionError')).toBeHidden();
  expect(await reads(page)).toHaveLength(4);
 });
+
+test('Projector reconnect supersedes an obsolete pending snapshot without blanking the stage',async({page,context})=>{
+ await open(page,context,active);
+ await expect(page.locator('main h1')).toHaveText('Какой это экран?');
+ const epoch=await page.evaluate(()=>{
+  const original=ctx.client.rpc;
+  window.pendingProjectionCalls=0;
+  ctx.client.rpc=(name,args)=>{
+   if(name==='qwiz_party_projection_read'&&++window.pendingProjectionCalls===1)return {abortSignal(signal){
+    window.projectionAbortSignal=signal;
+    return new Promise(resolve=>{window.completeOldProjection=()=>resolve({data:{...ctx.last,phase:'question',index:9},error:null});});
+   }};
+   return original(name,args);
+  };
+  window.dispatchEvent(new Event('online'));
+  return ctx.connectionEpoch||0;
+ });
+ await expect.poll(()=>page.evaluate(()=>window.pendingProjectionCalls)).toBe(1);
+ await context.setOffline(true);
+ await expect.poll(()=>page.evaluate(()=>ctx.connectionEpoch)).toBe(epoch+1);
+ await expect(page.locator('main h1')).toHaveText('Какой это экран?');
+ await page.evaluate(()=>{window.projectorQA.scene='result'});
+ await context.setOffline(false);
+ await page.clock.runFor(500);
+ await expect.poll(()=>page.evaluate(()=>ctx.last.phase),{timeout:2000}).toBe('result');
+ await page.evaluate(()=>window.completeOldProjection());
+ expect(await page.evaluate(()=>[window.pendingProjectionCalls,window.projectionAbortSignal.aborted,ctx.last.phase])).toEqual([2,true,'result']);
+});
