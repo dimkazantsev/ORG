@@ -248,7 +248,7 @@ test('Moderator ignores a double tap while its first server control is pending',
  await page.evaluate(()=>{control('next');control('next');});
  expect(await page.evaluate(()=>window.controlCalls)).toBe(1);
  await page.evaluate(()=>window.finishFirstControl());
- await expect.poll(()=>page.evaluate(()=>controlRequestBusy)).toBe(false);
+ await expect.poll(()=>page.evaluate(()=>controlBusyFor(state.room))).toBe(false);
 });
 
 test('Moderator Next in Russia geography opens results and clearly signals the transition',async({page})=>{

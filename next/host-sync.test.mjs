@@ -14,8 +14,8 @@ function fixture(read,write){
   return method==='qwiz_party_state'?read(args.p_code):write(args);
  }},channel:{send(e){events.push(e);return Promise.resolve()}}};
  const vm=runInNewContext(source.slice(source.indexOf('async function refreshLive('),source.indexOf('function updateLiveMarkup'))+
- source.slice(source.indexOf('let controlRequestBusy='),source.indexOf('let audienceWindow='))+
- '\n;({refreshLive,control,isBusy:()=>controlRequestBusy})',{
+ source.slice(source.indexOf('const pendingRoomControls='),source.indexOf('let audienceWindow='))+
+ '\n;({refreshLive,control,isBusy:()=>controlBusyFor(state.room)})',{
   state,roomEventTimer:null,AbortController,queueMicrotask,confirm:()=>true,disable(){},roomReadiness(){},
   setTimeout(fn,ms){const id=Symbol();deadlines.set(id,{fn,ms});return id;},
   clearTimeout(id){deadlines.delete(id)},
