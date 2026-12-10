@@ -80,3 +80,40 @@ $patch$;
 -- Existing historical rows remain intact; new question opens need no history write
 -- for selection. Preserve all game results and question-run tracking.
 ALTER TABLE public.qwiz_question_runs DISABLE TRIGGER qwiz_task_history_insert;
+
+-- Fail the migration if the real catalog contradicts history independence,
+-- unique selection or current-game exclusion. No test data is written.
+DO $verify$
+DECLARE
+  own uuid; topic uuid; first_draw uuid[]; second_draw uuid[]; next_draw uuid[];
+  historical jsonb; used_here jsonb;
+BEGIN
+ SELECT t.owner_id,t.id INTO own,topic
+ FROM public.qwiz_topics t JOIN public.qwiz_bank b ON b.topic_id=t.id AND b.owner_id=t.owner_id
+ WHERE t.name NOT IN ('Флаги мира','География России')
+ AND b.kind IN ('single','boolean','multi','match','order','sequence','text','number','date','estimate','riddle','puzzle','blitz','flag','portrait','image','audio','video','map','poll','hotspot')
+ GROUP BY t.owner_id,t.id HAVING count(DISTINCT public.qwiz_task_key(b.kind,b.prompt,b.options,b.solution))>=10
+ ORDER BY t.id LIMIT 1;
+ IF topic IS NOT NULL THEN
+   SELECT jsonb_object_agg(task_key,999) INTO historical FROM (
+     SELECT DISTINCT public.qwiz_task_key(b.kind,b.prompt,b.options,b.solution) task_key
+     FROM public.qwiz_bank b WHERE b.owner_id=own AND b.topic_id=topic
+     ORDER BY 1 LIMIT 8
+   ) keys;
+   PERFORM pg_catalog.setseed(0.341);
+   SELECT array_agg(q.id ORDER BY q.ordinality),
+          jsonb_object_agg(public.qwiz_task_key(q.kind,q.prompt,q.options,q.solution),1)
+     INTO first_draw,used_here
+     FROM public.qwiz_round_sample_with_usage(own,topic,'[]','',5,'{}','{}') WITH ORDINALITY q;
+   PERFORM pg_catalog.setseed(0.341);
+   SELECT array_agg(q.id ORDER BY q.ordinality) INTO second_draw
+     FROM public.qwiz_round_sample_with_usage(own,topic,'[]','',5,historical,'{}') WITH ORDINALITY q;
+   SELECT array_agg(q.id ORDER BY q.ordinality) INTO next_draw
+     FROM public.qwiz_round_sample_with_usage(own,topic,'[]','',5,historical,used_here) WITH ORDINALITY q;
+   IF cardinality(first_draw)<>5 OR first_draw IS DISTINCT FROM second_draw
+      OR cardinality(next_draw)<>5 OR first_draw && next_draw THEN
+     RAISE EXCEPTION 'QWIZ uniform selection verification failed';
+   END IF;
+ END IF;
+END
+$verify$;
