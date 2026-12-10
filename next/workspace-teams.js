@@ -107,6 +107,23 @@ function teamMember(p,s){
  return '<div class="team-member" data-player-id="'+esc(p.id)+'" draggable="'+movable+'">'+QwizTeams.avatar(p.avatar)+'<div class="team-member-name">'+esc(p.name)+(p.group?'<small>'+esc(p.group)+'</small>':'')+'</div>'+
  '<select data-team-player="'+esc(p.id)+'" aria-label="Команда: '+esc(p.name)+'" '+(!movable?'disabled':'')+'><option value="">Без команды</option>'+(s.teams||[]).map(t=>'<option value="'+esc(t.id)+'" '+(t.id===p.team_id?'selected':'')+'>'+esc(t.name)+'</option>').join('')+'</select></div>';
 }
+// The habitat stays full in this panel. Only its accessible answer count changes.
+function refreshRosterAnswerLabels(teams){
+ const habitats=QwizStage.habitats;
+ const cards=$('teamGrid').children;
+ for(let i=0;i<teams.length;i++){
+  const team=teams[i],card=cards[i];
+  if(card?.dataset.dropTeam!==String(team.id))continue;
+  const icon=card.querySelector('.team-card-head .habitat-icon');
+  if(!icon)continue;
+  const size=Math.max(0,Number(team.members??team.players)||0);
+  const answered=Math.min(size,Math.max(0,Number(team.answered)||0));
+  const habitat=habitats[(Math.max(1,Number(team.position)||1)-1)%habitats.length];
+  if(!habitat)continue;
+  const label=habitat[1]+': '+answered+' из '+size+' ответили';
+  if(icon.getAttribute('aria-label')!==label)icon.setAttribute('aria-label',label);
+ }
+}
 function renderTeamManager(s){
  roomReadiness(s);
  const lobby=s.team_lobby,mode=lobby?.mode==='election'?'election':s.team_mode||'random';
@@ -139,26 +156,36 @@ function renderTeamManager(s){
   lobby.confirmed?'Распределение подтверждено.':'После подключения студентов перемешайте или подтвердите составы.':
   mode==='manual'?'Ручная расстановка: участников можно перетаскивать.':'В прежних комнатах действует первоначальное распределение.';
  const players=s.players||[],teams=s.teams||[];
- const key=JSON.stringify([s.code,s.phase,s.team_mode,teams,players,lobby,teamUI.busy,s.public_stats?.teams]);
- if(teamUI.key===key||teamUI.dragged||$('teamGrid').contains(document.activeElement)||$('teamPool').contains(document.activeElement))return;
+ const effects=s.team_effects||lobby?.effects_history||[];
+ const key=JSON.stringify([s.room_id,s.code,s.phase,mode,lobby?.mode,!!lobby,!!lobby?.confirmed,teamUI.busy,
+  teams.map(t=>[t.id,t.name,t.position,t.members??t.players]),
+  players.map(p=>[p.id,p.name,p.group,p.team_id,p.avatar]),
+  (lobby?.captains||[]).map(c=>[c.team_id,c.player_id]),
+  effects.map(e=>[e.team_id,e.choice,!!e.applied_at,e.points_awarded])]);
+ if(teamUI.key===key){refreshRosterAnswerLabels(teams);return;}
+ if(teamUI.dragged||$('teamGrid').contains(document.activeElement)||$('teamPool').contains(document.activeElement))return;
  teamUI.key=key;
  const pending=players.filter(p=>!p.team_id);
  $('teamPool').hidden=!pending.length;
  $('teamPool').innerHTML='<h4>Ожидают команду · '+pending.length+'</h4><div class="team-members">'+pending.map(p=>teamMember(p,s)).join('')+'</div>';
  const captains=new Map((lobby?.captains||[]).map(x=>[x.team_id,x.player_id]));
- // Legacy random rooms use the earliest joining member as the arcade delegate.
- if(mode==='random')for(const t of teams){
-  if(captains.has(t.id))continue;
-  // Host room snapshot already orders players by joined_at (qwiz_state_activity).
-  const eligible=players.filter(p=>p.team_id===t.id);
-  if(eligible[0])captains.set(t.id,eligible[0].id);
+ const membersByTeam=new Map(),playerNames=new Map(),effectMap=new Map();
+ for(const player of players){
+  playerNames.set(player.id,player.name);
+  if(!membersByTeam.has(player.team_id))membersByTeam.set(player.team_id,[]);
+  membersByTeam.get(player.team_id).push(player);
+  // Host snapshots order by join time. Keep the first member as legacy delegate.
+  if(mode==='random'&&player.team_id&&!captains.has(player.team_id))captains.set(player.team_id,player.id);
  }
- const effectMap=new Map((s.team_effects||lobby?.effects_history||[]).reduce((a,e)=>{a.set(e.team_id,[...(a.get(e.team_id)||[]),e]);return a;},new Map()));
+ for(const effect of effects){
+  if(!effectMap.has(effect.team_id))effectMap.set(effect.team_id,[]);
+  effectMap.get(effect.team_id).push(effect);
+ }
  $('teamGrid').innerHTML=teams.map(t=>{
-   const members=players.filter(p=>p.team_id===t.id),effects=effectMap.get(t.id)||[];
+   const members=membersByTeam.get(t.id)||[],effects=effectMap.get(t.id)||[];
    return '<article class="team-card" data-drop-team="'+esc(t.id)+'"><div class="team-card-head">'+QwizStage.icon(t,true)+
     '<div><h4>'+esc(t.name)+'</h4><small>'+members.length+' '+(members.length===1?'участник':'участников')+'</small></div></div>'+
-    (captains.get(t.id)?'<div class="team-captain-tag">★ '+(mode==='random'?'Капитан (первый по входу): ':'Капитан: ')+esc(players.find(p=>p.id===captains.get(t.id))?.name||'Назначен')+'</div>':'')+
+    (captains.get(t.id)?'<div class="team-captain-tag">★ '+(mode==='random'?'Капитан (первый по входу): ':'Капитан: ')+esc(playerNames.get(captains.get(t.id))||'Назначен')+'</div>':'')+
     (effects.length?'<div class="team-effects-history"><strong>Бонусы и штрафы</strong>'+effects.map(x=>{
       const labels={headstart:'Фора',teamwork:'Командный рывок',momentum:'Импульс',fog:'Туман',storm:'Шторм',drain:'Потеря очков'};
       const penalty=['fog','storm','drain'].includes(x.choice);

@@ -496,3 +496,34 @@ for(const width of [320,390,768,1440]){
   await page.screenshot({path:'/tmp/qwiz-host-compact-'+width+'.png',animations:'disabled'});
  });
 }
+test('Changing 100 answers does not recreate the 100 roster rows',async({page})=>{
+ const {errors,liveRequests}=await boot(page);
+ const result=await page.evaluate(()=>{
+  const seed=window.roomFixture;
+  const teams=Array.from({length:15},(_,i)=>({id:'t-'+i,name:'Команда '+i,score:0,position:i+1,members:6+(i<10?1:0)}));
+  const players=Array.from({length:100},(_,i)=>({id:'p-'+i,name:'Участник '+i,team_id:teams[i%15].id,avatar:'fox'}));
+  const grid=$('teamGrid'),pool=$('teamPool');
+  const s={...seed,phase:'question',answers_count:0,teams,players,public_stats:{teams:[],players:[]},team_effects:[]};
+  state.room=s;renderLive(s);
+  const row=grid.querySelector('[data-player-id="p-0"]'),select=row.querySelector('select');
+  const observer=new MutationObserver(()=>{});
+  observer.observe(grid,{childList:true});observer.observe(pool,{childList:true});
+  for(let i=1;i<=100;i++){
+   const answered=teams.map((t,k)=>({...t,answered:Math.min(t.members,Math.floor((i+14-k)/15)),score:i}));
+   state.room={...s,answers_count:i,teams:answered,public_stats:{teams:answered,players:[]}};renderLive(state.room);
+  }
+  const replacements=observer.takeRecords().length;
+  const same=row===grid.querySelector('[data-player-id="p-0"]')&&select===row.querySelector('select');
+  const accessible=grid.querySelector('svg').getAttribute('aria-label');
+  const liveAnswers=$('liveAnswers').textContent;
+  const renamed=teams.map((t,k)=>k? t:{...t,name:'Новое название'});
+  renderTeamManager({...s,teams:renamed,players:players.map((p,k)=>k?p:{...p,name:'Ирина',team_id:'t-1'}),team_effects:[{team_id:'t-1',choice:'teamwork',applied_at:'now',points_awarded:2}]});
+  const setup={changed:grid.querySelector('[data-drop-team="t-1"] [data-player-id="p-0"]')?.textContent.includes('Ирина'),name:grid.querySelector('h4')?.textContent,effect:grid.textContent.includes('Командный рывок')};
+  const currentRow=grid.querySelector('[data-player-id="p-0"]');
+  renderTeamManager({...s,code:'11223344'});
+  const differentRoom=currentRow!==grid.querySelector('[data-player-id="p-0"]');
+  return {replacements,same,accessible,liveAnswers,setup,differentRoom};
+ });
+ expect(result).toEqual({replacements:0,same:true,accessible:'Лес: 7 из 7 ответили',liveAnswers:'100',setup:{changed:true,name:'Новое название',effect:true},differentRoom:true});
+ expect(errors).toEqual([]);expect(liveRequests).toEqual([]);
+});
