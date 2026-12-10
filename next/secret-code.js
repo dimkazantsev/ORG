@@ -93,15 +93,27 @@ window.QwizSecretCode=(()=>{
    const elapsed=Date.now()+(tr.offset||0)-first;
    if(Number.isFinite(elapsed)&&duration>0&&elapsed>=0&&elapsed<Number(state.index)*duration)return;
   }
-  const token={};tr.secretBusyPoll=token;
+  const controller=new AbortController(),token={};tr.secretBusyPoll=token;tr.secretReadController=controller;
+  let timer,onAbort;
   try{
-   const {data,error}=await tr.client.rpc('qwiz_secret_code_state',{p_code:tr.code});
+   const query=tr.client.rpc('qwiz_secret_code_state',{p_code:tr.code});
+   const reading=typeof query?.abortSignal==='function'?query.abortSignal(controller.signal):query;
+   const cancelled=new Promise((_,reject)=>{
+    onAbort=()=>reject(Error('Чтение символа отменено'));
+    controller.signal.addEventListener('abort',onAbort,{once:true});
+    timer=setTimeout(()=>controller.abort(),1600);
+   });
+   const {data,error}=await Promise.race([reading,cancelled]);
    if(error)throw error;
    const expected=Date.parse(tr.secretState?.started_at||''),received=Date.parse(data?.started_at||'');
    if(sameCard(tr,card)&&tr.secretBusyPoll===token&&data&&tr.view?.mode==='sequence_memory'&&
      (!Number.isFinite(expected)||!Number.isFinite(received)||expected===received))render(tr,data);
   }catch(_){/* Room snapshot retry takes care of connection errors. */}
-  finally{if(tr.secretBusyPoll===token)tr.secretBusyPoll=false}
+  finally{
+   clearTimeout(timer);if(onAbort)controller.signal.removeEventListener('abort',onAbort);
+   if(tr.secretReadController===controller)tr.secretReadController=null;
+   if(tr.secretBusyPoll===token)tr.secretBusyPoll=false;
+  }
  }
  function start(tr){
   if(tr.mode!=='sequence_memory')return;
@@ -111,7 +123,7 @@ window.QwizSecretCode=(()=>{
   };
   tr.secretTimer=setTimeout(step,550+Math.floor(Math.random()*120));
  }
- function stop(tr){if(tr.secretTimer)clearTimeout(tr.secretTimer);tr.secretTimer=null}
+ function stop(tr){if(tr.secretTimer)clearTimeout(tr.secretTimer);tr.secretTimer=null;tr.secretReadController?.abort()}
  async function submit(tr){
   const state=tr.secretState,code=tr.secretAnswer||[];
   if(tr.secretBusy||state?.phase!=='answer'||state.submitted||!tr.roomId||code.length!==state.length)return;

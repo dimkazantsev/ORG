@@ -180,3 +180,39 @@ test('A delayed strategy vote cannot close the next bonus stage',async({page})=>
  await page.evaluate(()=>window.finishOldVote());
  await expect(modal).toBeVisible();await expect(next).toBeEnabled();
 });
+
+test('Secret Code recovers from a hung symbol request without accepting the stale frame',async({page})=>{
+ await page.goto(URL);
+ await page.clock.install();
+ await page.evaluate(()=>{
+  const root=document.createElement('section');
+  root.innerHTML='<div data-secret-stage><span data-secret-phase></span><span data-secret-symbol></span><span data-secret-progress></span></div><div data-secret-panel></div>';
+  document.body.append(root);
+  const trace=window.symbolRecovery={reads:0,abort:null,release:null};
+  const started=new Date(Date.now()-1000).toISOString();
+  const payload={phase:'show',index:1,length:8,symbol:'red',show_ms:1600,ready_ms:0,started_at:started,server_now:started};
+  const t={root,kind:'screen',mode:'sequence_memory',offset:0,code:'ABCDEF12',view:{running:true,mode:'sequence_memory',card_position:1},
+   client:{rpc(name){
+    if(name!=='qwiz_secret_code_state')throw Error('Unexpected request');
+    trace.reads++;
+    if(trace.reads===1){
+     const pending=new Promise(resolve=>{trace.release=()=>resolve({data:payload,error:null})});
+     return {then:pending.then.bind(pending),abortSignal(signal){trace.abort=signal;return this;}};
+    }
+    return Promise.resolve({data:{...payload,index:3,symbol:'blue',server_now:new Date().toISOString()},error:null});
+   }}};
+  trace.t=t;
+  QwizSecretCode.start(t);
+ });
+ await page.clock.runFor(750);
+ expect(await page.evaluate(()=>window.symbolRecovery.reads)).toBe(1);
+ await page.clock.runFor(3150);
+ expect.soft(await page.evaluate(()=>window.symbolRecovery.reads)).toBe(2);
+ expect.soft(await page.evaluate(()=>window.symbolRecovery.abort?.aborted??false)).toBe(true);
+ const symbol=page.locator('section').filter({has:page.locator('[data-secret-stage]')}).last().locator('[data-secret-symbol]');
+ expect.soft(await symbol.textContent()).toBe('🔵');
+ await page.evaluate(()=>{const o=window.symbolRecovery;o.release();QwizSecretCode.stop(o.t)});
+ await page.clock.runFor(1700);
+ expect.soft(await symbol.textContent()).toBe('🔵');
+ expect(await page.evaluate(()=>window.symbolRecovery.reads)).toBe(2);
+});
