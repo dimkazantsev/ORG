@@ -15,6 +15,7 @@ async function open(page,context,code){
     f.reads.push({name,code:args.p_code,at:Date.now()});
     if(name==='qwiz_audience_active_room')return {data:null};
     if(name==='qwiz_tick'&&f.status==='tick-denied')return {status:403,error:{code:'42501',message:'Недостаточно прав'}};
+    if(name==='qwiz_tick'&&f.status==='tick-hung')return new Promise(resolve=>{f.finishTick=resolve;});
     if(name!=='qwiz_party_projection_read')throw Error('Unexpected RPC '+name);
     if(args.p_code===${JSON.stringify(missing)})return {status:400,error:{code:'P0001',message:'Комната не найдена'}};
     if(f.status==='denied')return {status:403,error:{code:'42501',message:'Нет доступа к комнате'}};
@@ -22,8 +23,8 @@ async function open(page,context,code){
     if(f.status==='network')throw new TypeError('Failed to fetch');
     return {data:{code:args.p_code,room_id:'fixture-'+args.p_code,title:'Проверка проектора',
      phase:f.scene,index:0,total:1,duration:60,ends_at:new Date(Date.now()+60000).toISOString(),
-     question:{kind:'single',prompt:'Какой это экран?',options:['Общий','Личный']},
-     teams:[],lobby_teams:[],_transition:{action:f.status==='tick-denied'?'tick':'none'}}};
+     question:{kind:'single',prompt:f.status.startsWith('tick-')?'Свежий вопрос':'Какой это экран?',options:['Общий','Личный']},
+     teams:[],lobby_teams:[],_transition:{action:f.status.startsWith('tick-')?'tick':'none'}}};
    },
    channel:name=>({topic:'realtime:'+name,on(_type,{event},callback){window.projectorQA.listeners.push({event,callback});return this;},
     subscribe(callback){callback('SUBSCRIBED');return this;}}),
@@ -145,13 +146,29 @@ test('A denied transition does not eject a projector that still has read access'
  await open(page,context,active);
  await expect(page.locator('main h1')).toHaveText('Какой это экран?');
  await page.evaluate(()=>{window.projectorQA.status='tick-denied';window.dispatchEvent(new Event('online'));});
- await expect(page.locator('#projectionError')).toContainText('Пробуем восстановить');
- await expect(page.locator('main h1')).toHaveText('Какой это экран?');
+ await expect(page.locator('main h1')).toHaveText('Свежий вопрос');
+ await expect(page.locator('#projectionError')).toBeHidden();
  expect((await reads(page)).map(x=>x.name)).toEqual(['qwiz_party_projection_read','qwiz_party_projection_read','qwiz_tick']);
  expect(await page.evaluate(()=>window.projectorQA.removed)).toBe(0);
- await page.evaluate(()=>{window.projectorQA.status='ok';});
- await page.clock.runFor(2000);
+ await page.evaluate(()=>{window.projectorQA.status='ok';window.dispatchEvent(new Event('online'));});
+ await expect(page.locator('main h1')).toHaveText('Какой это экран?');
+ expect(await reads(page)).toHaveLength(4);
+});
+
+test('A stalled transition releases a confirmed projector frame after its own two-second budget',async({page,context})=>{
+ await open(page,context,active);
+ await expect(page.locator('main h1')).toHaveText('Какой это экран?');
+ await page.evaluate(()=>{window.projectorQA.status='tick-hung';window.dispatchEvent(new Event('online'));});
+ await expect.poll(async()=>(await reads(page)).at(-1)?.name).toBe('qwiz_tick');
+ await page.clock.runFor(1999);
+ await expect(page.locator('main h1')).toHaveText('Какой это экран?');
+ await page.clock.runFor(1);
+ await expect(page.locator('main h1')).toHaveText('Свежий вопрос');
  await expect(page.locator('#projectionError')).toBeHidden();
+ await page.evaluate(()=>window.projectorQA.finishTick({data:true}));
+ expect((await reads(page)).map(x=>x.name)).toEqual(['qwiz_party_projection_read','qwiz_party_projection_read','qwiz_tick']);
+ await page.evaluate(()=>{window.projectorQA.status='ok';window.dispatchEvent(new Event('online'));});
+ await expect(page.locator('main h1')).toHaveText('Какой это экран?');
  expect(await reads(page)).toHaveLength(4);
 });
 

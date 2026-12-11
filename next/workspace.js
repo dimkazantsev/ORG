@@ -1826,10 +1826,10 @@ async function boundedRoomRpc(method,args,timeoutMessage,roomRead=false){
  if(roomRead)state.hostSnapshotController=controller;
  const db=state.db,epoch=state.connectionEpoch,generation=state.roomChannelGeneration;
  const current=()=>state.db===db&&state.connectionEpoch===epoch&&state.roomChannelGeneration===generation&&state.roomCode===args.p_code&&!controller.signal.aborted;
- const call=(name,params)=>{const query=db.rpc(name,params);return typeof query?.abortSignal==='function'?query.abortSignal(controller.signal):query;};
+ const call=(name,params,signal=controller.signal)=>{const query=db.rpc(name,params);return typeof query?.abortSignal==='function'?query.abortSignal(signal):query;};
  const request=roomRead&&globalThis.QwizRoomRead
   ?(state.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_state_read',legacy:'qwiz_party_state',leader:true}))({
-   rpc:call,code:args.p_code,previous:state.room,current
+   rpc:call,code:args.p_code,previous:state.room,current,signal:controller.signal
   })
   :call(method,args);
  let timer,onAbort;
