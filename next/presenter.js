@@ -709,10 +709,10 @@ async function refresh({queueIfChecking=true}={}){
   const sentAt=Date.now();
   const current=()=>stillSelected()&&!controller.signal.aborted;
   let latestMethod='';
-  const call=(method,args)=>{latestMethod=method;const q=client.rpc(method,args);return typeof q?.abortSignal==='function'?q.abortSignal(controller.signal):q;};
+  const call=(method,args,signal=controller.signal)=>{latestMethod=method;const q=client.rpc(method,args);return typeof q?.abortSignal==='function'?q.abortSignal(signal):q;};
   const request=globalThis.QwizRoomRead
    ?(ctx.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_projection_read',legacy:'qwiz_party_projection',leader:true}))({
-    rpc:call,code,previous:ctx.last,current
+    rpc:call,code,previous:ctx.last,current,signal:controller.signal
    })
    :call('qwiz_party_projection',{p_code:code});
   let timer,onAbort;

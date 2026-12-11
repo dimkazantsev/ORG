@@ -32,6 +32,6 @@ async function cases(create,assert){
  return 16;
 }
 test('pure reads, explicit writer, delayed player fallback, legacy compatibility',async()=>{
- const env={};runInNewContext(readFileSync(new URL('./room-read.js',import.meta.url),'utf8'),env);
+ const env={AbortController,setTimeout,clearTimeout};runInNewContext(readFileSync(new URL('./room-read.js',import.meta.url),'utf8'),env);
  assert.equal(await cases(env.QwizRoomRead.create,assert.ok),16);
 });

@@ -91,11 +91,11 @@ async function fetchRoomSnapshot(code,timeoutMs=10000){
  let timer=null,onAbort;
  const client=ctx.client,epoch=ctx.connectionEpoch;
  const current=()=>ctx.client===client&&ctx.connectionEpoch===epoch&&code===ctx.roomCode&&!controller.signal.aborted;
- const call=(method,args)=>{const request=client.rpc(method,args);return typeof request?.abortSignal==='function'?request.abortSignal(controller.signal):request;};
+ const call=(method,args,signal=controller.signal)=>{const request=client.rpc(method,args);return typeof request?.abortSignal==='function'?request.abortSignal(signal):request;};
  try{
   const pending=globalThis.QwizRoomRead
    ?(ctx.roomReader??=globalThis.QwizRoomRead.create({read:'qwiz_party_state_read',legacy:'qwiz_party_state'}))({
-    rpc:call,code,previous:ctx.room,current,
+    rpc:call,code,previous:ctx.room,current,signal:controller.signal,
     defer:delay=>{if(current())scheduleRefresh(delay);}
    })
    :call('qwiz_party_state',{p_code:code});
