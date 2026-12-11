@@ -5,13 +5,13 @@
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>КВИЗ-ПРИЗ — Студия преподавателя</title>
 <link rel="preload" href="./assets/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./theme.css?v=choice-system-20261208-v1">
-<link rel="stylesheet" href="./workspace.css?v=postgres-rw-20261209-v6"><link rel="stylesheet" href="./team-lab.css?v=random-voters-20261207-v1">
+<link rel="stylesheet" href="./workspace.css?v=shared-vote-settings-20261211-v1"><link rel="stylesheet" href="./team-lab.css?v=random-voters-20261207-v1">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="./stage.css?v=twist-round-badge-v171"><script defer src="./stage.js?v=foreground-events-20261209-v1"></script>
-<script defer src="./vendor/qrcode.min.js"></script><script defer src="./room-read.js?v=transition-budget-20261211-v1"></script><script defer src="./workspace.js?v=transition-budget-20261211-v1"></script>
+<script defer src="./vendor/qrcode.min.js"></script><script defer src="./room-read.js?v=transition-budget-20261211-v1"></script><script defer src="./workspace.js?v=vote-window-20261211-v1"></script>
 <link rel="stylesheet" href="./motion.css?v=2">
-<link rel="stylesheet" href="./teams.css?v=room-fauna-20261206-v1"><script defer src="./avatar-art.js?v=fox-animation-20261206-v2"></script><script defer src="./teams.js?v=audio-captain-fit-20261209-v161"></script><script defer src="./workspace-teams.js?v=stable-host-controls-20261210-v2"></script><script defer src="./team-lab-bonuses.js?v=penalties-20261209-v166"></script><script defer src="./bonus-rules.js?v=postgres-rw-20261209-v6"></script><script defer src="./team-lab.js?v=penalties-20261209-v167"></script>
-<link rel="stylesheet" href="./arcade.css?v=postgres-rw-20261209-v6"><script defer src="./arcade.js?v=arcade-reconnect-20261211-v1"></script><script defer src="./secret-code.js?v=secret-read-recovery-20261210-v1"></script>
+<link rel="stylesheet" href="./teams.css?v=room-fauna-20261206-v1"><script defer src="./avatar-art.js?v=fox-animation-20261206-v2"></script><script defer src="./teams.js?v=audio-captain-fit-20261209-v161"></script><script defer src="./workspace-teams.js?v=stable-host-controls-20261210-v2"></script><script defer src="./team-lab-bonuses.js?v=penalties-20261209-v166"></script><script defer src="./bonus-rules.js?v=vote-window-20261211-v1"></script><script defer src="./team-lab.js?v=penalties-20261209-v167"></script>
+<link rel="stylesheet" href="./arcade.css?v=postgres-rw-20261209-v6"><script defer src="./arcade.js?v=vote-window-20261211-v1"></script><script defer src="./secret-code.js?v=secret-read-recovery-20261210-v1"></script>
 <link rel="stylesheet" href="./russia-geo.css?v=qa-stability-20261209-v1"><script defer src="./russia-geo.js?v=room-recovery-20261209-v1"></script>
 <script defer src="./card-geo-preview.js?v=student-preview-20261205-v1"></script><script defer src="./card-sandbox.js?v=postgres-rw-20261209-v6"></script><!-- qwiz-release --><script defer src="./pwa.js?v=kviz-priz-20261209-v1"></script><link rel="stylesheet" href="./qa-polish.css?v=postgres-rw-20261209-v6">
 <link rel="stylesheet" href="./round-results.css?v=round-air-20261208-v1">
@@ -97,13 +97,14 @@
  <section id="buildBonuses" hidden aria-label="Бонусы и штрафы">
   <div id="bonusRulesEditor">
    <div id="bonusShared" class="bonus-shared" hidden>
-    <div class="bonus-section-title"><div><h2>Настройки мини-игр</h2><p>Общие параметры действуют только на совместимые игры.</p></div><div class="bonus-rules-intro"><strong>10 сек.</strong><span>Правила перед стартом</span></div></div>
+    <div class="bonus-section-title"><div><h2>Настройки мини-игр</h2><p>Время голосования сохраняется для всех мини-игр. Каждый параметр действует там, где есть соответствующая механика.</p></div><div class="bonus-rules-intro"><strong>10 сек.</strong><span>Правила перед стартом</span></div></div>
     <div class="bonus-shared-grid">
    <div id="buildBonusTime" class="build-settings-card" hidden>
     <div class="bonus-field-grid" id="buildSharedBonusFields"></div>
     <p id="buildVoteError" class="message error" role="alert" hidden></p>
     <div class="settings-compact-actions">
      <p class="small-help" id="buildVoteCurrent" role="status"></p>
+     <button type="button" class="small-button" id="buildVoteAuto">Авто: 60 сек.</button>
      <button type="button" class="primary-button" id="buildApplyVote" disabled>Применить</button>
     </div>
     <details class="settings-compact-help">

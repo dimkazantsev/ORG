@@ -771,7 +771,8 @@ function scheduleProjectionPoll(delay=projectionPollMs,replace=false){
     const age=ctx.verifiedAt==null?Infinity:Date.now()-ctx.verifiedAt;
     if(window.QwizNoiseRound?.isNoise(ctx.last)&&window.QwizNoiseRound.healthy('screen',room)&&age<14000){scheduleProjectionPoll(Math.min(projectionPollMs,14000-age));return;}
     // Anchor the watchdog to the last accepted snapshot, not a skipped tick.
-    if(age>=0&&age<projectionPollMs){scheduleProjectionPoll(projectionPollMs-age);return;}
+    const cadence=globalThis.QwizArcade?.voteWatchDelay?.('screen',room,projectionPollMs,age)??projectionPollMs;
+    if(age>=0&&age<cadence){scheduleProjectionPoll(cadence-age);return;}
    }
    void refresh({queueIfChecking:false});
   }

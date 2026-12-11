@@ -3165,3 +3165,8 @@ body:has(#roomsPage:not([hidden]) #liveConsole:not([hidden])) #showPublicScreen,
  #liveConsole #hostSlideContent .mini-rules-title h1{font-size:19px}
  #liveConsole #hostSlideContent .mini-rules-title>span{font-size:9px}
 }
+
+/* Keep controls level when a shared setting label wraps on a phone. */
+@media(min-width:371px) and (max-width:760px){
+ #bonusRulesEditor #buildSharedBonusFields .settings-field-name{min-height:2.5em}
+}

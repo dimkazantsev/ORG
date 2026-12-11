@@ -715,12 +715,15 @@ window.QwizArcade=(()=>{
    }
   // Spread room state reads: 40 devices no longer hit the same RPC 25 times/sec.
   // Actions still refresh immediately. Transient failures back off, preserving the last view.
-  const poll=()=>{if(tr.closed)return;const base=tr.view?.mode==='blitz'?(tr.kind==='player'?2400:3300):tr.view?.vote?.open?(tr.kind==='player'?2400:3200):tr.kind==='player'?6200:tr.kind==='screen'?4800:tr.observe?5500:7000;
+  const poll=()=>{if(tr.closed)return;const ordinary=tr.view?.mode==='blitz'?(tr.kind==='player'?2400:3300):tr.view?.vote?.open?(tr.kind==='player'?2400:3200):tr.kind==='player'?6200:tr.kind==='screen'?4800:tr.observe?5500:7000;
+   const cadence=age=>tr.view?.vote?.auto_vote_seconds===60?voteWatchDelay(tr.kind,tr.code,ordinary,age):ordinary;
+   const base=cadence(0);
    const retry=Math.min(20000,base*Math.pow(1.6,Math.min(tr.failures||0,4)));
    const tick=async()=>{if(tr.closed)return;
     if(navigator.onLine&&document.visibilityState!=='hidden'){
      const age=Date.now()-(tr.lastRead||0);
-     if(!tr.failures&&tr.lastRead&&age>=0&&age<base){tr.interval=setTimeout(tick,base-age);return;}
+     const interval=cadence(age);
+     if(!tr.failures&&tr.lastRead&&age>=0&&age<interval){tr.interval=setTimeout(tick,interval-age);return;}
      await fetchState(tr);
     }
     poll();
@@ -1000,5 +1003,11 @@ window.QwizArcade=(()=>{
  window.addEventListener('offline',()=>{for(const tr of Object.values(ui))if(tr&&!tr.closed)suspendArcadeRead(tr);});
  window.addEventListener('online',()=>{for(const tr of Object.values(ui)){if(tr&&!tr.closed){fetchState(tr);if(tr.batch&&!tr.sending)flush(tr);}}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){for(const tr of Object.values(ui)){if(tr&&!tr.closed)fetchState(tr);}}});
- return {isArcade,mountPlayer,mountProjector,mountHost,hostSnapshot,readSnapshot,syncWallet,stop,previewArt:mode=>mode==='blitz'?rouletteArt(null,false):art(mode),rouletteMarkup,captainProgressMarkup,captainTileMarkup};
+ function voteWatchDelay(kind,code,normal,age=0){
+  const tr=ui[kind],vote=tr?.view?.vote;
+  if(!code||tr?.closed||tr?.code!==code||!vote?.open||vote.auto_vote_seconds!==60)return normal;
+  const left=Date.parse(vote.full_vote_ends_at)-currentTime(tr);
+  return left>0?Math.max(normal,Math.min(Math.round(normal*6.5),Math.max(0,age)+left+550)):normal;
+ }
+ return {voteWatchDelay,isArcade,mountPlayer,mountProjector,mountHost,hostSnapshot,readSnapshot,syncWallet,stop,previewArt:mode=>mode==='blitz'?rouletteArt(null,false):art(mode),rouletteMarkup,captainProgressMarkup,captainTileMarkup};
 })();
