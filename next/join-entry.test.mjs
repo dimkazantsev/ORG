@@ -14,10 +14,10 @@ const nil=()=>{};
 function setup({code='CAFE0001',name='Тестовый игрок',authError,holdAuth=false,invalidLink=false}={}){
  let authRelease;
  const held=holdAuth?new Promise(resolve=>authRelease=resolve):null;
- const count={auth:0,join:0,snapshot:0,notices:[]};
+ const count={auth:0,join:0,snapshot:0,stopRestore:0,notices:[]};
  const context={
   $:key=>({joinCode:{value:code},joinName:{value:name},joinGroup:{value:''}})[key]||{},
-  busy:nil,notice:(where,message,kind)=>count.notices.push([where,message,kind]),ctx:{},
+  busy:nil,startupGeneration:0,stopStartupRecovery:()=>{count.stopRestore++;},notice:(where,message,kind)=>count.notices.push([where,message,kind]),ctx:{},
   async ensureAuth(){count.auth++;if(held)await held;if(authError)throw authError;return {user:{id:'test'}};},
   QwizTeams:{joinRequest(){if(invalidLink)throw Error('Некорректное приглашение.');return {method:'org_next_join',args:{}};}},
   rpc:async()=>{count.join++;return {code};},rememberPlayerRoom:nil,consumePlayerInvite:nil,showScreen:nil,
@@ -32,6 +32,7 @@ test('bad room code, short name and malformed invite never spend Auth or join qu
   const a=setup(config);await a.form(evt);
   assert.equal(a.count.auth,0);
   assert.equal(a.count.join,0);
+  assert.equal(a.count.stopRestore,0);
   assert.equal(a.count.notices.at(-1)[2],'error');
  }
 });
@@ -40,7 +41,7 @@ test('overlapping form submissions share one admission attempt; no extra Auth, j
  const calls=Array.from({length:9},()=>a.form(evt));
  await setImmediate();a.authRelease();
  await Promise.all(calls);
- assert.deepEqual([a.count.auth,a.count.join,a.count.snapshot],[1,1,1]);
+ assert.deepEqual([a.count.auth,a.count.join,a.count.snapshot,a.count.stopRestore],[1,1,1,1]);
 });
 test('a failed admission releases local guard and never loops automatically',async()=>{
  const a=setup({authError:Error('Не удалось подключиться')});
