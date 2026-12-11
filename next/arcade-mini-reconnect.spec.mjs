@@ -3,7 +3,7 @@ import {test,expect} from '@playwright/test';
 const origin=process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8080';
 const base=origin+'/next/arcade-qa-fixture.html';
 for(const kind of ['player','screen']){
- test('a hung non-weapon arcade read releases on disconnect for '+kind, async({page,context})=>{
+ for(const way of ['reconnect','deadline']) test('a hung minigame read releases at '+way+' for '+kind, async({page,context})=>{
   await context.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
   await page.goto(base);
   const time=new Date('2026-12-11T01:00:00Z');
@@ -30,9 +30,16 @@ for(const kind of ['player','screen']){
    else{const root=document.querySelector('#projectionMain');root.hidden=false;QwizArcade.mountProjector(root,s,client);}
   },kind);
   await expect.poll(()=>page.evaluate(()=>window.miniTrace.length)).toBe(1);
-  await context.setOffline(true);
-  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
-  await context.setOffline(false);
+  if(way==='reconnect'){
+   await context.setOffline(true);
+   await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+   await context.setOffline(false);
+  }else{
+   await page.clock.runFor(9000);
+   await expect(page.locator('[data-arcade-alert]')).toHaveText('Сервер не ответил за 9 секунд');
+   expect(await page.evaluate(()=>window.miniTrace.length)).toBe(1);
+   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  }
   await expect.poll(()=>page.evaluate(()=>window.miniTrace.length),{timeout:2000}).toBe(2);
   await expect(page.getByText('Свежая команда',{exact:true})).toBeVisible({timeout:2500});
   expect(await page.evaluate(()=>window.oldMiniSignal.aborted)).toBe(true);
