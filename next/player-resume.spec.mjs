@@ -292,4 +292,11 @@ test.describe('Stored player auth recovery',()=>{
   expect(await reads(page)).toEqual([]);
   expect(await page.evaluate(()=>window.authTrace.length)).toBe(1);
  });
+ test('a link to the remembered room does not auto-join for a different identity',async({page,context})=>{
+  await setup(page,context,{plan:['error','other'],url:'?room='+code});
+  await page.clock.runFor(2500);
+  await expect(page.locator('#joinNotice')).toContainText('Сохранённое место связано с другой сессией');
+  await expect(page.locator('#gameView')).toBeHidden();
+  expect(await reads(page)).toEqual([]);
+ });
 });

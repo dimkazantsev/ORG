@@ -1111,6 +1111,12 @@ async function restoreOnce({hint,current}){
  if(validRoomCode(invited)){
    setRole('player');
    const code=incoming.toUpperCase();$('joinCode').value=code;
+   // A link to the same remembered room cannot silently add a second player
+   // when the browser is now using a different identity.
+   if(hint&&session.user.id!==hint.user){
+     notice('joinNotice','Сохранённое место связано с другой сессией. Для нового входа подтвердите свои данные.');
+     return;
+   }
    try{
      if(!session)throw Error('Введите имя, чтобы войти как участник.');
      usePlayerClient(client);
