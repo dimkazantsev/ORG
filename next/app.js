@@ -1232,7 +1232,8 @@ function attach(){q('#logoHome').addEventListener('click',home);
   const delay=(noise?14500:mini?10500:liveQuestion?(quiet?16000:11500):quiet?8500:active?5400:13000)+Math.floor(Math.random()*(noise?3500:liveQuestion?2500:mini||quiet?2500:active?1800:3500));
   const tick=()=>{
    if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer){
-    const defer=recentRoomReadDelay(ctx,Date.now(),delay);
+    const cadence=globalThis.QwizArcade?.voteWatchDelay?.('player',ctx.roomCode,delay,Date.now()-ctx.lastRefresh)??delay;
+    const defer=recentRoomReadDelay(ctx,Date.now(),cadence);
     if(defer){setTimeout(tick,defer);return;}
     refreshRoom(false,{queueIfChecking:false});
    }

@@ -16,7 +16,7 @@ test('Roulette has no legacy rating or bonus requirements; Secret Code retains i
  assert.deepEqual(api.issues(card('tug',{arcade_score_points:200,bonus_min_points:200,bonus_vote_seconds:24})),[]);
  assert.deepEqual(api.issues(card('captain',{arcade_score_points:''})),['Баллы в рейтинг: от 0 до 200']);
 });
-test('Shared time only touches supported cards, preserves mode-specific settings and clears to Auto',()=>{
+test('Shared time is saved for all mini-game cards and clears to Auto',()=>{
  const tap=card('tug',{bonus_percent:90});
  const secret=card('sequence_memory',{bonus_vote_seconds:18,bonus_min_points:3});
  const other=card('russia_map',{bonus_vote_seconds:19});
@@ -28,11 +28,12 @@ test('Shared time only touches supported cards, preserves mode-specific settings
  assert.equal(api.timing(secret),'24');
  assert.equal(tap.settings.bonus_percent,90);
  assert.equal(secret.settings.bonus_min_points,3);
- assert.equal(api.timing(other),'19');
+ assert.equal(api.timing(other),'24');
  assert.equal(api.applyTime([tap,secret,other],'auto'),true);
  assert.equal(api.timing(tap),'auto');
  assert.equal(api.timing(secret),'auto');
  assert.ok(!Object.hasOwn(secret.settings,'bonus_vote_seconds'));
+ assert.equal(api.timing(other),'auto');
 });
 
 test('Teacher can choose a positive whole-second window outside 18–24',()=>{
@@ -78,4 +79,27 @@ test('Saved common settings override card defaults and respect supported game fi
  assert.equal(tap.settings.arcade_seconds,37);assert.equal(tap.settings.bonus_percent,85);assert.equal(tap.settings.adaptive_team_size,true);assert.equal(tap.settings.arcade_score_points,7);assert.equal(api.timing(tap),'auto');
  assert.equal(roulette.settings.arcade_seconds,37);assert.equal(roulette.settings.arcade_score_points,undefined);assert.equal(roulette.settings.bonus_percent,undefined);
  const next=card('tug');api.inherit([tap],next);assert.equal(next.settings.arcade_seconds,37);assert.equal(next.settings.bonus_percent,85);
+});
+
+test('Common vote time works before games exist and is inherited by a future game',()=>{
+ assert.equal(api.applyShared([],{bonus_vote_seconds:75}),true);
+ const future=card('future_ballot');
+ api.applyCommon(future,{bonus_vote_seconds:75});
+ assert.equal(api.timing(future),'75');
+ const original=card('tug');
+ assert.equal(api.applyShared([original,future],{bonus_vote_seconds:'auto'}),true);
+ assert.equal(api.timing(future),'auto');
+ assert.equal(api.timing(original),'auto');
+});
+test('A duration override on the geography or noise card stays local unless the common duration is edited',()=>{
+ const noise=card('noise',{arcade_seconds:20,arcade_seconds_override:true});
+ const map=card('russia_map',{arcade_seconds:65,arcade_seconds_override:true});
+ for(const c of [noise,map])api.applyCommon(c,{arcade_seconds:30,bonus_vote_seconds:75});
+ assert.equal(api.duration(noise),20);
+ assert.equal(api.duration(map),65);
+ assert.equal(api.timing(noise),'75');
+ assert.equal(api.groups([noise,map]).get('arcade_seconds').max,120);
+ assert.equal(api.applyShared([noise,map],{arcade_seconds:40}),true);
+ assert.equal(api.duration(noise),40);
+ assert.equal(api.duration(map),40);
 });

@@ -63,9 +63,9 @@ for(const w of [320,768,1440]){
   await expect(page.locator('[data-shared-bonus="arcade_seconds"]')).toBeVisible();
   await rows.last().locator('summary').click();
   await expect(rows.last().locator('[data-special-challenge]')).toBeVisible();
-  await expect(rows.last().locator('[data-bonus-key]')).toHaveCount(5);
+  await expect(rows.last().locator('[data-bonus-key]')).toHaveCount(4);
   await expect(rows.last().locator('[data-bonus-key="arcade_score_points"]')).toHaveCount(1);
-  await expect(rows.last().locator('[data-bonus-key="bonus_vote_seconds"]')).toHaveCount(1);
+  await expect(page.locator('[data-shared-bonus="bonus_vote_seconds"]')).toHaveCount(1);
   for(const field of await rows.last().locator('[data-bonus-key]').all()){
    const hint=await field.getAttribute('aria-describedby');
    await expect(page.locator('#'+hint)).toBeVisible();
@@ -116,7 +116,7 @@ test('Common edits only apply to supported games and survive saving',async({page
  expect(saved.description).toBe('Не потерять');
  const [intro,blitz,secret,tug,captain,finale]=saved.cards.map(c=>c.settings);
  expect(blitz).toMatchObject({arcade_score_points:9,arcade_seconds:3600});
- expect(blitz.bonus_vote_seconds).toBeUndefined();
+ expect(saved.cards.slice(1,-1).map(c=>c.settings.bonus_vote_seconds)).toEqual([60,60,60,60]);
  expect(blitz.bonus_percent).toBeUndefined();
  expect(secret).toMatchObject({bonus_percent:5,bonus_lead:6,bonus_min_points:2,arcade_seconds:3600,secret_challenge:4});
  expect(tug).toMatchObject({bonus_percent:5,bonus_lead:6,bonus_min_points:2,arcade_seconds:3600});

@@ -1217,7 +1217,7 @@ function saveCard(event){
   cinema_mode:c.type==='round'&&isCinemaName(topic?.name)?$('cardCinemaMode').value:undefined,
   flag_modes:flagQuestion?selected:[],
   geo_modes:mapMode?mapModes:(ordinaryGeo?geoSelected:[])};
- if(s.arcade_mode==='noise'){nextSettings.noise_mode=$('cardNoiseMode').value;nextSettings.arcade_seconds=Math.max(5,Math.min(120,Number($('cardNoiseDuration').value)||20));nextSettings.sound='none';}
+ if(s.arcade_mode==='noise'){nextSettings.noise_mode=$('cardNoiseMode').value;nextSettings.arcade_seconds=Math.max(5,Math.min(120,Number($('cardNoiseDuration').value)||20));if(nextSettings.arcade_seconds!==Number(s.arcade_seconds||20))nextSettings.arcade_seconds_override=true;nextSettings.sound='none';}
  if(s.arcade_mode==='sequence_memory')nextSettings.secret_challenge=Math.max(0,Math.min(30,Number($('cardSecretChallenge').value)||0));
  if(mapMode){
   nextSettings.geo_count=Math.max(1,Math.min(89,Number($('cardGeoCount').value)||15));
@@ -2799,7 +2799,7 @@ async function init(){
     if(state.roomCode&&!document.hidden&&navigator.onLine){
      const age=Date.now()-(state.hostRoomVerifiedAt||0);
      const noise=window.QwizNoiseRound?.isNoise(state.room)&&window.QwizNoiseRound.healthy('host',state.roomCode);
-     const interval=noise?14000:cadence;
+     const interval=noise?14000:(globalThis.QwizArcade?.voteWatchDelay?.('host',state.roomCode,cadence,age)??cadence);
      if(!state.hostRoomError&&age>=0&&age<interval){state.roomTimer=setTimeout(tick,interval-age);return;}
      refreshLive();
     }
