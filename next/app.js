@@ -41,12 +41,17 @@ function teacherSession(session){
 // existing player membership before we show the game. Never call join on resume.
 const playerRoomKey='org2:player-room';
 const validRoomCode=code=>/^[A-F0-9]{8}$/.test(code||'');
-function savedPlayerRoom(session){
- if(!session?.user?.id||cardPreview)return null;
+function storedPlayerRoom(){
+ if(cardPreview)return null;
  try{
   const saved=JSON.parse(localStorage.getItem(playerRoomKey));
-  if(saved)return saved.user===session.user.id&&validRoomCode(saved.code)?saved.code:null;
- }catch{}
+  return typeof saved?.user==='string'&&!!saved.user&&validRoomCode(saved.code)?saved:null;
+ }catch{return null;}
+}
+function savedPlayerRoom(session){
+ if(!session?.user?.id||cardPreview)return null;
+ const saved=storedPlayerRoom();
+ if(saved)return saved.user===session.user.id?saved.code:null;
  const legacy=storage.get('room');
  return validRoomCode(legacy)?legacy:null;
 }
@@ -145,10 +150,10 @@ const PLAYER_AUTH_KEY='qwiz-player-auth-v1';
 const namedSession=s=>!!s?.user&&(s.user.is_anonymous===false||!!s.user.email)&&s.user.is_anonymous!==true;
 function hasIsolatedPlayer(){try{return !!localStorage.getItem(PLAYER_AUTH_KEY)}catch{return false}}
 async function authSession(client){const {data,error}=await client.auth.getSession();if(error)throw Error(error.message);return data?.session||null}
-async function selectPlayerClient(primary,create=false){
+async function selectPlayerClient(primary,create=false,readSession=authSession){
  const isolated=namedSession(primary)||hasIsolatedPlayer()||!!ctx.isolatedPlayerClient;
  const client=isolated?(ctx.isolatedPlayerClient??=window.supabase.createClient(URL_SUPABASE,KEY_SUPABASE,{auth:{storageKey:PLAYER_AUTH_KEY}})):ctx.teacherClient;
- let session=isolated?await authSession(client):primary;
+ let session=isolated?await readSession(client):primary;
  if(namedSession(session))throw Error('Не удалось отделить сессию участника. Войдите повторно.');
  if(!session&&create){
   const r=await client.auth.signInAnonymously();
@@ -360,6 +365,7 @@ async function joinRoom(event){
   if(nameLength<2||nameLength>100)throw Error('Укажите имя и фамилию (от 2 до 100 символов).');
   // Reject malformed input locally before spending a new anonymous session.
   const request=QwizTeams.joinRequest(code,name,group);
+  startupGeneration+=1;stopStartupRecovery();
   const session=await ensureAuth();
   await rpc(request.method,request.args);
   ctx.roomCode=code;ctx.resumePlayer=false;rememberPlayerRoom(code,session);consumePlayerInvite(code);showScreen('game');await refreshRoom();
@@ -1005,9 +1011,91 @@ function updateClocks(){
   scheduleDeadlineRefresh(700);
  }
 }
-async function restore(){if(!ctx.client)return;try{
- const primary=await authSession(ctx.teacherClient);
- const {client,session}=await selectPlayerClient(primary);
+const restoreAuthReads=new WeakMap();
+async function restoreAuthSession(client){
+ let pending=restoreAuthReads.get(client);
+ if(!pending){
+  pending=authSession(client);
+  restoreAuthReads.set(client,pending);
+  const clear=()=>{if(restoreAuthReads.get(client)===pending)restoreAuthReads.delete(client);};
+  void pending.then(clear,clear);
+ }
+ let timer;
+ try{
+  return await Promise.race([pending,new Promise((_,reject)=>{
+   timer=setTimeout(()=>reject(Error('Проверка сессии заняла слишком много времени')),4000);
+  })]);
+ }finally{clearTimeout(timer);}
+}
+let startupRestore=null,recoveryTimer=null,recoveryWaiting=false,recoveryAttempts=0,recoveryNotice='',startupGeneration=0;
+const restoreDelays=[1500,3500,7500];
+function stopStartupRecovery(){
+ clearTimeout(recoveryTimer);recoveryTimer=null;
+ recoveryWaiting=false;recoveryAttempts=0;
+ if(recoveryNotice&&$('joinNotice').textContent===recoveryNotice)notice('joinNotice','');
+ recoveryNotice='';
+}
+function setRecoveryNotice(message){
+ recoveryNotice=message;
+ notice('joinNotice',message);
+}
+function mayRestore(){return !cardPreview&&!!ctx.client&&!ctx.roomCode&&ctx.mode==='home'&&!joinRequestBusy;}
+function restoreOnReconnect(){
+ if(recoveryWaiting&&navigator.onLine&&!document.hidden)void restore();
+}
+function retryPlayerStartup(current){
+ if(!current())return;
+ if(recoveryAttempts>=restoreDelays.length){
+  recoveryWaiting=false;
+  setRecoveryNotice('Не удалось восстановить сессию автоматически. Если данные браузера удалены, потребуется повторный вход.');
+  return;
+ }
+ recoveryWaiting=true;
+ setRecoveryNotice('Восстанавливаем сохранённый вход. Имя вводить заново не нужно.');
+ if(!navigator.onLine||document.hidden)return;
+ const delay=restoreDelays[recoveryAttempts++]+Math.floor(Math.random()*350);
+ recoveryTimer=setTimeout(()=>{recoveryTimer=null;if(current())restoreOnReconnect();},delay);
+}
+function restore(){
+ if(startupRestore)return startupRestore;
+ if(!mayRestore())return;
+ const query=location.search, generation=startupGeneration, intent=QwizTeams.intent();
+ const marker=storedPlayerRoom();
+ const sameInvitation=!validRoomCode(intent.room)||(intent.room===marker?.code&&!intent.team&&!intent.invalid);
+ const hint=sameInvitation?marker:null;
+ const current=()=>{
+  if(!mayRestore()||query!==location.search||generation!==startupGeneration)return false;
+  if(!hint)return true;
+  const entered=$('joinCode')?.value.trim().toUpperCase();
+  if(validRoomCode(entered)&&entered!==hint.code)return false;
+  const still=storedPlayerRoom();
+  return still?.code===hint.code&&still.user===hint.user;
+ };
+ clearTimeout(recoveryTimer);recoveryTimer=null;
+ if(hint&&(!navigator.onLine||document.hidden)){retryPlayerStartup(current);return;}
+ const attempt=restoreOnce({hint,current}).catch(()=>{}).finally(()=>{if(startupRestore===attempt)startupRestore=null;});
+ startupRestore=attempt;
+ return attempt;
+}
+async function restoreOnce({hint,current}){
+ const readSession=hint?restoreAuthSession:authSession;
+ let primary,choice;
+ try{
+  primary=await readSession(ctx.teacherClient);
+  if(!current())return;
+  // A stale isolated session must not displace a matching anonymous primary.
+  // A named teacher session never becomes a player session.
+  choice=hint&&primary?.user?.id===hint.user&&!namedSession(primary)
+   ?{client:ctx.teacherClient,session:primary}
+   :await selectPlayerClient(primary,false,readSession);
+ }catch{
+  if(hint)retryPlayerStartup(current);
+  return;
+ }
+ if(!current())return;
+ const {client,session}=choice;
+ if(hint&&!session){retryPlayerStartup(current);return;}
+ stopStartupRecovery();
  const incoming=new URLSearchParams(location.search).get('room');
  const invited=incoming?.toUpperCase();
  const invitation=QwizTeams.intent();
@@ -1046,7 +1134,7 @@ async function restore(){if(!ctx.client)return;try{
  else teacherSession(null);
  // Credentials restore access; the user chooses when to open the cabinet.
  // An explicit room link still joins, while a normal visit keeps the entry page.
- }catch{showScreen('home')}}
+}
 function attach(){q('#logoHome').addEventListener('click',home);
  $('teamInvitationNotice').hidden=!QwizTeams.intent().team;if(QwizTeams.intent().team)setRole('player');
  setRole(storage.get('entry-role')==='host'?'host':'player');
@@ -1114,9 +1202,9 @@ function attach(){q('#logoHome').addEventListener('click',home);
  QwizStage.bindFullscreen($('gameFullscreen'));
  $('leaveGame').onclick=async()=>{await QwizStage.exitFullscreen();cleanupRoom();home()};
  document.addEventListener('qwiz-noise-boundary',e=>{if(e.detail?.role==='player'&&e.detail.code===ctx.roomCode)scheduleRefresh(900+Math.floor(Math.random()*1700));});
- document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ctx.roomCode)scheduleRefresh(200)});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(ctx.roomCode)scheduleRefresh(200);else restoreOnReconnect();}});
  window.addEventListener('offline',()=>{if(ctx.roomCode){ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;ctx.refreshTimerDue=null;updateConnectionHealth(false)}});
- window.addEventListener('online',()=>{if(ctx.roomCode){updateConnectionHealth(false);scheduleRefresh(100+Math.floor(Math.random()*300))}});
+ window.addEventListener('online',()=>{if(ctx.roomCode){updateConnectionHealth(false);scheduleRefresh(100+Math.floor(Math.random()*300));}else restoreOnReconnect();});
  addQuestion();
  // Spread otherwise synchronized room polls across a full period. With 40 phones,
  // this avoids a burst of 40 requests every 20 seconds without polling more often.
