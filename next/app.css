@@ -373,21 +373,9 @@ button.option:hover:not(:disabled){background:var(--accent-soft);border-color:va
 
 #gameView .rich-media.qwiz-cinema-fallback{width:min(760px,100%);max-height:min(38vh,350px)}
 
-/* Align the two welcome columns on wide screens without resizing either card. */
-@media (min-width: 1101px) {
-  #homeView .welcome-layout {
-    row-gap: clamp(22px, calc(166px - 10vw), 32px);
-  }
-  #homeView .welcome-head {
-    padding-top: 0;
-  }
-  #homeView .welcome-kicker {
-    margin-bottom: 22px;
-  }
-  #homeView .welcome-head p {
-    margin-top: 23px;
-  }
-  #homeView .welcome-features {
-    margin-top: 26px;
-  }
-}
+@media(min-width:1101px){
+#homeView .welcome-layout{row-gap:clamp(22px,calc(166px - 10vw),32px)}
+#homeView .welcome-head{padding-top:0}
+#homeView .welcome-kicker{margin-bottom:22px}
+#homeView .welcome-head p{margin-top:23px}
+#homeView .welcome-features{margin-top:26px}}
