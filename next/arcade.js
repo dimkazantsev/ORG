@@ -716,12 +716,13 @@ window.QwizArcade=(()=>{
   // Spread room state reads: 40 devices no longer hit the same RPC 25 times/sec.
   // Actions still refresh immediately. Transient failures back off, preserving the last view.
   const poll=()=>{if(tr.closed)return;const ordinary=tr.view?.mode==='blitz'?(tr.kind==='player'?2400:3300):tr.view?.vote?.open?(tr.kind==='player'?2400:3200):tr.kind==='player'?6200:tr.kind==='screen'?4800:tr.observe?5500:7000;
-   const base=age=>tr.view?.vote?.auto_vote_seconds===60?voteWatchDelay(tr.kind,tr.code,ordinary,age):ordinary;
-   const retry=Math.min(20000,base()*Math.pow(1.6,Math.min(tr.failures||0,4)));
+   const cadence=age=>tr.view?.vote?.auto_vote_seconds===60?voteWatchDelay(tr.kind,tr.code,ordinary,age):ordinary;
+   const base=cadence(0);
+   const retry=Math.min(20000,base*Math.pow(1.6,Math.min(tr.failures||0,4)));
    const tick=async()=>{if(tr.closed)return;
     if(navigator.onLine&&document.visibilityState!=='hidden'){
      const age=Date.now()-(tr.lastRead||0);
-     const interval=base(age);
+     const interval=cadence(age);
      if(!tr.failures&&tr.lastRead&&age>=0&&age<interval){tr.interval=setTimeout(tick,interval-age);return;}
      await fetchState(tr);
     }
