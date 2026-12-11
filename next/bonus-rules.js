@@ -25,7 +25,7 @@ window.QwizBonusSettings=(()=>{
   bonus_min_points:'Сколько игровых очков нужно набрать, чтобы победившая команда получила голосование. Не меняет баллы в общем рейтинге.',
   bonus_percent:'Какая доля команды должна сыграть для допуска к голосованию. Например, при 70% из 10 человек нужны 7.',
   bonus_lead:'На сколько игровых очков победитель должен опередить ближайшую команду, чтобы получить голосование. 0 отключает только этот порог.',
-  arcade_seconds:'Время игры, не включая 10 секунд правил и командное голосование. У «Секретного кода» это время ответа после подготовки и показа, у карты — лимит всей карты. Для «Шум и гам» доступно 5–120 секунд.',
+  arcade_seconds:'Время игры, не включая 10 секунд правил и командное голосование. У «Секретного кода» это время ответа после подготовки и показа, у карты — лимит всей карты. Для «Шум и гам» доступно 5–120 секунд; больший лимит из старой сборки не заменяет время замера.',
   bonus_vote_seconds:voteHint
  };
  const fields=c=>!hasBonus(c)?[]:[
@@ -77,7 +77,11 @@ window.QwizBonusSettings=(()=>{
  }
  function applyCommon(c,common){
   if(!voteCard(c))return;
-  for(const [key] of allFields(c))if(Object.hasOwn(common,key)&&!(key==='arcade_seconds'&&!hasBonus(c)&&c.settings.arcade_seconds_override===true))setValue(c,key,key==='bonus_vote_seconds'&&common[key]===null?'auto':common[key]);
+  for(const [key] of allFields(c)){
+   if(!Object.hasOwn(common,key))continue;
+   if(key==='arcade_seconds'&&((!hasBonus(c)&&c.settings.arcade_seconds_override===true)||(mode(c)==='noise'&&Number(common[key])>120)))continue;
+   setValue(c,key,key==='bonus_vote_seconds'&&common[key]===null?'auto':common[key]);
+  }
   if(hasBonus(c)&&Object.hasOwn(common,'adaptive_team_size'))c.settings.adaptive_team_size=common.adaptive_team_size;
  }
  function issues(c){

@@ -85,6 +85,7 @@ BEGIN
   FOR k,val IN SELECT key,value FROM jsonb_each(b) LOOP
    IF NOT (k='bonus_vote_seconds' OR (k='arcade_seconds' AND m IN ('tug','blitz','captain','sequence_memory','russia_map','noise','rocket')) OR (m IN ('tug','captain','sequence_memory','rocket') AND k IN ('arcade_score_points','bonus_min_points','bonus_lead','adaptive_team_size')) OR (m IN ('tug','sequence_memory','rocket') AND k='bonus_percent')) THEN CONTINUE; END IF;
    IF k='arcade_seconds' AND m IN ('noise','russia_map') AND s->>'arcade_seconds_override'='true' THEN CONTINUE; END IF;
+   IF k='arcade_seconds' AND m='noise' AND jsonb_typeof(val)='number' AND (val#>>'{}')::numeric BETWEEN 121 AND 2147480000 AND (val#>>'{}')::numeric=trunc((val#>>'{}')::numeric) THEN CONTINUE; END IF;
    IF k='adaptive_team_size' THEN
     IF jsonb_typeof(val)<>'boolean' THEN RAISE EXCEPTION 'Некорректный учёт размера команд'; END IF;
    ELSIF k='bonus_vote_seconds' AND val='null'::jsonb THEN s:=s-k; CONTINUE;
@@ -155,7 +156,7 @@ DO $verify$ BEGIN
  IF (SELECT proacl::text FROM pg_proc WHERE oid='public.qwiz_bonus_window(uuid,integer)'::regprocedure) IS DISTINCT FROM '{postgres=X/postgres,service_role=X/postgres}' THEN RAISE EXCEPTION 'Unexpected function permissions: qwiz_bonus_window'; END IF;
  IF (SELECT md5(pg_get_functiondef(oid)) FROM pg_proc WHERE oid='public.qwiz_bonus_vote_complete(uuid,integer)'::regprocedure) IS DISTINCT FROM 'c5bd3ee36646b5da535501a7c9a1ac6e' THEN RAISE EXCEPTION 'Unexpected definition: qwiz_bonus_vote_complete'; END IF;
  IF (SELECT proacl::text FROM pg_proc WHERE oid='public.qwiz_bonus_vote_complete(uuid,integer)'::regprocedure) IS DISTINCT FROM '{postgres=X/postgres,service_role=X/postgres}' THEN RAISE EXCEPTION 'Unexpected function permissions: qwiz_bonus_vote_complete'; END IF;
- IF (SELECT md5(pg_get_functiondef(oid)) FROM pg_proc WHERE oid='public.qwiz_effective_card_settings(text,jsonb,jsonb)'::regprocedure) IS DISTINCT FROM '745cc81fd2e5c2c63a4515942ee231a0' THEN RAISE EXCEPTION 'Unexpected definition: qwiz_effective_card_settings'; END IF;
+ IF (SELECT md5(pg_get_functiondef(oid)) FROM pg_proc WHERE oid='public.qwiz_effective_card_settings(text,jsonb,jsonb)'::regprocedure) IS DISTINCT FROM 'aa35f46be38728c447f27094e43ddb12' THEN RAISE EXCEPTION 'Unexpected definition: qwiz_effective_card_settings'; END IF;
  IF (SELECT proacl::text FROM pg_proc WHERE oid='public.qwiz_effective_card_settings(text,jsonb,jsonb)'::regprocedure) IS DISTINCT FROM '{postgres=X/postgres,service_role=X/postgres}' THEN RAISE EXCEPTION 'Unexpected function permissions: qwiz_effective_card_settings'; END IF;
  IF (SELECT md5(pg_get_functiondef(oid)) FROM pg_proc WHERE oid='public.qwiz_boost_view(text)'::regprocedure) IS DISTINCT FROM '30ccf14b0f19f9ccbe143360aba0d10d' THEN RAISE EXCEPTION 'Unexpected definition: qwiz_boost_view'; END IF;
  IF (SELECT proacl::text FROM pg_proc WHERE oid='public.qwiz_boost_view(text)'::regprocedure) IS DISTINCT FROM '{postgres=X/postgres,service_role=X/postgres}' THEN RAISE EXCEPTION 'Unexpected function permissions: qwiz_boost_view'; END IF;

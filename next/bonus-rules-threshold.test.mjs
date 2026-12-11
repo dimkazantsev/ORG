@@ -103,3 +103,10 @@ test('A duration override on the geography or noise card stays local unless the 
  assert.equal(api.duration(noise),40);
  assert.equal(api.duration(map),40);
 });
+
+test('Noise can be added to an older build with an hours-long common duration',()=>{
+ const noise=card('noise',{arcade_seconds:20});
+ api.applyCommon(noise,{arcade_seconds:3600,bonus_vote_seconds:75});
+ assert.equal(api.duration(noise),20);
+ assert.equal(api.timing(noise),'75');
+});
