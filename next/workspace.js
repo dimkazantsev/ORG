@@ -1688,16 +1688,16 @@ async function launch(forceNew=false){if(launchRequestBusy)return;launchRequestB
  catch(e){msg('launchMessage',e.message,true)}finally{launchRequestBusy=false;disable('launchButton',false);disable('restartLaunchButton',false)}}
 let roomEventTimer=null;
 function refreshHostDeadline(s){
-  if(!s||s.paused||!s.ends_at||!navigator.onLine)return;
+  if(!s||s.paused||!s.ends_at||document.hidden||!navigator.onLine)return;
   const key=[s.code,s.room_id,s.index,s.phase,s.activity?.type||'',s.ends_at].join(':');
   if(state.deadlineReadKey===key)return;
   state.deadlineReadKey=key;
-  refreshLive();
+  refreshLive(false,true);
  }
  function scheduleRoomRefresh(){
- if(roomEventTimer)return;
- const code=state.roomCode;
- roomEventTimer=setTimeout(()=>{roomEventTimer=null;if(code&&code===state.roomCode)refreshLive(true);},
+ if(roomEventTimer||!state.roomCode||document.hidden||!navigator.onLine)return;
+ const code=state.roomCode,epoch=state.connectionEpoch;
+ roomEventTimer=setTimeout(()=>{roomEventTimer=null;if(code===state.roomCode&&epoch===state.connectionEpoch&&!document.hidden&&navigator.onLine)refreshLive(true,true);},
   250+Math.floor(Math.random()*450));
 }
 function subscribeRoom(code){if(state.channel?.topic==='realtime:org-next-'+code)return;const generation=state.roomChannelGeneration=(state.roomChannelGeneration||0)+1;
@@ -1803,16 +1803,17 @@ async function openRememberedHostRoom(code,{directoryReady=false}={}){
  msg('launchMessage',error,true);
  if(!directoryReady)await loadRooms();
 }
-async function refreshLive(afterChange=false){
+async function refreshLive(afterChange=false,automatic=false){
  const code=state.roomCode;
- if(!code)return null;
+ if(!code||(automatic&&(document.hidden||!navigator.onLine)))return null;
  const epoch=state.connectionEpoch,generation=state.roomChannelGeneration;
  const running=state.roomRead;
  if(running){
   if(!afterChange&&running.code===code&&running.epoch===epoch&&running.generation===generation)return running.promise;
   // A mutation or room switch needs a snapshot started after the old read.
   // Coalesce that trailing read, but never make background ticks queue one.
-  running.next??=running.promise.then(()=>refreshLive());
+  if(!automatic)running.nextManual=true;
+  running.next??=running.promise.then(()=>refreshLive(false,!running.nextManual));
   return running.next;
  }
  if(roomEventTimer){clearTimeout(roomEventTimer);roomEventTimer=null;}
@@ -2801,7 +2802,7 @@ async function init(){
      const noise=window.QwizNoiseRound?.isNoise(state.room)&&window.QwizNoiseRound.healthy('host',state.roomCode);
      const interval=noise?14000:(globalThis.QwizArcade?.voteWatchDelay?.('host',state.roomCode,cadence,age)??cadence);
      if(!state.hostRoomError&&age>=0&&age<interval){state.roomTimer=setTimeout(tick,interval-age);return;}
-     refreshLive();
+     refreshLive(false,true);
     }
     hostPoll();
    };
@@ -2825,9 +2826,10 @@ async function init(){
     refreshHostDeadline(s);
    }
   },250);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.roomCode)refreshLive()});
-  window.addEventListener('offline',()=>{state.connectionEpoch=(state.connectionEpoch||0)+1;state.hostRoomVerifiedAt=null;state.hostSnapshotController?.abort();});
-  window.addEventListener('online',()=>{if(state.roomCode)refreshLive(true)});
+  const resumeHostRead=()=>{if(state.roomCode&&!document.hidden&&navigator.onLine)refreshLive(false,true);};
+  document.addEventListener('visibilitychange',resumeHostRead);
+  window.addEventListener('offline',()=>{state.connectionEpoch=(state.connectionEpoch||0)+1;state.hostRoomVerifiedAt=null;state.hostSnapshotController?.abort();if(roomEventTimer)clearTimeout(roomEventTimer);roomEventTimer=null;});
+  window.addEventListener('online',resumeHostRead);
   }catch(e){
   restoringView=false;connection('error',e.message);
   if(!state.buildsReady)window.QwizTeamLab?.loadError(e.message);
