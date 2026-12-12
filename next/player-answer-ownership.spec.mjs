@@ -3,6 +3,10 @@ const origin=process.env.QWIZ_TEST_ORIGIN||'http://127.0.0.1:8080';
 test.use({serviceWorkers:'block'});
 const ordinary='[data-answer="0"]',rich='#gameContent [data-submit-rich]',receipt='.player-answer-confirmation';
 async function boot(page){
+ await page.route('**/*',r=>{
+  const u=new URL(r.request().url()), o=new URL(origin);
+  return u.origin===o.origin?r.continue():r.abort();
+ });
  await page.route('https://*.supabase.co/**',r=>r.abort());
  await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',
   body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})},rpc:async()=>({data:null,error:null}),channel:name=>({topic:"realtime:"+name,on(kind,filter,cb){if(filter?.event==="phase")window.testPhaseChange=cb;return this},subscribe(){return this}}),removeChannel(){}})};'}));
@@ -173,4 +177,67 @@ for(const risk of ['socket-lost','near-deadline','rich','uncertain'])test('answe
  await expect.poll(()=>page.evaluate(()=>answerLab.heldReads.length)).toBe(1);
  expect(await count(page)).toBe(1);
  await resolveRead(page,0,risk!=='uncertain');
+});
+
+const genA='33333333-3333-4333-8333-333333333333';
+const genB='55555555-5555-4555-8555-555555555555';
+function setGeneration(page,generation,addTime=0){
+ return page.evaluate(([g,ms])=>{
+  answerLab.snapshot={...answerLab.snapshot,question_generation:g,ends_at:new Date(Date.parse(answerLab.snapshot.ends_at)+ms).toISOString(),has_answer:false};
+  dataState({...answerLab.snapshot});
+ },[generation,addTime]);
+}
+test('@generation Time-only extension retains pending answer but generation change frees same-index controls',async({page})=>{
+ await boot(page);
+ await setGeneration(page,genA);
+ await page.locator(ordinary).click();
+ await expect(page.locator(ordinary)).toBeDisabled();
+ await setGeneration(page,genA,10000);
+ await expect(page.locator(ordinary)).toBeDisabled();
+ expect(await page.evaluate(()=>answerLab.writes[0].aborted)).toBe(false);
+ await setGeneration(page,genB);
+ await expect(page.locator(ordinary)).toBeEnabled({timeout:1500});
+ expect(await page.evaluate(()=>answerLab.writes[0].aborted)).toBe(true);
+ await page.locator(ordinary).click();
+ await resolveWrite(page,0,true);
+ await expect(page.locator(receipt)).not.toContainText('Ответ принят');
+ expect(await page.evaluate(()=>answerLab.reads)).toEqual([]);
+ await resolveWrite(page,1,true);
+ await expect(page.locator(receipt)).toContainText('Ответ принят');
+ expect(await page.evaluate(()=>answerLab.writes.map(x=>[x.name,x.args.p_payload]))).toEqual([
+  ['qwiz_submit_answer',{index:0,expected_question_index:0,expected_question_generation:genA}],
+  ['qwiz_submit_answer',{index:0,expected_question_index:0,expected_question_generation:genB}]
+ ]);
+});
+test('@generation An acknowledged answer does not make a reused index look answered',async({page})=>{
+ await boot(page);await setGeneration(page,genA);
+ await page.evaluate(()=>ctx.lastRealtimeStatus='SUBSCRIBED');
+ await page.locator(ordinary).click();await resolveWrite(page,0,true);
+ await expect(page.locator(receipt)).toContainText('Ответ принят');
+ await setGeneration(page,genB);
+ await expect(page.locator(ordinary)).toBeEnabled({timeout:1500});
+ await expect(page.locator(receipt)).not.toContainText('Ответ принят');
+ expect(await page.evaluate(()=>answerLab.reads)).toEqual([]);
+});
+test('@generation Rich answer carries guarded generation without a capability lookup',async({page})=>{
+ await boot(page);
+ await page.evaluate(()=>answerLab.set(0,'multi'));
+ await setGeneration(page,genA);
+ await page.locator('[data-multi="0"]').check();
+ await page.locator(rich).click();
+ expect(await page.evaluate(()=>answerLab.writes.map(x=>[x.name,x.args.p_payload]))).toEqual([
+  ['qwiz_submit_answer',{indices:[0],expected_question_index:0,expected_question_generation:genA}]
+ ]);
+ expect(await page.evaluate(()=>answerLab.reads)).toEqual([]);
+});
+
+test('@generation legacy ordinary submit uses one existing RPC when capability is absent', async ({page})=>{
+ await boot(page);
+ await page.evaluate(()=>ctx.lastRealtimeStatus='SUBSCRIBED');
+ await page.locator(ordinary).click();
+ expect(await page.evaluate(()=>answerLab.writes.map(w=>[w.name,w.args]))).toEqual([['org_next_answer',{p_room:'room-ABCDEF12',p_choice:0}]]);
+ await resolveWrite(page,0,true);
+ await expect(page.locator(receipt)).toContainText('Ответ принят');
+ expect(await count(page)).toBe(1);
+ expect(await page.evaluate(()=>answerLab.reads)).toEqual([]);
 });

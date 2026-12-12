@@ -168,12 +168,22 @@ async function selectPlayerClient(primary,create=false,readSession=authSession){
 }
 function usePlayerClient(client){if(ctx.client!==client){clearAnswerClaim();ctx.answerAck=null;ctx.pickedAnswer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.roomReader=null;ctx.client=client}}
 async function ensureAuth(){const primary=await authSession(ctx.teacherClient);const {client,session}=await selectPlayerClient(primary,true);usePlayerClient(client);return session}
+function questionGeneration(room){
+ const generation=room?.question_generation;
+ return typeof generation==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(generation)?generation:null;
+}
+function guardedChoice(claim,payload){
+ return claim.generation?{...payload,expected_question_index:claim.index,expected_question_generation:claim.generation}:payload;
+}
 function dataState(room,answerCheck=null){
  if(room?.activity)room={...room,activity:playerArcadeActivity(room.activity)};
  if(room?.server_now)ctx.clockOffset=Date.parse(room.server_now)-Date.now();
  // The answer RPC already returned accepted:true. A slower, pre-commit state
  // snapshot must not make that confirmed answer appear unsent on this phone.
  const ack=ctx.answerAck;
+ if(room?.phase==='question'&&ctx.room?.phase==='question'&&room.room_id===ctx.room.room_id&&room.index===ctx.room.index&&questionGeneration(room)!==questionGeneration(ctx.room)){
+  ctx.answerAck=null;ctx.pickedAnswer=null;ctx.hotspotPoint=null;ctx.hotspotQuestion=null;ctx.gameRenderKey='';
+ }
  if(room&&ctx.room&&room.room_id===ctx.room.room_id&&(Number(room.index)<Number(ctx.room.index)||(room.phase==='countdown'&&ctx.room.phase!=='countdown'))){ctx.answerAck=null;ctx.pickedAnswer=null;ctx.gameRenderKey='';}
  if(ctx.answerAck&&ack?.scope&&!matchesAnswerQuestion(ack.scope,room))ctx.answerAck=null;
  if(ctx.answerAck&&room&&ack){
@@ -605,7 +615,7 @@ function renderGame(){if(ctx.mode!=='game'||!ctx.room)return;const s=ctx.room;co
  const cue=s.phase+':'+s.index;if(cue!==ctx.gameCue){ctx.gameCue=cue;if(s.phase==='result')QwizStage.audio.play('reveal');else if(s.phase==='finished')QwizStage.audio.play(s.activity?.sound||'fanfare');else if(s.phase==='question')QwizStage.audio.play('pop')}
  $('playerTeamProgress').hidden=true;
  window.QwizArcade?.syncWallet(s,ctx);
- const renderKey=[s.code,s.index,s.phase,s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?._noise_attempt,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.roulette_skip,JSON.stringify(s.penalty||null),s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.question?.kind==='video'?!!s.ends_at:'',s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,s.phase==='lobby'?myTeam?.name:'',
+ const renderKey=[s.code,s.index,s.phase,questionGeneration(s),s.activity?.type,s.activity?.title,s.activity?.settings?.arcade_mode,s.activity?.settings?._noise_attempt,s.activity?.settings?.queued_settings?.arcade_mode,s.activity?.settings?.round_card,s.activity?.settings?.queued_kind,s.activity?.icon,s.round_results?.mode, s.phase==='intermission'&&s.activity?.type==='round_stats'?JSON.stringify(s.round_results||null):'', s.phase==='result'?JSON.stringify(s.answer||null):'', ['result','finished'].includes(s.phase)?JSON.stringify(s.public_stats||null):'',s.has_answer,s.eligible,s.roulette_skip,JSON.stringify(s.penalty||null),s.total,s.question?.kind,s.question?.prompt,s.paused,me?.team_id,s.question?.kind==='video'?!!s.ends_at:'',s.team_lobby?.mode,s.team_lobby?.team_count,s.team_lobby?.confirmed,s.team_lobby?.captain_count,s.team_lobby?.captains_ready,s.team_lobby?.my_captain,s.team_lobby?.can_vote,s.team_lobby?.my_vote,s.phase==='lobby'?myTeam?.name:'',
   s.phase==='lobby'&&s.team_lobby?.mode==='election'?JSON.stringify(s.team_lobby?.candidates||[]):''].join(':');
  if(ctx.gameRenderKey===renderKey)return;
  ctx.gameRenderKey=renderKey;
@@ -808,9 +818,9 @@ const answerButtons='#gameContent [data-answer],#gameContent [data-submit-rich]'
 const answerCheckingMessage='Проверяем, принят ли ответ…';
 function matchesAnswerQuestion(claim,s=ctx.room){
  return !!claim&&!!s&&s.phase==='question'&&s.room_id===claim.room&&s.code===claim.code&&s.index===claim.index&&
-  s.me?.id===claim.member&&ctx.client===claim.client&&ctx.roomCode===claim.boundCode&&ctx.playerRoomUser===claim.user;
+  questionGeneration(s)===claim.generation&&s.me?.id===claim.member&&ctx.client===claim.client&&ctx.roomCode===claim.boundCode&&ctx.playerRoomUser===claim.user;
 }
-function answerClaimScope({room,code,index,member,boundCode,user,client}){return {room,code,index,member,boundCode,user,client};}
+function answerClaimScope({room,code,index,generation,member,boundCode,user,client}){return {room,code,index,generation,member,boundCode,user,client};}
 function ownsAnswerClaim(claim){return !!claim&&ctx.answerClaim===claim&&matchesAnswerQuestion(claim);}
 function clearAnswerClaim(claim=ctx.answerClaim){
  if(!claim||ctx.answerClaim!==claim)return;
@@ -849,14 +859,14 @@ function reopenCheckedAnswer(claim){
 function startAnswerClaim(s){
  if(ctx.answerPending)return null;
  clearAnswerClaim();
- const claim={room:s.room_id,code:s.code,index:s.index,member:s.me?.id,boundCode:ctx.roomCode,user:ctx.playerRoomUser,
+ const claim={room:s.room_id,code:s.code,index:s.index,generation:questionGeneration(s),member:s.me?.id,boundCode:ctx.roomCode,user:ctx.playerRoomUser,
   client:ctx.client,controller:new AbortController(),controls:new Map(),checking:false};
  ctx.answerClaim=claim;
  lockClaimControls(claim);
  notice('gameNotice','');
  return claim;
 }
-async function completeAnswerClaim(claim,method,args,accept){
+async function completeAnswerClaim(claim,method,args,accept,ordinary=false){
  try{
   const result=await sendAnswerOnce(method,args,claim);
   if(!ownsAnswerClaim(claim))return;
@@ -869,7 +879,7 @@ async function completeAnswerClaim(claim,method,args,accept){
   // Reuse the phase-event read when a healthy socket reports early completion.
   // Keep a short, jittered backup in case the broadcast is late or lost.
   const timeLeft=Date.parse(ctx.room.ends_at)-Date.now()-ctx.clockOffset;
-  if(method==='org_next_answer'&&ctx.lastRealtimeStatus==='SUBSCRIBED'&&
+  if(ordinary&&ctx.lastRealtimeStatus==='SUBSCRIBED'&&
      !ctx.connectionStale&&!ctx.reconnectRequiresState&&!ctx.room.paused&&timeLeft>2500){
    scheduleRefresh(1700+Math.floor(Math.random()*800));
   }else void refreshRoom(false);
@@ -911,9 +921,10 @@ async function submitAnswer(choice){
  });
  const sentRoom=s.room_id,sentIndex=s.index;
  const ordinary=['single','boolean','flag','portrait','image'].includes(s.question?.kind||'single');
- return completeAnswerClaim(claim,ordinary?'org_next_answer':'qwiz_submit_answer',
-  ordinary?{p_room:sentRoom,p_choice:choice}:{p_room:sentRoom,p_payload:{index:choice}},
-  ()=>{ctx.answerAck={room_id:sentRoom,index:sentIndex};});
+ const useLegacy=ordinary&&!claim.generation;
+ return completeAnswerClaim(claim,useLegacy?'org_next_answer':'qwiz_submit_answer',
+  useLegacy?{p_room:sentRoom,p_choice:choice}:{p_room:sentRoom,p_payload:guardedChoice(claim,{index:choice})},
+  ()=>{ctx.answerAck={room_id:sentRoom,index:sentIndex};},ordinary);
 }
 async function submitRichAnswer(){
  if($('gameContent').dataset.cinemaHold||(!cinemaAnswerOpen(ctx.room)&&remaining(ctx.room?.ends_at)===0))return;
@@ -945,7 +956,7 @@ async function submitRichAnswer(){
   payload={text:textAnswer};
  }
  const claim=startAnswerClaim(s);if(!claim)return;
- return completeAnswerClaim(claim,'qwiz_submit_answer',{p_room:s.room_id,p_payload:payload},
+ return completeAnswerClaim(claim,'qwiz_submit_answer',{p_room:s.room_id,p_payload:guardedChoice(claim,payload)},
   ()=>{ctx.answerAck={room_id:s.room_id,index:s.index};});
 }
 function exportResults(){const s=ctx.room;if(!s)return;const rows=[['Место','Команда','Игроков','Очков'],...s.teams.slice().sort((a,b)=>b.score-a.score).map((x,i)=>[i+1,x.name,x.players,x.score])];const csv='\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';')).join('\r\n');
