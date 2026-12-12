@@ -2,14 +2,14 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {runMixedRoom} from './mixed-room.mjs';
 
-for(const players of [6,100])test(`isolated ${players}+2 preserves answers and bounds duplicate/lost network requests`,{timeout:45000},async()=>{
- const report=await runMixedRoom(players);
+for(const players of [6,100])for(const guarded of [false,true])test(`isolated ${players}+2 (${guarded?'generation':'legacy'}) preserves answers and bounds duplicate/lost network requests`,{timeout:45000},async()=>{
+ const report=await runMixedRoom(players,{guarded});
  assert.equal(report.answers,players);
  assert.equal(report.score,players*10);
  assert.equal(report.duplicates,0);
  assert.equal(report.observersDuringSubmissions,2);
  assert.equal(report.distinctAnswerIdentities,players);
- assert.equal(report.rpc['player:org_next_answer'].count,players);
+ assert.equal(report.rpc[guarded?'player:qwiz_submit_answer':'player:org_next_answer'].count,players);
  assert.equal(report.rpc['player:qwiz_party_state_read'].count,6*players);
  assert.equal(report.rpc['teacher:qwiz_party_state_read'].count,6);
  assert.equal(report.rpc['projector:qwiz_party_projection_read'].count,6);
