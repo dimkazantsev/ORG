@@ -977,17 +977,18 @@ function roomPollOffset(random=Math.random){return Math.floor(Math.max(0,Math.mi
 function deadlinePhaseKey(r){return r?[r.code,r.index,r.phase,r.activity?.type||'',r.ends_at||''].join(':'):null;}
  function scheduleDeadlineRefresh(delay=700){
  const r=ctx.room;
- if(!r||!ctx.roomCode||ctx.connectionStale)return;
+ if(!r||!ctx.roomCode||ctx.connectionStale||document.hidden||!navigator.onLine)return;
  const key=deadlinePhaseKey(r);
  if(ctx.deadlineRefreshKey===key)return;
  ctx.deadlineRefreshKey=key;
  if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);
  ctx.releaseTimer=setTimeout(()=>{
   ctx.releaseTimer=null;
-  if(ctx.roomCode===r.code&&deadlinePhaseKey(ctx.room)===key&&!ctx.room?.paused&&!ctx.connectionStale&&navigator.onLine)refreshRoom(false);
+  if(ctx.roomCode===r.code&&deadlinePhaseKey(ctx.room)===key&&!ctx.room?.paused&&!ctx.connectionStale&&!document.hidden&&navigator.onLine)refreshRoom(false);
  },delay+Math.floor(Math.random()*1500));
 }
 function updateClocks(){
+ if(document.hidden)return;
  if(ctx.room?.roulette_skip){const s=ctx.room;if(s.ends_at){const sec=remaining(s.ends_at);text('rouletteSkipClock',sec+' сек.');if(sec===0&&!s.paused)scheduleDeadlineRefresh(800);}return;}
  if(ctx.room?.paused){lockDisconnectedAnswers();return;}
  if(ctx.room?.phase==='intermission'&&ctx.room?.activity?.type==='round_stats'){

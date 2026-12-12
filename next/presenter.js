@@ -702,6 +702,7 @@ async function refresh({queueIfChecking=true}={}){
  if(presenterEventTimer){clearTimeout(presenterEventTimer);presenterEventTimer=null;}
  ctx.checking=true;
  const code=room,client=ctx.client,epoch=ctx.connectionEpoch;
+ ctx.refreshActiveEpoch=epoch;
  const stillSelected=()=>room===code&&ctx.client===client&&ctx.connectionEpoch===epoch;
  const controller=new AbortController();
  ctx.projectionSnapshotController=controller;
@@ -780,7 +781,7 @@ function scheduleProjectionPoll(delay=projectionPollMs,replace=false){
  },delay);
 }
 function refreshProjectionDeadline(s){
-  if(!s||s.paused||!s.ends_at||!navigator.onLine)return;
+  if(!s||s.paused||!s.ends_at||document.hidden||!navigator.onLine)return;
   const key=[s.code,s.room_id,s.index,s.phase,s.activity?.type||'',s.ends_at].join(':');
   if(ctx.deadlineReadKey===key)return;
   ctx.deadlineReadKey=key;
@@ -835,14 +836,15 @@ async function init(){
    if(n===0)refreshProjectionDeadline(s)
   }
  },200);
- document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+ const resumeProjectionRead=()=>{if(!document.hidden&&navigator.onLine)void refresh({queueIfChecking:ctx.checking&&ctx.refreshActiveEpoch!==ctx.connectionEpoch});};
+ document.addEventListener('visibilitychange',resumeProjectionRead);
  window.addEventListener('offline',()=>{
   ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.verifiedAt=null;ctx.projectionSnapshotController?.abort();
   ctx.projectionWasOffline=true;
  });
  window.addEventListener('online',()=>{
   if(ctx.projectionWasOffline&&navigator.onLine){ctx.projectionWasOffline=false;ctx.retryAt=0;ctx.retryDelay=0;}
-  if(!document.hidden)void refresh();
+  resumeProjectionRead();
  });
 }
 window.addEventListener('resize',scheduleFitProjection,{passive:true});

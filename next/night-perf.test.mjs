@@ -124,7 +124,7 @@ test('Host room subscription is idempotent and events coalesce without starvatio
  const timers=new Map();
  const state={roomCode:'ABCD0123',channel:null,db:{channel(topic){created++;return {topic:'realtime:'+topic,on(){return this;},subscribe(){return this;}}},removeChannel(){removed++;}}};
  const math=Object.create(Math);math.random=()=>0;
- const api=runInNewContext(block+'\n({subscribeRoom,scheduleRoomRefresh});',{state,Math:math,Date:{now:()=>now},
+ const api=runInNewContext(block+'\n({subscribeRoom,scheduleRoomRefresh});',{state,document:{hidden:false},navigator:{onLine:true},Math:math,Date:{now:()=>now},
   setTimeout:(fn,delay)=>{const id=++sequence;timers.set(id,{fn,t:now+delay});return id;},clearTimeout:id=>timers.delete(id),
   refreshLive:()=>reads.push(now)});
  function move(to){while(true){const next=[...timers].sort((a,b)=>a[1].t-b[1].t)[0];if(!next||next[1].t>to)break;timers.delete(next[0]);now=next[1].t;next[1].fn();}now=to;}
@@ -140,7 +140,7 @@ test('Expired phase refresh is discarded after phase change or pause',()=>{
  const r={code:'ABCD0123',index:1,phase:'question',ends_at:'2026-12-09T12:00:00Z'};
  const ctx={roomCode:r.code,room:r};
  const math=Object.create(Math);math.random=()=>0;
- const schedule=runInNewContext(block+'\nscheduleDeadlineRefresh;',{ctx,Math:math,navigator:{onLine:true},setTimeout:fn=>{callback=fn;return 1},clearTimeout(){},refreshRoom(){reads++}});
+ const schedule=runInNewContext(block+'\nscheduleDeadlineRefresh;',{ctx,Math:math,navigator:{onLine:true},document:{hidden:false},setTimeout:fn=>{callback=fn;return 1},clearTimeout(){},refreshRoom(){reads++}});
  schedule();ctx.room={...r,phase:'result'};callback();assert.equal(reads,0);
  schedule();ctx.room={...ctx.room,paused:true};callback();assert.equal(reads,0);
  ctx.room={...r,index:2};schedule();callback();assert.equal(reads,1);
@@ -165,7 +165,7 @@ test('Host and projector deadline checks are once per phase and do not read whil
   const src=readFileSync(new URL('./'+file,import.meta.url),'utf8');
   const block=src.slice(src.indexOf('function '+name),src.indexOf(end,src.indexOf('function '+name)));
   const state={},navigator={onLine:true};let reads=0;
-  const check=runInNewContext(block+'\n'+name+';',{[stateName]:state,navigator,[refreshName]:()=>reads++});
+  const check=runInNewContext(block+'\n'+name+';',{[stateName]:state,navigator,document:{hidden:false},[refreshName]:()=>reads++});
   const question={code:'ABCD0123',room_id:'room',index:1,phase:'question',ends_at:'2026-12-09T12:00:00Z'};
   for(let i=0;i<100;i++)check(question);
   assert.equal(reads,1);
