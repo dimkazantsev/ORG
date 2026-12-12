@@ -15,6 +15,7 @@ const extract=(text,head,tail)=>{
 const player=source('app.js'),teacher=source('workspace.js'),projector=source('presenter.js');
 const shared=source('room-read.js');
 const answerClaims=player.includes('function ownsAnswerClaim(');
+const questionGenerations=player.includes('function questionGeneration(');
 const projectionBackoff=projector.includes('function roomFailure(');
 const projectionClockDeclaration=projector.match(/^const projectionPollMs=.*?;$/m)?.[0];
 assert(projectionClockDeclaration,'Projection poll declaration missing');
@@ -23,6 +24,7 @@ const modules={
   extract(player,'async function fetchRoomSnapshot(','// Player RPCs'),
   extract(player,'function connectRoom(','function signal('),
   extract(player,'function scheduleRefresh(','function exitUnavailablePlayerRoom('),
+  questionGenerations?extract(player,'function questionGeneration(','function dataState('):'',
   extract(player,answerClaims?'const answerButtons=':'async function submitAnswer(','async function submitRichAnswer('),
   answerClaims?"Object.defineProperty(ctx,'answerPending',{get(){return ownsAnswerClaim(ctx.answerClaim)}});":'',
   '\n({connect:connectRoom,refresh:()=>refreshRoom(false,{queueIfChecking:false}),submit:()=>submitAnswer(0),idle:()=>!ctx.refreshing&&!ctx.answerPending,view:()=>ctx.room})'
@@ -44,8 +46,9 @@ const modules={
 };
 
 const code='ABCDEF12',roomId='00000000-0000-4000-8000-000000000081';
+const generation='33333333-3333-4333-8333-333333333333';
 const known={
- player:new Set(['qwiz_party_state_read','org_next_answer']),
+ player:new Set(['qwiz_party_state_read','org_next_answer','qwiz_submit_answer']),
  teacher:new Set(['qwiz_party_state_read']),
  projector:new Set(['qwiz_party_projection_read'])
 };
@@ -68,7 +71,7 @@ function deterministicClock(){
  };
 }
 
-async function loopbackRoom(players){
+async function loopbackRoom(players,guarded){
  const answers=new Set(),sockets=new Set(),paths=new Map(),heldAnswers=deferred();
  let outage=false,phase='initial',entries=0,inflight=0,peak=0,duplicates=0,transitions=0;
  const readDuring=new Set();
@@ -76,6 +79,7 @@ async function loopbackRoom(players){
   code,room_id:roomId,phase:answers.size===players?'result':'question',index:0,total:1,
   ends_at:new Date(Date.now()+300000).toISOString(),server_now:new Date().toISOString(),
   _transition:{action:'none'},eligible:true,question:{kind:'single',prompt:'Обычный вопрос',options:['А','Б']},
+  ...(guarded&&role==='player'&&answers.size!==players?{question_generation:generation}:{}),
   ...(role==='player'?{me:{id:'sim-'+id,team_id:'demo'},has_answer:answers.has(id)}:{}),
   ...(role==='teacher'?{host:true}:{}),teams:[{id:'demo',name:'Тест',score:answers.size*10}]
  });
@@ -91,9 +95,11 @@ async function loopbackRoom(players){
    const key=phase+':'+role+':'+name;paths.set(key,(paths.get(key)||0)+1);
    if(outage){res.writeHead(503,{'content-type':'application/json'}).end(JSON.stringify({data:null,error:{message:'Fixture HTTP 503'}}));return;}
    let data;
-   if(name==='org_next_answer'){
+   if(name==='org_next_answer'||name==='qwiz_submit_answer'){
     assert(role==='player'&&Number.isInteger(id)&&id>=0&&id<players);
-    assert.equal(args.p_choice,0);assert.equal(args.p_room,roomId);
+    assert.equal(name,guarded?'qwiz_submit_answer':'org_next_answer');assert.equal(args.p_room,roomId);
+    if(guarded)assert.deepEqual(args.p_payload,{index:0,expected_question_index:0,expected_question_generation:generation});
+    else assert.equal(args.p_choice,0);
     sockets.add(req.socket);entries++;peak=Math.max(peak,++inflight);
     await heldAnswers.promise;
     inflight--;
@@ -152,9 +158,11 @@ async function waitFor(check,label,limit=10000){
  while(!check()){if(performance.now()>until)throw Error('Timed out: '+label);await sleep(5);}
 }
 
-export async function runMixedRoom(players){
+export async function runMixedRoom(players,{guarded=false}={}){
  assert(Number.isInteger(players)&&players>=2&&players<=100,'Bounded fixture size: 2–100');
- const backend=await loopbackRoom(players),clock=deterministicClock();
+ assert(!guarded||questionGenerations,'Generation-aware production code required');
+ const answerRpc=guarded?'qwiz_submit_answer':'org_next_answer';
+ const backend=await loopbackRoom(players,guarded),clock=deterministicClock();
  const record=new Map(),offlineAttempts={};
  try{
   const phones=Array.from({length:players},(_,i)=>makeClient('player',i,backend,clock,record,offlineAttempts));
@@ -203,7 +211,7 @@ export async function runMixedRoom(players){
    expected[phase+':teacher:qwiz_party_state_read']=1;
    expected[phase+':projector:qwiz_party_projection_read']=1;
   }
-  expected['submissions:player:org_next_answer']=players;
+  expected['submissions:player:'+answerRpc]=players;
   assert.deepEqual(Object.fromEntries(backend.paths),expected,'Per-phase request budget, including zero during offline');
   assert.ok((offlineAttempts.player||0)===0&&(offlineAttempts.projector||0)===0);
   assert.ok((offlineAttempts.teacher||0)<=1,'No teacher RPC retry loop while offline');
