@@ -17,23 +17,29 @@
   reload.style.cssText='margin-left:10px;padding:8px 12px;border:0;border-radius:10px;background:#663bb1;color:#fff;font:inherit;cursor:pointer';
   reload.addEventListener('click',()=>window.location.reload());
   banner.append(label,reload);
-  let available=false,checking=false;
+  const RELEASE_CHECK_INTERVAL=120000, RELEASE_RETRY_MIN=15000;
+  let available=false,checking=false,nextReleaseCheck=0;
   function display(){banner.hidden=!available||!navigator.onLine;}
   async function checkRelease(){
-   if(document.hidden||!navigator.onLine||checking)return;
-   checking=true;
+   const now=performance.now();
+   if(document.hidden||!navigator.onLine||checking||now<nextReleaseCheck)return;
+   checking=true;nextReleaseCheck=now+RELEASE_RETRY_MIN;
    try{
     const url=new URL('./release.json',location.href);
     url.searchParams.set('check',String(Date.now()));
     const res=await fetch(url,{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(6000)});
     if(res.ok){
      const {version}=await res.json();
-     if(typeof version==='string'&&/^[a-f0-9]{64}$/.test(version)){available=version!==release;display();}
+     if(typeof version==='string'&&/^[a-f0-9]{64}$/.test(version)){
+      // Load, reconnect, visibility and the periodic check share one budget.
+      nextReleaseCheck=now+RELEASE_CHECK_INTERVAL;
+      available=version!==release;display();
+     }
     }
    }catch{/* A failed check must not interrupt the game. */}
    finally{checking=false;}
   }
-  window.addEventListener('load',()=>{document.body.append(banner);checkRelease();setInterval(checkRelease,120000);},{once:true});
+  window.addEventListener('load',()=>{document.body.append(banner);checkRelease();setInterval(checkRelease,RELEASE_CHECK_INTERVAL);},{once:true});
   window.addEventListener('online',()=>{display();checkRelease();});
   window.addEventListener('offline',display);
   document.addEventListener('visibilitychange',checkRelease);

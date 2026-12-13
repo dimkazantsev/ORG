@@ -53,3 +53,39 @@ test('Host control preserves SVG and text nodes through repeated snapshots and r
  api.iconLabel(el,'Пауза','pause');assert.equal(writes,2);
  el.childNodes=[{}, {textContent:'Пауза'}];api.iconLabel(el,'Пауза','pause');assert.equal(writes,3);
 });
+
+test('PWA release checks share a two-minute success window and preserve offline/error recovery',async()=>{
+ const src=read('pwa.js');
+ const code=src.slice(src.indexOf('  banner.append(label,reload);')+'  banner.append(label,reload);'.length,src.indexOf('\n }\n\n let deferred='));
+ const release='a'.repeat(64),next='b'.repeat(64),banner={hidden:true};
+ let now=0,mode='ok',version=release,pending,interval;
+ const events={},calls=[],document={hidden:false,body:{append(){}},addEventListener:(name,fn)=>{events[name]=fn;}};
+ const navigator={onLine:true};
+ const env={document,navigator,banner,release,URL,AbortSignal,location:{href:'https://example.test/next/presenter.html'},
+  performance:{now:()=>now},window:{addEventListener:(name,fn)=>{events[name]=fn;}},
+  setInterval:(fn,delay)=>{assert.equal(delay,120000);interval=fn;},
+  fetch:async(url,params)=>{
+   calls.push(now);
+   assert.equal(url.pathname,'/next/release.json');assert.equal(params.credentials,'omit');
+   if(mode==='hold')return new Promise(resolve=>{pending=()=>resolve({ok:true,json:async()=>({version})});});
+   if(mode==='bad')throw Error('Network failed');
+   return {ok:true,json:async()=>({version})};
+  }};
+ const check=runInNewContext(code+'\ncheckRelease',env);
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ events.load();await flush();
+ for(const ms of [10,100,30000,119999]){
+  now=ms;events.visibilitychange();events.online();await flush();
+ }
+ assert.deepEqual(calls,[0]);assert.equal(banner.hidden,true);
+ now=120000;version=next;interval();await flush();
+ assert.deepEqual(calls,[0,120000]);assert.equal(banner.hidden,false);
+ navigator.onLine=false;events.offline();assert.equal(banner.hidden,true);
+ now=250000;await check();assert.equal(calls.length,2);
+ navigator.onLine=true;document.hidden=true;mode='bad';await check();assert.equal(calls.length,2);
+ document.hidden=false;events.online();await flush();
+ now+=14999;await check();assert.equal(calls.length,3);
+ now+=1;mode='hold';const running=check();
+ now+=100;await check();assert.equal(calls.length,4);
+ pending();await running;assert.equal(banner.hidden,false);
+});
