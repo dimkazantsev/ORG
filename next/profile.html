@@ -1,4 +1,19 @@
 <!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<script>
+'use strict';
+// Capture a one-time profile link before loading any other resources.
+let qwizIncomingProfilePair=(()=>{
+ const u=new URL(location.href),fragment=u.hash.slice(1),hashParams=new URLSearchParams(fragment);
+ const fromHash=hashParams.getAll('pair'),fromQuery=u.searchParams.getAll('pair');
+ if(!fromHash.length&&!fromQuery.length)return null;
+ if(fromHash.length){hashParams.delete('pair');u.hash=hashParams.toString();}
+ if(fromQuery.length)u.searchParams.delete('pair');
+ try{history.replaceState(history.state,'',u.href);}catch{return null;}
+ const tokens=[...fromHash,...fromQuery];
+ return tokens.length===1&&/^[a-f0-9]{48}$/.test(tokens[0])?tokens[0]:null;
+})();
+</script>
 <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=qwiz-2">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#faf9fd"><link rel="manifest" href="./manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><title>КВИЗ-ПРИЗ — Мой профиль</title>
@@ -7,7 +22,7 @@
 <link rel="stylesheet" href="./profile.css?v=avatar-3d-20261024-18">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="./vendor/qrcode.min.js"></script>
-<script defer src="./profile.js?v=player-auth-isolation-20261208-v1"></script><link rel="stylesheet" href="./motion.css?v=2">
+<script defer src="./profile.js?v=fragment-pairing-20261213-v1"></script><link rel="stylesheet" href="./motion.css?v=2">
 <link rel="stylesheet" href="./teams.css?v=room-fauna-20261206-v1"><script defer src="./avatar-art.js?v=fox-animation-20261206-v2"></script><script defer src="./teams.js?v=room-fauna-20261206-v1"></script>
 <!-- qwiz-release --><script defer src="./pwa.js?v=kviz-priz-20261209-v1"></script></head><body data-design="lavender-20261022">
 <header class="top"><div class="top-inner"><a class="brand" href="./"><span class="brand-icon"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M24 15.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0Z" stroke="currentColor" stroke-width="3.5"/><path d="m19.5 20 5 5" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg></span><span>КВИЗ-ПРИЗ</span></a><a href="./" class="back">← К игре</a></div></header>
