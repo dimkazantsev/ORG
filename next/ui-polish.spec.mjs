@@ -135,7 +135,7 @@ test('One captain team is centered on the shared screen',async({page})=>{
  expect(Math.abs(g.left-g.right)).toBeLessThan(5);
 });
 
-test('Round results label the team for every named participant',async({page})=>{
+test('Round results show both teams without naming participants',async({page})=>{
  await mockSdk(page);
  await page.setViewportSize({width:1280,height:720});
  await page.goto(ORIGIN+'presenter.html?room=A1B2C3D4',{waitUntil:'domcontentloaded'});
@@ -155,7 +155,9 @@ test('Round results label the team for every named participant',async({page})=>{
  const scene=page.locator('#projectionMain .projection-round-results');
  await expect(scene).toBeVisible();
  await expect(scene.locator('.projection-round-columns>section')).toHaveCount(2);
- await expect(scene.locator('.projection-player-team')).toHaveCount(2);
- await expect(scene).toContainText('Команда: Некрутимые');
- await expect(scene).toContainText('Команда: Искатели');
+ await expect(scene.locator('.projection-player-team')).toHaveCount(0);
+ await expect(scene.locator('.team-matrix')).toContainText('Некрутимые');
+ await expect(scene).not.toContainText('Ива');
+ await expect(scene.locator('.team-matrix')).toContainText('Искатели');
+ await expect(scene).not.toContainText('Мария');
 });

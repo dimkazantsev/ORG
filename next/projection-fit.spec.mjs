@@ -229,7 +229,7 @@ test('Real flag frame stays attached to artwork and all four flag choices remain
 });
 
 
-test('Final audience screen shows readable leaders instead of shrinking all 40 players',async({page})=>{
+test('Final audience screen shows complete team results and only the player count',async({page})=>{
  for(const [width,height] of [[1280,720],[1366,768],[1920,1080],[768,1024]]){
   await page.setViewportSize({width,height});
   const teams=Array.from({length:15},(_,i)=>({id:'t'+i,position:i+1,name:'Команда '+(i+1),score:1500-i*30}));
@@ -241,14 +241,13 @@ test('Final audience screen shows readable leaders instead of shrinking all 40 p
     activity:{title:'Финал игры'},screen_settings:{sound_enabled:false,volume:0}});
   },{teams,players});
   await page.waitForTimeout(250);
-  const limit=width<=800?3:height<900?4:6;
   await expect(page.locator('.projection-finale-compact')).toBeVisible();
   await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-team-results li')).toHaveCount(15);
-  await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-player-results li')).toHaveCount(limit);
+  await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-player-results li')).toHaveCount(0);
   await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-team-results li').first()).toContainText('Команда 1');
-  await expect(page.locator('.projection-finale-compact .projection-round-columns .stage-player-results li').first()).toContainText('Игрок 1');
+  await expect(page.locator('.projection-finale-compact .stage-player-results')).toContainText('Личные результаты смотрите в игре');
   await expect(page.locator('.projection-finale-compact .finale-summary')).toContainText('50%');
-  await expect(page.locator('.projection-finale-compact .projection-rank-more')).toHaveCount(1);
+  await expect(page.locator('.projection-finale-compact .projection-rank-more')).toHaveCount(0);
   const box=await page.evaluate(()=>{
    const stage=document.getElementById('projectionMain').getBoundingClientRect();
    const scene=document.querySelector('.projection-finale-compact').getBoundingClientRect();
@@ -595,8 +594,7 @@ for(const [width,height] of [[1024,768],[1280,720],[1920,1080],[3840,2160]]){
    expect(geometry.equalWidths,'equal card widths: '+n).toBeTruthy();
    if(n===1)expect(geometry.soloBounded,'solo card must not stretch').toBeTruthy();
    if(n<=2)expect(Math.abs(geometry.panelRatio-1),'balanced sparse panels').toBeLessThan(.03);
-   const aligned=await page.locator('.projection-round-leaders li').evaluateAll(els=>els.every(el=>{const [a,b,c]=[...el.children].map(x=>x.getBoundingClientRect());return a.right<=b.left+1&&b.right<=c.left+1&&Math.abs((a.top+a.bottom)/2-(c.top+c.bottom)/2)<3}));
-   expect(aligned,'personal rank, name and score align: '+n).toBe(true);
+   await expect(page.locator('.projection-round-leaders li')).toHaveCount(0);
    if([1,3,15].includes(n)){await page.screenshot({path:'visual-artifacts/team-matrix-'+width+'x'+height+'-'+n+'.png'});}
   }
  });
@@ -614,14 +612,13 @@ for(const [width,height] of [[390,844],[768,1024],[1280,720],[1920,1080]]){
    const scene=page.locator('.projection-finale-compact'),team=scene.locator('.finale-rank-columns .stage-team-results'),player=scene.locator('.finale-rank-columns .stage-player-results');
    await expect.poll(()=>scene.getAttribute('data-fitted-zoom')).not.toBeNull();
    await expect(team.locator('.finale-rank-row')).toHaveCount(n);
-   await expect(player.locator('.finale-rank-row')).toHaveCount(n===0?0:n===1?1:width<=800?3:height<900?4:6);
+   await expect(player.locator('.finale-rank-row')).toHaveCount(0);
    await expect(scene.locator('.finale-summary')).toContainText('71%');
    await expect(scene.locator('.finale-rank-columns .team-matrix')).toHaveCount(0);
    if(n){
     await expect(team.locator('.finale-rank-row').first()).toContainText('Космические');
     await expect(team.locator('.finale-rank-row').first()).toContainText('Фора +12');
     await expect(team.locator('.finale-rank-score').first()).toHaveText('67');
-    await expect(player.locator('.finale-rank-score').first()).toHaveText('50');
     const rows=await scene.locator('.finale-rank-row').evaluateAll(els=>els.map(el=>{
      const [a,b,c]=[...el.children].map(x=>x.getBoundingClientRect()),r=el.getBoundingClientRect();
      return {ok:a.right<=b.left+1&&b.right<=c.left+1&&c.right<=r.right+1&&a.left>=r.left-1&&c.bottom<=r.bottom+1,full:Math.abs(r.width-el.parentElement.getBoundingClientRect().width)<3};
@@ -638,7 +635,7 @@ for(const [width,height] of [[390,844],[768,1024],[1280,720],[1920,1080]]){
  });
 }
 
-test('Detailed finale and matrix preserve server ranks and complete lists',async({page})=>{
+test('Detailed finale and matrix preserve server ranks and complete team lists',async({page})=>{
  await page.setViewportSize({width:1280,height:720});
  const check=await page.evaluate(()=>{const teams=[{name:'Первая',rank:1,score:100},{name:'Третья',rank:3,score:80}],players=Array.from({length:40},(_,i)=>({nickname:'Игрок '+(i+1),position:i+1,score:40-i,correct:2}));
  ctx.renderKey='';render({code:'A1B2C3D4',phase:'finished',index:10,total:10,teams,players,screen_settings:{sound_enabled:false,volume:0}});
@@ -646,9 +643,8 @@ test('Detailed finale and matrix preserve server ranks and complete lists',async
  expect(check).toEqual(['1','3']);
  const report=page.locator('.projection-finale-report');await report.locator('summary').click();
  await expect(report.locator('.stage-team-results .finale-rank-row')).toHaveCount(2);
- await expect(report.locator('.stage-player-results .finale-rank-row')).toHaveCount(40);
+ await expect(report.locator('.stage-player-results .finale-rank-row')).toHaveCount(0);
  await expect(report.locator('.stage-team-results .finale-rank-place').last()).toHaveText('3');
- await expect(report.locator('.stage-player-results .finale-rank-place').last()).toHaveText('40');
 });
 
 test('Cinema stills are larger than ordinary pictures without hiding options',async({page})=>{
