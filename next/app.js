@@ -1239,6 +1239,8 @@ function attach(){q('#logoHome').addEventListener('click',home);
  // this avoids a burst of 40 requests every 20 seconds without polling more often.
  // Players still recover phase transitions if WebSocket heartbeats stop on mobile.
  // Spaced HTTP snapshots avoid the burst of simultaneous Realtime re-joins.
+ const finishedPlayerSnapshot=()=>ctx.mode==='game'&&ctx.room?.phase==='finished'&&
+   ctx.room.code===ctx.roomCode&&ctx.lastRefreshCode===ctx.roomCode&&ctx.lastRefreshEpoch===ctx.connectionEpoch;
  const periodicPoll=()=>{
   const room=ctx.room;
   const active=ctx.mode==='game'&&room&&['question','result','countdown','intermission'].includes(room.phase);
@@ -1254,7 +1256,7 @@ function attach(){q('#logoHome').addEventListener('click',home);
   const liveQuestion=ctx.lastRealtimeStatus==='SUBSCRIBED'&&!ctx.connectionStale&&!ctx.reconnectRequiresState&&room?.phase==='question'&&!!room.ends_at&&!room.paused;
   const delay=(noise?14500:mini?10500:liveQuestion?(quiet?16000:11500):quiet?8500:active?5400:13000)+Math.floor(Math.random()*(noise?3500:liveQuestion?2500:mini||quiet?2500:active?1800:3500));
   const tick=()=>{
-   if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer){
+   if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer&&!finishedPlayerSnapshot()){
     const cadence=globalThis.QwizArcade?.voteWatchDelay?.('player',ctx.roomCode,delay,Date.now()-ctx.lastRefresh)??delay;
     const defer=recentRoomReadDelay(ctx,Date.now(),cadence);
     if(defer){setTimeout(tick,defer);return;}
@@ -1265,7 +1267,7 @@ function attach(){q('#logoHome').addEventListener('click',home);
   setTimeout(tick,delay);
  };
  if(!cardPreview)setTimeout(()=>{
-  if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer&&Date.now()-ctx.lastRefresh>=5000)
+  if(ctx.roomCode&&!document.hidden&&navigator.onLine&&!ctx.reconnectRetryTimer&&Date.now()-ctx.lastRefresh>=5000&&!finishedPlayerSnapshot())
    refreshRoom(false,{queueIfChecking:false});
   periodicPoll();
  },Math.floor(roomPollOffset()/4));
