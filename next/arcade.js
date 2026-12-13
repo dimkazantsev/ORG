@@ -26,6 +26,7 @@ window.QwizArcade=(()=>{
  const isArcade=a=>!!META[a?.settings?.arcade_mode];
  function modeTitle(mode){return META[mode]?.title||'Командная игра'}
  const currentTime=tr=>Date.now()+(tr.offset||0);
+ const setText=(node,value)=>{const text=String(value);if(node&&node.textContent!==text)node.textContent=text;};
  // Avoid ambiguous operator precedence: timestamps are always milliseconds.
  const left=(end,tr)=>Math.max(0,Math.ceil(((Date.parse(end)||0)-currentTime(tr))/1000));
  function art(mode){
@@ -430,7 +431,7 @@ window.QwizArcade=(()=>{
    el.textContent=String(Math.max(0,Number(counts[el.dataset.projectionVoteCount])||0));
   });
   const seconds=panel.querySelector('[data-projection-vote-seconds]');
-  if(seconds)seconds.textContent=String(left(vote.vote_ends_at,tr));
+  setText(seconds,left(vote.vote_ends_at,tr));
  }
 
  // Fictional roulette mini-game. All outcomes come from the authoritative RPC.
@@ -487,7 +488,7 @@ window.QwizArcade=(()=>{
  }
  function tickRoulette(tr){
   const v=tr.view,sec=left(v.ends_at,tr),clock=tr.root.querySelector('[data-roulette-clock]');
-  if(clock)clock.textContent=String(sec);
+  setText(clock,sec);
   if(sec===0){
    for(const b of tr.root.querySelectorAll('[data-roulette-pick]'))b.disabled=true;
    const key=v.card_position+':'+v.roulette.stage;
@@ -632,12 +633,12 @@ window.QwizArcade=(()=>{
  }
  function tick(tr){const v=tr.view;if(!v||tr.closed)return;if(v.roulette){tickRoulette(tr);return;}
   const clock=tr.root.querySelector('[data-arcade-clock]');const sec=left(v.ends_at,tr);
-  if(clock){clock.textContent=sec+' сек.';clock.dataset.urgent=String(sec<=3);}
+  if(clock){setText(clock,sec+' сек.');const urgent=String(sec<=3);if(clock.dataset.urgent!==urgent)clock.dataset.urgent=urgent;}
   if(tr.kind==='screen'&&v.vote){
    const projectionSeconds=tr.root.querySelector('[data-projection-vote-seconds]');
-   if(projectionSeconds)projectionSeconds.textContent=String(left(v.vote.vote_ends_at,tr));
+   setText(projectionSeconds,left(v.vote.vote_ends_at,tr));
   }
-  const consentClock=tr.root.querySelector('[data-consensus-clock]');if(consentClock){const at=tr.view?.consensus?.stage==='voting'?tr.view?.consensus?.vote_ends_at:tr.view?.consensus?.ends_at;consentClock.textContent=left(at,tr)+' сек.';}
+  const consentClock=tr.root.querySelector('[data-consensus-clock]');if(consentClock){const at=tr.view?.consensus?.stage==='voting'?tr.view?.consensus?.vote_ends_at:tr.view?.consensus?.ends_at;setText(consentClock,left(at,tr)+' сек.');}
   if(v.mode==='sequence_memory')window.QwizSecretCode?.tick(tr);
   if(v.mode==='rocket'){const obstacle=tr.root.querySelector('[data-runner-obstacle]');if(obstacle&&!obstacle.hidden){const dt=(Date.parse(v.extra?.next_at)-currentTime(tr))/1000;obstacle.style.left=(20+78*Math.max(0,Math.min(1,dt/2.25)))+'%';}}
   const button=tr.root.querySelector('[data-arcade-tap]');
@@ -772,7 +773,7 @@ window.QwizArcade=(()=>{
  function updateTapStatus(tr){
   if(tr.mode!=='tug')return;
   const label=tr.root?.querySelector('[data-arcade-personal]');
-  if(label)label.textContent=tapStatus(tr);
+  setText(label,tapStatus(tr));
  }
  function tap(tr){const v=tr.view;if(tr.closed||!v||!v.running||!v.mine)return;
   const now=currentTime(tr),end=Date.parse(v.ends_at)||0;

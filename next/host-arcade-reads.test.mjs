@@ -138,3 +138,32 @@ test('A hidden arcade tab drops reconnect reads for every role without losing a 
  assert.deepEqual(reads,['player','host','screen','player','host','screen']);
  assert.deepEqual(writes,['stable-batch']);
 });
+
+test('Arcade clocks update real changes only, preserving the deadline refresh',()=>{
+ let now=100000,writes=0,urgentWrites=0,scheduled=0;
+ function node(){let value='',urgent;return {
+  get textContent(){return value},set textContent(v){value=v;writes++},
+  dataset:{get urgent(){return urgent},set urgent(v){urgent=v;urgentWrites++}}
+ };}
+ const main=node(),vote=node(),consensus=node(),roulette=node();
+ const nodes={'[data-arcade-clock]':main,'[data-projection-vote-seconds]':vote,
+  '[data-consensus-clock]':consensus,'[data-roulette-clock]':roulette};
+ const root={querySelector:s=>nodes[s],querySelectorAll:()=>[]};
+ const idx=(expr)=>arcade.indexOf(expr);
+ const code=arcade.slice(idx(' const currentTime='),idx(' function art('))+
+  arcade.slice(idx(' function tickRoulette('),idx(' async function roulettePick('))+
+  arcade.slice(idx(' function tick(tr)'),idx(' function activate(kind'));
+ const run=runInNewContext(code+'\ntick',{
+  Date:class extends Date{static now(){return now}},Math,
+  setTimeout(){scheduled++;}
+ });
+ const ends_at=new Date(now+4000).toISOString();
+ const tr={root,kind:'screen',view:{mode:'blitz',ends_at,vote:{vote_ends_at:ends_at},consensus:{stage:'voting',vote_ends_at:ends_at}}};
+ run(tr);assert.equal(writes,3);assert.equal(urgentWrites,1);
+ now+=500;run(tr);assert.equal(writes,3);assert.equal(urgentWrites,1);
+ now+=500;run(tr);assert.equal(writes,6);assert.equal(urgentWrites,2);
+ assert.equal(main.textContent,'3 сек.');assert.equal(vote.textContent,'3');assert.equal(consensus.textContent,'3 сек.');
+ tr.view.roulette={stage:'betting'};tr.view.card_position=2;
+ run(tr);run(tr);assert.equal(roulette.textContent,'3');assert.equal(writes,7);
+ now+=3000;run(tr);run(tr);assert.equal(roulette.textContent,'0');assert.equal(writes,8);assert.equal(scheduled,1);
+});
