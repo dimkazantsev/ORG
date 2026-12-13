@@ -73,18 +73,17 @@ test('Question expiry reveals the answer and advances to the next server questio
  await page.clock.fastForward(5600);await expect(page.locator('.question-step')).toContainText('Вопрос 3');
  await expect(page.locator('.projection-answer-reveal')).toHaveCount(0);
 });
-test('Finale fits every team and the top six players on the projector',async({page})=>{
+test('Finale fits every team and shows only a participant count',async({page})=>{
  await page.setViewportSize({width:1440,height:1000});await projector(page,state('finished'));
  const finale=page.locator('.projection-finale-compact');
  await expect(finale).toBeVisible();
  await expect(finale).toContainText('15 команд · 40 участников');
  await expect(finale.locator('.finale-summary')).toContainText('8');
  await expect(finale.locator('.projection-round-columns .stage-team-results li')).toHaveCount(15);
- await expect(finale.locator('.projection-round-columns .stage-player-results li')).toHaveCount(6);
+ await expect(finale.locator('.projection-round-columns .stage-player-results li')).toHaveCount(0);
  await expect(finale.locator('.projection-round-columns .stage-team-results li').first()).toContainText('Несгибаемые');
- await expect(finale.locator('.projection-round-columns .stage-player-results li').first()).toContainText('Участник 1');
- await expect(finale.locator('.projection-rank-more')).toHaveCount(1);
- await expect(finale.locator('.projection-rank-more')).toContainText('Ещё 34');
+ await expect(finale.locator('.stage-player-results')).toContainText('Личные результаты смотрите в игре');
+ await expect(finale.locator('.projection-rank-more')).toHaveCount(0);
  const report=finale.locator('.projection-finale-report');
  await expect(report).not.toHaveAttribute('open');
  await expect(finale.locator('.projection-answer-reveal')).toHaveCount(0);
@@ -92,11 +91,11 @@ test('Finale fits every team and the top six players on the projector',async({pa
  expect(scene && screen).toBeTruthy();
  expect(scene.y+scene.height).toBeLessThanOrEqual(screen.y+screen.height+4);
  await page.screenshot({path:'visual-artifacts/finale-stage-1440.png',fullPage:true,animations:'disabled'});
- // Complete results remain available on demand, without compressing the short public finale.
+ // Team and question aggregates remain available on demand.
  await report.locator('summary').first().click();
  await expect(report).toHaveAttribute('open');
  await expect(report.getByRole('list',{name:'Рейтинг команд'}).getByRole('listitem')).toHaveCount(15);
- await expect(report.getByRole('list',{name:'Личный рейтинг'}).getByRole('listitem')).toHaveCount(40);
+ await expect(report.getByRole('list',{name:'Личный рейтинг'}).getByRole('listitem')).toHaveCount(0);
  await expect(report.locator('.question-insights section')).toHaveCount(2);
  await report.locator('.all-question-stats summary').click();
  await expect(report.locator('.all-question-stats li')).toHaveCount(8);

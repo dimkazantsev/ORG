@@ -60,7 +60,7 @@ test('screens use constrained result panels and correct Russian count labels',()
  assert.match(player,/round-score-list li>b/);
  assert.match(screen,/projection-round-leaders li>b/);
  assert.match(app,/QwizStage\.countLabel\(Number\(s\.total/);
- assert.match(presenter,/QwizStage\.countLabel\(players\.length/);
+ assert.match(presenter,/QwizStage\.countLabel\(participantCount/);
 });
 
 
