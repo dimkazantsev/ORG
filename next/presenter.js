@@ -102,19 +102,38 @@ function setup({manualRecovery=false}={}){
   if(!ctx.client)ctx.client=window.supabase.createClient(SUPABASE_URL,KEY);
   return ctx.client;
  }
+ let discoveryController=null;
  async function discover(){
-  if(manualPinned||checking||document.hidden)return;
+  if(manualPinned||checking||document.hidden||!navigator.onLine)return;
   const api=client();if(!api){$('projectionAutoStatus').textContent='Нет связи с сервером. Общий QR доступен.';return}
   checking=true;const stamp=++autoRequest;
+  const controller=new AbortController();
+  discoveryController=controller;
+  let timer,onAbort;
   try{
-   const {data,error}=await api.rpc('qwiz_audience_active_room');
-   if(stamp!==autoRequest||manualPinned)return;
+   const request=api.rpc('qwiz_audience_active_room');
+   // The next attempt remains on the existing 8 s cadence. Abort the previous
+   // transport first; a client without AbortSignal stays strictly single-flight.
+   const result=typeof request?.abortSignal==='function'
+    ?await Promise.race([request.abortSignal(controller.signal),new Promise((_,reject)=>{
+      onAbort=()=>reject(Error('Поиск комнаты отменён'));
+      controller.signal.addEventListener('abort',onAbort,{once:true});
+      timer=setTimeout(()=>controller.abort(),6500);
+     })])
+    :await request;
+   if(stamp!==autoRequest||manualPinned||controller.signal.aborted)return;
+   const {data,error}=result;
    if(error)throw Error(error.message||'Сервис недоступен');
    if(data&&roomPattern.test(data.code)&&data.phase!=='finished')showRoom(data.code,data.title);
    else clearAuto();
-  }catch(e){
-   if(!selectedCode&&!manualPinned)$('projectionAutoStatus').textContent='Нет связи с комнатами. Общий QR работает, попробуем снова.';
-  }finally{checking=false}
+  }catch{
+   if(stamp===autoRequest&&!selectedCode&&!manualPinned)$('projectionAutoStatus').textContent='Нет связи с комнатами. Общий QR работает, попробуем снова.';
+  }finally{
+   clearTimeout(timer);
+   if(onAbort)controller.signal.removeEventListener('abort',onAbort);
+   discoveryController=null;
+   checking=false;
+  }
  }
  $('projectionOpenGame').onclick=()=>{
   if(!roomPattern.test(selectedCode))return;
@@ -132,7 +151,7 @@ function setup({manualRecovery=false}={}){
    if(error?.code==='PGRST202'||error?.code==='42883')({data,error}=await api.rpc('qwiz_party_projection',{p_code:code}));
    if(stamp!==manualRequest||input.value!==code)return;
    if(error||!data||data.code!==code||data.phase==='finished')throw Error('Комната недоступна');
-   manualPinned=true;showRoom(code,data.title,'manual');status.textContent='Комната выбрана. Можно открыть игру или сканировать QR.';
+   manualPinned=true;discoveryController?.abort();showRoom(code,data.title,'manual');status.textContent='Комната выбрана. Можно открыть игру или сканировать QR.';
   }catch{if(stamp===manualRequest)status.textContent='Комната не найдена или уже завершена.'}
  };
  paintQr(); // Always draw a useful QR immediately, without entering a code.
