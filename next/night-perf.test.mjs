@@ -236,3 +236,37 @@ test('Closing arcade cancels its pending snapshot without changing confirmed act
  const ui={player:tr};const stop=runInNewContext(block+'\nstop;',{ui,window:{},clearTimeout(){},clearInterval(){}});
  stop('player');assert.equal(cancelled,1);assert.equal(tr.closed,true);assert.equal(ui.player,null);
 });
+
+test('Raw lobby joins only defer redundant refreshes for ready, unassigned random and election players',()=>{
+ const block=app.slice(app.indexOf('function connectRoom('),app.indexOf('function signal('));
+ const code='ABCD0123', hooks={};
+ let reads=0;
+ const channel={on(_type,{event},fn){hooks[event]=fn;return this;},subscribe(){return this;}};
+ const lobby=()=>({code,phase:'lobby',host:false,me:{id:'player',team_id:null},team_lobby:{mode:'random',confirmed:false}});
+ const ctx={client:{channel:()=>channel},roomCode:code,room:lobby(),reconnectRequiresState:false,mode:'game'};
+ runInNewContext(block+'\nconnectRoom(ctx.roomCode);',{ctx,scheduleRefresh:()=>reads++});
+ const raw={payload:{changed:1}};
+ hooks.team(raw);assert.equal(reads,0);
+ ctx.room.team_lobby.mode='election';hooks.team(raw);assert.equal(reads,0);
+ for(const configure of [
+  ()=>{ctx.room.team_lobby.mode='captain';},
+  ()=>{ctx.room.team_lobby.confirmed=true;},
+  ()=>{ctx.room.team_lobby.can_vote=true;},
+  ()=>{ctx.room.team_lobby.my_captain=true;},
+  ()=>{ctx.room.me.team_id='team';},
+  ()=>{ctx.room.host=true;},
+  ()=>{ctx.room.phase='question';},
+  ()=>{ctx.room=null;},
+  ()=>{ctx.room.code='STALE';},
+  ()=>{ctx.reconnectRequiresState=true;},
+  ()=>{ctx.mode='studio';},
+ ]){
+  ctx.room=lobby();ctx.reconnectRequiresState=false;ctx.mode='game';
+  configure();const before=reads;hooks.team(raw);assert.equal(reads,before+1);
+ }
+ ctx.room=lobby();ctx.reconnectRequiresState=false;ctx.mode='game';
+ const before=reads;
+ hooks.team({payload:{changed:true}});hooks.team();hooks.phase();
+ assert.equal(reads,before+3);
+ ctx.roomCode='STALE';hooks.team(raw);assert.equal(reads,before+3);
+});
