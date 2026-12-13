@@ -110,3 +110,31 @@ test('Geography keeps its own RPC; unmounted arcade keeps a dedicated snapshot f
  f.switchRoom(room('CA99CA99','rocket'));f.mount();await f.step(5500);
  await f.update(f.state.room);assert.equal(f.reads,1);
 });
+
+test('A hidden arcade tab drops reconnect reads for every role without losing a pending tap batch',()=>{
+ const source=arcade.slice(arcade.indexOf(" window.addEventListener('offline'"),arcade.indexOf(' function voteWatchDelay('));
+ const reads=[],writes=[],suspends=[],events={};
+ const player={kind:'player',batch:{id:'stable-batch',count:3}};
+ const host={kind:'host',sending:true,batch:{id:'in-flight'}};
+ const screen={kind:'screen'};
+ const document={hidden:true,addEventListener:(name,fn)=>{events[name]=fn;}};
+ const env={document,window:{addEventListener:(name,fn)=>{events[name]=fn;}},
+  ui:{player,host,screen,closed:{kind:'closed',closed:true}},
+  suspendArcadeRead:tr=>suspends.push(tr.kind),
+  fetchState:tr=>reads.push(tr.kind),flush:tr=>writes.push(tr.batch.id)};
+ runInNewContext(source,env);
+ events.offline();
+ assert.deepEqual(suspends,['player','host','screen']);
+ events.online();
+ assert.deepEqual(writes,['stable-batch']);
+ assert.deepEqual(reads,[]);
+ events.visibilitychange();
+ assert.deepEqual(reads,[]);
+ document.hidden=false;
+ events.visibilitychange();
+ assert.deepEqual(reads,['player','host','screen']);
+ player.batch=null;
+ events.online();
+ assert.deepEqual(reads,['player','host','screen','player','host','screen']);
+ assert.deepEqual(writes,['stable-batch']);
+});

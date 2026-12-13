@@ -1001,7 +1001,15 @@ window.QwizArcade=(()=>{
  // An interrupted mobile connection must not require a page reload.
  // Pending reads from the old connection cannot block or overwrite the new frame.
  window.addEventListener('offline',()=>{for(const tr of Object.values(ui))if(tr&&!tr.closed)suspendArcadeRead(tr);});
- window.addEventListener('online',()=>{for(const tr of Object.values(ui)){if(tr&&!tr.closed){fetchState(tr);if(tr.batch&&!tr.sending)flush(tr);}}});
+ window.addEventListener('online',()=>{
+  for(const tr of Object.values(ui)){
+   if(!tr||tr.closed)continue;
+   // Only the visible scene needs a fresh snapshot; visibilitychange resumes
+   // the others. Previously accepted taps must still be sent before expiry.
+   if(!document.hidden)void fetchState(tr);
+   if(tr.batch&&!tr.sending)void flush(tr);
+  }
+ });
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){for(const tr of Object.values(ui)){if(tr&&!tr.closed)fetchState(tr);}}});
  function voteWatchDelay(kind,code,normal,age=0){
   const tr=ui[kind],vote=tr?.view?.vote;
