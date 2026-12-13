@@ -5,7 +5,8 @@ import {runInNewContext} from 'node:vm';
 
 const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
 const stage=readFileSync(new URL('./stage.js',import.meta.url),'utf8');
-const pollCode=src=>src.slice(src.indexOf('const periodicPoll='),src.indexOf('if(!cardPreview)setTimeout',src.indexOf('const periodicPoll=')));
+const pollStart=src=>src.includes('const finishedPlayerSnapshot=')?src.indexOf('const finishedPlayerSnapshot='):src.indexOf('const periodicPoll=');
+const pollCode=src=>src.slice(pollStart(src),src.indexOf('if(!cardPreview)setTimeout',pollStart(src)));
 const helper=app.slice(app.indexOf('function recentRoomReadDelay'),app.indexOf('function roomPollOffset'));
 function phone(src,{events=true,oldRoom=false,noise=false,mini=false,answered=false,eventAt=5500,realtime=false}={}){
  let now=0,reads=0,eventReads=0,sequence=0;
@@ -269,4 +270,24 @@ test('Raw lobby joins only defer redundant refreshes for ready, unassigned rando
  hooks.team({payload:{changed:true}});hooks.team();hooks.phase();
  assert.equal(reads,before+3);
  ctx.roomCode='STALE';hooks.team(raw);assert.equal(reads,before+3);
+});
+
+test('A confirmed final screen issues no periodic room reads; a new room or epoch can recover',()=>{
+ const first=app.indexOf('const finishedPlayerSnapshot=');
+ const start=first<0?app.indexOf('const periodicPoll='):first;
+ const end=app.indexOf(' ctx.clock=setInterval',start);
+ const source=app.slice(start,end);
+ const code='ABCD0123',next='ABCD0124';
+ let now=10000,reads=0;const timers=[];
+ const ctx={mode:'game',room:{code,phase:'finished'},roomCode:code,connectionEpoch:1,lastRefreshEpoch:1,lastRefreshCode:code,lastRefresh:0};
+ const setTimeout=(fn,delay)=>timers.push({fn,at:now+delay});
+ const math=Object.create(Math);math.random=()=>0;
+ runInNewContext(helper+source,{ctx,Math:math,Date:{now:()=>now},document:{hidden:false},navigator:{onLine:true},cardPreview:false,
+  setTimeout,roomPollOffset:()=>0,refreshRoom:()=>{reads++;ctx.lastRefresh=now;ctx.lastRefreshCode=ctx.roomCode;ctx.lastRefreshEpoch=ctx.connectionEpoch;}});
+ const advance=to=>{while(timers.length&&timers[0].at<=to){const p=timers.shift();now=p.at;p.fn()}now=to;};
+ advance(70000);assert.equal(reads,0,'no boot or periodic reads for a verified terminal snapshot');
+ ctx.connectionEpoch=2;
+ advance(75000);assert.equal(reads,1,'an unverified reconnect can recover');
+ ctx.roomCode=next;ctx.room={code:next,phase:'lobby'};
+ advance(88000);assert.equal(reads,2,'switching games keeps normal polling');
 });
