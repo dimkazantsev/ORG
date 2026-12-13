@@ -81,3 +81,86 @@ test('Deadline and phase-event reads are not deferred by a recent snapshot',asyn
  f.deadline(5);await f.move(4260);f.api.scheduleProjectionRefresh();
  await f.move(4511);assert.equal(f.reads.at(-1),4510);
 });
+
+function discoveryFixture(){
+ let time=0, nextId=0;
+ const schedule=new Map(), calls=[], elements=new Map();
+ const $=id=>{
+  if(!elements.has(id))elements.set(id,{textContent:'',hidden:false,disabled:true,value:'',href:''});
+  return elements.get(id);
+ };
+ const document={hidden:false},navigator={onLine:true};
+ const sdk={rpc(method,args){
+  assert.ok(['qwiz_audience_active_room','qwiz_party_projection_read'].includes(method));
+  let resolve;
+  const promise=new Promise(done=>{resolve=done;});
+  const call={at:time,method,args,resolve};
+  calls.push(call);
+  return {then:promise.then.bind(promise),abortSignal(signal){call.signal=signal;return promise;}};
+ }};
+ const add=(fn,ms,repeat=false)=>{
+  const id=++nextId;schedule.set(id,{fn,at:time+ms,ms,repeat});return id;
+ };
+ const env={
+  $,ctx:{client:sdk},location:{href:'https://example.test/next/presenter.html'},URL,AbortController,
+  window:{supabase:{createClient(){return sdk;}}},document,navigator,
+  roomPattern:/^[A-F0-9]{8}$/,joinHref:code=>'https://example.test/next/'+code,
+  qr(){},rememberRoom(){},openJoinQr(){},
+  setTimeout:(fn,ms)=>add(fn,ms),clearTimeout:id=>schedule.delete(id),setInterval:(fn,ms)=>add(fn,ms,true)
+ };
+ runInNewContext(source.slice(source.indexOf('function setup('),source.indexOf('function tone('))+'\nsetup();',env);
+ async function move(target){
+  for(;;){
+   const [id,job]=[...schedule.entries()].sort((a,b)=>a[1].at-b[1].at)[0]??[];
+   if(!job||job.at>target)break;
+   time=job.at;
+   if(job.repeat)job.at+=job.ms;else schedule.delete(id);
+   job.fn();await settle();
+  }
+  time=target;
+ }
+ const times=()=>calls.filter(x=>x.method==='qwiz_audience_active_room').map(x=>x.at);
+ return {$,document,navigator,calls,move,times};
+}
+const foundRoom=(code='ABCDEF01')=>({data:{code,phase:'lobby',title:'Тестовая игра'}});
+
+test('Projector auto discovery aborts a hung request, ignores its stale reply and uses only the existing next poll',async()=>{
+ const f=discoveryFixture(),first=f.calls[0];
+ assert.deepEqual(f.times(),[0]);
+ await f.move(6499);assert.equal(first.signal?.aborted,false);
+ await f.move(6500);assert.equal(first.signal.aborted,true);
+ assert.match(f.$('projectionAutoStatus').textContent,/Общий QR работает/);
+ assert.equal(f.$('projectionSetupQrLink').href,'https://example.test/next/');
+ await f.move(7999);assert.deepEqual(f.times(),[0]);
+ await f.move(8000);assert.deepEqual(f.times(),[0,8000]);
+ f.calls[1].resolve(foundRoom());await settle();
+ first.resolve(foundRoom('00000000'));await settle();
+ assert.equal(f.$('projectionActiveCode').textContent,'ABCDEF01');
+ assert.equal(f.$('projectionSetupQrLink').href,'https://example.test/next/ABCDEF01');
+ assert.equal(f.calls[1].signal.aborted,false);
+ await f.move(14500);assert.equal(f.calls[1].signal.aborted,false);
+});
+
+test('Discovery preserves the last confirmed QR through a timeout and skips hidden or offline slots',async()=>{
+ const f=discoveryFixture();
+ f.calls[0].resolve(foundRoom());await settle();await f.move(14500);
+ assert.equal(f.calls[1].signal.aborted,true);
+ assert.equal(f.$('projectionActiveCode').textContent,'ABCDEF01');
+ assert.equal(f.$('projectionOpenGame').disabled,false);
+ f.document.hidden=true;await f.move(16000);
+ f.document.hidden=false;f.navigator.onLine=false;await f.move(24000);
+ assert.deepEqual(f.times(),[0,8000]);
+ f.navigator.onLine=true;await f.move(32000);
+ assert.deepEqual(f.times(),[0,8000,32000]);
+});
+
+test('Manual room selection cancels concurrent discovery without scheduling another auto search',async()=>{
+ const f=discoveryFixture();
+ f.$('projectionCode').value='ABCDEF02';
+ const submitted=f.$('projectionJoin').onsubmit({preventDefault(){}});
+ f.calls[1].resolve(foundRoom('ABCDEF02'));await submitted;
+ assert.equal(f.calls[0].signal.aborted,true);
+ f.calls[0].resolve(foundRoom());await settle();await f.move(16000);
+ assert.deepEqual(f.times(),[0]);
+ assert.equal(f.$('projectionActiveCode').textContent,'ABCDEF02');
+});
