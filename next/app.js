@@ -264,7 +264,18 @@ function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.chan
  if(ctx.channel)ctx.client.removeChannel(ctx.channel);
  ctx.channel=ctx.client.channel('org-next-'+code,{config:{broadcast:{ack:false}}})
  .on('broadcast',{event:'phase'},()=>{if(current())scheduleRefresh(350+Math.floor(Math.random()*850))})
- .on('broadcast',{event:'team'},()=>{if(current())scheduleRefresh(500+Math.floor(Math.random()*1000))})
+ .on('broadcast',{event:'team'},message=>{
+  if(!current())return;
+  const snapshot=ctx.room;
+  const lobby=snapshot?.team_lobby;
+  // Only ignore a raw insert when our own accepted state already shows the
+  // unassigned waiting screen. Explicit team actions and legacy packets stay live.
+  if(message?.payload?.changed===1&&ctx.mode==='game'&&ctx.reconnectRequiresState===false&&
+     snapshot?.code===code&&snapshot.phase==='lobby'&&snapshot.host===false&&
+     snapshot.me?.id&&snapshot.me.team_id==null&&lobby?.confirmed===false&&
+     (lobby.mode==='random'||lobby.mode==='election')&&!lobby.can_vote&&!lobby.my_captain)return;
+  scheduleRefresh(500+Math.floor(Math.random()*1000));
+ })
  .on('broadcast',{event:'answer'},()=>{if(current()&&ctx.mode==='studio')scheduleRefresh(1300)})
  .subscribe((status,error)=>{
    if(!current())return;
