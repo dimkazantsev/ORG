@@ -6,16 +6,16 @@ const source=readFileSync(new URL('./team-lab-bonuses.js',import.meta.url),'utf8
 
 function startFixture(){
  const nodes={};
- for(const id of ['teamLabBonusExplorer','teamLabBonusPositive','teamLabBonusNegative',
+ for(const id of ['teamLabBonusExplorer','teamLabQuickVote','teamLabBonusPositive','teamLabBonusNegative',
    'teamLabBonusDemo','teamLabBonusWinner','teamLabBonusFeedback']){
   nodes[id]={innerHTML:'',hidden:false,value:'0',events:{},
    addEventListener(event,cb){this.events[event]=cb}};
  }
  const document={getElementById:id=>nodes[id],addEventListener(){}};
- const window={QwizTeamLab:{snapshot:()=>({scores:[0,0]})}};
+ const window={QwizTeamLab:{snapshot:()=>({scores:[0,0],members:[3,3]})}};
  new Function('window','document',source)(window,document);
  window.QwizBonusExplorer.init();
- const root=nodes.teamLabBonusExplorer;
+ const root=nodes.teamLabQuickVote;
  function click(name,value=''){
   const control={dataset:{},
    hasAttribute:key=>key===name};
