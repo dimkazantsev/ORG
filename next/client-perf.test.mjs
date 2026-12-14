@@ -63,7 +63,7 @@ test('PWA release checks share a two-minute success window and preserve offline/
  const navigator={onLine:true};
  const env={document,navigator,banner,release,URL,AbortSignal,location:{href:'https://example.test/next/presenter.html'},
   performance:{now:()=>now},window:{addEventListener:(name,fn)=>{events[name]=fn;}},
-  setInterval:(fn,delay)=>{assert.equal(delay,120000);interval=fn;},
+  setInterval:(fn,delay)=>{assert.equal(delay,120000);interval=fn;return 1;},clearInterval:()=>{},
   fetch:async(url,params)=>{
    calls.push(now);
    assert.equal(url.pathname,'/next/release.json');assert.equal(params.credentials,'omit');
@@ -88,4 +88,38 @@ test('PWA release checks share a two-minute success window and preserve offline/
  now+=1;mode='hold';const running=check();
  now+=100;await check();assert.equal(calls.length,4);
  pending();await running;assert.equal(banner.hidden,false);
+});
+
+test('PWA detects an update one interval after an off-grid check, with one timer and no extra checks within the budget',async()=>{
+ const src=read('pwa.js');
+ const code=src.slice(src.indexOf('  banner.append(label,reload);')+'  banner.append(label,reload);'.length,src.indexOf('\n }\n\n let deferred='));
+ const release='a'.repeat(64),banner={hidden:true};
+ let now=0,id=0,version=release;
+ const timers=new Map(),events={},calls=[];
+ const document={hidden:false,body:{append(){}},addEventListener:(name,fn)=>{events[name]=fn;}};
+ const navigator={onLine:true};
+ runInNewContext(code,{document,navigator,banner,release,URL,AbortSignal,location:{href:'https://example.test/next/'},
+  performance:{now:()=>now},window:{addEventListener:(name,fn)=>{events[name]=fn;}},
+  setInterval:(fn,delay)=>{timers.set(++id,{fn,delay,due:now+delay});assert.equal(timers.size,1);return id;},
+  clearInterval:key=>timers.delete(key),
+  fetch:async()=>{calls.push(now);return {ok:true,json:async()=>({version})};}});
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ async function at(time){
+  for(const timer of timers.values())if(timer.due<=time){
+   now=timer.due;timer.due+=timer.delay;timer.fn();await flush();
+  }
+  now=time;
+ }
+ events.load();await flush();
+ document.hidden=true;await at(120000);
+ await at(120001);document.hidden=false;events.visibilitychange();await flush();
+ version='b'.repeat(64);
+ for(const time of [120002,200000,240000]){
+  await at(time);events.online();events.visibilitychange();await flush();
+ }
+ assert.deepEqual(calls,[0,120001]);assert.equal(banner.hidden,true);
+ await at(240001);
+ assert.deepEqual(calls,[0,120001,240001]);assert.equal(banner.hidden,false);
+ await at(360001);
+ assert.deepEqual(calls,[0,120001,240001,360001]);assert.equal(timers.size,1);
 });
