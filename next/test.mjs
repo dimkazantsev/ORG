@@ -1325,3 +1325,42 @@ test('Captain invitation QR is in the same lobby scene and labels fit without tr
  assert.ok(app.includes('captain-scene-head')&&app.includes('captain-scene-foot'));
  assert.ok(stage.includes('fitContext.measureText')&&stage.includes('.team-matrix-name')&&stage.includes('font-size',stage.indexOf('function fitLabels')));
 });
+
+
+test('Installed quiz branding is consistent without changing the existing PWA identity',()=>{
+ const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
+ const manifest=JSON.parse(read('./manifest.webmanifest'));
+ assert.equal(manifest.id,'/ORG/next/');
+ assert.equal(manifest.start_url,'./');
+ assert.equal(manifest.scope,'./');
+ assert.equal(manifest.name,'КВИЗ-ПРИЗ');
+ assert.equal(manifest.short_name,'КВИЗ-ПРИЗ');
+ for(const page of ['../index.html','./index.html','./workspace.html','./presenter.html','./profile.html']){
+  const source=read(page);
+  assert.match(source,/<meta name="application-name" content="КВИЗ-ПРИЗ">/);
+  assert.match(source,/<meta name="apple-mobile-web-app-title" content="КВИЗ-ПРИЗ">/);
+  assert.match(source,/manifest\.webmanifest\?v=kviz-priz-20261214-v1/);
+  assert.doesNotMatch(source,/QWIZ(?:[-–—\s]|<[^>]+>){0,8}(?:PARTY|TWIST)/i);
+ }
+ const preview=read('./question-preview.html');
+ assert.match(preview,/КВИЗ<span>-<\/span>ПРИЗ/);
+ assert.doesNotMatch(preview,/QWIZ<span>—<\/span>PARTY/);
+});
+test('PWA manifest is revalidated online and uses the installed shell when offline',async()=>{
+ const source=readFileSync(new URL('./sw.js',import.meta.url),'utf8');
+ const listeners={}; const manifestURL='https://example.test/ORG/next/manifest.webmanifest';
+ const cached={ok:true,version:'offline'}; const fresh={ok:true,version:'online'};
+ let online=true, network=0, cacheReads=0;
+ runInNewContext(source,{
+  URL,Response,
+  self:{registration:{scope:'https://example.test/ORG/next/'},location:{origin:'https://example.test'},addEventListener:(type,fn)=>{listeners[type]=fn}},
+  fetch:async(req,opts)=>{network++;assert.equal(opts.cache,'no-cache');if(!online)throw Error('offline');return fresh;},
+  caches:{open:async()=>({match:async(url)=>{cacheReads++;assert.equal(url,manifestURL);return cached;}})}
+ });
+ function request(){let result;listeners.fetch({request:{method:'GET',url:manifestURL+'?v=kviz-priz-20261214-v1',destination:'manifest',mode:'cors',headers:{has:()=>false}},respondWith:p=>{result=p}});assert.ok(result);return result;}
+ assert.equal(await request(),fresh);
+ assert.equal(cacheReads,0);
+ online=false;
+ assert.equal(await request(),cached);
+ assert.equal(network,2);assert.equal(cacheReads,1);
+});
