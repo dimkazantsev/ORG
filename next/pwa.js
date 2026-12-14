@@ -18,11 +18,18 @@
   reload.addEventListener('click',()=>window.location.reload());
   banner.append(label,reload);
   const RELEASE_CHECK_INTERVAL=120000, RELEASE_RETRY_MIN=15000;
-  let available=false,checking=false,nextReleaseCheck=0;
+  let available=false,checking=false,nextReleaseCheck=0,releaseTimer;
   function display(){banner.hidden=!available||!navigator.onLine;}
-  async function checkRelease(){
+  function startReleaseInterval(){
+   if(releaseTimer!==undefined)clearInterval(releaseTimer);
+   releaseTimer=setInterval(()=>checkRelease(true),RELEASE_CHECK_INTERVAL);
+  }
+  async function checkRelease(periodic=false){
    const now=performance.now();
    if(document.hidden||!navigator.onLine||checking||now<nextReleaseCheck)return;
+   // Re-anchor the existing timer to an off-cycle request so its next tick
+   // cannot fall just before the shared budget opens and miss a full cycle.
+   if(periodic!==true)startReleaseInterval();
    checking=true;nextReleaseCheck=now+RELEASE_RETRY_MIN;
    try{
     const url=new URL('./release.json',location.href);
@@ -39,10 +46,10 @@
    }catch{/* A failed check must not interrupt the game. */}
    finally{checking=false;}
   }
-  window.addEventListener('load',()=>{document.body.append(banner);checkRelease();setInterval(checkRelease,RELEASE_CHECK_INTERVAL);},{once:true});
+  window.addEventListener('load',()=>{document.body.append(banner);checkRelease();if(releaseTimer===undefined)startReleaseInterval();},{once:true});
   window.addEventListener('online',()=>{display();checkRelease();});
   window.addEventListener('offline',display);
-  document.addEventListener('visibilitychange',checkRelease);
+  document.addEventListener('visibilitychange',()=>checkRelease());
  }
 
  let deferred=null;
