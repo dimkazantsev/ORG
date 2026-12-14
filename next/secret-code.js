@@ -11,12 +11,16 @@ window.QwizSecretCode=(()=>{
   const deadline=Date.parse(data?.started_at||'')+Number(data?.ready_ms);
   return Number.isFinite(deadline)?deadline-(Date.now()+(tr.offset||0)):null;
  }
+ const isCountdown=phase=>phase==='ready'||phase==='prepare';
+ const setText=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+ function countdownLabel(tr,data){
+  const ms=readyMs(tr,data);
+  return ms===null?null:ms>0?Math.ceil(ms/1000)+' с':'…';
+ }
  function tick(tr){
-  if(!['ready','prepare'].includes(tr.secretState?.phase))return;
-  const ms=readyMs(tr,tr.secretState),center=tr.root.querySelector('[data-secret-symbol]');
-  if(!center||ms===null)return;
-  const value=ms>0?Math.ceil(ms/1000)+' с':'…';
-  if(center.textContent!==value)center.textContent=value;
+  if(!isCountdown(tr.secretState?.phase))return;
+  const center=tr.root.querySelector('[data-secret-symbol]'),value=countdownLabel(tr,tr.secretState);
+  if(center&&value!==null)setText(center,value);
  }
  // Both room snapshots and symbol reads can arrive out of order.
  function accept(tr,data){
@@ -42,7 +46,7 @@ window.QwizSecretCode=(()=>{
     progress=scene.querySelector('[data-secret-progress]'),isPlayer=tr.kind==='player';
   scene.dataset.secretState=data.phase;
   scene.closest('[data-arcade-root]')?.classList.remove('is-reading-rules');
-  phase.textContent={ready:'ПРАВИЛА ИГРЫ',prepare:'ПРИГОТОВЬТЕСЬ',show:'ЗАПОМНИТЕ СИМВОЛ',answer:'ВОССТАНОВИТЕ КОД',result:'ИТОГИ РАУНДА'}[data.phase];
+  setText(phase,{ready:'ПРАВИЛА ИГРЫ',prepare:'ПРИГОТОВЬТЕСЬ',show:'ЗАПОМНИТЕ СИМВОЛ',answer:'ВОССТАНОВИТЕ КОД',result:'ИТОГИ РАУНДА'}[data.phase]);
   if(data.phase==='result'){if(!center.querySelector('svg'))center.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';}
   else if(data.phase==='show'){
    const frame=String(data.index);
@@ -54,13 +58,15 @@ window.QwizSecretCode=(()=>{
      center.animate([{opacity:.15,transform:'scale(.86)'},{opacity:1,transform:'scale(1)'}],{duration:240,easing:'ease-out'});
     }
    }
-  }else{delete center.dataset.symbolFrame;center.textContent=data.phase==='answer'?'🔒':'✦';}
-  tick(tr);
-  progress.textContent=data.phase==='show'?data.index+' / '+data.length:
+  }else{
+   delete center.dataset.symbolFrame;
+   setText(center,data.phase==='answer'?'🔒':isCountdown(data.phase)?countdownLabel(tr,data)??'✦':'✦');
+  }
+  setText(progress,data.phase==='show'?data.index+' / '+data.length:
     data.phase==='prepare'?'Первый символ — после отсчёта':
     data.phase==='ready'?'Запомните порядок символов, затем воспроизведите его и нажмите «Подтвердить».':
     data.phase==='answer'?'Воспроизведите показанный код':
-    'Ответили '+Number(data.answer_count||0)+' участников';
+    'Ответили '+Number(data.answer_count||0)+' участников');
   if(['ready','prepare'].includes(data.phase)){if(panel.childNodes.length)panel.replaceChildren();return;}
   if(!isPlayer){panel.innerHTML='<p class="arcade-secret-hint">'+esc(data.template||'Секретный код')+' · уровень '+Number(data.level||1)+'</p>';return}
   const key=JSON.stringify([tr.view?.card_position,data.phase,data.submitted,data.length,data.choices,
