@@ -11,7 +11,7 @@
   banner.id='qwizUpdateBanner';banner.hidden=true;
   banner.style.cssText='position:fixed;z-index:2999;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);transform:translateX(-50%);box-sizing:border-box;width:max-content;max-width:calc(100vw - 24px);padding:10px 12px;background:#fff;color:#4a3568;border:1px solid #dfd2f2;border-radius:16px;box-shadow:0 8px 30px #3f2b5d25;font:600 14px system-ui,sans-serif';
   const label=document.createElement('span');
-  label.setAttribute('role','status');label.textContent='Доступно обновление QWIZ';
+  label.setAttribute('role','status');label.textContent='Доступно обновление КВИЗ-ПРИЗ';
   const reload=document.createElement('button');
   reload.type='button';reload.textContent='Обновить';
   reload.style.cssText='margin-left:10px;padding:8px 12px;border:0;border-radius:10px;background:#663bb1;color:#fff;font:inherit;cursor:pointer';

@@ -1,7 +1,7 @@
 /* КВИЗ-ПРИЗ PWA v1: static shell only; never cache Supabase, RPC or private answers. */
 'use strict';
 const PACKAGED_SHELL=null; // Populated only by the Pages build.
-const VERSION='qwiz-pwa-shell-20261210-v2'+(PACKAGED_SHELL?'-'+PACKAGED_SHELL.release:'');
+const VERSION='qwiz-pwa-shell-20261214-v1'+(PACKAGED_SHELL?'-'+PACKAGED_SHELL.release:'');
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const FRAMES=VERSION+'-frames';
@@ -90,6 +90,14 @@ self.addEventListener('fetch',event=>{
  // Native media must use HTTP byte ranges; Cache.put rejects partial 206 responses.
  if(req.headers.has('range')||req.destination==='video'||url.pathname.startsWith(new URL('./media/cinema/',ROOT).pathname)||url.pathname.startsWith(new URL('./assets/music-v1/',ROOT).pathname))return;
  if(url.pathname.includes('/rest/')||url.pathname.includes('/auth/')||url.pathname.includes('/realtime/'))return;
+ // Installation metadata must be revalidated, not pinned to an old shell.
+ if(url.pathname===new URL('./manifest.webmanifest',ROOT).pathname){
+  event.respondWith((async()=>{
+   try{const res=await fetch(req,{cache:'no-cache'});if(res.ok)return res;}catch{}
+   const c=await caches.open(STATIC);
+   return await c.match(new URL('./manifest.webmanifest',ROOT).href)||Response.error();
+  })());return;
+ }
  if(req.mode==='navigate'){
   if(!pagePaths.has(url.pathname))return;
   event.respondWith((async()=>{

@@ -10,7 +10,7 @@ test('PWA manifest is scoped to next/ and uses standalone mode',()=>{
 });
 test('PWA is registered on every role and presentation route',()=>{
  for(const page of ['index.html','workspace.html','presenter.html','profile.html']){
-  const html=read(page);assert.match(html,/rel="manifest" href="\.\/manifest\.webmanifest"/);
+  const html=read(page);assert.match(html,/rel="manifest" href="\.\/manifest\.webmanifest\?v=kviz-priz-20261214-v1"/);
   assert.match(html,/src="\.\/pwa\.js\?v=[a-zA-Z0-9._-]+"/);
  }
  assert.match(read('pwa.js'),/navigator\.serviceWorker\.register\('\.\/sw\.js'/);
