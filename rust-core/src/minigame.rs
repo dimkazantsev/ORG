@@ -1,0 +1,191 @@
+//! Native minigame primitives. Auth, locks, durable idempotency, and broadcasts remain adapter responsibilities.
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum Mode { Secret, Captain, Rocket, Tug, Blitz, Other }
+pub fn arcade_seconds(mode:Mode,configured:Option<i32>)->i32{
+ let default=match mode{Mode::Captain=>100,Mode::Blitz=>60,_=>45};
+ configured.unwrap_or(default).clamp(5,2147480000)+if mode==Mode::Secret{21}else{0}
+}
+pub fn geo_seconds(configured:Option<i32>,count:Option<i32>,question:Option<i32>,answer:Option<i32>)->i32{
+ configured.map(|n|n.clamp(5,2147480000)).unwrap_or_else(||count.unwrap_or(15).clamp(1,89)*(question.unwrap_or(30).clamp(1,120)+answer.unwrap_or(8).clamp(1,30)))
+}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum SecretError { Length,Showing,Expired,UnknownSymbol }
+pub fn secret_score(code:&[&str],answer:&[&str],choices:&[&str],elapsed:i64,total_seconds:i32)->Result<(usize,u8),SecretError>{
+ if code.is_empty()||code.len()!=answer.len(){return Err(SecretError::Length)}
+ if elapsed<21000{return Err(SecretError::Showing)}
+ if elapsed>=i64::from(total_seconds)*1000{return Err(SecretError::Expired)}
+ let mut exact=0;
+ for (a,b) in answer.iter().zip(code){if !choices.contains(a){return Err(SecretError::UnknownSymbol)}exact+=usize::from(a==b);}
+ let n=code.len();Ok((exact,if exact==n{10}else if exact==n-1{6}else if exact>=n.div_ceil(2){3}else{0}))
+}
+// Arithmetic-series sum, preserving exact millisecond PostgreSQL values.
+pub fn obstacle_ms(index:i32)->i64{
+ let n=i64::from(index.clamp(1,200));let k=n.min(24);
+ 1200+2200*k-55*k*(k+1)/2+(n-k)*850
+}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum Jump { Early,Cleared(i32),Eliminated }
+#[derive(Default,Debug,Clone,Copy)]
+pub struct Runner { cleared:i32, eliminated:bool }
+impl Runner{
+ pub fn jump(&mut self,elapsed:i64)->Jump{
+  if self.eliminated{return Jump::Eliminated}
+  let target=obstacle_ms(self.cleared.saturating_add(1));
+  if elapsed>target+420{self.eliminated=true;Jump::Eliminated}
+  else if elapsed<target-720{Jump::Early}
+  else{self.cleared=self.cleared.saturating_add(1);Jump::Cleared(self.cleared)}
+ }
+ pub fn done(&self,elapsed:i64)->bool{self.eliminated||elapsed>obstacle_ms(self.cleared.saturating_add(1))+420}
+}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum Flip { Invalid,Completed,AlreadyOpen,Wait(i64),First(u8),Match{first:u8,second:u8,pairs:u8,completed:bool},Mismatch{first:u8,second:u8,hide_ms:i64} }
+pub struct Memory{deck:[u8;12],matched:u16,first:Option<u8>,hide_until:Option<i64>,moves:u32}
+impl Memory{
+ pub fn new(deck:[u8;12])->Option<Self>{
+  let mut count=[0u8;256];for id in deck{count[id as usize]+=1;}
+  if count.iter().any(|&n|n!=0&&n!=2){return None}
+  Some(Self{deck,matched:0,first:None,hide_until:None,moves:0})
+ }
+ pub fn moves(&self)->u32{self.moves}
+ pub fn flip(&mut self,tile:u8,now:i64)->Flip{
+  if tile>=12{return Flip::Invalid}
+  if self.matched==0xfff{return Flip::Completed}
+  if let Some(end)=self.hide_until{
+   if now<end{return Flip::Wait(end.saturating_sub(now).clamp(1,700))}
+   self.hide_until=None;self.first=None;
+  }
+  if self.matched&(1<<tile)!=0||self.first==Some(tile){return Flip::AlreadyOpen}
+  let icon=self.deck[tile as usize];
+  if let Some(first)=self.first{
+   self.moves=self.moves.saturating_add(1);let previous=self.deck[first as usize];
+   if icon==previous{
+    self.matched|=(1<<first)|(1<<tile);self.first=None;
+    Flip::Match{first:previous,second:icon,pairs:(self.matched.count_ones()/2) as u8,completed:self.matched==0xfff}
+   }else{self.hide_until=Some(now.saturating_add(640));Flip::Mismatch{first:previous,second:icon,hide_ms:640}}
+  }else{self.first=Some(tile);Flip::First(icon)}
+ }
+}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum Strategy { Support,Sabotage }
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum Choice { Support,Sabotage,Headstart,Teamwork,Momentum,TimeFog,BlindZone,ResourceIntercept }
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum VoteStage { Strategy,Option }
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum VoteError { Closed,Ineligible,WrongChoice,NoRival }
+pub fn vote_window(raw:Option<&str>)->i32{
+ raw.filter(|s|!s.is_empty()&&s.len()<=10&&s.bytes().all(|b|b.is_ascii_digit()))
+ .and_then(|s|s.parse::<i32>().ok()).filter(|n|(2..=2147480000).contains(n)).unwrap_or(60)
+}
+pub struct BonusVote{
+ strategies:Vec<Option<Strategy>>,options:Vec<Option<Choice>>,support:usize,sabotage:usize,option_count:usize,
+ window_ms:i64,first_ms:i64,rival:bool,
+}
+impl BonusVote{
+ pub fn new(members:usize,seconds:i32,rival:bool)->Option<Self>{
+  if members>10000||!(2..=2147480000).contains(&seconds){return None}
+  Some(Self{strategies:vec![None;members],options:vec![None;members],support:0,sabotage:0,option_count:0,
+   window_ms:i64::from(seconds)*1000,first_ms:((i64::from(seconds)*46+99)/100)*1000,rival})
+ }
+ pub fn majority(&self)->Option<Strategy>{
+  let half=self.strategies.len()/2;
+  if self.support>half{Some(Strategy::Support)}else if self.sabotage>half{Some(Strategy::Sabotage)}else{None}
+ }
+ pub fn stage(&self,elapsed:i64)->VoteStage{
+  if elapsed>=self.first_ms||(self.majority().is_some()&&self.support+self.sabotage==self.strategies.len()&&!self.strategies.is_empty()){VoteStage::Option}else{VoteStage::Strategy}
+ }
+ pub fn complete(&self,elapsed:i64)->bool{
+  let n=self.strategies.len();let count=self.support+self.sabotage;
+  n==0||if self.majority().is_none(){count==n}else{self.option_count==n&&(count==n||elapsed>=self.first_ms)}
+ }
+ pub fn cast(&mut self,player:usize,choice:Choice,elapsed:i64)->Result<VoteStage,VoteError>{
+  if elapsed<0||elapsed>=self.window_ms{return Err(VoteError::Closed)}
+  if player>=self.strategies.len(){return Err(VoteError::Ineligible)}
+  let stage=self.stage(elapsed);
+  match stage{
+   VoteStage::Strategy=>{
+    let choice=match choice{Choice::Support=>Strategy::Support,Choice::Sabotage if self.rival=>Strategy::Sabotage,Choice::Sabotage=>return Err(VoteError::NoRival),_=>return Err(VoteError::WrongChoice)};
+    match self.strategies[player].replace(choice){Some(Strategy::Support)=>self.support-=1,Some(Strategy::Sabotage)=>self.sabotage-=1,None=>{}}
+    match choice{Strategy::Support=>self.support+=1,Strategy::Sabotage=>self.sabotage+=1}
+   }
+   VoteStage::Option=>{
+    let valid=match self.majority(){Some(Strategy::Support)=>matches!(choice,Choice::Headstart|Choice::Teamwork|Choice::Momentum),
+     Some(Strategy::Sabotage)=>matches!(choice,Choice::TimeFog|Choice::BlindZone|Choice::ResourceIntercept),None=>false};
+    if !valid{return Err(VoteError::WrongChoice)}
+    if self.options[player].replace(choice).is_none(){self.option_count+=1;}
+   }
+  }
+  Ok(stage)
+ }
+}
+#[derive(Debug,Clone,Copy)]
+pub struct RankInput{pub points_tenths:i64,pub active:u32,pub members:u32}
+pub fn bonus_eligible(mode:Mode,awarded:bool,winner:Option<RankInput>,other:Option<i64>,pct:Option<i32>,gap:Option<i32>,min:Option<i32>)->bool{
+ let Some(w)=winner.filter(|_|awarded)else{return false};
+ let minimum=i64::from(min.unwrap_or(1).clamp(1,200))*10;
+ let lead=i64::from(gap.unwrap_or(15).clamp(0,200))*10;
+ if w.points_tenths<minimum||other.is_some_and(|o|i128::from(w.points_tenths)-i128::from(o)<i128::from(if mode==Mode::Blitz{0}else{lead})){return false}
+ match mode{Mode::Blitz|Mode::Captain=>w.active>=1,Mode::Rocket|Mode::Tug|Mode::Secret=>u64::from(w.active)*100>=u64::from(w.members.max(1))*pct.unwrap_or(70).clamp(5,100) as u64,_=>false}
+}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum TapError{BadCount,RateLimit,Overflow}
+pub struct TapBudget{touched_us:i64,tokens_micro:u64,total:u64}
+impl TapBudget{
+ pub fn new(touched_us:i64,tokens_micro:u64)->Option<Self>{
+  (tokens_micro<=18_000_000).then_some(Self{touched_us,tokens_micro,total:0})
+ }
+ pub fn accept(&mut self,count:u32,now_us:i64)->Result<u64,TapError>{
+  if !(1..=6).contains(&count){return Err(TapError::BadCount)}
+  let elapsed=now_us.saturating_sub(self.touched_us).max(0) as u64;
+  let tokens=self.tokens_micro.saturating_add(elapsed.saturating_mul(16)).min(18_000_000);
+  let cost=u64::from(count)*1_000_000;
+  if tokens<cost{return Err(TapError::RateLimit)}
+  let total=self.total.checked_add(u64::from(count)).ok_or(TapError::Overflow)?;
+  self.tokens_micro=tokens-cost;self.touched_us=now_us;self.total=total;Ok(total)
+ }
+}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum RouletteError{Closed,Ineligible,BadSlot}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum Outcome{NoPick,Survived,Eliminated(Option<i32>)}
+/// Only eligible participants are indexed here. Persist the trusted blocked
+/// slots, eligible roster, picks and deadlines transactionally on the server.
+pub struct Roulette{picks:Vec<Option<u8>>,remaining:usize,start:i64,bet_end:i64,result_end:i64,blocked:u8,next:Option<i32>,settled:bool,cancelled:bool}
+impl Roulette{
+ pub fn new(members:usize,start:i64,bet_end:i64,blocked:&[u8],next:Option<i32>)->Option<Self>{
+  if members>10000||!(1..=7).contains(&blocked.len())||bet_end<start.saturating_add(10000){return None}
+  let mut mask=0u8;
+  for &slot in blocked{if !(1..=8).contains(&slot)||mask&(1<<(slot-1))!=0{return None}mask|=1<<(slot-1);}
+  Some(Self{picks:vec![None;members],remaining:members,start,bet_end,result_end:bet_end.saturating_add(6000),blocked:mask,next,settled:false,cancelled:false})
+ }
+ pub fn pick(&mut self,player:usize,slot:u8,now:i64)->Result<bool,RouletteError>{
+  if !(1..=8).contains(&slot){return Err(RouletteError::BadSlot)}
+  if self.settled||now<self.start.saturating_add(10000)||now>=self.bet_end{return Err(RouletteError::Closed)}
+  let pick=self.picks.get_mut(player).ok_or(RouletteError::Ineligible)?;
+  if pick.replace(slot).is_none(){self.remaining-=1;}
+  if self.remaining==0{self.bet_end=now;self.result_end=now.saturating_add(6000);self.settle(now,false);return Ok(true)}
+  Ok(false)
+ }
+ pub fn settle(&mut self,now:i64,force:bool)->bool{
+  if self.settled{return true}
+  if now<self.bet_end&&!force{return false}
+  self.cancelled=now<self.bet_end;self.settled=true;true
+ }
+ pub fn result_end(&self)->i64{self.result_end}
+ pub fn outcome(&self,player:usize)->Option<Outcome>{
+  if !self.settled{return None}
+  let slot=*self.picks.get(player)?;
+  Some(match slot{Some(s) if !self.cancelled=>if self.blocked&(1<<(s-1))!=0{Outcome::Eliminated(self.next)}else{Outcome::Survived},_=>Outcome::NoPick})
+ }
+}
+pub fn consensus_choice(decision:Option<i32>,votes:&[(i32,i64)])->Option<i32>{
+ if decision.is_some(){return decision}
+ // Linear aggregation with a tiny ordered table; one row per unique choice.
+ let mut counts=std::collections::BTreeMap::<i32,(usize,i64)>::new();
+ for &(choice,time) in votes{let entry=counts.entry(choice).or_insert((0,time));entry.0+=1;entry.1=entry.1.min(time);}
+ counts.into_iter().min_by_key(|(choice,(count,time))|(std::cmp::Reverse(*count),*time,*choice)).map(|(choice,_)|choice)
+}
+pub fn consensus_cutoff(start:i64,deadline:i64,votes:&[Option<i64>])->i64{
+ if votes.is_empty()||votes.iter().any(Option::is_none){deadline}
+ else{deadline.min(start.saturating_add(3000).max(votes.iter().flatten().copied().max().unwrap_or(start)))}
+}
