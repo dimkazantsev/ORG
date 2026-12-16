@@ -87,7 +87,11 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        (SELECT fr.payload FROM qwiz_round_stand.ordinary_final_results fr WHERE fr.room=r.id),
        r.countdown_seconds,
        (SELECT rr.public_metrics FROM qwiz_round_stand.ordinary_round_results rr
-          WHERE rr.room=r.id AND r.question->'round_index'=to_jsonb(rr.card))
+          WHERE rr.room=r.id AND r.question->'round_index'=to_jsonb(rr.card)),
+       (SELECT jsonb_build_object('type',a.kind,'title',c.title,'icon',c.icon,
+          'settings',jsonb_build_object(),'sound',c.sound)
+        FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.ordinary_cards c
+          ON (c.room,c.card,c.kind)=(a.room,a.card,a.kind) WHERE a.room=r.id)
 FROM scope r CROSS JOIN team_rows
 "#;
 
@@ -142,11 +146,12 @@ impl View {
             return Err(Error::Legacy);
         }
         let result = phase == "result";
-        let stats = phase == "intermission";
+        let passive: Option<Value> = if phase=="intermission" {row.get(33)} else {None};
+        let stats = phase == "intermission" && passive.is_none();
         let finished = phase == "finished";
-        let mut activity: Option<Value> = if finished { row.get(29) } else if stats || phase == "countdown" { row.get(27) } else { None };
+        let mut activity: Option<Value> = if finished { row.get(29) } else if passive.is_some() {passive.clone()} else if stats || phase == "countdown" { row.get(27) } else { None };
         let mut round_results: Option<Value> = if stats { row.get(28) } else { None };
-        let final_results: Option<Value> = if finished { row.get(30) } else if stats { row.get(32) } else { None };
+        let final_results: Option<Value> = if finished { row.get(30) } else if stats || passive.as_ref().is_some_and(|p|matches!(p["type"].as_str(),Some("team_stats"|"player_stats"))) { row.get(32) } else { None };
         if (stats && (activity.is_none() || round_results.is_none() || final_results.is_none())) ||
             (finished && (activity.is_none() || final_results.is_none())) {
             return Err(Error::Legacy);
@@ -158,7 +163,7 @@ impl View {
                 r.remove("player_unit");
             }
         }
-        let disclosed = result || stats || finished;
+        let disclosed = result || stats || finished || final_results.is_some();
         if phase == "countdown" && activity.is_none() {
             activity=Some(json!({"type":"round_intro","title":q["topic"].as_str().unwrap_or("Раунд")}));
         }
@@ -169,7 +174,7 @@ impl View {
                 obj.retain(|k, _| matches!(k.as_str(), "round_index" | "topic" | "round_sound"));
             }
         }
-        if stats || finished { safe_question=Value::Null; }
+        if phase=="intermission" || finished { safe_question=Value::Null; }
         let reveal = if result {
             answer_view(&q, kind)?
         } else {
@@ -203,7 +208,7 @@ impl View {
             })
             .collect();
         let ends: Option<Value> = row.get(24);
-        let base_duration = if phase == "countdown" { i64::from(row.get::<_,i32>(31)) } else if stats { int(&activity.as_ref().ok_or(Error::Legacy)?["settings"]["stats_seconds"],7) } else if finished { 0 } else if result {
+        let base_duration = if phase == "countdown" { i64::from(row.get::<_,i32>(31)) } else if stats { int(&activity.as_ref().ok_or(Error::Legacy)?["settings"]["stats_seconds"],7) } else if let Some(a)=passive.as_ref(){if a["type"]=="break"{12}else{9}} else if finished { 0 } else if result {
             int(&q["answer_duration"], 8).clamp(5, 30)
         } else {
             int(&q["duration"], 30).clamp(10, 120)
