@@ -31,6 +31,8 @@ jobs:
         run: cargo +stable test --locked --manifest-path rust-core/Cargo.toml
       - name: Benchmark native round completion
         run: cargo +stable run --locked --release --manifest-path rust-core/Cargo.toml --example round_bench
+      - name: Benchmark native minigame rules
+        run: cargo +stable run --locked --release --manifest-path rust-core/Cargo.toml --example minigame_bench
       - name: Build WebAssembly
         run: cargo +stable build --locked --release --target wasm32-unknown-unknown --manifest-path rust-core/Cargo.toml
       - uses: actions/setup-node@v4
