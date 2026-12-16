@@ -12,7 +12,7 @@ SELECT r.id::text,r.phase,r.generation,r.question_index,r.deadline_us,
        (extract(epoch FROM clock_timestamp())*1000000)::bigint
 FROM qwiz_round_stand.clock_rooms c JOIN qwiz_round_stand.rooms r ON r.id=c.room
 WHERE NOT r.paused AND r.cinema_wait_us IS NULL AND r.flag_unlock_us IS NULL
-  AND r.deadline_us IS NOT NULL AND r.phase IN ('question','result','countdown')
+  AND r.deadline_us IS NOT NULL AND r.phase IN ('question','result','countdown','intermission')
 "#;
 const LOCK: &str = r#"
 WITH locked AS MATERIALIZED (
@@ -129,6 +129,9 @@ pub enum Step {
     Wake,
     Revealed,
     NextQuestion,
+    RoundStats,
+    RoundIntro,
+    Finished,
     Retry,
     Parked,
 }
@@ -136,16 +139,17 @@ pub enum Step {
 
 /// Shared ordinary-question transition authority. The caller must hold the
 /// room row lock and validate the current generation and authorization.
-pub(crate) struct Transitions { reveal: Statement, next: Statement, start: Statement, open_countdown: Statement }
+pub(crate) struct Transitions { reveal: Statement, next: Statement, start: Statement, open_countdown: Statement, boundary: crate::ordinary_results::Boundary }
 impl Transitions {
     pub(crate) fn attach(db: &mut Client) -> Result<Self, Error> {
-        Ok(Self { reveal: db.prepare(REVEAL)?, next: db.prepare(NEXT)?, start: db.prepare(START)?, open_countdown: db.prepare(OPEN_COUNTDOWN)? })
+        Ok(Self { reveal: db.prepare(REVEAL)?, next: db.prepare(NEXT)?, start: db.prepare(START)?, open_countdown: db.prepare(OPEN_COUNTDOWN)?, boundary: crate::ordinary_results::Boundary::attach(db)? })
     }
     pub(crate) fn apply(&self, tx: &mut postgres::Transaction<'_>, room: &str, phase: &str,
         generation: &str, index: i32, q: Value, now: i64) -> Result<Step, Error> {
         if !basic(&q) {
             return Ok(Step::Parked);
         }
+        if phase == "intermission" { return self.boundary.apply(tx,room,phase,index,&q,now); }
         if phase == "countdown" {
             let Some(s) = seconds(&q, "duration", 30, 10, 120) else { return Ok(Step::Parked); };
             tx.execute(&self.open_countdown, &[&room, &(now + s * 1_000_000)])?;
@@ -159,10 +163,10 @@ impl Transitions {
             return Ok(Step::Revealed);
         }
         let Some(row) = tx.query_opt(&self.next, &[&room, &generation, &index, &q])? else {
-            return Ok(Step::Parked);
+            return self.boundary.apply(tx,room,phase,index,&q,now);
         };
         let next: Value = row.get(1);
-        if q.get("round_index") != next.get("round_index") { return Ok(Step::Parked); }
+        if q.get("round_index") != next.get("round_index") { return self.boundary.apply(tx,room,phase,index,&q,now); }
         let q = next;
         let Some(s) = seconds(&q, "duration", 30, 10, 120).filter(|_| basic(&q)) else {
             return Ok(Step::Parked);
@@ -279,7 +283,7 @@ impl<'a> Worker<'a> {
             return Ok(Step::Retry);
         }
         let step = self.transitions.apply(&mut tx, room, &t.phase, &t.generation, t.index, q, now)?;
-        if matches!(step, Step::Revealed | Step::NextQuestion) { tx.commit()?; }
+        if matches!(step, Step::Revealed | Step::NextQuestion | Step::RoundStats | Step::RoundIntro | Step::Finished) { tx.commit()?; }
         Ok(step)
     }
 
