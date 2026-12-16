@@ -93,3 +93,27 @@ FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.wake_ordinary_edge();
 DROP TRIGGER IF EXISTS wake_ordinary_next ON qwiz_round_stand.clock_next;
 CREATE TRIGGER wake_ordinary_next AFTER INSERT OR UPDATE OR DELETE ON qwiz_round_stand.clock_next
 FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.wake_ordinary_edge();
+
+-- Explicit complete, basic-round snapshot opt-in for rewind. No production DDL.
+-- An importer must attest that external bonuses and effects are absent.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.rewind_rooms(
+ room uuid PRIMARY KEY REFERENCES qwiz_round_stand.clock_rooms(room),
+ external_effects_absent bool NOT NULL CHECK(external_effects_absent)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.rewind_questions(
+ room uuid NOT NULL REFERENCES qwiz_round_stand.rewind_rooms(room),
+ question_index int NOT NULL CHECK(question_index BETWEEN 0 AND 2147483646),
+ question jsonb NOT NULL CHECK(jsonb_typeof(question)='object'),
+ PRIMARY KEY(room,question_index)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.rewind_wallets(
+ room uuid NOT NULL,team bigint NOT NULL,credits int NOT NULL CHECK(credits>=0),
+ PRIMARY KEY(room,team),FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.rewind_achievements(
+ room uuid NOT NULL,team bigint NOT NULL,code text NOT NULL,
+ credits int NOT NULL CHECK(credits>=0),
+ PRIMARY KEY(room,team,code),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.rewind_wallets(room,team)
+);
+CREATE INDEX IF NOT EXISTS rewind_answers_range ON qwiz_round_stand.answers(room,question_index);
