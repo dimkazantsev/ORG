@@ -12,7 +12,7 @@ SELECT r.id::text,r.phase,r.generation,r.question_index,r.deadline_us,
        (extract(epoch FROM clock_timestamp())*1000000)::bigint
 FROM qwiz_round_stand.clock_rooms c JOIN qwiz_round_stand.rooms r ON r.id=c.room
 WHERE NOT r.paused AND r.cinema_wait_us IS NULL AND r.flag_unlock_us IS NULL
-  AND r.deadline_us IS NOT NULL AND r.phase IN ('question','result')
+  AND r.deadline_us IS NOT NULL AND r.phase IN ('question','result','countdown')
 "#;
 const LOCK: &str = r#"
 WITH locked AS MATERIALIZED (
@@ -32,15 +32,30 @@ INSERT INTO qwiz_round_stand.phase_events(room,generation,question_index,entered
 SELECT id,generation,question_index,$3 FROM moved
 "#;
 const NEXT: &str = r#"
-SELECT n.next_generation,n.question FROM qwiz_round_stand.clock_next n
-JOIN qwiz_round_stand.display d ON d.room=n.room AND $3::int+1<d.total
-WHERE n.room=$1::text::uuid AND n.generation=$2 AND n.question_index=$3
-  AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=n.room
+WITH scope AS MATERIALIZED (
+ SELECT d.room, w.room IS NOT NULL AS rewind
+ FROM qwiz_round_stand.display d LEFT JOIN qwiz_round_stand.rewind_rooms w ON w.room=d.room
+ WHERE d.room=$1::text::uuid AND $3::int+1<d.total
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=d.room
     AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
-  AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=n.room
-    AND a.question_index=n.question_index+1)
-FOR SHARE OF n,d
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=d.room
+    AND a.question_index=$3::int+1)
+ FOR SHARE OF d
+), legacy AS (
+ SELECT n.next_generation,n.question FROM scope s
+ JOIN qwiz_round_stand.clock_next n ON n.room=s.room
+ WHERE NOT s.rewind AND n.generation=$2 AND n.question_index=$3
+ FOR SHARE OF n
+), saved AS (
+ SELECT gen_random_uuid()::text AS next_generation,n.question FROM scope s
+ JOIN qwiz_round_stand.rewind_questions c ON c.room=s.room AND c.question_index=$3
+ JOIN qwiz_round_stand.rewind_questions n ON n.room=s.room AND n.question_index=$3+1
+ WHERE s.rewind AND c.question=$4::jsonb
+ FOR SHARE OF c,n
+)
+SELECT * FROM legacy UNION ALL SELECT * FROM saved
 "#;
+const OPEN_COUNTDOWN: &str = "UPDATE qwiz_round_stand.rooms SET phase='question',deadline_us=$2 WHERE id=$1::text::uuid";
 const START: &str = r#"
 UPDATE qwiz_round_stand.rooms SET phase='question',generation=$2,
   question_index=question_index+1,question=$3,deadline_us=$4
@@ -121,15 +136,20 @@ pub enum Step {
 
 /// Shared ordinary-question transition authority. The caller must hold the
 /// room row lock and validate the current generation and authorization.
-pub(crate) struct Transitions { reveal: Statement, next: Statement, start: Statement }
+pub(crate) struct Transitions { reveal: Statement, next: Statement, start: Statement, open_countdown: Statement }
 impl Transitions {
     pub(crate) fn attach(db: &mut Client) -> Result<Self, Error> {
-        Ok(Self { reveal: db.prepare(REVEAL)?, next: db.prepare(NEXT)?, start: db.prepare(START)? })
+        Ok(Self { reveal: db.prepare(REVEAL)?, next: db.prepare(NEXT)?, start: db.prepare(START)?, open_countdown: db.prepare(OPEN_COUNTDOWN)? })
     }
     pub(crate) fn apply(&self, tx: &mut postgres::Transaction<'_>, room: &str, phase: &str,
         generation: &str, index: i32, q: Value, now: i64) -> Result<Step, Error> {
         if !basic(&q) {
             return Ok(Step::Parked);
+        }
+        if phase == "countdown" {
+            let Some(s) = seconds(&q, "duration", 30, 10, 120) else { return Ok(Step::Parked); };
+            tx.execute(&self.open_countdown, &[&room, &(now + s * 1_000_000)])?;
+            return Ok(Step::NextQuestion);
         }
         if phase == "question" {
             let Some(s) = seconds(&q, "answer_duration", 8, 5, 30) else {
@@ -138,7 +158,7 @@ impl Transitions {
             tx.execute(&self.reveal, &[&room, &(now + s * 1_000_000), &now])?;
             return Ok(Step::Revealed);
         }
-        let Some(row) = tx.query_opt(&self.next, &[&room, &generation, &index])? else {
+        let Some(row) = tx.query_opt(&self.next, &[&room, &generation, &index, &q])? else {
             return Ok(Step::Parked);
         };
         let next: Value = row.get(1);
