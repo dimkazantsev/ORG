@@ -57,12 +57,12 @@ jobs:
           POSTGRES_DB: qwiz_geo_stand
           POSTGRES_PASSWORD: stand-test-only
         ports:
-          - 5432/tcp
+          - '55432:5432'
         options: >-
           --health-cmd "pg_isready -U postgres -d qwiz_geo_stand"
           --health-interval 5s --health-timeout 5s --health-retries 12
     env:
-      QWIZ_GEO_STAND_URL: postgresql://postgres:stand-test-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/qwiz_geo_stand
+      QWIZ_GEO_STAND_URL: postgresql://postgres:stand-test-only@127.0.0.1:55432/qwiz_geo_stand
     steps:
       - uses: actions/checkout@v4
       - name: Initialize disposable fixture only
