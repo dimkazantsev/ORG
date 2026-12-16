@@ -15,6 +15,7 @@ JOIN qwiz_round_stand.display d ON d.room=c.room
 JOIN qwiz_round_stand.rewind_questions q ON q.room=c.room AND q.question_index=$2
 JOIN qwiz_round_stand.ordinary_cards n ON n.room=c.room AND n.card=c.card+1
 WHERE c.room=$1::text::uuid AND c.kind='round' AND c.last_index=$2
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=c.room)
  AND q.question=$3 AND q.question->'round_index'=to_jsonb(c.card)
  AND (SELECT count(*) FROM qwiz_round_stand.ordinary_runs v WHERE v.room=c.room AND v.question_index BETWEEN 0 AND $2 AND v.closed_us IS NOT NULL)=$2::bigint+1
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=c.room AND a.question_index<=$2 AND a.answered_us IS NULL)
@@ -43,6 +44,8 @@ SELECT EXISTS(
  SELECT FROM qwiz_round_stand.rewind_rooms w
  JOIN qwiz_round_stand.rewind_questions q ON q.room=w.room AND q.question_index=$2
  WHERE w.room=$1::text::uuid AND w.external_effects_absent AND q.question=$3
+ AND $2>=0 AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=w.room AND c.kind='round' AND q.question->'round_index'=to_jsonb(c.card) AND $2 BETWEEN c.first_index AND c.last_index)
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=w.room AND a.question_index>$2)
  AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=w.room AND c.kind='finale')
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=w.room
   AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
