@@ -85,6 +85,7 @@ impl Rewind {
         }
         let target_index = index - 1;
         tx.execute(&self.reverse, &[&room, &target_index])?;
+        tx.execute("DELETE FROM qwiz_round_stand.ordinary_runs WHERE room=$1::text::uuid AND question_index >= $2", &[&room,&target_index])?;
         if !tx.query_one(&self.milestones, &[&room])?.get::<_, bool>(0) {
             // An already spent reward must prevent the *whole* operation.
             return Err(Error::LegacyDeck);
