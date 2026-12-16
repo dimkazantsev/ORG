@@ -74,7 +74,18 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        r.pause_remaining_us,
        CASE WHEN r.host AND NOT $5 AND EXISTS(SELECT FROM qwiz_round_stand.clock_rooms c WHERE c.room=r.id) THEN
          md5(jsonb_build_array(r.id,r.phase,r.generation,r.question_index,r.deadline_us,r.paused,r.pause_remaining_us,r.control_epoch)::text)
-       END
+       END,
+       (SELECT jsonb_build_object('type',CASE WHEN r.phase='intermission' THEN 'round_stats' ELSE 'round_intro' END,
+           'title',CASE WHEN r.phase='intermission' THEN 'Итоги раунда' ELSE c.title END,
+           'icon',c.icon,'settings',jsonb_build_object('stats_seconds',c.stats_seconds,'round_card',c.card,'lead_seconds',c.lead_seconds))
+        FROM qwiz_round_stand.ordinary_cards c WHERE c.room=r.id AND c.kind='round'
+          AND r.question->'round_index'=to_jsonb(c.card)),
+       (SELECT rr.payload FROM qwiz_round_stand.ordinary_round_results rr
+          WHERE rr.room=r.id AND r.question->'round_index'=to_jsonb(rr.card)),
+       (SELECT jsonb_build_object('type','finale','title',c.title,'sound',c.sound)
+          FROM qwiz_round_stand.ordinary_cards c WHERE c.room=r.id AND c.kind='finale' ORDER BY c.card DESC LIMIT 1),
+       (SELECT fr.payload FROM qwiz_round_stand.ordinary_final_results fr WHERE fr.room=r.id),
+       r.countdown_seconds
 FROM scope r CROSS JOIN team_rows
 "#;
 
@@ -116,9 +127,9 @@ impl View {
         let memory: Option<i64> = row.get(14);
         let kind = q["kind"].as_str().unwrap_or("single");
         if !supported(kind)
-            || !matches!(phase, "question" | "result" | "countdown")
+            || !matches!(phase, "question" | "result" | "countdown" | "intermission" | "finished")
             || paused && row.get::<_, Option<i64>>(25).is_none()
-            || !paused && deadline.is_none_or(|d| d <= now)
+            || phase != "finished" && !paused && deadline.is_none_or(|d| d <= now)
             || cinema.is_some()
             || memory.is_some()
             || !q["flag_memory"].is_null()
@@ -129,6 +140,26 @@ impl View {
             return Err(Error::Legacy);
         }
         let result = phase == "result";
+        let stats = phase == "intermission";
+        let finished = phase == "finished";
+        let mut activity: Option<Value> = if finished { row.get(29) } else if stats || phase == "countdown" { row.get(27) } else { None };
+        let mut round_results: Option<Value> = if stats { row.get(28) } else { None };
+        let final_results: Option<Value> = if finished { row.get(30) } else { None };
+        if (stats && (activity.is_none() || round_results.is_none())) ||
+            (finished && (activity.is_none() || final_results.is_none())) {
+            return Err(Error::Legacy);
+        }
+        // The projector is aggregate-only, including cached round summaries.
+        if projector {
+            if let Some(Value::Object(r)) = round_results.as_mut() {
+                r.remove("players");
+                r.remove("player_unit");
+            }
+        }
+        let disclosed = result || stats || finished;
+        if phase == "countdown" && activity.is_none() {
+            activity=Some(json!({"type":"round_intro","title":q["topic"].as_str().unwrap_or("Раунд")}));
+        }
         let mut safe_question = question_view(&q, kind);
         if phase == "countdown" {
             // Keep only already sanitized intro metadata, no prompt or options.
@@ -136,6 +167,7 @@ impl View {
                 obj.retain(|k, _| matches!(k.as_str(), "round_index" | "topic" | "round_sound"));
             }
         }
+        if stats || finished { safe_question=Value::Null; }
         let reveal = if result {
             answer_view(&q, kind)?
         } else {
@@ -145,19 +177,22 @@ impl View {
         let blind: Option<Vec<i32>> = row.get(16);
         let raw: Value = row.get(21);
         let raw = raw.as_array().ok_or(Error::Legacy)?;
-        let show_metrics = projector || host || result;
-        let metrics: Vec<_> = raw
+        let show_metrics = projector || host || disclosed;
+        let mut metrics: Vec<_> = raw
             .iter()
             .filter(|_| show_metrics)
             .map(|t| {
                 json!({
                    "id":t["id"],"name":t["name"],"position":t["position"],
-                   "score":if result{t["score"].clone()}else{Value::Null},
+                   "score":if disclosed{t["score"].clone()}else{Value::Null},
                    "members":t["players"],"answered":t["answered"],
-                   "correct":if result{t["correct"].clone()}else{Value::Null},
+                   "correct":if disclosed{t["correct"].clone()}else{Value::Null},
                 })
             })
             .collect();
+        if let Some(f)=final_results.as_ref(){
+            metrics=f["teams"].as_array().ok_or(Error::Legacy)?.clone();
+        }
         let teams: Vec<_> = raw
             .iter()
             .map(|t| {
@@ -166,13 +201,13 @@ impl View {
             })
             .collect();
         let ends: Option<Value> = row.get(24);
-        let base_duration = if phase == "countdown" { 5 } else if result {
+        let base_duration = if phase == "countdown" { i64::from(row.get::<_,i32>(31)) } else if stats { int(&activity.as_ref().ok_or(Error::Legacy)?["settings"]["stats_seconds"],7) } else if finished { 0 } else if result {
             int(&q["answer_duration"], 8).clamp(5, 30)
         } else {
             int(&q["duration"], 30).clamp(10, 120)
         };
         let duration = (base_duration
-            - if !result && !projector && !host {
+            - if phase == "question" && !projector && !host {
                 i64::from(cut)
             } else {
                 0
@@ -180,7 +215,7 @@ impl View {
         .max(1);
         let common = json!({"code":row.get::<_,&str>(1),"title":row.get::<_,&str>(2),"phase":phase,
           "index":row.get::<_,i32>(4),"total":row.get::<_,i32>(5),"server_now":row.get::<_,Value>(10),
-          "ends_at":ends,"duration":duration,"question":safe_question,"activity":null,"round_results":null,
+          "ends_at":ends,"duration":duration,"question":safe_question,"activity":activity,"round_results":round_results,
           "paused":paused,"_transition":{"action":"none"}});
         let mut frame = common.as_object().cloned().ok_or(Error::Invalid)?;
         if !projector && !host && row.get::<_, Option<Value>>(20).is_none() {
@@ -198,7 +233,7 @@ impl View {
               "eligible":row.get::<_,bool>(19),"me":row.get::<_,Option<Value>>(20),
               "teams":teams,"players":row.get::<_,Value>(22),
               "answers_count":row.get::<_,i64>(17),"has_answer":row.get::<_,bool>(18),
-              "public_stats":{"teams":metrics,"players":[],"question_stats":[]}});
+              "public_stats":{"teams":metrics,"players":final_results.as_ref().map(|f|f["players"].clone()).unwrap_or(json!([])),"question_stats":[]}});
             frame.extend(private.as_object().cloned().ok_or(Error::Invalid)?);
             if host {
                 if let Some(revision) = row.get::<_, Option<String>>(26) {
