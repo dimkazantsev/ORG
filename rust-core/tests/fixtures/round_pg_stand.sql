@@ -117,3 +117,27 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.rewind_achievements(
  FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.rewind_wallets(room,team)
 );
 CREATE INDEX IF NOT EXISTS rewind_answers_range ON qwiz_round_stand.answers(room,question_index);
+
+-- Opt-in timeline for basic ordinary cards. Unported activity types cannot
+-- be admitted here. Saved questions and all rows are synthetic stand data.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
+ room uuid NOT NULL REFERENCES qwiz_round_stand.rewind_rooms(room),
+ card int NOT NULL CHECK(card BETWEEN 0 AND 100000),
+ kind text NOT NULL CHECK(kind IN ('round','finale')),
+ title text NOT NULL, icon text NOT NULL DEFAULT 'round',
+ first_index int, last_index int,
+ stats_seconds int NOT NULL DEFAULT 7 CHECK(stats_seconds BETWEEN 5 AND 10),
+ lead_seconds int NOT NULL DEFAULT 5 CHECK(lead_seconds BETWEEN 1 AND 5),
+ sound text NOT NULL DEFAULT 'fanfare',
+ PRIMARY KEY(room,card),
+ CHECK((kind='round' AND first_index IS NOT NULL AND last_index IS NOT NULL AND first_index>=0 AND last_index>=first_index)
+ OR (kind='finale' AND first_index IS NULL AND last_index IS NULL))
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_round_results(
+ room uuid NOT NULL,card int NOT NULL,payload jsonb NOT NULL,
+ PRIMARY KEY(room,card),FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_final_results(
+ room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rewind_rooms(room),
+ payload jsonb NOT NULL
+);
