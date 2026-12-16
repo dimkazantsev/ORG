@@ -2,7 +2,7 @@
 /* Consent and local measurement only. Nothing here records, uploads or replays audio. */
 globalThis.QwizNoiseMic=(()=>{
  const defaultModule=new URL('./noise-meter-worklet.js?v=noise-live-v5',document.currentScript?.src||location.href).href;
- function create({onSample=()=>{},onState=()=>{},moduleUrl=defaultModule,media=navigator.mediaDevices,
+ function create({onSample=()=>{},onState=()=>{},moduleUrl=defaultModule,rustModule=null,media=navigator.mediaDevices,
   Audio=globalThis.AudioContext||globalThis.webkitAudioContext,Node=globalThis.AudioWorkletNode,doc=document}={}){
   let generation=0,active=null,status='off';
   function report(s){status=s;onState(s);}
@@ -43,7 +43,13 @@ globalThis.QwizNoiseMic=(()=>{
     for(const t of stream.getAudioTracks())t.addEventListener?.('ended',p.end,{once:true});
     await p.audio.audioWorklet.addModule(moduleUrl);
     if(id!==generation)return false;
-    p.node=new Node(p.audio,'qwiz-quiet-power',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
+    const nodeOptions={numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]};
+    // Some browsers cannot clone a compiled WASM module into the worklet.
+    // Keep the existing microphone path available in that case.
+    if(rustModule){
+     try{p.node=new Node(p.audio,'qwiz-quiet-power',{...nodeOptions,processorOptions:{rustModule}});}
+     catch{p.node=new Node(p.audio,'qwiz-quiet-power',nodeOptions);}
+    }else p.node=new Node(p.audio,'qwiz-quiet-power',nodeOptions);
     p.source=p.audio.createMediaStreamSource(stream);
     const anchor=performance.now()-p.audio.currentTime*1000;
     p.node.port.onmessage=({data})=>{
