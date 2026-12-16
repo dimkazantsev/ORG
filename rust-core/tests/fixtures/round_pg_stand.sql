@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.display(
  title text NOT NULL,total int NOT NULL CHECK(total>0),owner_id text NOT NULL,show_projector bool NOT NULL DEFAULT false,
  pause_remaining_us bigint CHECK(pause_remaining_us>=0)
 );
+-- Monotonic host-command revision (stand only; no production migration).
+ALTER TABLE qwiz_round_stand.display ADD COLUMN IF NOT EXISTS control_epoch bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.team_display(
  room uuid NOT NULL,id bigint NOT NULL,public_id uuid NOT NULL,position int NOT NULL,name text NOT NULL,
  PRIMARY KEY(room,id), UNIQUE(room,position), UNIQUE(room,public_id),
