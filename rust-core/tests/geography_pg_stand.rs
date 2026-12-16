@@ -61,6 +61,8 @@ fn bootstrap() -> Client {
         .unwrap();
     db.batch_execute(include_str!("fixtures/geo_phase_pg.sql"))
         .unwrap();
+    db.batch_execute(include_str!("fixtures/round_pg_stand.sql"))
+        .unwrap();
     Adapter::attach(&mut db).unwrap();
     db.batch_execute(
         "TRUNCATE qwiz_geo_stand.import_player_alias,qwiz_geo_stand.room_build_snapshot,qwiz_geo_stand.saved_geo_decks,qwiz_geo_stand.host_owners,qwiz_geo_stand.host_admins,qwiz_geo_stand.room_alias,qwiz_geo_stand.runtime_phase_events,qwiz_geo_stand.runtime_rooms,qwiz_geo_stand.stage_links,qwiz_geo_stand.stage_transitions,qwiz_geo_stand.projection_meta,qwiz_geo_stand.finish_gate,qwiz_geo_stand.player_access,qwiz_geo_stand.auth_sessions,qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\

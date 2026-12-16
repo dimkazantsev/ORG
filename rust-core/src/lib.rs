@@ -182,3 +182,6 @@ pub mod geo_stage_import;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
 pub mod geo_phase_feed;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
+mod ordinary_pg_stand;

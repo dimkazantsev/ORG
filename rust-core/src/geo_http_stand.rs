@@ -2,6 +2,7 @@
 mod jwt;
 mod rpc;
 use crate::geo_pg_stand::{Adapter, Error as DbError, QuestionContext, RpcPlay, Submission};
+use crate::ordinary_pg_stand::{Error as RoundError, Submission as RoundSubmission};
 use axum::{
     body::to_bytes,
     extract::{Request, State},
@@ -57,6 +58,10 @@ enum Call {
         selector: String,
         revision: Option<String>,
     },
+    Ordinary {
+        room: String,
+        payload: serde_json::Value,
+    },
     Projection {
         code: String,
     },
@@ -86,6 +91,10 @@ enum Problem {
     MediaType,
     Precondition,
     Busy,
+    RoundClosed,
+    RoundFlag,
+    RoundTimeFog,
+    RoundDuplicate,
     Stale,
     StaleControl,
     Conflict,
@@ -105,6 +114,22 @@ impl From<DbError> for Problem {
         }
     }
 }
+impl From<RoundError> for Problem {
+    fn from(e: RoundError) -> Self {
+        match e {
+            RoundError::Database => Self::Database,
+            RoundError::Denied | RoundError::Ineligible => Self::Denied,
+            RoundError::Closed => Self::RoundClosed,
+            RoundError::Stale => Self::Stale,
+            RoundError::Legacy => Self::Legacy,
+            RoundError::Invalid => Self::Input,
+            RoundError::FlagLocked => Self::RoundFlag,
+            RoundError::TimeFog => Self::RoundTimeFog,
+            RoundError::Duplicate => Self::RoundDuplicate,
+        }
+    }
+}
+
 fn response(status: StatusCode, value: serde_json::Value) -> Response {
     let mut r = (status, Json(value)).into_response();
     r.headers_mut()
@@ -121,6 +146,10 @@ fn failure(problem: Problem) -> Response {
         MediaType => (415, "json_required"),
         Precondition => (428, "phase_context_required"),
         Busy => (503, "stand_busy"),
+        RoundClosed => (409, "round_closed"),
+        RoundFlag => (409, "flag_memory_opening"),
+        RoundTimeFog => (409, "time_fog_expired"),
+        RoundDuplicate => (409, "answer_already_accepted"),
         Stale => (409, "stale_question"),
         StaleControl => (409, "stale_control_revision"),
         Conflict => (409, "request_id_conflict"),
@@ -274,6 +303,19 @@ fn dispatch(
                 replayed: None,
                 tag: read.context.map(|c| rpc::tag(&room, c)),
             });
+        }
+        Call::Ordinary { room, payload } => {
+            return Ok(Reply {
+                value: api.ordinary_rpc(RoundSubmission {
+                    sub: &who.sub,
+                    sid: &who.session_id,
+                    expiry: who.exp,
+                    public_room: &room,
+                    answer: &payload,
+                })?,
+                replayed: None,
+                tag: None,
+            })
         }
         Call::Host { selector, revision } => {
             return Ok(Reply {

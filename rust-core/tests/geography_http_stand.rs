@@ -893,3 +893,132 @@ async fn imported_room_http_burst_records_accepted_and_busy_without_retries() {
     server.await.unwrap().unwrap();
     server2.await.unwrap().unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn ordinary_rpc_preserves_acceptance_roles_and_one_atomic_reveal() {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_micros() as i64;
+    let roles = [
+        (SUB, run_sid(stamp, 1), 1_i64),
+        (DEVICE, run_sid(stamp, 2), 1),
+        ("d4444444-4444-4444-8444-444444444444", run_sid(stamp, 3), 2),
+        ("e5555555-5555-4555-8555-555555555555", run_sid(stamp, 4), 3),
+    ];
+    let ids = roles.clone();
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        db.batch_execute(include_str!("fixtures/round_pg_stand.sql")).unwrap();
+        for (subject,sid,_) in ids {
+            db.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[&sid,&subject]).unwrap();
+        }
+    }).await.unwrap();
+    let k = key();
+    let tokens: Vec<_> = roles
+        .iter()
+        .map(|(subject, sid, _)| {
+            let mut c = claims();
+            c["sub"] = json!(subject);
+            c["session_id"] = json!(sid);
+            sign(&k, &c, "stand-1")
+        })
+        .collect();
+    let cache = std::sync::Arc::new(
+        KeyCache::new(
+            ISS,
+            &snapshot(now() - 1, &k, "stand-1"),
+            Duration::from_secs(120),
+        )
+        .unwrap(),
+    );
+    let api = bind(cache, config(), 0, 4).await.unwrap();
+    let addr = api.address().unwrap();
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(api.serve(async {
+        let _ = shutdown.await;
+    }));
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let seed=|db:&mut postgres::Client,id:u32,q:Value|{
+            let room=run_sid(stamp,id);
+            let mut tx=db.transaction().unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question)
+                VALUES($1::text::uuid,'question','visit-a',5,(extract(epoch FROM clock_timestamp())*1000000)::bigint+40000000,$2)",
+                &[&room,&q]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.teams(room,id) VALUES($1::text::uuid,1),($1::text::uuid,2)",&[&room]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible)
+                VALUES($1::text::uuid,1,1,true),($1::text::uuid,2,2,true),($1::text::uuid,3,2,false)",&[&room]).unwrap();
+            for (uid,_,slot) in &roles {
+                tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,$3)",&[&room,&uid,&slot]).unwrap();
+            }
+            tx.commit().unwrap();
+            room
+        };
+        let post=|room:&str,i:usize,payload:Value|
+            rpc_wire(addr,"qwiz_submit_answer",Some(&tokens[i]),&[],json!({"p_room":room,"p_payload":payload}));
+        let guarded=|mut v:Value|{
+            v["expected_question_generation"]=json!("visit-a");
+            v["expected_question_index"]=json!(5);v
+        };
+        let room=seed(&mut db,91,json!({"kind":"single","options":["A","B"],"correct":1,"answer_duration":6}));
+        let choice=guarded(json!({"index":1}));
+        assert_eq!(post(&room,0,json!({"index":1})).2["error"],"legacy_path_required");
+        assert_eq!(post(&room,3,choice.clone()).0,403);
+        let mut stale=choice.clone();stale["expected_question_generation"]=json!("old");
+        assert_eq!(post(&room,0,stale).2["error"],"stale_question");
+        let mut huge=choice.clone();huge["ignored_string"]=json!("a".repeat(5000));
+        assert_eq!(post(&room,0,huge).0,400);
+        db.execute("UPDATE qwiz_round_stand.rooms SET paused=true WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(post(&room,0,choice.clone()).2["error"],"round_closed");
+        db.execute("UPDATE qwiz_round_stand.rooms SET paused=false,flag_unlock_us=deadline_us WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(post(&room,0,choice.clone()).2["error"],"flag_memory_opening");
+        db.execute("UPDATE qwiz_round_stand.rooms SET flag_unlock_us=NULL WHERE id=$1::text::uuid",&[&room]).unwrap();
+        db.execute("UPDATE qwiz_round_stand.players SET blind_indices=ARRAY[0] WHERE room=$1::text::uuid AND id=1",&[&room]).unwrap();
+        assert_eq!(post(&room,0,choice.clone()).0,400);
+        db.execute("UPDATE qwiz_round_stand.players SET blind_indices=NULL WHERE room=$1::text::uuid AND id=1",&[&room]).unwrap();
+        let pair=std::thread::scope(|s|{
+            let a=s.spawn(||post(&room,0,choice.clone()));
+            let b=s.spawn(||post(&room,1,choice.clone()));
+            [a.join().unwrap(),b.join().unwrap()]
+        });
+        assert_eq!(pair.iter().filter(|r|r.2==json!({"accepted":true})).count(),1);
+        assert_eq!(pair.iter().filter(|r|r.2["error"]=="answer_already_accepted").count(),1);
+        let phase=|db:&mut postgres::Client,room:&str|db.query_one(
+            "SELECT phase FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get::<_,String>(0);
+        assert_eq!(phase(&mut db,&room),"question");
+        assert_eq!(post(&room,2,guarded(json!({"index":0}))).2,json!({"accepted":true}));
+        assert_eq!(phase(&mut db,&room),"result");
+        let row=db.query_one("SELECT (SELECT sum(score) FROM qwiz_round_stand.teams WHERE room=$1::text::uuid),
+           (SELECT count(*) FROM qwiz_round_stand.answers WHERE room=$1::text::uuid),
+           (SELECT count(*) FROM qwiz_round_stand.phase_events WHERE room=$1::text::uuid),
+           (SELECT response FROM qwiz_round_stand.answers WHERE room=$1::text::uuid AND player=1)",&[&room]).unwrap();
+        assert_eq!((row.get::<_,i64>(0),row.get::<_,i64>(1),row.get::<_,i64>(2)),(10,2,1));
+        assert_eq!(row.get::<_,Value>(3),json!({"index":1}));
+        for (i,(question,answer,points)) in [
+            (json!({"kind":"poll","options":["A","B"]}),json!({"index":1}),0),
+            (json!({"kind":"multi","options":["A","B"],"solution":{"correct_indices":[0,1]}}),json!({"indices":[1,0,0]}),10),
+            (json!({"kind":"text","solution":{"answer":"other","alternatives":["  ПЕРВЫЙ  вариант "]}}),json!({"text":"Первый  ВАРИАНТ"}),10),
+            (json!({"kind":"number","solution":{"answer":"12.300","tolerance":"0.001"}}),json!({"text":"12,301"}),10),
+            (json!({"kind":"match","options":["A","B"],"solution":{"matches":[" one ","TWO"]}}),json!({"items":["ONE","two"]}),10),
+            (json!({"kind":"sequence","options":["A","B"],"flag_assembly":{"colors":{"a1":"blue","b1":"red","a2":"blue","b2":"red"}},
+                "solution":{"order":["a1","b1"]}}),json!({"items":["a2","b2"]}),10),
+        ].into_iter().enumerate(){
+            let r=seed(&mut db,100+i as u32,question);
+            assert_eq!(post(&r,0,guarded(answer)).2,json!({"accepted":true}));
+            let committed=db.query_one("SELECT points FROM qwiz_round_stand.answers WHERE room=$1::text::uuid",&[&r]).unwrap().get::<_,i32>(0);
+            assert_eq!(committed,points,"variant {i}");
+        }
+        let fog=seed(&mut db,110,json!({"kind":"single","options":["A","B"],"correct":0}));
+        db.execute("UPDATE qwiz_round_stand.players SET cut_seconds=50 WHERE room=$1::text::uuid AND id=2",&[&fog]).unwrap();
+        assert_eq!(post(&fog,2,guarded(json!({"index":0}))).2["error"],"time_fog_expired");
+        assert_eq!(post(&fog,0,guarded(json!({"index":0}))).2,json!({"accepted":true}));
+        assert_eq!(phase(&mut db,&fog),"result");
+        let map=seed(&mut db,111,json!({"kind":"hotspot","solution":{"x":1,"y":1,"radius":4}}));
+        assert_eq!(post(&map,0,guarded(json!({"x":1.2345,"y":2}))).2["error"],"legacy_path_required");
+        assert_eq!(phase(&mut db,&map),"question");
+    }).await.unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+}

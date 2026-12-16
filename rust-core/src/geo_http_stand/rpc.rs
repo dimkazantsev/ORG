@@ -32,6 +32,13 @@ struct Control {
     p_revision: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ordinary {
+    p_room: String,
+    p_payload: serde_json::Value,
+}
+
 pub(super) fn tag(room: &str, c: QuestionContext) -> HeaderValue {
     HeaderValue::from_str(&format!(
         "\"qg:{room}:{}:{}:{}\"",
@@ -125,6 +132,28 @@ pub(super) async fn handle(
             }
         };
         return queue(&g, call, Some(identity)).await;
+    }
+    if method == "qwiz_submit_answer" {
+        let identity = match authenticate(&g, &parts.headers) {
+            Ok(v) => v,
+            Err(e) => return failure(e),
+        };
+        let input: Ordinary = match body_json(&parts.headers, body).await {
+            Ok(v) => v,
+            Err(e) => return failure(e),
+        };
+        if !jwt::uuid(&input.p_room) {
+            return failure(Problem::Input);
+        }
+        return queue(
+            &g,
+            Call::Ordinary {
+                room: input.p_room,
+                payload: input.p_payload,
+            },
+            Some(identity),
+        )
+        .await;
     }
     if method != "qwiz_geo_read" && method != "qwiz_geo_play" {
         return super::response(

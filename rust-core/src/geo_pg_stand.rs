@@ -41,6 +41,8 @@ pub struct Adapter<'a> {
     receipt: Statement,
     #[cfg(feature = "http-stand")]
     verified: (Statement, Statement, Statement, Statement, Statement),
+    #[cfg(feature = "http-stand")]
+    ordinary: Option<crate::ordinary_pg_stand::Ordinary>,
     write: Statement,
     write_finish: Statement,
     close_stage: Statement,
@@ -382,6 +384,8 @@ impl<'a> Adapter<'a> {
         #[cfg(feature = "http-stand")]
         let verified = (db.prepare(AUTH_VERIFIED)?, db.prepare(PEEK_VERIFIED)?, db.prepare(&auth_for_uuid())?, db.prepare(&read_for_uuid())?,
             db.prepare(&format!("{PROJECT} AND g.generation>0 AND EXISTS (SELECT FROM qwiz_geo_stand.room_alias z WHERE z.room=g.id)"))?);
+        #[cfg(feature = "http-stand")]
+        let ordinary = crate::ordinary_pg_stand::Ordinary::attach(db)?;
         let write = db.prepare(WRITE)?;
         let write_finish = db.prepare(&format!(
             "{}{FINISH_WRITE_TAIL}",
@@ -401,6 +405,8 @@ impl<'a> Adapter<'a> {
             advance,
             #[cfg(feature = "http-stand")]
             verified,
+            #[cfg(feature = "http-stand")]
+            ordinary,
         })
     }
 
@@ -479,6 +485,17 @@ impl<'a> Adapter<'a> {
             },
             context.generation,
         )
+    }
+
+    #[cfg(feature = "http-stand")]
+    pub(super) fn ordinary_rpc(
+        &mut self,
+        a: crate::ordinary_pg_stand::Submission<'_>,
+    ) -> Result<Value, crate::ordinary_pg_stand::Error> {
+        self.ordinary
+            .as_ref()
+            .ok_or(crate::ordinary_pg_stand::Error::Legacy)?
+            .submit(self.db, a)
     }
 
     #[cfg(feature = "http-stand")]
