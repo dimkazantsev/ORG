@@ -1467,6 +1467,8 @@ async fn ordinary_round_statistics_and_finale_are_atomic_and_role_filtered() {
             tx.execute("INSERT INTO qwiz_round_stand.rewind_questions VALUES($1::text::uuid,$2,$3)",&[&r,&(i as i32),q]).unwrap();
         }
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title,first_index,last_index,stats_seconds,lead_seconds) VALUES($1::text::uuid,0,'round','First round',0,0,6,5),($1::text::uuid,1,'round','Second round',1,1,9,3),($1::text::uuid,2,'finale','Final screen',NULL,NULL,7,5)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds) SELECT id,0,generation,deadline_us-60000000,60 FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_run_members SELECT room,0,id,team FROM qwiz_round_stand.players WHERE room=$1::text::uuid",&[&r]).unwrap();
         tx.commit().unwrap();
     }).await.unwrap();
     let k=key();
@@ -1501,6 +1503,8 @@ async fn ordinary_round_statistics_and_finale_are_atomic_and_role_filtered() {
         assert_eq!(stats["round_results"]["teams"][0]["total_score"],30);
         assert_eq!(stats["round_results"]["players"][0]["score"],10);
         assert_eq!(stats["round_results"]["players"][1]["score"],0);
+        assert_eq!(stats["public_stats"]["players"][0]["score"],10);
+        assert!(stats["public_stats"]["teams"][0]["mean_seconds"].is_number());
         assert_eq!(read(1).2["round_results"],stats["round_results"]);
         let screen=public().2;
         assert!(screen["round_results"].get("players").is_none());
@@ -1546,6 +1550,11 @@ async fn ordinary_round_statistics_and_finale_are_atomic_and_role_filtered() {
         assert_eq!(read(2).2["phase"],"finished");
         let screen=public().2;
         assert_eq!(screen["teams"][0]["score"],60);
+        assert_eq!(screen["question_stats"].as_array().unwrap().len(),2);
+        assert_eq!(screen["question_stats"][0]["participants"],2);
+        assert_eq!(screen["question_stats"][0]["correct_rate"],50.0);
+        assert_eq!(screen["question_stats"][1]["correct_rate"],100.0);
+        assert_eq!(final_state["public_stats"]["question_stats"],screen["question_stats"]);
         assert!(screen.get("players").is_none());
         assert!(screen.get("answer").is_none());
         assert_eq!(public().2["teams"],screen["teams"]);
