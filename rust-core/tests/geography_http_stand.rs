@@ -651,3 +651,113 @@ async fn checked_host_next_restores_saved_build_and_decks() {
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires disposable PostgreSQL plus Node / Playwright browsers"]
+async fn browser_roles_use_live_rust_stand_without_new_gameplay_calls() {
+    let room = tokio::task::spawn_blocking(seed).await.unwrap();
+    let host_id = run_sid(room, 30);
+    let host_sid = run_sid(room, 31);
+    let uuid = run_sid(room, 9);
+    let code = format!("{:08X}", room & 0xffff_ffff);
+    let (host_db, host_se, public, short) = (
+        host_id.clone(),
+        host_sid.clone(),
+        uuid.clone(),
+        code.clone(),
+    );
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let settings=json!({"arcade_mode":"russia_map","geo_modes":["capital"],"geo_count":2,"seconds":45,"stats_seconds":6,"arcade_seconds":120});
+        let phase=json!({"Intermission":{"card":6,"title":"Карта России","kind":"card_intro",
+            "settings":{"queued_kind":"round","queued_settings":settings,"lead_seconds":10}}});
+        let mut tasks=Vec::new();
+        for i in 0..2u32 {
+            let yes=format!("{:032x}",i*2+1);
+            let no=format!("{:032x}",i*2+2);
+            tasks.push(json!({"mode":"capital","region":"r_a","answer":yes,"name":"Тестовый регион","capital":"Верный",
+                "district":"North","region_type":"region","flag":null,
+                "options":[{"id":yes,"text":"Верный"},{"id":no,"text":"Неверный"}]}));
+        }
+        let deck=json!(tasks);
+        let mut cards=vec![json!({"type":"break","title":"Break","settings":{}});6];
+        cards.push(json!({"type":"round","title":"Карта России","settings":settings}));
+        cards.push(json!({"type":"finale","title":"Finale","settings":{}}));
+        let mut tx=db.transaction().unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.room_alias VALUES($1::text::uuid,$2)",&[&public,&room]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.projection_meta VALUES($1,$2,'intermission','','Map',2)",&[&short,&room]).unwrap();
+        tx.execute("UPDATE qwiz_geo_stand.rooms SET generation=101,accepting=false WHERE id=$1",&[&room]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.runtime_rooms(id,generation,phase,timeline,question_index,entered_us,deadline_us,bound)
+            SELECT id,generation,$2,'[]'::jsonb,0,0,deadline_us,true FROM qwiz_geo_stand.rooms WHERE id=$1",&[&room,&phase]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.room_build_snapshot VALUES($1,$2::text::uuid,$3)",&[&room,&run_sid(room,8),&json!(cards)]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '20 min')",&[&host_se,&host_db]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.host_owners VALUES($1,$2)",&[&room,&host_db]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&host_db]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.memberships(room,subject,player,team) VALUES($1::bigint,$1::bigint+1,2,1)",&[&room]).unwrap();
+        tx.execute("UPDATE qwiz_geo_stand.player_access SET player_subject=$1::bigint+1 WHERE room=$1::bigint AND user_id=$2",&[&room,&DEVICE]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.saved_geo_decks VALUES($1,6,1,$2),($1,6,2,$2)",&[&room,&deck]).unwrap();
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k = key();
+    let token = |sub: &str, sid: &str| {
+        let mut c = claims();
+        c["sub"] = json!(sub);
+        c["session_id"] = json!(sid);
+        sign(&k, &c, "stand-1")
+    };
+    let cache = std::sync::Arc::new(
+        KeyCache::new(
+            ISS,
+            &snapshot(now() - 1, &k, "stand-1"),
+            Duration::from_secs(120),
+        )
+        .unwrap(),
+    );
+    let api = bind(cache, config(), 0, 4).await.unwrap();
+    let addr = api.address().unwrap();
+    let fixture = json!({"room":uuid,"code":code,"rust":format!("http://{addr}"),
+        "host":token(&host_id,&host_sid),"a":token(SUB,&run_sid(room,1)),"b":token(DEVICE,&run_sid(room,2))});
+    let (send, stop) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(api.serve(async {
+        let _ = stop.await;
+    }));
+    let result = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node")
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/geo-stand-e2e.mjs"))
+            .env_remove(URL)
+            .env("QWIZ_BROWSER_FIXTURE", fixture.to_string())
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    send.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    println!("{}", String::from_utf8_lossy(&result.stdout));
+    tokio::task::spawn_blocking(move || {
+        let mut db = config().connect(postgres::NoTls).unwrap();
+        let row = db
+            .query_one(
+                "SELECT (SELECT score FROM qwiz_geo_stand.teams WHERE room=$1),
+           (SELECT count(*) FROM qwiz_geo_stand.receipts WHERE room=$1 AND generation=102),
+           (SELECT phase='\"Finished\"'::jsonb FROM qwiz_geo_stand.runtime_rooms WHERE id=$1)",
+                &[&room],
+            )
+            .unwrap();
+        assert_eq!(
+            (
+                row.get::<_, i32>(0),
+                row.get::<_, i64>(1),
+                row.get::<_, bool>(2)
+            ),
+            (40, 4, true)
+        );
+    })
+    .await
+    .unwrap();
+}

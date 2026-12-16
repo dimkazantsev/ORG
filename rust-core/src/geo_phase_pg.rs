@@ -120,7 +120,7 @@ SELECT a.phase->'Intermission',a.question_index,
   CASE WHEN a.phase#>>'{Intermission,kind}'='round_stats'
        THEN b.timeline->((a.phase#>>'{Intermission,card}')::int+1) END,
   a.id,a.generation, a.paused,a.host_steps,
-  md5(concat_ws('|',z.public_id,a.generation,a.entered_us,a.deadline_us,a.paused,a.host_steps)) AS revision
+  md5(concat_ws('|',z.public_id,a.generation,a.entered_us,a.deadline_us,a.paused,a.host_steps)) AS revision,a.phase
 FROM qwiz_geo_stand.room_alias z
 JOIN qwiz_geo_stand.runtime_rooms a ON a.id=z.room AND a.bound
 JOIN qwiz_geo_stand.room_build_snapshot b ON b.room=a.id
@@ -426,13 +426,16 @@ pub(crate) fn host_state(db: &mut Client, who: Host<'_>, code: &str) -> Result<V
     let row = db
         .query_opt(&s, &[&who.sid, &who.sub, &who.expiry, &code])?
         .ok_or(Error::Denied)?;
-    let phase = if row.get::<_, Option<Value>>(0).is_some() {
-        "intermission"
-    } else {
-        return Err(Error::LegacyDeck);
+    let phase: Phase = serde_json::from_value(row.get(9)).map_err(|_| Error::InvalidInput)?;
+    let activity = match &phase {
+        Phase::Intermission(a) => {
+            serde_json::json!({"title":a.title,"type":a.kind,"card_position":a.card,"settings":a.settings})
+        }
+        _ => Value::Null,
     };
     Ok(
-        serde_json::json!({"host":true,"phase":phase,"paused":row.get::<_,bool>(6),"control_revision":row.get::<_,String>(8)}),
+        serde_json::json!({"host":true,"phase":phase_name(&phase),"activity":activity,
+        "paused":row.get::<_,bool>(6),"control_revision":row.get::<_,String>(8)}),
     )
 }
 

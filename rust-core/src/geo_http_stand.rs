@@ -220,17 +220,38 @@ fn dispatch(
             context,
             id,
             answer,
-        } => api.submit_rpc(
-            &who.sub,
-            &who.session_id,
-            who.exp,
-            RpcPlay {
-                room: &room,
-                context,
-                request_id: id,
-                answer: answer.as_deref(),
-            },
-        )?,
+        } => {
+            let ok = api.submit_rpc(
+                &who.sub,
+                &who.session_id,
+                who.exp,
+                RpcPlay {
+                    room: &room,
+                    context,
+                    request_id: id,
+                    answer: answer.as_deref(),
+                },
+            )?;
+            // The renderer can immediately show the next question from
+            // this response. Carry its context without adding a read.
+            // A historical retry must never advertise an old visit.
+            let tag = if !ok.replayed
+                && ok.response["open"] == true
+                && ok.response["finished"] == false
+            {
+                ok.response["index"]
+                    .as_i64()
+                    .and_then(|i| i32::try_from(i).ok())
+                    .map(|index| rpc::tag(&room, QuestionContext { index, ..context }))
+            } else {
+                None
+            };
+            return Ok(Reply {
+                value: ok.response,
+                replayed: Some(ok.replayed),
+                tag,
+            });
+        }
         Call::Read { room } => {
             let read = api.read_rpc(&who.sub, &who.session_id, who.exp, &room)?;
             return Ok(Reply {
