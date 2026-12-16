@@ -10,6 +10,7 @@ pub enum Error {
     WrongDatabase,
     Denied,
     InvalidInput,
+    AdmissionClosed,
     Stale,
     StaleControl,
     Conflict,

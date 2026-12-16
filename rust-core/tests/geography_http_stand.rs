@@ -716,12 +716,47 @@ async fn browser_roles_use_live_rust_stand_without_new_gameplay_calls() {
         let _ = stop.await;
     }));
     let result = tokio::task::spawn_blocking(move || {
-        std::process::Command::new("node")
+        use qwiz_core::geo_phase_feed::PhaseFeed;
+        use std::process::{Command, Stdio};
+        let mut db = config().connect(postgres::NoTls).unwrap();
+        db.batch_execute(include_str!("fixtures/geo_phase_feed.sql"))
+            .unwrap();
+        let mut feed = PhaseFeed::listen(&mut db, room, 1).unwrap();
+        let mut child = Command::new("node")
             .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/geo-stand-e2e.mjs"))
             .env_remove(URL)
             .env("QWIZ_BROWSER_FIXTURE", fixture.to_string())
-            .output()
-            .unwrap()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(35);
+        let mut relayed = Vec::new();
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                child.kill().ok();
+                break;
+            }
+            if let Some(hint) = feed.next(Duration::from_millis(80)).unwrap() {
+                let line = serde_json::to_string(&hint).unwrap();
+                if writeln!(input, "{line}").is_err() {
+                    break;
+                }
+                input.flush().unwrap();
+                relayed.push(hint.generation);
+            }
+        }
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        if output.status.success() {
+            assert_eq!(relayed, [2, 3, 4]);
+        }
+        output
     })
     .await
     .unwrap();
@@ -751,6 +786,17 @@ async fn browser_roles_use_live_rust_stand_without_new_gameplay_calls() {
             ),
             (40, 4, true)
         );
+
+        // Reconnecting the server relay after the committed result has
+        // no queued NOTIFY to consume. It resumes the durable cursor.
+        let mut restarted = qwiz_core::geo_phase_feed::PhaseFeed::listen(&mut db, room, 2).unwrap();
+        for revision in [3, 4] {
+            assert_eq!(
+                restarted.next(Duration::ZERO).unwrap().unwrap().generation,
+                revision
+            );
+        }
+        assert!(restarted.next(Duration::ZERO).unwrap().is_none());
     })
     .await
     .unwrap();

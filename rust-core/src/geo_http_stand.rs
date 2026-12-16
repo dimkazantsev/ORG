@@ -100,7 +100,7 @@ impl From<DbError> for Problem {
             DbError::Stale => Self::Stale,
             DbError::StaleControl => Self::StaleControl,
             DbError::Conflict => Self::Conflict,
-            DbError::LegacyDeck => Self::Legacy,
+            DbError::LegacyDeck | DbError::AdmissionClosed => Self::Legacy,
             DbError::Database | DbError::WrongDatabase => Self::Database,
         }
     }

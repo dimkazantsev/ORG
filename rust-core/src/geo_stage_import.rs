@@ -344,7 +344,7 @@ impl Snapshot {
     }
 }
 
-pub fn import(db: &mut Client, bytes: &[u8]) -> Result<Imported, Error> {
+fn guard_local(db: &mut Client) -> Result<(), Error> {
     guard_database(db)?;
     let loopback: bool = db
         .query_one(
@@ -355,6 +355,47 @@ pub fn import(db: &mut Client, bytes: &[u8]) -> Result<Imported, Error> {
     if !loopback {
         return Err(Error::WrongDatabase);
     }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Admission {
+    pub accepting: bool,
+    pub revision: i64,
+}
+
+pub fn read_admission(db: &mut Client) -> Result<Admission, Error> {
+    guard_local(db)?;
+    let row = db.query_one(
+        "SELECT accepting,revision FROM qwiz_geo_stand.import_admission WHERE singleton",
+        &[],
+    )?;
+    Ok(Admission {
+        accepting: row.get(0),
+        revision: row.get(1),
+    })
+}
+
+/// Reversible staging switch for future imports only. Never forwards an
+/// already-started answer to a different storage backend.
+pub fn set_admission(db: &mut Client, expected: i64, accepting: bool) -> Result<Admission, Error> {
+    guard_local(db)?;
+    let row = db
+        .query_opt(
+            "UPDATE qwiz_geo_stand.import_admission SET accepting=$1,
+      revision=revision+CASE WHEN accepting<>$1 THEN 1 ELSE 0 END
+      WHERE singleton AND revision=$2 RETURNING accepting,revision",
+            &[&accepting, &expected],
+        )?
+        .ok_or(Error::StaleControl)?;
+    Ok(Admission {
+        accepting: row.get(0),
+        revision: row.get(1),
+    })
+}
+
+pub fn import(db: &mut Client, bytes: &[u8]) -> Result<Imported, Error> {
+    guard_local(db)?;
     if bytes.len() > MAX_BYTES {
         return Err(Error::InvalidInput);
     }
@@ -364,6 +405,19 @@ pub fn import(db: &mut Client, bytes: &[u8]) -> Result<Imported, Error> {
     let state = &snapshot.generation_state;
     let playing = state.phase == PhaseKind::Playing;
     let mut tx = db.transaction()?;
+    // Hold the shared gate until the entire binding commits. After the
+    // switch transaction commits, no delayed importer can enroll a new room.
+    let allowed: bool = tx
+        .query_one(
+            "SELECT accepting FROM qwiz_geo_stand.import_admission
+          WHERE singleton FOR SHARE",
+            &[],
+        )?
+        .get(0);
+    if !allowed {
+        return Err(Error::AdmissionClosed);
+    }
+
     let now: i64 = tx
         .query_one(
             "SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint",

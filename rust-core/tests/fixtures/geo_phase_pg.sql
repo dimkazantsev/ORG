@@ -50,3 +50,11 @@ CREATE TABLE IF NOT EXISTS qwiz_geo_stand.import_player_alias(
  PRIMARY KEY(room,player), UNIQUE(room,public_id),
  FOREIGN KEY(room,player) REFERENCES qwiz_geo_stand.memberships(room,player)
 );
+
+
+-- Stage-only admission circuit breaker. It never switches an existing room.
+CREATE TABLE IF NOT EXISTS qwiz_geo_stand.import_admission(
+ singleton boolean PRIMARY KEY CHECK(singleton),
+ accepting boolean NOT NULL, revision bigint NOT NULL CHECK(revision>=0)
+);
+INSERT INTO qwiz_geo_stand.import_admission VALUES(true,true,0) ON CONFLICT DO NOTHING;

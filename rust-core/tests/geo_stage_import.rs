@@ -4,7 +4,7 @@ use qwiz_core::{
     geo_pg_stand::{Error, Projector},
     geo_phase_pg::{Driver, Trigger},
     geo_phase_worker::set_paused,
-    geo_stage_import::{import, validate_target},
+    geo_stage_import::{import, read_admission, set_admission, validate_target},
 };
 use serde_json::{json, Value};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -174,4 +174,27 @@ fn imports_paused_scores_and_uuid_mapping_and_never_partially_overwrites() {
         import(&mut db, data(stamp + 20, 81, false).to_string().as_bytes()),
         Err(Error::InvalidInput)
     );
+
+    let before = read_admission(&mut db).unwrap();
+    assert!(before.accepting);
+    let closed = set_admission(&mut db, before.revision, false).unwrap();
+    assert_eq!(read_admission(&mut db).unwrap(), closed);
+    assert_eq!(
+        set_admission(&mut db, before.revision, true),
+        Err(Error::StaleControl)
+    );
+    let next = data(stamp + 30, 2, false);
+    assert_eq!(
+        import(&mut db, next.to_string().as_bytes()),
+        Err(Error::AdmissionClosed)
+    );
+    let old = Projector::attach(&mut db)
+        .unwrap()
+        .read(snap["code"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(old["active"], true);
+    assert_eq!(old["answered"], 2);
+    let ready = set_admission(&mut db, closed.revision, true).unwrap();
+    assert_eq!(ready.revision, closed.revision + 1);
+    assert!(import(&mut db, next.to_string().as_bytes()).is_ok());
 }
