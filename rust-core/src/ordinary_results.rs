@@ -1,6 +1,6 @@
 //! Ordinary-only timeline boundaries and immutable score summaries.
 //! All writes share the room lock used by the answer and host paths.
-//! This stand has no frozen run timing data; never invent speed statistics.
+//! Frozen run membership and measured server timings feed cached public metrics.
 use crate::{geo_pg_stand::Error, ordinary_clock::{basic, Step}};
 use postgres::{Client, Statement, Transaction};
 use serde_json::{json, Value};
@@ -16,6 +16,8 @@ JOIN qwiz_round_stand.rewind_questions q ON q.room=c.room AND q.question_index=$
 JOIN qwiz_round_stand.ordinary_cards n ON n.room=c.room AND n.card=c.card+1
 WHERE c.room=$1::text::uuid AND c.kind='round' AND c.last_index=$2
  AND q.question=$3 AND q.question->'round_index'=to_jsonb(c.card)
+ AND (SELECT count(*) FROM qwiz_round_stand.ordinary_runs v WHERE v.room=c.room AND v.question_index BETWEEN 0 AND $2 AND v.closed_us IS NOT NULL)=$2::bigint+1
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=c.room AND a.question_index<=$2 AND a.answered_us IS NULL)
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=c.room
   AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
 FOR SHARE OF c,n,w,d,q
@@ -26,6 +28,69 @@ WHERE q.room=$1::text::uuid AND q.question_index=$2
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=q.room AND a.question_index=q.question_index)
 FOR SHARE OF q
 "#;
+
+const METRICS: &str = r#"
+WITH records AS MATERIALIZED (
+ SELECT m.player,m.team,m.question_index,v.duration_seconds,v.closed_us,
+ a.player AS answered,a.correct,a.points,
+ CASE WHEN a.player IS NULL THEN v.duration_seconds::numeric ELSE
+  greatest(0,least(v.duration_seconds::numeric,(a.answered_us-v.started_us)::numeric/1000000)) END elapsed,
+ CASE WHEN a.player IS NULL THEN 1::numeric ELSE
+  greatest(0,least(1::numeric,(a.answered_us-v.started_us)::numeric/(v.duration_seconds::numeric*1000000))) END normalized
+ FROM qwiz_round_stand.ordinary_run_members m JOIN qwiz_round_stand.ordinary_runs v USING(room,question_index)
+ LEFT JOIN qwiz_round_stand.answers a ON (a.room,a.player,a.question_index,a.generation)=(m.room,m.player,m.question_index,v.generation)
+ WHERE m.room=$1::text::uuid AND v.closed_us IS NOT NULL
+), current_team AS (
+ SELECT team,count(*) members,count(answered) answered,count(*) FILTER(WHERE correct) correct,
+ avg(elapsed) mean_seconds,avg(normalized) speed FROM records WHERE question_index=$2 GROUP BY team
+), previous_team AS (
+ SELECT DISTINCT ON(team) team,avg(normalized) speed FROM records WHERE question_index<$2
+ GROUP BY team,question_index ORDER BY team,question_index DESC
+), all_team AS (
+ SELECT team,avg(normalized) speed FROM records WHERE $3::bool GROUP BY team
+), team_rows AS (
+ SELECT d.public_id id,d.name,d.position,t.score,
+ coalesce(c.members,(SELECT count(*) FROM qwiz_round_stand.players p WHERE p.room=t.room AND p.team=t.id)) members,
+ coalesce(c.answered,0) answered,c.correct,round(c.mean_seconds,2) mean_seconds,
+ CASE WHEN pt.speed>0 AND c.speed>0 THEN round(100*(pt.speed/c.speed-1),1) END speed_delta,
+ row_number() over(ORDER BY CASE WHEN $3 THEN t.score END DESC,
+ CASE WHEN $3 THEN at.speed ELSE c.speed END ASC NULLS LAST,d.position) rank
+ FROM qwiz_round_stand.teams t JOIN qwiz_round_stand.team_display d ON (d.room,d.id)=(t.room,t.id)
+ LEFT JOIN current_team c ON c.team=t.id LEFT JOIN previous_team pt ON pt.team=t.id LEFT JOIN all_team at ON at.team=t.id
+ WHERE t.room=$1::text::uuid
+), player_rows AS (
+ SELECT p.id,d.nickname,d.joined_us,coalesce(sum(a.points),0) score,count(a.player) answers,
+ count(a.player) FILTER(WHERE a.correct) correct,
+ max(CASE WHEN a.question_index=$2 THEN a.correct::int ELSE 0 END) latest_correct,
+ min(r.elapsed) FILTER(WHERE a.question_index=$2 AND a.correct) latest_elapsed,
+ avg(r.normalized) FILTER(WHERE a.correct) mean_correct_time
+ FROM qwiz_round_stand.players p JOIN qwiz_round_stand.player_display d ON (d.room,d.id)=(p.room,p.id)
+ LEFT JOIN qwiz_round_stand.answers a ON (a.room,a.player)=(p.room,p.id)
+ LEFT JOIN records r ON (r.player,r.question_index)=(a.player,a.question_index)
+ WHERE p.room=$1::text::uuid GROUP BY p.id,d.nickname,d.joined_us
+), ranked_players AS (
+ SELECT *,row_number() OVER(ORDER BY score DESC,latest_correct DESC,latest_elapsed ASC NULLS LAST,
+ mean_correct_time ASC NULLS LAST,joined_us,id) rank FROM player_rows
+), question_rows AS (
+ SELECT v.question_index,q.question->>'prompt' prompt,count(r.player) participants,
+ count(r.answered) answered,count(*) FILTER(WHERE r.correct) correct
+ FROM qwiz_round_stand.ordinary_runs v JOIN qwiz_round_stand.rewind_questions q USING(room,question_index)
+ LEFT JOIN records r ON r.question_index=v.question_index
+ WHERE $3 AND v.room=$1::text::uuid AND v.closed_us IS NOT NULL AND coalesce(q.question->>'kind','single')<>'poll'
+ GROUP BY v.question_index,q.question
+)
+SELECT jsonb_build_object(
+ 'teams',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'position',position,'rank',rank,'score',score,
+ 'members',members,'answered',answered,'correct',correct,'mean_seconds',mean_seconds,'speed_delta',speed_delta) ORDER BY rank) FROM team_rows),'[]'::jsonb),
+ 'players',coalesce((SELECT jsonb_agg(jsonb_build_object('nickname',nickname,'score',score,'answers',answers,'correct',correct,
+ 'latest_seconds',round(latest_elapsed,2),'position',rank) ORDER BY rank) FROM ranked_players),'[]'::jsonb),
+ 'question_stats',coalesce((SELECT jsonb_agg(jsonb_build_object('index',question_index,'prompt',prompt,'participants',participants,
+ 'answered',answered,'correct',correct,'incorrect',answered-correct,'unanswered',participants-answered,
+ 'correct_rate',round(100*correct/nullif(participants::numeric,0),1),
+ 'incorrect_rate',round(100*(answered-correct)/nullif(participants::numeric,0),1)) ORDER BY question_index) FROM question_rows),'[]'::jsonb)
+)
+"#;
+
 const PLAYERS: &str = r#"
 WITH scores AS (
  SELECT player,sum(points)::bigint score,count(*) answers,count(*) FILTER(WHERE correct) correct
@@ -46,21 +111,21 @@ FROM qwiz_round_stand.teams t JOIN qwiz_round_stand.team_display td ON (td.room,
 WHERE t.room=$1::text::uuid ORDER BY td.name,td.position
 "#;
 pub(crate) struct Boundary {
- card:Statement,question:Statement,players:Statement,teams:Statement,
+ card:Statement,question:Statement,players:Statement,teams:Statement,metrics:Statement,
  round_save:Statement,final_save:Statement,stats:Statement,countdown:Statement,finish:Statement,
 }
 impl Boundary {
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{
   Ok(Self{
-   card:db.prepare(CARD)?,question:db.prepare(QUESTION)?,players:db.prepare(PLAYERS)?,teams:db.prepare(TEAMS)?,
-   round_save:db.prepare("INSERT INTO qwiz_round_stand.ordinary_round_results VALUES($1::text::uuid,$2,$3)")?,
+   card:db.prepare(CARD)?,question:db.prepare(QUESTION)?,players:db.prepare(PLAYERS)?,teams:db.prepare(TEAMS)?,metrics:db.prepare(METRICS)?,
+   round_save:db.prepare("INSERT INTO qwiz_round_stand.ordinary_round_results(room,card,payload,public_metrics) VALUES($1::text::uuid,$2,$3,$4)")?,
    final_save:db.prepare("INSERT INTO qwiz_round_stand.ordinary_final_results VALUES($1::text::uuid,$2)")?,
    stats:db.prepare("UPDATE qwiz_round_stand.rooms SET phase='intermission',paused=false,deadline_us=$2 WHERE id=$1::text::uuid")?,
    countdown:db.prepare("UPDATE qwiz_round_stand.rooms SET phase='countdown',paused=false,question_index=$2,question=$3,generation=gen_random_uuid()::text,deadline_us=$4,countdown_seconds=$5 WHERE id=$1::text::uuid")?,
    finish:db.prepare("UPDATE qwiz_round_stand.rooms SET phase='finished',paused=false,deadline_us=NULL WHERE id=$1::text::uuid")?,
   })
  }
- fn summary(&self,tx:&mut Transaction<'_>,room:&str,first:i32,last:i32,finale:bool)->Result<Value,Error>{
+ fn summary(&self,tx:&mut Transaction<'_>,room:&str,first:i32,last:i32)->Result<Value,Error>{
   let players=tx.query(&self.players,&[&room,&first,&last])?;
   let teams=tx.query(&self.teams,&[&room])?;
   let mut by_team=std::collections::HashMap::<i64,(i64,i64,i64,i64)>::new();
@@ -69,37 +134,23 @@ impl Boundary {
    let (score,answers,correct):(i64,i64,i64)=(p.get(6),p.get(7),p.get(8));
    let t=by_team.entry(p.get(1)).or_default();
    t.0+=score;t.1+=answers;t.2+=correct;t.3+=1;
-   let value=if finale{
-    json!({"nickname":p.get::<_,&str>(3),"score":score,"answers":answers,"correct":correct,"latest_seconds":null})
-   }else{
-    json!({"id":p.get::<_,&str>(2),"nickname":p.get::<_,&str>(3),"team_id":p.get::<_,&str>(4),"team_name":p.get::<_,&str>(5),"score":score,"metric":null,"answers":answers,"correct":correct})
-   };
+   let value=json!({"id":p.get::<_,&str>(2),"nickname":p.get::<_,&str>(3),"team_id":p.get::<_,&str>(4),"team_name":p.get::<_,&str>(5),"score":score,"metric":null,"answers":answers,"correct":correct});
    people.push((score,value));
   }
   // Stable score sorting preserves SQL name order for round results.
   people.sort_by_key(|p|std::cmp::Reverse(p.0));
-  let mut people:Vec<_>=people.into_iter().map(|(_,p)|p).collect();
+  let people:Vec<_>=people.into_iter().map(|(_,p)|p).collect();
   let mut groups=Vec::with_capacity(teams.len());
   for t in teams {
-   let (score,answers,correct,members)=by_team.get(&t.get::<_,i64>(0)).copied().unwrap_or_default();
+   let (score,answers,correct,_members)=by_team.get(&t.get::<_,i64>(0)).copied().unwrap_or_default();
    let total=i64::from(t.get::<_,i32>(4));
-   let position:i32=t.get(3);
-   let value=if finale{
-    json!({"id":t.get::<_,&str>(1),"name":t.get::<_,&str>(2),"position":position,"score":total,"members":members,"answered":answers,"correct":correct,"mean_seconds":null,"speed_delta":null})
-   }else{
-    json!({"id":t.get::<_,&str>(1),"name":t.get::<_,&str>(2),"score":score,"metric":null,"total_score":total,"answers":answers,"correct":correct})
-   };
-   groups.push((if finale{total}else{score},if finale{position}else{0},value));
+   
+   let value=json!({"id":t.get::<_,&str>(1),"name":t.get::<_,&str>(2),"score":score,"metric":null,"total_score":total,"answers":answers,"correct":correct});
+   groups.push((score,0,value));
   }
   groups.sort_by_key(|(s,pos,_)|(std::cmp::Reverse(*s),*pos));
-  let mut groups:Vec<_>=groups.into_iter().map(|(_,_,t)|t).collect();
-  if finale {
-   for (i,t) in groups.iter_mut().enumerate(){t["rank"]=json!(i+1);}
-   for (i,p) in people.iter_mut().enumerate(){p["position"]=json!(i+1);}
-   Ok(json!({"teams":groups,"players":people,"question_stats":[]}))
-  }else{
-   Ok(json!({"mode":"","team_unit":"баллы за вопросы","player_unit":"баллы за вопросы","metric_unit":null,"teams":groups,"players":people,"reward":null}))
-  }
+  let groups:Vec<_>=groups.into_iter().map(|(_,_,t)|t).collect();
+  Ok(json!({"mode":"","team_unit":"баллы за вопросы","player_unit":"баллы за вопросы","metric_unit":null,"teams":groups,"players":people,"reward":null}))
  }
  pub(crate) fn apply(&self,tx:&mut Transaction<'_>,room:&str,phase:&str,index:i32,q:&Value,now:i64)->Result<Step,Error>{
   if !matches!(phase,"result"|"intermission"){return Ok(Step::Parked)}
@@ -120,8 +171,9 @@ impl Boundary {
   if (phase=="intermission") != c.get::<_,bool>(9){return Ok(Step::Parked)}
   if phase=="result"{
    let duration:i32=c.get(3);
-   let payload=self.summary(tx,room,first,index,false)?;
-   tx.execute(&self.round_save,&[&room,&card,&payload])?;
+   let payload=self.summary(tx,room,first,index)?;
+   let metrics:Value=tx.query_one(&self.metrics,&[&room,&index,&false])?.get(0);
+   tx.execute(&self.round_save,&[&room,&card,&payload,&metrics])?;
    tx.execute(&self.stats,&[&room,&(now+i64::from(duration)*1_000_000)])?;
    return Ok(Step::RoundStats)
   }
@@ -130,7 +182,7 @@ impl Boundary {
    tx.execute(&self.countdown,&[&room,&i,&q,&(now+i64::from(lead)*1_000_000),&lead])?;
    Ok(Step::RoundIntro)
   }else{
-   let payload=self.summary(tx,room,0,index,true)?;
+   let payload:Value=tx.query_one(&self.metrics,&[&room,&index,&true])?.get(0);
    tx.execute(&self.final_save,&[&room,&payload])?;
    tx.execute(&self.finish,&[&room])?;
    Ok(Step::Finished)
