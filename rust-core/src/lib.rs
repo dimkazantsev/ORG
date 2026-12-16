@@ -1,5 +1,5 @@
 //! Pure game logic. Browser permissions, DOM, network and authority remain outside this crate.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 use std::collections::{HashMap, HashSet};
 
 pub const FRAME_MS: u32 = 200;
@@ -140,5 +140,7 @@ impl Meter {
     }
 }
 
+// The exported symbol attributes require a lint exception; the ABI contains no unsafe blocks.
 #[cfg(target_arch = "wasm32")]
+#[allow(unsafe_code)]
 mod wasm;
