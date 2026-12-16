@@ -129,7 +129,13 @@ impl View {
             return Err(Error::Legacy);
         }
         let result = phase == "result";
-        let safe_question = if phase == "countdown" { json!({"round_index":q["round_index"],"topic":q["topic"],"round_sound":q["round_sound"]}) } else { question_view(&q, kind) };
+        let mut safe_question = question_view(&q, kind);
+        if phase == "countdown" {
+            // Keep only already sanitized intro metadata, no prompt or options.
+            if let Some(obj) = safe_question.as_object_mut() {
+                obj.retain(|k, _| matches!(k.as_str(), "round_index" | "topic" | "round_sound"));
+            }
+        }
         let reveal = if result {
             answer_view(&q, kind)?
         } else {
@@ -161,9 +167,9 @@ impl View {
             .collect();
         let ends: Option<Value> = row.get(24);
         let base_duration = if phase == "countdown" { 5 } else if result {
-            int(&q["answer_duration"], 10).clamp(5, 30)
+            int(&q["answer_duration"], 8).clamp(5, 30)
         } else {
-            int(&q["duration"], 30)
+            int(&q["duration"], 30).clamp(10, 120)
         };
         let duration = (base_duration
             - if !result && !projector && !host {
