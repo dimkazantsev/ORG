@@ -80,3 +80,17 @@ cargo run --locked --release --manifest-path rust-core/Cargo.toml --example effe
 ```
 
 This microbenchmark measures only native planning cost. It does not establish a gameplay latency improvement. The next unfinished slice is question-level penalties and safe randomness, then geography and the authenticated transactional server adapter.
+
+## Fifth slice: question penalties and private roulette randomness
+
+`src/penalty.rs` ports the multi-choice revision of `qwiz_penalty_for_question`. It selects the newest applicable award, preserves the three-question rules and flag-memory deduction, and keeps exact quarter-microsecond cuts for inputs expressible in microseconds. A future SQL adapter must fall back for finer NUMERIC inputs. A per-quiz prefix index makes the applicable-question count constant-time after construction. Blind Zone still uses the original UUID/position/choice MD5 ordering (including its tie-break), selecting the best two in a single pass; it has no access to correct answers.
+
+The native roulette draw uses OS entropy and rejection sampling plus a partial Fisher-Yates shuffle. It selects 1–7 distinct slots with uniform cardinality and uniform subsets per cardinality. Store this draw once inside the authoritative round-creation transaction and do not reveal the slots before the result. No RPC, authorization, shared storage, or client state changes are made here. Both dependencies are exact-pinned and native-only; no WASM imports or assets are added.
+
+The fixture replays the unmodified function from `next/migrations/20261209_sabotage_multi_choice.sql` in an in-memory PGlite PostgreSQL 19.0 instance with synthetic data: 180 lookups, including overlaps, multi-choice, flags and incompatible questions. Regenerate with `node rust-core/tests/fixtures/generate-penalty-oracle.mjs <pglite-dist/index.js>` using separately installed PGlite 0.6.3. Roulette tests exhaust all accepted choice paths for every cardinality, plus bounded rejection and native entropy smoke tests.
+
+```sh
+cargo run --locked --release --manifest-path rust-core/Cargo.toml --example penalty_bench
+```
+
+This benchmark compares pure native scan-and-sort with indexed lookup; index setup is amortized across calls. It does not measure production PostgreSQL, network or browser latency. Next work: complete the geography rule port, then connect an authenticated, transactional server adapter preserving existing response shapes and request counts.
