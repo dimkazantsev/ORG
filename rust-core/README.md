@@ -1,12 +1,12 @@
 # КВИЗ-ПРИЗ / Rust migration
 
-Experimental migration branch. Production remains on the existing GitHub Pages and Supabase stack. The UI source, CSS, assets, routes, database and security model are unchanged by this branch. No production deployment is authorized by a green Rust unit test alone.
+Experimental migration branch. Production remains on the existing GitHub Pages and Supabase stack. The HTML, CSS, assets, routes, database and security model are unchanged by this branch. No production deployment is authorized by a green Rust unit test alone.
 
 ## First vertical slice
 
-The existing pure noise score module (next/noise-score.js) is ported to native Rust: schedules, phases, calibrated background, personal result, team standings. The existing audio worklet accumulator is ported with a bounded no-dependency WASM ABI. Browser integration is deliberately not switched on yet: the browser microphone permission, AudioWorklet lifecycle, renderer, server verification and transport must remain intact.
+The existing pure noise score module (next/noise-score.js) is ported to native Rust: schedules, phases, calibrated background, personal result, team standings. The existing audio worklet accumulator is ported with a bounded no-dependency WASM ABI. An optional precompiled module is now accepted by the existing worklet and microphone adapter; the default remains the original JS path. Browser integration is deliberately not switched on in production: the browser microphone permission, AudioWorklet lifecycle, renderer, server verification and transport must remain intact.
 
-Tests cover native contracts, numerical comparisons with the original JS, frame boundaries, reset, invalid input and actual JS worklet comparison. The synthetic Node benchmark includes the bridge copy, and cannot establish performance on real phones or the network.
+Tests cover native contracts, numerical comparisons with the original JS, frame boundaries, reset, invalid input and actual JS worklet comparison. The synthetic Node benchmark exercises the actual worklet adapter in the same V8 realm and includes the bridge copy, and cannot establish performance on real phones or the network.
 
 ## Migration sequence and acceptance
 
