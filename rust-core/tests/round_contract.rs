@@ -77,3 +77,46 @@ fn early_completion_preserves_eligible_and_timeout_rules() {
     no_answer.set_eligible(0,true).unwrap(); no_answer.set_deadline(0,Some(5000)).unwrap();
     assert!(!no_answer.everyone_done(6000));
 }
+
+#[test]
+fn exact_numeric_results_match_read_only_postgres_oracle() {
+    let mut count=0;
+    for line in include_str!("fixtures/postgres_numeric.tsv").lines() {
+        let fields:Vec<_>=line.split('\t').collect();
+        let verdict=match fields.as_slice() {
+            ["numeric",a,b,t,_]=>grade(&Key::Numeric{target:d(b),tolerance:d(t)},Answer::Numeric(d(a)),None),
+            ["hotspot",a,b,x,y,r,_]=>grade(&Key::Hotspot{x:d(x),y:d(y),radius:d(r)},Answer::Hotspot(d(a),d(b)),None),
+            _=>panic!("invalid oracle fixture"),
+        }.unwrap();
+        assert_eq!(verdict.correct,*fields.last().unwrap()=="1","{line}");
+        count+=1;
+    }
+    assert_eq!(count,16);
+}
+
+#[test]
+fn indexed_progress_matches_full_scan_under_roster_changes_and_time_fog() {
+    let mut seed=0x7823_u64;
+    let mut random=||{seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);(seed>>32) as usize};
+    for size in [6,15,30,40,60,80,100] {
+        for end in [None,Some(10000)] {
+            let mut p=RoundProgress::new(size,end).unwrap();
+            let mut slots=vec![(false,false,None::<i64>);size];
+            let mut paused=false;
+            for _ in 0..2000 {
+                let i=random()%size;
+                match random()%4 {
+                    0=>{slots[i].0=!slots[i].0;p.set_eligible(i,slots[i].0).unwrap();}
+                    1=>{let fresh=!slots[i].1;slots[i].1=true;assert_eq!(p.record(i).unwrap(),fresh);}
+                    2=>{slots[i].2=if random()%2==0{None}else{Some((random()%10000) as i64)};p.set_deadline(i,slots[i].2).unwrap();}
+                    _=>{paused=!paused;p.set_paused(paused);}
+                }
+                let now=(random()%11000) as i64;
+                let expected=!paused&&slots.iter().any(|s|s.0)&&slots.iter().any(|s|s.1)&&
+                    slots.iter().all(|s|!s.0||s.1||(end.is_some()&&s.2.is_some_and(|d|now>=d)));
+                assert_eq!(p.everyone_done(now),expected);
+                assert_eq!(p.can_reveal(now),end.is_some()&&expected);
+            }
+        }
+    }
+}
