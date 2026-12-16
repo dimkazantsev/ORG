@@ -191,3 +191,6 @@ mod ordinary_pg_stand;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
 mod ordinary_view;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
+mod ordinary_control;
