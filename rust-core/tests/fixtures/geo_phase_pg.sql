@@ -41,3 +41,12 @@ CREATE TABLE IF NOT EXISTS qwiz_geo_stand.host_admins(user_id text PRIMARY KEY);
 ALTER TABLE qwiz_geo_stand.runtime_phase_events DROP CONSTRAINT IF EXISTS runtime_phase_events_reason_check;
 ALTER TABLE qwiz_geo_stand.runtime_phase_events ADD CONSTRAINT runtime_phase_events_reason_check
     CHECK(reason IN ('complete','deadline','host'));
+
+
+-- Never reuse the IDs reserved by older synthetic fixture rooms.
+CREATE SEQUENCE IF NOT EXISTS qwiz_geo_stand.import_room_seq AS bigint START WITH 800000000000000000;
+CREATE TABLE IF NOT EXISTS qwiz_geo_stand.import_player_alias(
+ room bigint NOT NULL, player bigint NOT NULL, public_id uuid NOT NULL,
+ PRIMARY KEY(room,player), UNIQUE(room,public_id),
+ FOREIGN KEY(room,player) REFERENCES qwiz_geo_stand.memberships(room,player)
+);

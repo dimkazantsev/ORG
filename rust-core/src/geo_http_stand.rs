@@ -20,7 +20,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     sync::{mpsc, Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 
@@ -67,6 +67,7 @@ struct Reply {
     tag: Option<HeaderValue>,
 }
 struct Job {
+    queued: Instant,
     call: Call,
     identity: Option<jwt::Verified>,
     done: oneshot::Sender<Result<Reply, Problem>>,
@@ -132,8 +133,13 @@ fn failure(problem: Problem) -> Response {
     )
 }
 
-fn start_workers(mut cfg: Config, workers: usize) -> Result<mpsc::SyncSender<Job>, StartError> {
+fn start_workers(
+    mut cfg: Config,
+    workers: usize,
+    queue_slots: usize,
+) -> Result<mpsc::SyncSender<Job>, StartError> {
     if !(1..=8).contains(&workers)
+        || !(1..=80).contains(&queue_slots)
         || cfg.get_dbname() != Some("qwiz_geo_stand")
         || !matches!(cfg.get_hosts(),[postgres::config::Host::Tcp(s)] if s=="127.0.0.1")
     {
@@ -141,7 +147,7 @@ fn start_workers(mut cfg: Config, workers: usize) -> Result<mpsc::SyncSender<Job
     }
     cfg.connect_timeout(Duration::from_secs(5))
         .options("-c statement_timeout=6000 -c lock_timeout=4000");
-    let (tx, rx) = mpsc::sync_channel::<Job>(workers * 2);
+    let (tx, rx) = mpsc::sync_channel::<Job>(queue_slots);
     let rx = Arc::new(Mutex::new(rx));
     let (ready, started) = mpsc::channel();
     for _ in 0..workers {
@@ -170,6 +176,15 @@ fn start_workers(mut cfg: Config, workers: usize) -> Result<mpsc::SyncSender<Job
                     let Ok(job) = job else {
                         return;
                     };
+                    // Unstarted work need not race an existing browser timeout.
+                    // Once execution begins, receipts still cover lost responses.
+                    if job.done.is_closed() {
+                        continue;
+                    }
+                    if job.queued.elapsed() >= Duration::from_secs(4) {
+                        let _ = job.done.send(Err(Problem::Busy));
+                        continue;
+                    }
                     let r = dispatch(&mut api, job.identity.as_ref(), job.call);
                     // Disconnecting the HTTP client does not undo a committed answer.
                     let _ = job.done.send(r);
@@ -321,6 +336,7 @@ async fn queue(g: &Gate, call: Call, identity: Option<jwt::Verified>) -> Respons
     let (done, rx) = oneshot::channel();
     if g.queue
         .try_send(Job {
+            queued: Instant::now(),
             call,
             identity,
             done,
@@ -395,10 +411,22 @@ pub async fn bind(
     port: u16,
     workers: usize,
 ) -> Result<Bound, StartError> {
+    bind_with_queue(verifier, cfg, port, workers, 80).await
+}
+
+/// Stand-only comparison knob. Connection count is independent of the
+/// bounded admission queue; an 80-player burst does not create 80 DB sessions.
+pub async fn bind_with_queue(
+    verifier: Arc<KeyCache>,
+    cfg: Config,
+    port: u16,
+    workers: usize,
+    queue_slots: usize,
+) -> Result<Bound, StartError> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .await
         .map_err(|_| StartError::Listener)?;
-    let queue = start_workers(cfg, workers)?;
+    let queue = start_workers(cfg, workers, queue_slots)?;
     let router = Router::new()
         .route("/stand/geography/answer", post(answer))
         .route("/rest/v1/rpc/{method}", post(rpc::handle))
