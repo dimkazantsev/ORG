@@ -122,7 +122,7 @@ impl View {
             || !q["flag_assembly"].is_null()
         {
             // Never wake the legacy mutating tick for a Rust-owned room.
-            // The standalone ordinary phase driver is a later slice.
+            // The standalone clock is separately opted in; reads never advance it.
             return Err(Error::Legacy);
         }
         let result = phase == "result";

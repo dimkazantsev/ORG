@@ -1199,6 +1199,44 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
         timings.sort_unstable_by(f64::total_cmp);
         println!("80-seat synthetic ordinary room: 40 concurrent mixed HTTP reads, no writes; p95 {:.1} ms",timings[37]);
 
+        // Let the standalone timer drive real HTTP snapshots. No RPC triggers either transition.
+        use qwiz_core::ordinary_clock::{Step, Worker};
+        let mut listen=config().connect(postgres::NoTls).unwrap();
+        let mut writer=config().connect(postgres::NoTls).unwrap();
+        let mut worker=Worker::attach(&mut listen,&mut writer).unwrap();
+        let mut arm=db.transaction().unwrap();
+        arm.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)", &[&room]).unwrap();
+        let target=json!({"kind":"single","prompt":"Next ordinary question","options":["C","D"],"correct":0});
+        arm.execute("INSERT INTO qwiz_round_stand.clock_next VALUES($1::text::uuid,'visit-b',0,'visit-c',$2)", &[&room,&target]).unwrap();
+        arm.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1
+            WHERE id=$1::text::uuid",&[&room]).unwrap();
+        arm.commit().unwrap();
+        let mut await_step=|want| {
+            let started=Instant::now();
+            loop {
+                assert!(started.elapsed()<Duration::from_secs(3),"missing clock step {want:?}");
+                if worker.step(Duration::from_millis(50)).unwrap()==want {break;}
+            }
+        };
+        await_step(Step::Revealed);
+        assert_eq!(public().2["answer"]["text"],"B");
+        assert_eq!(private(3).2["phase"],"result");
+        db.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1
+            WHERE id=$1::text::uuid",&[&room]).unwrap();
+        await_step(Step::NextQuestion);
+        let current=private(0);
+        assert_eq!(current.0,200);
+        assert_eq!(current.2["question_generation"],"visit-c");
+        assert_eq!(current.2["has_answer"],false);
+        let projector=public();
+        assert_eq!(projector.0,200);
+        assert_eq!(projector.2["question"]["prompt"],"Next ordinary question");
+        assert!(projector.2.get("answer").is_none());
+        let count:i64=db.query_one("SELECT count(*) FROM qwiz_round_stand.answers WHERE room=$1::text::uuid",&[&room]).unwrap().get(0);
+        assert_eq!(count,2);
+        db.execute("DELETE FROM qwiz_round_stand.clock_next WHERE room=$1::text::uuid",&[&room]).unwrap();
+        db.execute("DELETE FROM qwiz_round_stand.clock_rooms WHERE room=$1::text::uuid",&[&room]).unwrap();
+
     }).await.unwrap();
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();

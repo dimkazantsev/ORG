@@ -51,3 +51,43 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.player_display(
  PRIMARY KEY(room,id), UNIQUE(room,public_id),
  FOREIGN KEY(room,id) REFERENCES qwiz_round_stand.players(room,id)
 );
+
+-- A separate, explicit timer opt-in. Same-round successor edges are supplied
+-- by the synthetic harness, never inferred at a card/round boundary.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.clock_rooms(
+ room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rooms(id)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.clock_next(
+ room uuid NOT NULL REFERENCES qwiz_round_stand.clock_rooms(room),
+ generation text NOT NULL CHECK(length(generation) BETWEEN 1 AND 80),
+ question_index int NOT NULL CHECK(question_index BETWEEN 0 AND 2147483646),
+ next_generation text NOT NULL CHECK(length(next_generation) BETWEEN 1 AND 80 AND next_generation<>generation),
+ question jsonb NOT NULL CHECK(jsonb_typeof(question)='object'),
+ PRIMARY KEY(room,generation,question_index), UNIQUE(room,next_generation)
+);
+CREATE OR REPLACE FUNCTION qwiz_round_stand.wake_ordinary_room() RETURNS trigger
+LANGUAGE plpgsql SET search_path='' AS $fixture$
+BEGIN
+ IF EXISTS(SELECT FROM qwiz_round_stand.clock_rooms WHERE room=NEW.id) THEN
+  PERFORM pg_catalog.pg_notify('qwiz_ordinary_clock_v1',NEW.id::text);
+ END IF;
+ RETURN NULL;
+END
+$fixture$;
+CREATE OR REPLACE FUNCTION qwiz_round_stand.wake_ordinary_edge() RETURNS trigger
+LANGUAGE plpgsql SET search_path='' AS $fixture$
+BEGIN
+ PERFORM pg_catalog.pg_notify('qwiz_ordinary_clock_v1',(CASE WHEN TG_OP='DELETE' THEN OLD.room ELSE NEW.room END)::text);
+ RETURN NULL;
+END
+$fixture$;
+DROP TRIGGER IF EXISTS wake_ordinary_room ON qwiz_round_stand.rooms;
+CREATE TRIGGER wake_ordinary_room AFTER UPDATE OF phase,generation,question_index,paused,deadline_us,cinema_wait_us,flag_unlock_us,question
+ON qwiz_round_stand.rooms FOR EACH ROW WHEN (OLD IS DISTINCT FROM NEW)
+EXECUTE FUNCTION qwiz_round_stand.wake_ordinary_room();
+DROP TRIGGER IF EXISTS wake_ordinary_binding ON qwiz_round_stand.clock_rooms;
+CREATE TRIGGER wake_ordinary_binding AFTER INSERT OR DELETE ON qwiz_round_stand.clock_rooms
+FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.wake_ordinary_edge();
+DROP TRIGGER IF EXISTS wake_ordinary_next ON qwiz_round_stand.clock_next;
+CREATE TRIGGER wake_ordinary_next AFTER INSERT OR UPDATE OR DELETE ON qwiz_round_stand.clock_next
+FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.wake_ordinary_edge();

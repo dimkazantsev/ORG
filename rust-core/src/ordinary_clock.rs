@@ -1,0 +1,321 @@
+//! One-shot ordinary-round timer on disposable PostgreSQL. Never polls from a browser.
+use crate::geo_pg_stand::{guard_database, Error};
+use postgres::{fallible_iterator::FallibleIterator, Client, Row, Statement};
+use serde_json::Value;
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::{Duration, Instant},
+};
+
+const PLAN: &str = r#"
+SELECT r.id::text,r.phase,r.generation,r.question_index,r.deadline_us,
+       (extract(epoch FROM clock_timestamp())*1000000)::bigint
+FROM qwiz_round_stand.clock_rooms c JOIN qwiz_round_stand.rooms r ON r.id=c.room
+WHERE NOT r.paused AND r.cinema_wait_us IS NULL AND r.flag_unlock_us IS NULL
+  AND r.deadline_us IS NOT NULL AND r.phase IN ('question','result')
+"#;
+const LOCK: &str = r#"
+WITH locked AS MATERIALIZED (
+ SELECT r.* FROM qwiz_round_stand.rooms r JOIN qwiz_round_stand.clock_rooms c ON c.room=r.id
+ WHERE r.id=$1::text::uuid AND r.phase=$2 AND r.generation=$3 AND r.question_index=$4
+   AND r.deadline_us=$5 AND NOT r.paused AND r.cinema_wait_us IS NULL AND r.flag_unlock_us IS NULL
+ FOR UPDATE OF r SKIP LOCKED FOR SHARE OF c SKIP LOCKED
+)
+SELECT question,(extract(epoch FROM clock_timestamp())*1000000)::bigint FROM locked
+"#;
+const REVEAL: &str = r#"
+WITH moved AS (
+ UPDATE qwiz_round_stand.rooms SET phase='result',deadline_us=$2
+ WHERE id=$1::text::uuid RETURNING id,generation,question_index
+)
+INSERT INTO qwiz_round_stand.phase_events(room,generation,question_index,entered_us)
+SELECT id,generation,question_index,$3 FROM moved
+"#;
+const NEXT: &str = r#"
+SELECT n.next_generation,n.question FROM qwiz_round_stand.clock_next n
+JOIN qwiz_round_stand.display d ON d.room=n.room AND $3::int+1<d.total
+WHERE n.room=$1::text::uuid AND n.generation=$2 AND n.question_index=$3
+  AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=n.room
+    AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
+  AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=n.room
+    AND a.question_index=n.question_index+1)
+FOR SHARE OF n,d
+"#;
+const START: &str = r#"
+UPDATE qwiz_round_stand.rooms SET phase='question',generation=$2,
+  question_index=question_index+1,question=$3,deadline_us=$4
+WHERE id=$1::text::uuid
+"#;
+
+#[derive(Clone, PartialEq, Eq)]
+struct Ticket {
+    phase: String,
+    generation: String,
+    index: i32,
+    deadline: i64,
+}
+
+fn ticket(row: &Row) -> (Ticket, Instant) {
+    let t = Ticket {
+        phase: row.get(1),
+        generation: row.get(2),
+        index: row.get(3),
+        deadline: row.get(4),
+    };
+    let remaining = t.deadline.saturating_sub(row.get(5)).max(0) as u64;
+    (t, Instant::now() + Duration::from_micros(remaining))
+}
+
+fn seconds(q: &Value, key: &str, default: i32, min: i32, max: i32) -> Option<i64> {
+    let parsed = match q.get(key) {
+        None | Some(Value::Null) => default,
+        Some(Value::String(s)) => s.trim().parse().ok()?,
+        Some(Value::Number(n)) => i32::try_from(n.as_i64()?).ok()?,
+        _ => return None,
+    };
+    Some(i64::from(parsed.clamp(min, max)))
+}
+
+// Only basic prepared cards are driven here; media gates and bonus effects stay outside.
+fn basic(q: &Value) -> bool {
+    q.is_object()
+        && q["flag_memory"].is_null()
+        && q["flag_assembly"].is_null()
+        && match q.get("kind") {
+            None => true,
+            Some(kind) => matches!(
+                kind.as_str(),
+                Some(
+                    "single"
+                        | "boolean"
+                        | "flag"
+                        | "portrait"
+                        | "image"
+                        | "audio"
+                        | "map"
+                        | "poll"
+                        | "multi"
+                        | "order"
+                        | "sequence"
+                        | "match"
+                        | "text"
+                        | "date"
+                        | "riddle"
+                        | "blitz"
+                        | "number"
+                )
+            ),
+        }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Idle,
+    Wake,
+    Revealed,
+    NextQuestion,
+    Retry,
+    Parked,
+}
+
+struct Entry {
+    ticket: Ticket,
+    at: Instant,
+    retry: u8,
+}
+pub struct Worker<'a> {
+    wake: &'a mut Client,
+    db: &'a mut Client,
+    plan: Statement,
+    lock: Statement,
+    reveal: Statement,
+    next: Statement,
+    start: Statement,
+    pending: HashMap<String, Entry>,
+    deadlines: BTreeSet<(Instant, String)>,
+}
+
+impl<'a> Worker<'a> {
+    /// Two dedicated connections. After a connection error, reconnect and attach
+    /// again to rebuild pending timers from committed state.
+    pub fn attach(wake: &'a mut Client, db: &'a mut Client) -> Result<Self, Error> {
+        guard_database(wake)?;
+        guard_database(db)?;
+        let registered:i64=wake.query_one(
+            "SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgenabled IN ('O','A') AND (tgrelid,tgname) IN (
+              ('qwiz_round_stand.rooms'::regclass,'wake_ordinary_room'),
+              ('qwiz_round_stand.clock_rooms'::regclass,'wake_ordinary_binding'),
+              ('qwiz_round_stand.clock_next'::regclass,'wake_ordinary_next'))",&[])?.get(0);
+        if registered != 3 {
+            return Err(Error::WrongDatabase);
+        }
+        wake.batch_execute("LISTEN qwiz_ordinary_clock_v1")?;
+        let plan = wake.prepare(&format!("{PLAN} AND r.id=$1::text::uuid"))?;
+        let rows = wake.query(PLAN, &[])?;
+        let lock = db.prepare(LOCK)?;
+        let reveal = db.prepare(REVEAL)?;
+        let next = db.prepare(NEXT)?;
+        let start = db.prepare(START)?;
+        let mut w = Self {
+            wake,
+            db,
+            plan,
+            lock,
+            reveal,
+            next,
+            start,
+            pending: HashMap::new(),
+            deadlines: BTreeSet::new(),
+        };
+        for row in rows {
+            let (ticket, at) = ticket(&row);
+            w.install(
+                row.get(0),
+                Entry {
+                    ticket,
+                    at,
+                    retry: 0,
+                },
+            );
+        }
+        Ok(w)
+    }
+
+    fn cancel(&mut self, room: &str) -> Option<Entry> {
+        let old = self.pending.remove(room)?;
+        self.deadlines.remove(&(old.at, room.to_owned()));
+        Some(old)
+    }
+    fn install(&mut self, room: String, e: Entry) {
+        self.cancel(&room);
+        self.deadlines.insert((e.at, room.clone()));
+        self.pending.insert(room, e);
+    }
+    fn refresh(&mut self, room: String) -> Result<(), Error> {
+        match self.wake.query_opt(&self.plan, &[&room])? {
+            Some(r) => {
+                let (ticket, at) = ticket(&r);
+                if self.pending.get(&room).is_none_or(|e| e.ticket != ticket) {
+                    self.install(
+                        room,
+                        Entry {
+                            ticket,
+                            at,
+                            retry: 0,
+                        },
+                    );
+                }
+            }
+            None => {
+                self.cancel(&room);
+            }
+        }
+        Ok(())
+    }
+
+    fn advance(&mut self, room: &str, t: &Ticket) -> Result<Step, Error> {
+        let mut tx = self.db.transaction()?;
+        let Some(row) = tx.query_opt(
+            &self.lock,
+            &[&room, &t.phase, &t.generation, &t.index, &t.deadline],
+        )?
+        else {
+            return Ok(Step::Retry);
+        };
+        let q: Value = row.get(0);
+        let now: i64 = row.get(1);
+        if now < t.deadline {
+            return Ok(Step::Retry);
+        }
+        if !basic(&q) {
+            return Ok(Step::Parked);
+        }
+        if t.phase == "question" {
+            let Some(s) = seconds(&q, "answer_duration", 8, 5, 30) else {
+                return Ok(Step::Parked);
+            };
+            tx.execute(&self.reveal, &[&room, &(now + s * 1_000_000), &now])?;
+            tx.commit()?;
+            return Ok(Step::Revealed);
+        }
+        let Some(row) = tx.query_opt(&self.next, &[&room, &t.generation, &t.index])? else {
+            return Ok(Step::Parked);
+        };
+        let q: Value = row.get(1);
+        let Some(s) = seconds(&q, "duration", 30, 10, 120).filter(|_| basic(&q)) else {
+            return Ok(Step::Parked);
+        };
+        tx.execute(
+            &self.start,
+            &[&room, &row.get::<_, String>(0), &q, &(now + s * 1_000_000)],
+        )?;
+        tx.commit()?;
+        Ok(Step::NextQuestion)
+    }
+
+    fn fire(&mut self, room: String) -> Result<Step, Error> {
+        let Some(mut e) = self.cancel(&room) else {
+            return Ok(Step::Idle);
+        };
+        let step = self.advance(&room, &e.ticket)?;
+        if step != Step::Retry {
+            return Ok(step);
+        } // Commit notification arms the next timer.
+        let Some(row) = self.wake.query_opt(&self.plan, &[&room])? else {
+            return Ok(Step::Wake);
+        };
+        let (ticket, at) = ticket(&row);
+        if ticket != e.ticket {
+            self.install(
+                room,
+                Entry {
+                    ticket,
+                    at,
+                    retry: 0,
+                },
+            );
+            return Ok(Step::Wake);
+        }
+        if e.retry >= 7 {
+            return Ok(Step::Parked);
+        }
+        e.at = at.max(Instant::now() + Duration::from_millis((25u64 << e.retry).min(1000)));
+        e.retry += 1;
+        self.install(room, e);
+        Ok(Step::Retry)
+    }
+
+    fn due(&self) -> Option<String> {
+        self.deadlines
+            .first()
+            .filter(|(at, _)| *at <= Instant::now())
+            .map(|(_, r)| r.clone())
+    }
+    /// An idle interval makes no SQL query. One step handles one committed wake or timer.
+    pub fn step(&mut self, max_wait: Duration) -> Result<Step, Error> {
+        if let Some(room) = self.due() {
+            return self.fire(room);
+        }
+        let wait = self.deadlines.first().map_or(max_wait, |(at, _)| {
+            max_wait.min(at.saturating_duration_since(Instant::now()))
+        });
+        let event = self.wake.notifications().timeout_iter(wait).next()?;
+        if let Some(event) = event {
+            let room = event.payload();
+            if event.channel() == "qwiz_ordinary_clock_v1"
+                && room.len() == 36
+                && room.bytes().enumerate().all(|(i, b)| {
+                    if [8, 13, 18, 23].contains(&i) {
+                        b == b'-'
+                    } else {
+                        b.is_ascii_hexdigit()
+                    }
+                })
+            {
+                self.refresh(room.to_owned())?;
+            }
+            return Ok(Step::Wake);
+        }
+        self.due().map_or(Ok(Step::Idle), |room| self.fire(room))
+    }
+}
