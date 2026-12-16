@@ -56,7 +56,7 @@ impl Control {
         let q:Value=row.get(5);
         let remaining:Option<i64>=row.get(6);
         let now:i64=row.get(10);
-        if !matches!(phase.as_str(),"question"|"result"|"countdown")||!basic(&q)
+        if !matches!(phase.as_str(),"question"|"result"|"countdown"|"intermission")||!basic(&q)
             ||row.get::<_,Option<i64>>(7).is_some()||row.get::<_,Option<i64>>(8).is_some()
             ||if paused{remaining.is_none()||deadline.is_some()}else{deadline.is_none()||remaining.is_some()}{
             return Err(Error::LegacyDeck)
@@ -64,6 +64,7 @@ impl Control {
         let reply=|phase:&str,paused:bool|json!({"phase":phase,"paused":paused});
         let result=match action{
             "back"=>{
+                if phase=="intermission"{return Err(Error::LegacyDeck)}
                 let result=self.rewind.apply(&mut tx,room,index,&q,now)?;
                 tx.execute(&self.revision,&[&room,&None::<i64>])?;
                 result
@@ -86,7 +87,7 @@ impl Control {
             "reveal"|"next"=>{
                 if action=="reveal"&&(paused||phase!="question"){return Err(Error::LegacyDeck)}
                 let step=self.transitions.apply(&mut tx,room,&phase,&generation,index,q,now)?;
-                let target=match step{Step::Revealed=>"result",Step::NextQuestion=>"question",_=>return Err(Error::LegacyDeck)};
+                let target=match step{Step::Revealed=>"result",Step::NextQuestion=>"question",Step::RoundStats=>"intermission",Step::RoundIntro=>"countdown",Step::Finished=>"finished",_=>return Err(Error::LegacyDeck)};
                 if paused{
                     // Transition already installed its deadline; only remove pause.
                     tx.execute("UPDATE qwiz_round_stand.rooms SET paused=false WHERE id=$1::text::uuid",&[&room])?;
