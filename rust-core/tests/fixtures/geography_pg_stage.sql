@@ -33,3 +33,8 @@ BEGIN
    ALTER TABLE qwiz_geo_stand.finish_gate ADD PRIMARY KEY(room,card,generation);
  END IF;
 END $stand$;
+
+-- One-to-one public UUID for the RPC-shaped loopback stand.
+CREATE TABLE IF NOT EXISTS qwiz_geo_stand.room_alias(
+ public_id uuid PRIMARY KEY, room bigint NOT NULL UNIQUE REFERENCES qwiz_geo_stand.rooms(id) ON DELETE CASCADE
+);

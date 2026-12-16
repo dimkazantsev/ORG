@@ -345,3 +345,183 @@ async fn http_auth_error_projection_deduplication_and_db_updates() {
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
 }
+
+fn rpc_wire(
+    addr: SocketAddr,
+    method: &str,
+    jwt: Option<&str>,
+    headers: &[(&str, &str)],
+    body: Value,
+) -> (u16, String, Value) {
+    let mut c = TcpStream::connect_timeout(&addr, Duration::from_secs(4)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let raw = body.to_string();
+    let bearer = jwt.map_or(String::new(), |j| format!("Authorization: Bearer {j}\r\n"));
+    let extras = headers
+        .iter()
+        .map(|(k, v)| format!("{k}: {v}\r\n"))
+        .collect::<String>();
+    write!(c,"POST /rest/v1/rpc/{method} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{bearer}{extras}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{raw}",raw.len()).unwrap();
+    let mut out = String::new();
+    c.read_to_string(&mut out).unwrap();
+    let (h, b) = out.split_once("\r\n\r\n").unwrap();
+    let h = h.to_ascii_lowercase();
+    assert!(h.contains("cache-control: no-store"));
+    (
+        h.split_whitespace().nth(1).unwrap().parse().unwrap(),
+        h,
+        serde_json::from_str(b).unwrap(),
+    )
+}
+
+fn read_etag(header: &str) -> &str {
+    header
+        .split("\r\n")
+        .find_map(|line| line.strip_prefix("etag: "))
+        .unwrap()
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires the initialized disposable PostgreSQL fixture"]
+async fn uuid_rpc_fences_visits_and_preserves_player_and_projector_contracts() {
+    let room = tokio::task::spawn_blocking(seed).await.unwrap();
+    let k = key();
+    let cache = std::sync::Arc::new(
+        KeyCache::new(
+            ISS,
+            &snapshot(now() - 1, &k, "stand-1"),
+            Duration::from_secs(120),
+        )
+        .unwrap(),
+    );
+    let api = bind(cache, config(), 0, 3).await.unwrap();
+    let addr = api.address().unwrap();
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(api.serve(async {
+        let _ = shutdown.await;
+    }));
+    let mut owner = claims();
+    owner["session_id"] = json!(run_sid(room, 1));
+    let good = sign(&k, &owner, "stand-1");
+    let mut device = claims();
+    device["sub"] = json!(DEVICE);
+    device["session_id"] = json!(run_sid(room, 2));
+    let device_token = sign(&k, &device, "stand-1");
+    owner["session_id"] = json!(run_sid(room, 3));
+    let stranger = sign(&k, &owner, "stand-1");
+    tokio::task::spawn_blocking(move|| {
+        let uuid=run_sid(room,9);
+        let other=run_sid(room,10);
+        let code=format!("{:08X}",room & 0xffff_ffff);
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        db.execute("INSERT INTO qwiz_geo_stand.room_alias VALUES($1::text::uuid,$2)",&[&uuid,&room]).unwrap();
+        db.execute("INSERT INTO qwiz_geo_stand.projection_meta VALUES($1,$2,'intermission','russia_map','Map',2)",&[&code,&room]).unwrap();
+        let read=|token:Option<&str>|rpc_wire(addr,"qwiz_geo_read",token,&[],json!({"p_room":uuid}));
+        let play=|token:&str,tag:&str,key:&str,answer:Value|rpc_wire(addr,"qwiz_geo_play",Some(token),
+            &[("If-Match",tag),("Idempotency-Key",key)],json!({"p_room":uuid,"p_answer":answer}));
+        let projector=||rpc_wire(addr,"qwiz_geo_projection",None,&[],json!({"p_code":code}));
+        let insert_run=|db:&mut postgres::Client,generation:i64|{
+            db.execute("INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,updated_us,generation)
+              SELECT room,card,player,deck,(extract(epoch FROM clock_timestamp())*1000000)::bigint,$2
+              FROM qwiz_geo_stand.runs WHERE room=$1 AND generation=0",&[&room,&generation]).unwrap();
+        };
+        assert_eq!(read(None).0,401);
+        assert_eq!(read(Some(&stranger)).0,403);
+        assert_eq!(read(Some(&good)).2["error"],"legacy_path_required");
+        assert_eq!(projector().2,json!({"active":false}));
+        for generation in [11_i64,21] {insert_run(&mut db,generation);}
+        db.execute("UPDATE qwiz_geo_stand.rooms SET generation=11 WHERE id=$1",&[&room]).unwrap();
+        assert_eq!(rpc_wire(addr,"qwiz_geo_read",Some(&good),&[],json!({"p_room":other})).0,403);
+        // Read holds no database write/row lock: it works while a moderation tx
+        // has the room row locked, and returns only the serialized public task.
+        let held=db.transaction().unwrap();
+        let mut held=held;
+        held.query_one("SELECT id FROM qwiz_geo_stand.rooms WHERE id=$1 FOR UPDATE",&[&room]).unwrap();
+        let snap=read(Some(&good));
+        held.commit().unwrap();
+        assert_eq!(snap.0,200);
+        assert_eq!(snap.2["index"],0);
+        assert!(snap.2["question"].get("answer").is_none());
+        assert_eq!(read(Some(&device_token)).2["question"],snap.2["question"]);
+        let old=read_etag(&snap.1);
+        let oldkey="00000000000000000000000000000110";
+        assert_eq!(rpc_wire(addr,"qwiz_geo_play",Some(&good),&[],json!({"p_room":uuid,"p_answer":"r_a"})).0,428);
+        assert_eq!(play(&good,"*",oldkey,json!("r_a")).0,428);
+        assert_eq!(play(&stranger,old,oldkey,json!("r_a")).0,403);
+        let played=play(&good,old,oldkey,json!("r_a"));
+        assert_eq!(played.0,200);
+        assert_eq!(played.2["last_award"],10);
+        let replay=play(&device_token,old,oldkey,json!("r_a"));
+        assert_eq!(replay.2,played.2);
+        assert!(replay.1.contains("x-qwiz-replayed: true"));
+        assert_eq!(projector().2["answered"],1);
+        assert!(projector().2.get("question").is_none());
+
+        db.execute("UPDATE qwiz_geo_stand.rooms SET generation=21 WHERE id=$1",&[&room]).unwrap();
+        let new=read(Some(&good));
+        let newtag=read_etag(&new.1);
+        assert_ne!(newtag,old);
+        assert_eq!(projector().2["answered"],0);
+        assert_eq!(play(&good,old,"00000000000000000000000000000111",json!("r_a")).0,403);
+        let exact=play(&good,old,oldkey,json!("r_a"));
+        assert_eq!(exact.2,played.2);
+        assert!(exact.1.contains("x-qwiz-replayed: true"));
+        assert_eq!(play(&good,old,oldkey,json!("changed")).2["error"],"request_id_conflict");
+        assert_eq!(play(&good,newtag,oldkey,json!("r_a")).2["last_award"],10);
+        let turn=read(Some(&good));
+        assert_eq!(turn.2["index"],1);
+        let fresh=read_etag(&turn.1);
+        assert_eq!(play(&good,newtag,"00000000000000000000000000000121",json!("r_a")).2["error"],"stale_question");
+        // Reconcile expiry via the same existing null play, not a new polling route.
+        db.execute("UPDATE qwiz_geo_stand.runs SET updated_us=updated_us-31000000 WHERE room=$1 AND generation=21",&[&room]).unwrap();
+        let timed=read(Some(&good));
+        assert_eq!(timed.2,json!({"active":true,"_write_required":true}));
+        assert_eq!(read_etag(&timed.1),fresh);
+        let timeout=play(&good,fresh,"00000000000000000000000000000122",Value::Null);
+        assert_eq!(timeout.0,200);
+        assert_eq!(timeout.2["timed_out"],true);
+        assert_eq!(timeout.2["finished"],true);
+        assert_eq!(timeout.2["last_award"],0);
+        let state=db.query_one("SELECT t.score,(SELECT count(*) FROM qwiz_geo_stand.receipts WHERE room=$1) FROM qwiz_geo_stand.teams t WHERE room=$1",&[&room]).unwrap();
+        assert_eq!((state.get::<_,i32>(0),state.get::<_,i64>(1)),(20,3));
+        db.execute("DELETE FROM qwiz_geo_stand.player_access WHERE room=$1 AND user_id=$2",&[&room,&DEVICE]).unwrap();
+        assert_eq!(read(Some(&device_token)).0,403);
+        assert_eq!(play(&device_token,old,oldkey,json!("r_a")).0,403);
+        assert!(read(Some(&good)).2["finished"].as_bool().unwrap());
+
+        // Bind a fresh activation of the same room to the existing timeline.
+        // The final HTTP answer must durably publish the results phase.
+        insert_run(&mut db,31);
+        let settings=json!({"arcade_mode":"russia_map","stats_seconds":6});
+        let phase=json!({"Intermission":{"card":6,"kind":"round","title":"Map","settings":settings}});
+        let card=json!({"type":"round","title":"Map","settings":settings});
+        let mut timeline=vec![json!({"type":"break","title":"Pause","settings":{}});6];
+        timeline.push(card);
+        let timeline=json!(timeline);
+        let mut tx=db.transaction().unwrap();
+        tx.execute("UPDATE qwiz_geo_stand.rooms SET generation=31 WHERE id=$1",&[&room]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.runtime_rooms(id,generation,phase,timeline,question_index,entered_us,deadline_us,bound)
+            SELECT id,generation,$2,$3,0,0,deadline_us,true FROM qwiz_geo_stand.rooms WHERE id=$1",&[&room,&phase,&timeline]).unwrap();
+        tx.commit().unwrap();
+        for n in 0..2{
+            let frame=read(Some(&good));
+            let current=read_etag(&frame.1);
+            let id=format!("{:032x}",100+n);
+            let result=play(&good,current,&id,json!("r_a"));
+            assert_eq!(result.2["last_award"],10);
+            if n==1{
+                assert_eq!(result.2["finished"],true);
+                let again=play(&good,current,&id,json!("r_a"));
+                assert_eq!(again.2,result.2);
+                assert!(again.1.contains("x-qwiz-replayed: true"));
+            }
+        }
+        assert_eq!(read(Some(&good)).2,json!({"active":false}));
+        assert_eq!(projector().2,json!({"active":false}));
+        let row=db.query_one("SELECT phase#>>'{Intermission,kind}',generation FROM qwiz_geo_stand.runtime_rooms WHERE id=$1",&[&room]).unwrap();
+        assert_eq!((row.get::<_,String>(0),row.get::<_,i64>(1)),("round_stats".into(),32));
+
+    }).await.unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+}

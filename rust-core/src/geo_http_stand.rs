@@ -1,6 +1,7 @@
 //! Loopback HTTP boundary for the experimental geography adapter.
 mod jwt;
-use crate::geo_pg_stand::{Adapter, Committed, Error as DbError, Submission};
+mod rpc;
+use crate::geo_pg_stand::{Adapter, Error as DbError, QuestionContext, RpcPlay, Submission};
 use axum::{
     body::to_bytes,
     extract::{Request, State},
@@ -38,11 +39,33 @@ struct Input {
     request_id: String,
     answer: String,
 }
+enum Call {
+    Legacy {
+        input: Input,
+        id: [u8; 16],
+    },
+    Read {
+        room: String,
+    },
+    Play {
+        room: String,
+        context: QuestionContext,
+        id: [u8; 16],
+        answer: Option<String>,
+    },
+    Projection {
+        code: String,
+    },
+}
+struct Reply {
+    value: serde_json::Value,
+    replayed: Option<bool>,
+    tag: Option<HeaderValue>,
+}
 struct Job {
-    input: Input,
-    id: [u8; 16],
-    identity: jwt::Verified,
-    done: oneshot::Sender<Result<Committed, Problem>>,
+    call: Call,
+    identity: Option<jwt::Verified>,
+    done: oneshot::Sender<Result<Reply, Problem>>,
 }
 #[derive(Clone)]
 struct Gate {
@@ -56,6 +79,7 @@ enum Problem {
     Input,
     Large,
     MediaType,
+    Precondition,
     Busy,
     Stale,
     Conflict,
@@ -88,6 +112,7 @@ fn failure(problem: Problem) -> Response {
         Input => (400, "invalid_request"),
         Large => (413, "payload_too_large"),
         MediaType => (415, "json_required"),
+        Precondition => (428, "phase_context_required"),
         Busy => (503, "stand_busy"),
         Stale => (409, "stale_question"),
         Conflict => (409, "request_id_conflict"),
@@ -138,23 +163,7 @@ fn start_workers(mut cfg: Config, workers: usize) -> Result<mpsc::SyncSender<Job
                     let Ok(job) = job else {
                         return;
                     };
-                    let r = if jwt::clock().is_none_or(|t| t >= job.identity.exp) {
-                        Err(Problem::Token)
-                    } else {
-                        api.submit_authenticated(
-                            &job.identity.sub,
-                            &job.identity.session_id,
-                            job.identity.exp,
-                            Submission {
-                                room: job.input.room,
-                                card: job.input.card,
-                                expected_index: job.input.expected_index,
-                                request_id: job.id,
-                                answer: &job.input.answer,
-                            },
-                        )
-                        .map_err(Problem::from)
-                    };
+                    let r = dispatch(&mut api, job.identity.as_ref(), job.call);
                     // Disconnecting the HTTP client does not undo a committed answer.
                     let _ = job.done.send(r);
                 }
@@ -170,41 +179,146 @@ fn start_workers(mut cfg: Config, workers: usize) -> Result<mpsc::SyncSender<Job
     Ok(tx)
 }
 
-async fn answer(State(g): State<Gate>, r: Request) -> Response {
-    let (parts, body) = r.into_parts();
-    if parts.uri.query().is_some() {
-        return failure(Problem::Input);
+fn dispatch(
+    api: &mut Adapter<'_>,
+    identity: Option<&jwt::Verified>,
+    call: Call,
+) -> Result<Reply, Problem> {
+    if let Call::Projection { code } = call {
+        return Ok(Reply {
+            value: api.projection_rpc(&code)?,
+            replayed: None,
+            tag: None,
+        });
     }
-    let mut auth = parts.headers.get_all(header::AUTHORIZATION).iter();
+    let who = identity.ok_or(Problem::Token)?;
+    if jwt::clock().is_none_or(|t| t >= who.exp) {
+        return Err(Problem::Token);
+    }
+    let ok = match call {
+        Call::Legacy { input, id } => api.submit_authenticated(
+            &who.sub,
+            &who.session_id,
+            who.exp,
+            Submission {
+                room: input.room,
+                card: input.card,
+                expected_index: input.expected_index,
+                request_id: id,
+                answer: &input.answer,
+            },
+        )?,
+        Call::Play {
+            room,
+            context,
+            id,
+            answer,
+        } => api.submit_rpc(
+            &who.sub,
+            &who.session_id,
+            who.exp,
+            RpcPlay {
+                room: &room,
+                context,
+                request_id: id,
+                answer: answer.as_deref(),
+            },
+        )?,
+        Call::Read { room } => {
+            let read = api.read_rpc(&who.sub, &who.session_id, who.exp, &room)?;
+            return Ok(Reply {
+                value: read.response,
+                replayed: None,
+                tag: read.context.map(|c| rpc::tag(&room, c)),
+            });
+        }
+        Call::Projection { .. } => unreachable!("handled before authentication"),
+    };
+    Ok(Reply {
+        value: ok.response,
+        replayed: Some(ok.replayed),
+        tag: None,
+    })
+}
+
+fn authenticate(g: &Gate, headers: &axum::http::HeaderMap) -> Result<jwt::Verified, Problem> {
+    let mut auth = headers.get_all(header::AUTHORIZATION).iter();
     let value = auth.next().and_then(|v| v.to_str().ok());
     if auth.next().is_some() {
-        return failure(Problem::Token);
+        return Err(Problem::Token);
     }
     let Some((scheme, bearer)) = value.and_then(|s| s.split_once(' ')) else {
-        return failure(Problem::Token);
+        return Err(Problem::Token);
     };
     if !scheme.eq_ignore_ascii_case("Bearer") {
-        return failure(Problem::Token);
+        return Err(Problem::Token);
     }
-    let Ok(identity) = g.verifier.verify(bearer) else {
-        return failure(Problem::Token);
-    };
-    let is_json = parts
-        .headers
+    g.verifier.verify(bearer).map_err(|_| Problem::Token)
+}
+
+async fn body_json<T: serde::de::DeserializeOwned>(
+    headers: &axum::http::HeaderMap,
+    body: axum::body::Body,
+) -> Result<T, Problem> {
+    let is_json = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.split(';').next())
         .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"));
     if !is_json {
-        return failure(Problem::MediaType);
+        return Err(Problem::MediaType);
     }
     let bytes = match timeout(Duration::from_secs(2), to_bytes(body, 8192)).await {
         Ok(Ok(b)) => b,
-        Ok(Err(_)) => return failure(Problem::Large),
-        Err(_) => return failure(Problem::Input),
+        Ok(Err(_)) => return Err(Problem::Large),
+        Err(_) => return Err(Problem::Input),
     };
-    let Ok(input) = serde_json::from_slice::<Input>(&bytes) else {
+    serde_json::from_slice(&bytes).map_err(|_| Problem::Input)
+}
+
+async fn queue(g: &Gate, call: Call, identity: Option<jwt::Verified>) -> Response {
+    let (done, rx) = oneshot::channel();
+    if g.queue
+        .try_send(Job {
+            call,
+            identity,
+            done,
+        })
+        .is_err()
+    {
+        return failure(Problem::Busy);
+    }
+    match rx.await {
+        Ok(Ok(ok)) => {
+            let mut r = response(StatusCode::OK, ok.value);
+            if let Some(replayed) = ok.replayed {
+                r.headers_mut().insert(
+                    "x-qwiz-replayed",
+                    HeaderValue::from_static(if replayed { "true" } else { "false" }),
+                );
+            }
+            if let Some(tag) = ok.tag {
+                r.headers_mut().insert(header::ETAG, tag);
+            }
+            r
+        }
+        Ok(Err(e)) => failure(e),
+        Err(_) => failure(Problem::Database),
+    }
+}
+
+async fn answer(State(g): State<Gate>, r: Request) -> Response {
+    let (parts, body) = r.into_parts();
+    if parts.uri.query().is_some() {
         return failure(Problem::Input);
+    }
+    let identity = match authenticate(&g, &parts.headers) {
+        Ok(v) => v,
+        Err(e) => return failure(e),
+    };
+    let input: Input = match body_json(&parts.headers, body).await {
+        Ok(v) => v,
+        Err(e) => return failure(e),
     };
     let Some(id) = jwt::hex::<16>(&input.request_id) else {
         return failure(Problem::Input);
@@ -217,30 +331,7 @@ async fn answer(State(g): State<Gate>, r: Request) -> Response {
     {
         return failure(Problem::Input);
     }
-    let (done, rx) = oneshot::channel();
-    if g.queue
-        .try_send(Job {
-            input,
-            id,
-            identity,
-            done,
-        })
-        .is_err()
-    {
-        return failure(Problem::Busy);
-    }
-    match rx.await {
-        Ok(Ok(ok)) => {
-            let mut r = response(StatusCode::OK, ok.response);
-            r.headers_mut().insert(
-                "x-qwiz-replayed",
-                HeaderValue::from_static(if ok.replayed { "true" } else { "false" }),
-            );
-            r
-        }
-        Ok(Err(e)) => failure(e),
-        Err(_) => failure(Problem::Database),
-    }
+    queue(&g, Call::Legacy { input, id }, Some(identity)).await
 }
 pub struct Bound {
     listener: TcpListener,
@@ -269,6 +360,7 @@ pub async fn bind(
     let queue = start_workers(cfg, workers)?;
     let router = Router::new()
         .route("/stand/geography/answer", post(answer))
+        .route("/rest/v1/rpc/{method}", post(rpc::handle))
         .with_state(Gate { verifier, queue });
     Ok(Bound { listener, router })
 }

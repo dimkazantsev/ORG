@@ -1,0 +1,159 @@
+//! Stand-only RPC shapes; do not redirect live browser calls here.
+use super::{authenticate, body_json, failure, jwt, queue, Call, Gate, Problem, QuestionContext};
+use axum::{
+    extract::{Path, Request, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::Response,
+};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Read {
+    p_room: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Play {
+    p_room: String,
+    p_answer: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Projection {
+    p_code: String,
+}
+
+pub(super) fn tag(room: &str, c: QuestionContext) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "\"qg:{room}:{}:{}:{}\"",
+        c.generation, c.card, c.index
+    ))
+    .expect("validated UUID and integers")
+}
+
+fn one(h: &HeaderMap, name: impl axum::http::header::AsHeaderName) -> Option<&str> {
+    let mut v = h.get_all(name).iter();
+    match (v.next(), v.next()) {
+        (Some(x), None) => x.to_str().ok(),
+        _ => None,
+    }
+}
+
+fn context(room: &str, raw: &str) -> Option<QuestionContext> {
+    if raw.len() > 90 {
+        return None;
+    }
+    let mut parts = raw.strip_prefix("\"qg:")?.strip_suffix('"')?.split(':');
+    if parts.next()? != room {
+        return None;
+    }
+    let c = QuestionContext {
+        generation: parts.next()?.parse().ok()?,
+        card: parts.next()?.parse().ok()?,
+        index: parts.next()?.parse().ok()?,
+    };
+    (parts.next().is_none()
+        && c.generation > 0
+        && c.card >= 0
+        && c.index >= 0
+        && tag(room, c).to_str().ok()? == raw)
+        .then_some(c)
+}
+
+pub(super) async fn handle(
+    State(g): State<Gate>,
+    Path(method): Path<String>,
+    r: Request,
+) -> Response {
+    let (parts, body) = r.into_parts();
+    if parts.uri.query().is_some() {
+        return failure(Problem::Input);
+    }
+    if method == "qwiz_geo_projection" {
+        let v: Projection = match body_json(&parts.headers, body).await {
+            Ok(v) => v,
+            Err(e) => return failure(e),
+        };
+        // Public projector code resolves aggregated data only, never a member or an answer key.
+        return queue(&g, Call::Projection { code: v.p_code }, None).await;
+    }
+    if method != "qwiz_geo_read" && method != "qwiz_geo_play" {
+        return super::response(
+            StatusCode::NOT_FOUND,
+            serde_json::json!({"error":"unknown_rpc"}),
+        );
+    }
+    let identity = match authenticate(&g, &parts.headers) {
+        Ok(v) => v,
+        Err(e) => return failure(e),
+    };
+    if method == "qwiz_geo_read" {
+        let v: Read = match body_json(&parts.headers, body).await {
+            Ok(v) => v,
+            Err(e) => return failure(e),
+        };
+        if !jwt::uuid(&v.p_room) {
+            return failure(Problem::Input);
+        }
+        return queue(&g, Call::Read { room: v.p_room }, Some(identity)).await;
+    }
+    let v: Play = match body_json(&parts.headers, body).await {
+        Ok(v) => v,
+        Err(e) => return failure(e),
+    };
+    if !jwt::uuid(&v.p_room)
+        || v.p_answer
+            .as_ref()
+            .is_some_and(|a| a.is_empty() || a.len() > 800)
+    {
+        return failure(Problem::Input);
+    }
+    let Some(c) = one(&parts.headers, header::IF_MATCH).and_then(|v0| context(&v.p_room, v0))
+    else {
+        return failure(Problem::Precondition);
+    };
+    let Some(id) = one(&parts.headers, "idempotency-key").and_then(jwt::hex::<16>) else {
+        return failure(Problem::Precondition);
+    };
+    queue(
+        &g,
+        Call::Play {
+            room: v.p_room,
+            context: c,
+            id,
+            answer: v.p_answer,
+        },
+        Some(identity),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn phase_tag_is_strong_canonical_and_bound_to_room() {
+        let room = "a1111111-1111-4111-8111-111111111111";
+        let c = QuestionContext {
+            generation: 21,
+            card: 6,
+            index: 1,
+        };
+        let h = tag(room, c);
+        assert_eq!(context(room, h.to_str().unwrap()), Some(c));
+        for wrong in [
+            "*",
+            "W/",
+            "",
+            "\"qg:a1111111-1111-4111-8111-111111111111:0:6:1\"",
+            "\"qg:a1111111-1111-4111-8111-111111111111:21:6:-1\"",
+        ] {
+            assert_eq!(context(room, wrong), None);
+        }
+        assert_eq!(
+            context("a1111111-1111-4111-8111-111111111112", h.to_str().unwrap()),
+            None
+        );
+    }
+}

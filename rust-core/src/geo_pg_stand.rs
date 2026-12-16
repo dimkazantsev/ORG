@@ -38,7 +38,7 @@ pub struct Adapter<'a> {
     authorize: Statement,
     receipt: Statement,
     #[cfg(feature = "http-stand")]
-    verified: (Statement, Statement),
+    verified: (Statement, Statement, Statement, Statement, Statement),
     write: Statement,
     write_finish: Statement,
     close_stage: Statement,
@@ -56,7 +56,7 @@ WHERE s.digest=sha256($1::bytea) AND s.expires_at>clock_timestamp()
 FOR SHARE OF s,m,g
 )
 SELECT y.player,y.team,y.accepting,y.paused,y.deadline_us,y.question_seconds,y.answer_seconds,y.modes,
-       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms,y.card,y.generation
+       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms,y.card,y.generation,y.room
 FROM scope y
 LEFT JOIN LATERAL (
    SELECT * FROM qwiz_geo_stand.runs x
@@ -80,7 +80,7 @@ WHERE s.id=$1 AND s.user_id=$2 AND (s.not_after IS NULL OR s.not_after>clock_tim
 FOR SHARE OF s,a,m,g
 )
 SELECT y.player,y.team,y.accepting,y.paused,y.deadline_us,y.question_seconds,y.answer_seconds,y.modes,
-       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms,y.card,y.generation
+       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms,y.card,y.generation,y.room
 FROM scope y
 LEFT JOIN LATERAL (
    SELECT * FROM qwiz_geo_stand.runs x
@@ -90,6 +90,58 @@ LEFT JOIN LATERAL (
 LEFT JOIN qwiz_geo_stand.catalog c ON
    r.deck->r.current_index->>'mode'='locate' AND c.id=r.deck->r.current_index->>'answer'
 "#;
+
+#[cfg(feature = "http-stand")]
+fn auth_for_uuid() -> String {
+    AUTH_VERIFIED
+        .replace(
+            "JOIN qwiz_geo_stand.player_access a ON a.user_id=s.user_id AND a.room=$3",
+            "JOIN qwiz_geo_stand.room_alias z ON z.public_id=$3::text::uuid
+         JOIN qwiz_geo_stand.player_access a ON a.user_id=s.user_id AND a.room=z.room",
+        )
+        .replace("FOR SHARE OF s,a,m,g", "FOR SHARE OF s,a,m,g,z")
+}
+
+#[cfg(feature = "http-stand")]
+fn read_for_uuid() -> String {
+    // A single read statement, no FOR SHARE, run lock or write fallback.
+    auth_for_uuid()
+        .replace(
+            "FOR SHARE OF s,a,m,g,z",
+            "AND clock_timestamp()<to_timestamp($4::bigint::double precision)",
+        )
+        .replace(
+            " AND y.card=$4 AND x.generation=$5 AND y.generation=$5",
+            " AND x.generation=y.generation AND y.generation>0",
+        )
+        .replace("FOR UPDATE OF x", "")
+        .replace(
+            "y.generation,y.room",
+            "y.generation,y.room,(extract(epoch FROM clock_timestamp())*1000000)::bigint",
+        )
+}
+
+#[cfg(feature = "http-stand")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct QuestionContext {
+    pub card: i32,
+    pub generation: i64,
+    pub index: i32,
+}
+
+#[cfg(feature = "http-stand")]
+pub(super) struct RpcPlay<'a> {
+    pub room: &'a str,
+    pub context: QuestionContext,
+    pub request_id: [u8; 16],
+    pub answer: Option<&'a str>,
+}
+
+#[cfg(feature = "http-stand")]
+pub(super) struct GeoRead {
+    pub response: Value,
+    pub context: Option<QuestionContext>,
+}
 
 #[cfg(feature = "http-stand")]
 const PEEK_VERIFIED: &str = r#"
@@ -110,6 +162,7 @@ enum Identity<'a> {
         sub: &'a str,
         sid: &'a str,
         expiry: i64,
+        public_room: Option<&'a str>,
     },
 }
 
@@ -289,31 +342,34 @@ impl<'a> Projector<'a> {
     }
 
     pub fn read(&mut self, code: &str) -> Result<Value, Error> {
-        if code.len() != 8
-            || !code
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'A'..=b'F'))
-        {
-            return Ok(json!({"active":false}));
-        }
-        let Some(row) = self.db.query_opt(&self.read, &[&code])? else {
-            return Ok(json!({"active":false}));
-        };
-        let paused: bool = row.get(8);
-        let pause_ms: Option<i64> = row.get(2);
-        let remaining_us = pause_ms
-            .filter(|_| paused)
-            .map(|ms| i128::from(ms) * 1_000)
-            .unwrap_or_else(|| i128::from(row.get::<_, i64>(3)) - i128::from(row.get::<_, i64>(4)));
-        let remaining =
-            ((remaining_us.max(0) + 999_999) / 1_000_000).min(i128::from(i32::MAX)) as i32;
-        Ok(json!({
-            "active": true, "title":row.get::<_,Option<&str>>(0),
-            "count":row.get::<_,Option<i32>>(1).unwrap_or(15).clamp(1,89),
-            "paused":paused, "remaining":remaining,
-            "players":row.get::<_,i64>(5), "answered":row.get::<_,i64>(6), "correct":row.get::<_,i64>(7)
-        }))
+        read_projection(self.db, &self.read, code)
     }
+}
+
+fn read_projection(db: &mut Client, statement: &Statement, code: &str) -> Result<Value, Error> {
+    if code.len() != 8
+        || !code
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'A'..=b'F'))
+    {
+        return Ok(json!({"active":false}));
+    }
+    let Some(row) = db.query_opt(statement, &[&code])? else {
+        return Ok(json!({"active":false}));
+    };
+    let paused: bool = row.get(8);
+    let pause_ms: Option<i64> = row.get(2);
+    let remaining_us = pause_ms
+        .filter(|_| paused)
+        .map(|ms| i128::from(ms) * 1_000)
+        .unwrap_or_else(|| i128::from(row.get::<_, i64>(3)) - i128::from(row.get::<_, i64>(4)));
+    let remaining = ((remaining_us.max(0) + 999_999) / 1_000_000).min(i128::from(i32::MAX)) as i32;
+    Ok(json!({
+        "active": true, "title":row.get::<_,Option<&str>>(0),
+        "count":row.get::<_,Option<i32>>(1).unwrap_or(15).clamp(1,89),
+        "paused":paused, "remaining":remaining,
+        "players":row.get::<_,i64>(5), "answered":row.get::<_,i64>(6), "correct":row.get::<_,i64>(7)
+    }))
 }
 
 impl<'a> Adapter<'a> {
@@ -322,7 +378,8 @@ impl<'a> Adapter<'a> {
         let authorize = db.prepare(AUTH_LOCK)?;
         let receipt = db.prepare(PEEK)?;
         #[cfg(feature = "http-stand")]
-        let verified = (db.prepare(AUTH_VERIFIED)?, db.prepare(PEEK_VERIFIED)?);
+        let verified = (db.prepare(AUTH_VERIFIED)?, db.prepare(PEEK_VERIFIED)?, db.prepare(&auth_for_uuid())?, db.prepare(&read_for_uuid())?,
+            db.prepare(&format!("{PROJECT} AND g.generation>0 AND EXISTS (SELECT FROM qwiz_geo_stand.room_alias z WHERE z.room=g.id)"))?);
         let write = db.prepare(WRITE)?;
         let write_finish = db.prepare(&format!(
             "{}{FINISH_WRITE_TAIL}",
@@ -374,7 +431,129 @@ impl<'a> Adapter<'a> {
         cmd: Submission<'_>,
     ) -> Result<Committed, Error> {
         let expiry = i64::try_from(expiry).map_err(|_| Error::Denied)?;
-        self.submit_as(Identity::Verified { sub, sid, expiry }, cmd, 0)
+        self.submit_as(
+            Identity::Verified {
+                sub,
+                sid,
+                expiry,
+                public_room: None,
+            },
+            cmd,
+            0,
+        )
+    }
+
+    #[cfg(feature = "http-stand")]
+    pub(super) fn submit_rpc(
+        &mut self,
+        sub: &str,
+        sid: &str,
+        expiry: u64,
+        play: RpcPlay<'_>,
+    ) -> Result<Committed, Error> {
+        let RpcPlay {
+            room: public_room,
+            context,
+            request_id,
+            answer,
+        } = play;
+        let expiry = i64::try_from(expiry).map_err(|_| Error::Denied)?;
+        if context.generation <= 0 || answer == Some("") {
+            return Err(Error::InvalidInput);
+        }
+        self.submit_as(
+            Identity::Verified {
+                sub,
+                sid,
+                expiry,
+                public_room: Some(public_room),
+            },
+            Submission {
+                room: 0,
+                card: context.card,
+                expected_index: context.index,
+                request_id,
+                answer: answer.unwrap_or_default(),
+            },
+            context.generation,
+        )
+    }
+
+    #[cfg(feature = "http-stand")]
+    pub(super) fn projection_rpc(&mut self, code: &str) -> Result<Value, Error> {
+        read_projection(self.db, &self.verified.4, code)
+    }
+
+    #[cfg(feature = "http-stand")]
+    pub(super) fn read_rpc(
+        &mut self,
+        sub: &str,
+        sid: &str,
+        expiry: u64,
+        public_room: &str,
+    ) -> Result<GeoRead, Error> {
+        let expiry = i64::try_from(expiry).map_err(|_| Error::Denied)?;
+        let row = self
+            .db
+            .query_opt(&self.verified.3, &[&sid, &sub, &public_room, &expiry])?
+            .ok_or(Error::Denied)?;
+        let generation: i64 = row.get(17);
+        if generation == 0 {
+            return Err(Error::LegacyDeck);
+        }
+        let without_context = |response| {
+            Ok(GeoRead {
+                response,
+                context: None,
+            })
+        };
+        if !row.get::<_, bool>(2) {
+            return without_context(json!({"active":false}));
+        }
+        if !row.get::<_, bool>(14) {
+            return without_context(json!({"active":false,"eligible":false}));
+        }
+        // An activation with no prepared deck remains on the fallback, never initializes implicitly.
+        let index = row.get::<_, Option<i32>>(9).ok_or(Error::LegacyDeck)?;
+        let now: i64 = row.get(19);
+        let paused: bool = row.get(3);
+        let whole = room_remaining(now, row.get(4), row.get(15), paused);
+        let modes: Vec<String> = row.get(7);
+        let modes = modes
+            .iter()
+            .map(|s| Mode::parse(s))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Error::LegacyDeck)?;
+        let deck = RestoredDeck::decode(row.get(8), &modes).map_err(|_| Error::LegacyDeck)?;
+        if index < 0 || index as usize > deck.len() {
+            return Err(Error::LegacyDeck);
+        }
+        let ctx = QuestionContext {
+            card: row.get(16),
+            generation,
+            index,
+        };
+        let start: i64 = row.get(12);
+        let seconds: i32 = row.get(5);
+        let elapsed = (i128::from(now) - i128::from(start)).max(0);
+        let finished = index as usize == deck.len();
+        if whole > 0 && !paused && !finished && elapsed >= i128::from(seconds) * 1_000_000 {
+            return Ok(GeoRead {
+                response: json!({"active":true,"_write_required":true}),
+                context: Some(ctx),
+            });
+        }
+        let open = whole > 0 && !finished;
+        let remaining =
+            i128::from(whole).min((i128::from(seconds) - (elapsed + 999_999) / 1_000_000).max(0));
+        let question = public_question(&deck, open.then_some(index as usize))?;
+        Ok(GeoRead {
+            response: json!({"active":true,"open":open,"paused":paused,"remaining":remaining as u32,
+            "index":index,"total":deck.len(),"question_seconds":seconds,"answer_seconds":row.get::<_,i32>(6),
+            "score":row.get::<_,i32>(10),"correct":row.get::<_,i32>(11),"finished":finished,
+            "last_correct":null,"timed_out":false,"last_award":0,"last_answer":null,"question":question}),
+            context: Some(ctx),
+        })
     }
 
     fn submit_as(
@@ -383,7 +562,21 @@ impl<'a> Adapter<'a> {
         cmd: Submission<'_>,
         generation: i64,
     ) -> Result<Committed, Error> {
-        if cmd.card < 0 || cmd.expected_index < 0 || cmd.answer.is_empty() || cmd.answer.len() > 800
+        #[cfg(feature = "http-stand")]
+        let adjustment = cmd.answer.is_empty()
+            && matches!(
+                identity,
+                Identity::Verified {
+                    public_room: Some(_),
+                    ..
+                }
+            );
+        #[cfg(not(feature = "http-stand"))]
+        let adjustment = false;
+        if cmd.card < 0
+            || cmd.expected_index < 0
+            || (!adjustment && cmd.answer.is_empty())
+            || cmd.answer.len() > 800
         {
             return Err(Error::InvalidInput);
         }
@@ -399,12 +592,23 @@ impl<'a> Adapter<'a> {
                 &[&session, &cmd.room, &cmd.card, &generation],
             ),
             #[cfg(feature = "http-stand")]
+            Identity::Verified {
+                sub,
+                sid,
+                public_room: Some(uuid),
+                ..
+            } => tx.query_opt(
+                &self.verified.2,
+                &[&sid, &sub, &uuid, &cmd.card, &generation],
+            ),
+            #[cfg(feature = "http-stand")]
             Identity::Verified { sub, sid, .. } => tx.query_opt(
                 &self.verified.0,
                 &[&sid, &sub, &cmd.room, &cmd.card, &generation],
             ),
         }?
         .ok_or(Error::Denied)?;
+        let room: i64 = row.get(18);
         let player: i64 = row.get(0);
         let team: i64 = row.get(1);
         let old = match identity {
@@ -412,7 +616,7 @@ impl<'a> Adapter<'a> {
                 &self.receipt,
                 &[
                     &session,
-                    &cmd.room,
+                    &room,
                     &cmd.card,
                     &player,
                     &request,
@@ -425,7 +629,7 @@ impl<'a> Adapter<'a> {
                 &self.verified.1,
                 &[
                     &sid,
-                    &cmd.room,
+                    &room,
                     &cmd.card,
                     &player,
                     &request,
@@ -477,15 +681,7 @@ impl<'a> Adapter<'a> {
         }
         let paused: bool = row.get(3);
         let now_us: i64 = old.get(0);
-        let deadline: i64 = row.get(4);
-        let pause_ms: Option<i64> = row.get(15);
-        let left = if let Some(ms) = pause_ms.filter(|_| paused) {
-            i128::from(ms) * 1_000
-        } else {
-            i128::from(deadline) - i128::from(now_us)
-        }
-        .max(0);
-        let remaining_secs = ((left + 999_999) / 1_000_000).min(i128::from(u32::MAX)) as u32;
+        let remaining_secs = room_remaining(now_us, row.get(4), row.get(15), paused);
         let index = row.get::<_, Option<i32>>(9).ok_or(Error::LegacyDeck)?;
         let modes: Vec<String> = row.get(7);
         let modes = modes
@@ -520,20 +716,12 @@ impl<'a> Adapter<'a> {
                     room_remaining_secs: remaining_secs,
                     question_seconds,
                     paused,
-                    answer: can_progress.then_some(cmd.answer),
+                    answer: (can_progress && !adjustment).then_some(cmd.answer),
                 },
                 |_| catalog_label,
             )
             .map_err(|_| Error::LegacyDeck)?;
-        let question = match plan.question_index {
-            Some(i) => deck
-                .public_json(i)
-                .map_err(|_| Error::LegacyDeck)?
-                .map(|s| serde_json::from_str::<Value>(&s))
-                .transpose()
-                .map_err(|_| Error::LegacyDeck)?,
-            None => None,
-        };
+        let question = public_question(&deck, plan.question_index)?;
         let last = plan.reveal.as_ref().map(|a| {
             json!({"correct":a.correct,"correct_text":a.correct_text,
             "correct_region_id":a.correct_region_id,"selected_region_id":a.selected_region_id})
@@ -551,7 +739,7 @@ impl<'a> Adapter<'a> {
             "score":plan.next.score,"correct":plan.next.correct,"finished":plan.next.index>=deck.len(),
             "last_correct":plan.last_correct,"timed_out":plan.timed_out,"last_award":plan.points_delta,
             "last_answer":last,"question":question});
-        if !can_progress {
+        if !can_progress || adjustment && !plan.timed_out {
             tx.commit()?;
             return Ok(Committed {
                 replayed: false,
@@ -569,7 +757,7 @@ impl<'a> Adapter<'a> {
             .query_one(
                 write,
                 &[
-                    &cmd.room,
+                    &room,
                     &cmd.card,
                     &player,
                     &next_index,
@@ -591,7 +779,7 @@ impl<'a> Adapter<'a> {
         }
         let advance = plan.check_early_finish
             && tx
-                .query_opt(&self.close_stage, &[&cmd.room, &cmd.card, &generation])?
+                .query_opt(&self.close_stage, &[&room, &cmd.card, &generation])?
                 .is_some_and(|r| r.get::<_, bool>(0));
         tx.commit()?;
         // No shared-to-exclusive lock upgrade in the answer transaction.
@@ -600,12 +788,12 @@ impl<'a> Adapter<'a> {
             let result = if generation > 0 {
                 Driver::attach_validated(self.db)
                     .and_then(|mut driver| {
-                        driver.advance(cmd.room, generation, Trigger::GeographyComplete)
+                        driver.advance(room, generation, Trigger::GeographyComplete)
                     })
                     .map(|_| ())
             } else {
                 self.db
-                    .query_opt(&self.advance, &[&cmd.room, &cmd.card])
+                    .query_opt(&self.advance, &[&room, &cmd.card])
                     .map(|_| ())
                     .map_err(Error::from)
             };
@@ -618,4 +806,24 @@ impl<'a> Adapter<'a> {
             response: payload,
         })
     }
+}
+
+fn room_remaining(now_us: i64, deadline: i64, pause_ms: Option<i64>, paused: bool) -> u32 {
+    let left = pause_ms
+        .filter(|_| paused)
+        .map_or_else(
+            || i128::from(deadline) - i128::from(now_us),
+            |ms| i128::from(ms) * 1_000,
+        )
+        .max(0);
+    ((left + 999_999) / 1_000_000).min(i128::from(u32::MAX)) as u32
+}
+
+fn public_question(deck: &RestoredDeck<'_>, index: Option<usize>) -> Result<Option<Value>, Error> {
+    let Some(i) = index else { return Ok(None) };
+    deck.public_json(i)
+        .map_err(|_| Error::LegacyDeck)?
+        .map(|s| serde_json::from_str::<Value>(&s))
+        .transpose()
+        .map_err(|_| Error::LegacyDeck)
 }
