@@ -6,6 +6,8 @@ on:
       - '.github/workflows/qwiz-rust.yml'
       - 'next/noise-score.js'
       - 'next/noise-meter-worklet.js'
+      - 'next/noise-mic.js'
+      - 'next/noise-mic.test.mjs'
   push:
     branches: ['rust/migration-core-20261216']
     paths: ['rust-core/**', '.github/workflows/qwiz-rust.yml']
@@ -33,7 +35,7 @@ jobs:
         with:
           node-version: '22'
       - name: Existing game contracts
-        run: node --test next/noise-score.test.mjs
+        run: node --test next/noise-score.test.mjs next/noise-mic.test.mjs
       - name: Compare Rust WASM with the existing game and measure bridge overhead
         run: node rust-core/parity.mjs
       - uses: actions/upload-artifact@v4
