@@ -49,31 +49,41 @@ jobs:
 
   disposable-http:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_DB: qwiz_geo_stand
-          POSTGRES_PASSWORD: stand-test-only
-        ports:
-          - '55432:5432'
-        options: >-
-          --health-cmd "pg_isready -U postgres -d qwiz_geo_stand"
-          --health-interval 5s --health-timeout 5s --health-retries 12
+    timeout-minutes: 25
     env:
       QWIZ_GEO_STAND_URL: postgresql://postgres:stand-test-only@127.0.0.1:55432/qwiz_geo_stand
     steps:
       - uses: actions/checkout@v4
+      - name: Start disposable loopback PostgreSQL
+        run: |
+          set -euo pipefail
+          docker run -d --name qwiz-rust-fixture --network host \
+            -e POSTGRES_DB=qwiz_geo_stand -e POSTGRES_PASSWORD=stand-test-only \
+            postgres:17 -c listen_addresses=127.0.0.1 -c port=55432
+          for i in $(seq 1 60); do
+            if docker exec qwiz-rust-fixture pg_isready -h 127.0.0.1 -p 55432 -U postgres -d qwiz_geo_stand; then break; fi
+            sleep 1
+          done
+          docker exec qwiz-rust-fixture pg_isready -h 127.0.0.1 -p 55432 -U postgres -d qwiz_geo_stand
       - name: Initialize disposable fixture only
-        env:
-          CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           for fixture in geography_pg_stand geography_pg_auth geography_pg_snapshot geography_pg_finish geography_pg_stage geo_phase_pg round_pg_stand; do
-            docker exec -i "$CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d qwiz_geo_stand < "rust-core/tests/fixtures/$fixture.sql"
+            docker exec -i qwiz-rust-fixture psql -X -v ON_ERROR_STOP=1 -p 55432 -U postgres -d qwiz_geo_stand < "rust-core/tests/fixtures/$fixture.sql"
           done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned browser test dependencies
+        run: |
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/qwiz-browser" playwright@1.56.1 ws@8.18.3
+          "$RUNNER_TEMP/qwiz-browser/node_modules/.bin/playwright" install --with-deps chromium webkit
+          echo "QWIZ_PLAYWRIGHT_MODULE=$RUNNER_TEMP/qwiz-browser/node_modules/playwright" >> "$GITHUB_ENV"
+          echo "QWIZ_WS_MODULE=$RUNNER_TEMP/qwiz-browser/node_modules/ws" >> "$GITHUB_ENV"
       - name: Run real TCP and PostgreSQL contracts
         run: cargo +stable test --locked --features http-stand --manifest-path rust-core/Cargo.toml --test geography_http_stand -- --include-ignored --nocapture --test-threads=1
       - name: Verify standalone ordinary clock
         run: cargo +stable test --locked --features pg-stand --manifest-path rust-core/Cargo.toml --test ordinary_clock -- --ignored --nocapture --test-threads=1
+      - name: Remove disposable database
+        if: always()
+        run: docker rm -f qwiz-rust-fixture || true
