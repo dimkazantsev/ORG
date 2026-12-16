@@ -1665,6 +1665,13 @@ async fn mixed_passive_cards_and_early_finish_are_serialized() {
         assert_eq!(control(0,"next",&rev).0,409);
         let standings=read(0).2;
         assert_eq!(standings["activity"]["type"],"team_stats");
+        // Missing successor must park the current card, never replay the break.
+        db.execute("DELETE FROM qwiz_round_stand.ordinary_cards WHERE room=$1::text::uuid AND card=3",&[&room]).unwrap();
+        let stable=revision();
+        assert_eq!(control(0,"next",&stable).0,409);
+        assert_eq!(revision(),stable);
+        assert_eq!(read(0).2["activity"]["type"],"team_stats");
+        db.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title,first_index,last_index,stats_seconds,lead_seconds) VALUES($1::text::uuid,3,\'round\',\'Second round\',1,1,9,3)",&[&room]).unwrap();
         assert_eq!(standings["public_stats"]["players"][0]["score"],10);
         assert!(public().2.get("players").is_none());
         advance(&mut db,&mut worker,Step::RoundIntro);
