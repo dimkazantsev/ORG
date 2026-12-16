@@ -124,7 +124,7 @@ pub(super) async fn handle(
             if !jwt::uuid(&p.p_room) || jwt::hex::<16>(&p.p_revision).is_none() {
                 return failure(Problem::Input);
             }
-            if !matches!(p.p_action.as_str(), "next" | "reveal" | "pause" | "resume") {
+            if !matches!(p.p_action.as_str(), "next" | "reveal" | "pause" | "resume" | "back") {
                 return failure(Problem::Legacy);
             }
             Call::Host {
