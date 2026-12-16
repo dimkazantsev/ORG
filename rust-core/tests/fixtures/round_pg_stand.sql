@@ -143,3 +143,24 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_final_results(
 );
 
 ALTER TABLE qwiz_round_stand.rooms ADD COLUMN IF NOT EXISTS countdown_seconds int NOT NULL DEFAULT 5 CHECK(countdown_seconds BETWEEN 1 AND 5);
+
+-- Frozen run membership and measured server times for opted-in timeline
+-- rooms. Existing stand rooms without ordinary_cards are unaffected.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_runs(
+ room uuid NOT NULL REFERENCES qwiz_round_stand.rewind_rooms(room),
+ question_index int NOT NULL, generation text NOT NULL,
+ started_us bigint NOT NULL, duration_seconds int NOT NULL CHECK(duration_seconds BETWEEN 10 AND 120),
+ closed_us bigint CHECK(closed_us>=started_us),
+ PRIMARY KEY(room,question_index),
+ FOREIGN KEY(room,question_index) REFERENCES qwiz_round_stand.rewind_questions(room,question_index)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_run_members(
+ room uuid NOT NULL,question_index int NOT NULL,player bigint NOT NULL,team bigint NOT NULL,
+ PRIMARY KEY(room,question_index,player),
+ FOREIGN KEY(room,question_index) REFERENCES qwiz_round_stand.ordinary_runs(room,question_index) ON DELETE CASCADE,
+ FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
+);
+ALTER TABLE qwiz_round_stand.answers ADD COLUMN IF NOT EXISTS answered_us bigint;
+ALTER TABLE qwiz_round_stand.ordinary_round_results ADD COLUMN IF NOT EXISTS public_metrics jsonb;
+ALTER TABLE qwiz_round_stand.player_display ADD COLUMN IF NOT EXISTS joined_us bigint NOT NULL DEFAULT 0;
