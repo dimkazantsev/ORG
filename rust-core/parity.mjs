@@ -29,19 +29,23 @@ assert.equal(w.qwiz_meter_reset(0),0);
 
 let Worklet;
 const messages=[];
-const scope={sampleRate:48000,currentFrame:0,
- AudioWorkletProcessor:class{constructor(){this.port={postMessage:m=>messages.push(m)}}},
- registerProcessor:(name,cls)=>{assert.equal(name,'qwiz-quiet-power');Worklet=cls;}};
-runInNewContext(source('noise-meter-worklet.js'),scope);
+const sampleRate=48000;
+const Processor=class{constructor(){this.port={postMessage:m=>messages.push(m)}}};
+const register=(name,cls)=>{assert.equal(name,'qwiz-quiet-power');Worklet=cls;};
+// Compile the actual original source into the SAME V8 realm as the WASM
+// driver. A vm context can severely inflate JS global lookup overhead.
+const setFrame=new Function('AudioWorkletProcessor','registerProcessor','sampleRate',
+ 'let currentFrame=0;\n'+source('noise-meter-worklet.js')+'\nreturn value=>{currentFrame=value};'
+)(Processor,register,sampleRate);
 const block=Array.from({length:1800},()=>Float32Array.from({length:128},()=>random()*2-1));
 let meter=new Worklet();
-assert.equal(w.qwiz_meter_reset(Math.round(scope.sampleRate/5)),1);
-function jsStep(samples,index){scope.currentFrame=index*128;meter.process([[samples]]);}
+assert.equal(w.qwiz_meter_reset(Math.round(sampleRate/5)),1);
+function jsStep(samples,index){setFrame(index*128);meter.process([[samples]]);}
 function rustStep(samples,index){
  new Float32Array(w.memory.buffer,w.qwiz_block_ptr(),samples.length).set(samples);
  const offset=w.qwiz_meter_push(samples.length);
  assert.ok(offset>=0);
- return offset?{power:w.qwiz_meter_power(),peak:w.qwiz_meter_peak(),end:(index*128+offset)/scope.sampleRate}:null;
+ return offset?{power:w.qwiz_meter_power(),peak:w.qwiz_meter_peak(),end:(index*128+offset)/sampleRate}:null;
 }
 let compared=0;
 for(let i=0;i<block.length;i++){
@@ -56,7 +60,7 @@ for(let i=0;i<75;i++){jsStep(block[i],i+1802);const got=rustStep(block[i],i+1802
 console.log(JSON.stringify({wasmBytes:bytes.length,numericFixtures:1000,meterFrames:compared,parity:'passed'}));
 
 // Compare the real existing JS worklet kernel to WASM including copying,
-// calls and results. Node VM is NOT a physical-phone/audio-thread benchmark.
+// calls and results. Node is NOT a physical-phone/audio-thread benchmark.
 function measure(variant){
  meter=new Worklet();messages.length=0;w.qwiz_meter_reset(9600);
  let sum=0;const start=performance.now();
@@ -75,4 +79,4 @@ for(let i=0;i<5;i++){
  runs.push({[a]:first.ms,[b]:second.ms});
 }
 const median=xs=>xs.sort((a,b)=>a-b)[Math.floor(xs.length/2)];
-console.log(JSON.stringify({environment:'Node VM, synthetic 128-sample blocks, including bridge copies',runs,jsMedianMs:median(runs.map(x=>x.js)),wasmMedianMs:median(runs.map(x=>x.wasm))}));
+console.log(JSON.stringify({environment:'Node same V8 realm, synthetic 128-sample blocks, including bridge copies',runs,jsMedianMs:median(runs.map(x=>x.js)),wasmMedianMs:median(runs.map(x=>x.wasm))}));
