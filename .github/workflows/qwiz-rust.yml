@@ -46,3 +46,34 @@ jobs:
         with:
           name: qwiz-rust-experimental-wasm
           path: rust-core/target/wasm32-unknown-unknown/release/qwiz_core.wasm
+
+  disposable-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: qwiz_geo_stand
+          POSTGRES_PASSWORD: stand-test-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d qwiz_geo_stand"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      QWIZ_GEO_STAND_URL: postgresql://postgres:stand-test-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/qwiz_geo_stand
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize disposable fixture only
+        env:
+          CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          for fixture in geography_pg_stand geography_pg_auth geography_pg_snapshot geography_pg_finish geography_pg_stage geo_phase_pg round_pg_stand; do
+            docker exec -i "$CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d qwiz_geo_stand < "rust-core/tests/fixtures/$fixture.sql"
+          done
+      - name: Run real TCP and PostgreSQL contracts
+        run: cargo +stable test --locked --features http-stand --manifest-path rust-core/Cargo.toml --test geography_http_stand -- --include-ignored --nocapture --test-threads=1
+      - name: Verify standalone ordinary clock
+        run: cargo +stable test --locked --features pg-stand --manifest-path rust-core/Cargo.toml --test ordinary_clock -- --ignored --nocapture --test-threads=1
