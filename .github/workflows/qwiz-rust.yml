@@ -48,7 +48,7 @@ jobs:
           path: rust-core/target/wasm32-unknown-unknown/release/qwiz_core.wasm
 
   disposable-http:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       QWIZ_GEO_STAND_URL: postgresql://postgres:stand-test-only@127.0.0.1:55432/qwiz_geo_stand
