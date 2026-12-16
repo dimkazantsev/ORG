@@ -189,3 +189,66 @@ pub fn consensus_cutoff(start:i64,deadline:i64,votes:&[Option<i64>])->i64{
  if votes.is_empty()||votes.iter().any(Option::is_none){deadline}
  else{deadline.min(start.saturating_add(3000).max(votes.iter().flatten().copied().max().unwrap_or(start)))}
 }
+
+
+/// Exact rational rank score, prior to display rounding. The server adapter
+/// supplies roster counts and trusted elapsed timestamps; no client scores.
+#[derive(Clone,Copy,Debug)]
+pub struct Score { numerator:i128, denominator:i128 }
+impl Score{
+ fn new(n:i128,d:i128)->Self{Self{numerator:n,denominator:d}}
+ fn whole(n:i128)->Self{Self::new(n,1)}
+ fn compare(self,other:Self)->std::cmp::Ordering{(self.numerator*other.denominator).cmp(&(other.numerator*self.denominator))}
+ fn rounded(self,scale:i128)->i64{
+  let n=self.numerator*scale;
+  let magnitude=n.abs();let d=self.denominator;
+  let result=(magnitude+d/2)/d*if n<0{-1}else{1};
+  i64::try_from(result).expect("bounded rank score")
+ }
+ pub fn display_tenths(self,one_decimal:bool)->i64{if one_decimal{self.rounded(10)}else{self.rounded(1)*10}}
+}
+pub fn captain_score(pairs:u8,completed_elapsed_us:Option<i64>)->Score{
+ let points=match completed_elapsed_us{
+  None=>i128::from(pairs)*10,
+  Some(us)=>{let us=i128::from(us);let seconds=-(-us).div_euclid(1_000_000);60+(40-seconds.min(40)).max(0)}
+ };
+ Score::whole(points)
+}
+pub fn tug_score(taps:u32,members:u32,adaptive:bool)->Score{
+ if adaptive{let score=Score::new(i128::from(taps),i128::from(members.max(1)));Score::new(i128::from(score.rounded(10)),10)}
+ else{Score::whole(i128::from(taps))}
+}
+pub fn rocket_score(cleared:u32,elapsed_us:i64)->Score{
+ if cleared==0{Score::whole(0)}
+ else{Score::new(i128::from(cleared)*200_000_000+i128::from(elapsed_us.clamp(0,198_000_000)),200_000_000)}
+}
+/// The denominator is the complete frozen roster, including missing answers.
+pub fn secret_team_score(sum_points:u32,members:u32)->Score{
+ if members==0{Score::whole(0)}else{Score::new(i128::from(sum_points),i128::from(members))}
+}
+#[derive(Clone,Copy,Debug)]
+pub struct TeamScore{
+ pub team:u32,pub position:u32,pub score:Score,pub moves:u32,
+ /// Only meaningful for legacy adaptive consensus; numerator counts support
+ /// from the frozen roster and denominator is its size.
+ pub support:u32,pub roster:u32,
+}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub struct Placement{pub team:u32,pub place:usize,pub points_tenths:i64}
+pub fn rank_teams(mode:Mode,adaptive:bool,teams:&[TeamScore])->Vec<Placement>{
+ let mut rows=teams.to_vec();
+ rows.sort_by(|a,b|{
+  let score=b.score.compare(a.score);
+  if !score.is_eq(){return score}
+  if adaptive&&mode==Mode::Blitz&&a.score.numerator>0{
+   let a_support=Score::new(i128::from(a.support),i128::from(a.roster.max(1)));
+   let b_support=Score::new(i128::from(b.support),i128::from(b.roster.max(1)));
+   let order=b_support.compare(a_support);if !order.is_eq(){return order}
+  }
+  if mode==Mode::Captain{let order=a.moves.cmp(&b.moves);if !order.is_eq(){return order}}
+  a.position.cmp(&b.position)
+ });
+ // SQL adapt is true only for the four configured modes.
+ let adapt=adaptive&&matches!(mode,Mode::Tug|Mode::Secret|Mode::Captain|Mode::Blitz);
+ rows.into_iter().enumerate().map(|(i,t)|Placement{team:t.team,place:i+1,points_tenths:t.score.display_tenths(adapt||mode==Mode::Secret)}).collect()
+}
