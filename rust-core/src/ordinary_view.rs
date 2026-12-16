@@ -116,7 +116,7 @@ impl View {
         let memory: Option<i64> = row.get(14);
         let kind = q["kind"].as_str().unwrap_or("single");
         if !supported(kind)
-            || !matches!(phase, "question" | "result")
+            || !matches!(phase, "question" | "result" | "countdown")
             || paused && row.get::<_, Option<i64>>(25).is_none()
             || !paused && deadline.is_none_or(|d| d <= now)
             || cinema.is_some()
@@ -129,7 +129,7 @@ impl View {
             return Err(Error::Legacy);
         }
         let result = phase == "result";
-        let safe_question = question_view(&q, kind);
+        let safe_question = if phase == "countdown" { json!({"round_index":q["round_index"],"topic":q["topic"],"round_sound":q["round_sound"]}) } else { question_view(&q, kind) };
         let reveal = if result {
             answer_view(&q, kind)?
         } else {
@@ -160,7 +160,7 @@ impl View {
             })
             .collect();
         let ends: Option<Value> = row.get(24);
-        let base_duration = if result {
+        let base_duration = if phase == "countdown" { 5 } else if result {
             int(&q["answer_duration"], 10).clamp(5, 30)
         } else {
             int(&q["duration"], 30)
@@ -199,7 +199,7 @@ impl View {
                     frame.insert("control_revision".into(), json!(revision));
                 }
             }
-            if !host && !result {
+            if !host && phase == "question" {
                 frame.insert("question_generation".into(), json!(row.get::<_, &str>(6)));
                 if cut > 0 {
                     frame.insert(
