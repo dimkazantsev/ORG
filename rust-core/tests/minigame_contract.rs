@@ -107,3 +107,53 @@ fn consensus_ties_and_cutoff(){
  assert_eq!(consensus_cutoff(0,60000,&[Some(100),None]),60000);
  assert_eq!(consensus_cutoff(0,60000,&[]),60000);
 }
+
+#[test]
+fn minigame_clocks_match_postgres_oracle(){
+ fn num(s:&str)->i32{s.parse().unwrap()}
+ fn opt(s:&str)->Option<i32>{if s=="null"{None}else{Some(num(s))}}
+ let mut count=0;
+ for line in include_str!("fixtures/postgres_minigame.tsv").lines(){
+  let row:Vec<_>=line.split('\t').collect();
+  let (actual,expected)=match row.as_slice(){
+   ["obstacle",i,e]=>(obstacle_ms(num(i)),e.parse::<i64>().unwrap()),
+   ["duration",m,n,e]=>{
+    let mode=match *m{"sequence_memory"=>Mode::Secret,"captain"=>Mode::Captain,"rocket"=>Mode::Rocket,"tug"=>Mode::Tug,"blitz"=>Mode::Blitz,_=>Mode::Other};
+    (i64::from(arcade_seconds(mode,opt(n))),i64::from(num(e)))
+   },
+   ["geo",a,c,s,r,e]=>(i64::from(geo_seconds(opt(a),opt(c),opt(s),opt(r))),i64::from(num(e))),
+   _=>panic!("invalid fixture {line}"),
+  };
+  assert_eq!(actual,expected,"{line}");count+=1;
+ }
+ assert_eq!(count,348);
+}
+
+#[test]
+fn vote_counters_match_independent_roster_scan(){
+ let mut seed=0x54b3_u64;
+ let mut random=||{seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);(seed>>32) as usize};
+ for n in [6,15,30,40,60,80,100]{
+  for _ in 0..50{
+   let mut v=BonusVote::new(n,60,true).unwrap();
+   let mut s=vec![None;n];let mut o=vec![false;n];
+   for tick in 0..200{
+    let elapsed=tick*300;
+    let a=s.iter().filter(|x|**x==Some(Strategy::Support)).count();
+    let b=s.iter().filter(|x|**x==Some(Strategy::Sabotage)).count();
+    let majority=if a>n/2{Some(Strategy::Support)}else if b>n/2{Some(Strategy::Sabotage)}else{None};
+    let stage=if elapsed>=28000||(majority.is_some()&&a+b==n){VoteStage::Option}else{VoteStage::Strategy};
+    assert_eq!(v.majority(),majority);assert_eq!(v.stage(elapsed),stage);
+    assert_eq!(v.complete(elapsed),if majority.is_none(){a+b==n}else{o.iter().all(|&x|x)&&(a+b==n||elapsed>=28000)});
+    let i=random()%n;
+    if stage==VoteStage::Strategy{
+     let (strategy,choice)=if random()%2==0{(Strategy::Support,Choice::Support)}else{(Strategy::Sabotage,Choice::Sabotage)};
+     assert_eq!(v.cast(i,choice,elapsed),Ok(stage));s[i]=Some(strategy);
+    }else if let Some(strategy)=majority{
+     let choice=if strategy==Strategy::Support{Choice::Headstart}else{Choice::BlindZone};
+     assert_eq!(v.cast(i,choice,elapsed),Ok(stage));o[i]=true;
+    }
+   }
+  }
+ }
+}
