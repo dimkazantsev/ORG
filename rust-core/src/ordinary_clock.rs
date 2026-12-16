@@ -27,6 +27,10 @@ const REVEAL: &str = r#"
 WITH moved AS (
  UPDATE qwiz_round_stand.rooms SET phase='result',deadline_us=$2
  WHERE id=$1::text::uuid RETURNING id,generation,question_index
+), closed AS (
+ UPDATE qwiz_round_stand.ordinary_runs v SET closed_us=$3
+ FROM moved m WHERE (v.room,v.question_index,v.generation)=(m.id,m.question_index,m.generation)
+ AND v.closed_us IS NULL
 )
 INSERT INTO qwiz_round_stand.phase_events(room,generation,question_index,entered_us)
 SELECT id,generation,question_index,$3 FROM moved
@@ -55,11 +59,32 @@ WITH scope AS MATERIALIZED (
 )
 SELECT * FROM legacy UNION ALL SELECT * FROM saved
 "#;
-const OPEN_COUNTDOWN: &str = "UPDATE qwiz_round_stand.rooms SET phase='question',deadline_us=$2 WHERE id=$1::text::uuid";
+const OPEN_COUNTDOWN: &str = r#"
+WITH moved AS (
+ UPDATE qwiz_round_stand.rooms SET phase='question',deadline_us=$2 WHERE id=$1::text::uuid
+ RETURNING id,question_index,generation
+), opened AS (
+ INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds)
+ SELECT m.id,m.question_index,m.generation,$3,$4 FROM moved m
+ WHERE EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=m.id)
+ RETURNING room,question_index
+)
+INSERT INTO qwiz_round_stand.ordinary_run_members(room,question_index,player,team)
+SELECT o.room,o.question_index,p.id,p.team FROM opened o JOIN qwiz_round_stand.players p ON p.room=o.room WHERE p.eligible
+"#;
 const START: &str = r#"
-UPDATE qwiz_round_stand.rooms SET phase='question',generation=$2,
+WITH moved AS (
+ UPDATE qwiz_round_stand.rooms SET phase='question',generation=$2,
   question_index=question_index+1,question=$3,deadline_us=$4
-WHERE id=$1::text::uuid
+ WHERE id=$1::text::uuid RETURNING id,question_index,generation
+), opened AS (
+ INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds)
+ SELECT m.id,m.question_index,m.generation,$5,$6 FROM moved m
+ WHERE EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=m.id)
+ RETURNING room,question_index
+)
+INSERT INTO qwiz_round_stand.ordinary_run_members(room,question_index,player,team)
+SELECT o.room,o.question_index,p.id,p.team FROM opened o JOIN qwiz_round_stand.players p ON p.room=o.room WHERE p.eligible
 "#;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -152,7 +177,7 @@ impl Transitions {
         if phase == "intermission" { return self.boundary.apply(tx,room,phase,index,&q,now); }
         if phase == "countdown" {
             let Some(s) = seconds(&q, "duration", 30, 10, 120) else { return Ok(Step::Parked); };
-            tx.execute(&self.open_countdown, &[&room, &(now + s * 1_000_000)])?;
+            tx.execute(&self.open_countdown, &[&room, &(now + s * 1_000_000), &now, &(s as i32)])?;
             return Ok(Step::NextQuestion);
         }
         if phase == "question" {
@@ -173,7 +198,7 @@ impl Transitions {
         };
         tx.execute(
             &self.start,
-            &[&room, &row.get::<_, String>(0), &q, &(now + s * 1_000_000)],
+            &[&room, &row.get::<_, String>(0), &q, &(now + s * 1_000_000), &now, &(s as i32)],
         )?;
         Ok(Step::NextQuestion)
     }
