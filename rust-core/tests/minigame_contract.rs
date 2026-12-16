@@ -157,3 +157,39 @@ fn vote_counters_match_independent_roster_scan(){
   }
  }
 }
+
+#[test]
+fn arcade_scores_match_postgres_oracle(){
+ let mut count=0;
+ for line in include_str!("fixtures/postgres_arcade_scores.tsv").lines(){
+  let row:Vec<_>=line.split('\t').collect();
+  let (actual,expected)=match row.as_slice(){
+   ["captain",pairs,us,e]=>{
+    let elapsed=if *us=="null"{None}else{Some(us.parse::<i64>().unwrap())};
+    (captain_score(pairs.parse().unwrap(),elapsed).display_tenths(false)/10,e.parse::<i64>().unwrap())
+   },
+   ["tug",t,m,e]=>{
+    let expected=e.split('.').next().unwrap().parse::<i64>().unwrap();
+    (tug_score(t.parse().unwrap(),m.parse().unwrap(),true).display_tenths(true),expected)
+   },
+   ["rocket",n,us,e]=>(rocket_score(n.parse().unwrap(),us.parse().unwrap()).display_tenths(false)/10,e.parse::<i64>().unwrap()),
+   _=>panic!("invalid fixture {line}"),
+  };
+  assert_eq!(actual,expected,"{line}");count+=1;
+ }
+ assert_eq!(count,21);
+}
+#[test]
+fn arcade_rank_preserves_unrounded_order_and_sql_ties(){
+ let team=|id,position,score,moves,support,roster|TeamScore{team:id,position,score,moves,support,roster};
+ let rows=[team(1,0,rocket_score(4,20_000_000),0,0,0),team(2,1,rocket_score(4,90_000_000),0,0,0)];
+ let rank=rank_teams(Mode::Rocket,false,&rows);
+ assert_eq!(rank.iter().map(|r|(r.team,r.points_tenths)).collect::<Vec<_>>(),vec![(2,40),(1,40)]);
+ let rows=[team(1,0,captain_score(6,Some(10_000_000)),8,0,0),team(2,1,captain_score(6,Some(10_000_000)),7,0,0),team(3,2,captain_score(6,Some(10_000_000)),7,0,0)];
+ assert_eq!(rank_teams(Mode::Captain,false,&rows).iter().map(|r|r.team).collect::<Vec<_>>(),vec![2,3,1]);
+ let rows=[team(1,0,secret_team_score(20,4),0,2,10),team(2,1,secret_team_score(15,3),0,2,3)];
+ assert_eq!(rank_teams(Mode::Blitz,true,&rows)[0].team,2);
+ assert_eq!(rank_teams(Mode::Blitz,false,&rows)[0].team,1);
+ assert_eq!(secret_team_score(10,3).display_tenths(true),33);
+ assert_eq!(secret_team_score(0,0).display_tenths(true),0);
+}
