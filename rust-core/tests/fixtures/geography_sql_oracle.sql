@@ -25,5 +25,5 @@ INSERT INTO geo_sql_oracle.qwiz_geo_regions VALUES ('p_a','Oracle catalog label'
 INSERT INTO qwiz_geo_stand.catalog VALUES ('p_a','Oracle catalog label') ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS qwiz_geo_stand.projection_meta(
  code text PRIMARY KEY,room bigint NOT NULL UNIQUE,phase text NOT NULL,mode text NOT NULL,
- title text,configured_count integer,pause_remaining_ms bigint
+ title text,configured_count integer
 );

@@ -134,3 +134,7 @@ Start `cargo run --locked --features http-stand --manifest-path rust-core/Cargo.
 After initializing the disposable stand, run
 `cargo test --locked --features pg-stand --manifest-path rust-core/Cargo.toml --test geography_sql_parity -- --ignored --nocapture`.
 The test replays the identified deployed function bodies from existing migrations in a separate fixture schema, then compares against the native stand on the same loopback PostgreSQL instance. It checks normalized source-body fingerprints, not just migration dates. The test creates synthetic rooms, requires the existing stand marker, and never connects to Supabase. The Rust projector returns aggregate-only payloads from one prepared read; it is not exposed to clients. Outputs and performance limits are recorded in [CONTINUATION.md](CONTINUATION.md).
+
+## Eleventh slice: geography answer snapshots
+
+A new guarded stand fixture stores the remaining paused time on the synthetic room so player and projector reads agree. Run the existing PostgreSQL stand bootstrap test before starting the HTTP example. The answer endpoint now returns no-write, legacy-shaped snapshots when an authenticated room member cannot advance the current game due to pause, deadline, stage, a finished run or late join. Stale-generation and retry conflicts still block writes. Production clients remain on the existing SQL path.

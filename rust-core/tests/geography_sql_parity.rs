@@ -43,6 +43,17 @@ fn conn() -> Client {
         .unwrap()
 }
 fn load(db: &mut Client) {
+    assert_eq!(
+        db.query_one(
+            "SELECT count(*) FROM qwiz_geo_stand.marker WHERE version='geo-stand-v1'",
+            &[]
+        )
+        .unwrap()
+        .get::<_, i64>(0),
+        1
+    );
+    db.batch_execute(include_str!("fixtures/geography_pg_snapshot.sql"))
+        .unwrap();
     Adapter::attach(db).expect("use initialized disposable stand");
     let mut tx = db.transaction().unwrap();
     tx.batch_execute(include_str!("fixtures/geography_sql_oracle.sql"))
@@ -130,8 +141,8 @@ fn seed(db: &mut Client, room: i64, players: usize, teams: usize, case: Case) {
         )
         .unwrap();
     }
-    t.execute("INSERT INTO qwiz_geo_stand.rooms(id,card,deadline_us,question_seconds,answer_seconds,modes,paused) VALUES($1,6,$2,30,8,ARRAY['locate'],$3)",&[&room,&deadline_us,&case.paused]).unwrap();
-    t.execute("INSERT INTO qwiz_geo_stand.projection_meta(code,room,phase,mode,title,configured_count,pause_remaining_ms) VALUES($1,$2,'intermission','russia_map','Map',2,$3)",&[&code(room),&room,&case.paused.then_some(25_000i64)]).unwrap();
+    t.execute("INSERT INTO qwiz_geo_stand.rooms(id,card,deadline_us,question_seconds,answer_seconds,modes,paused,pause_remaining_ms) VALUES($1,6,$2,30,8,ARRAY['locate'],$3,$4)",&[&room,&deadline_us,&case.paused,&case.paused.then_some(25_000i64)]).unwrap();
+    t.execute("INSERT INTO qwiz_geo_stand.projection_meta(code,room,phase,mode,title,configured_count) VALUES($1,$2,'intermission','russia_map','Map',2)",&[&code(room),&room]).unwrap();
     for g in 1..=teams {
         t.execute(
             "INSERT INTO geo_sql_oracle.org_next_teams VALUES($1::text::uuid,$2::text::uuid,100)",
@@ -320,6 +331,17 @@ fn deployed_sql_vs_rust_stored_answers_and_multiteam_bursts() {
         &[&inactive],
     )
     .unwrap();
+    db.execute(
+        "UPDATE qwiz_geo_stand.rooms SET accepting=false WHERE id=$1",
+        &[&inactive],
+    )
+    .unwrap();
+    assert_eq!(sql(&mut db, inactive, 1, "p_a"), json!({"active":false}));
+    assert_eq!(
+        rust(&mut db, inactive, 1, 0, "p_a").unwrap(),
+        json!({"active":false})
+    );
+    assert_eq!(points(&mut db, inactive, 1), (vec![100], vec![100]));
     compare_projection(&mut db, inactive);
     let empty = next();
     seed(
@@ -381,8 +403,8 @@ fn deployed_sql_vs_rust_stored_answers_and_multiteam_bursts() {
             // auto-expiry. Only an exact 29/30-style one-second delta is allowed.
             assert_eq!(a["timed_out"], true, "{name}: {a} != {b}");
             assert_eq!(
-                a["remaining"].as_i64().unwrap() + 1,
-                b["remaining"].as_i64().unwrap(),
+                a["remaining"].as_i64().unwrap(),
+                b["remaining"].as_i64().unwrap() + 1,
                 "{name}"
             );
             let mut adjusted = a.clone();
@@ -411,14 +433,13 @@ fn deployed_sql_vs_rust_stored_answers_and_multiteam_bursts() {
     }
     println!("5 stored-answer cases: {exact} strict JSON matches; any timeout-only clock drift <= 1 s; points and projection counters matched");
 
-    for (name, case, expected) in [
+    for (name, case) in [
         (
             "pause",
             Case {
                 paused: true,
                 ..NORMAL
             },
-            Error::Paused,
         ),
         (
             "room deadline",
@@ -426,7 +447,6 @@ fn deployed_sql_vs_rust_stored_answers_and_multiteam_bursts() {
                 closed: true,
                 ..NORMAL
             },
-            Error::Closed,
         ),
         (
             "late join",
@@ -434,27 +454,45 @@ fn deployed_sql_vs_rust_stored_answers_and_multiteam_bursts() {
                 eligible: false,
                 ..NORMAL
             },
-            Error::Denied,
         ),
+        ("already finished", Case { index: 2, ..NORMAL }),
     ] {
         let room = next();
         seed(&mut db, room, 1, 1, case);
-        let a = sql(&mut db, room, 1, "p_a");
-        assert_eq!(rust(&mut db, room, 1, 0, "p_a").unwrap_err(), expected);
+        if !case.eligible {
+            // A late joiner has a membership but no persisted geography run.
+            db.execute("DELETE FROM qwiz_geo_stand.runs WHERE room=$1", &[&room])
+                .unwrap();
+            db.execute(
+                "DELETE FROM geo_sql_oracle.qwiz_geo_runs WHERE room_id=$1::text::uuid",
+                &[&uuid(room, 1, 0)],
+            )
+            .unwrap();
+        }
+        let expected = sql(&mut db, room, 1, "p_a");
+        let observed = rust(&mut db, room, 1, case.index, "p_a").expect(name);
+        assert_eq!(observed, expected, "{name}");
         assert_eq!(points(&mut db, room, 1), (vec![100], vec![100]), "{name}");
-        assert_eq!(rust_project(&mut db, room)["answered"], 0);
         compare_projection(&mut db, room);
-        match name {
-            "pause" => {
-                assert_eq!(a["paused"], true);
-                assert_eq!(a["index"], 0);
-                assert_eq!(projection(&mut db, room)["paused"], true);
-            }
-            "room deadline" => {
-                assert_eq!(a["open"], false);
-                assert_eq!(a["index"], 0);
-            }
-            _ => assert_eq!(a, json!({"active":false,"eligible":false})),
+        let receipts: i64 = db
+            .query_one(
+                "SELECT count(*) FROM qwiz_geo_stand.receipts WHERE room=$1",
+                &[&room],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(receipts, 0, "{name} must not consume a request ID");
+        if case.paused {
+            db.execute(
+                "UPDATE qwiz_geo_stand.rooms SET paused=false WHERE id=$1",
+                &[&room],
+            )
+            .unwrap();
+            assert_eq!(
+                rust(&mut db, room, 1, case.index, "p_a").unwrap()["last_award"],
+                10
+            );
+            assert_eq!(points(&mut db, room, 1), (vec![100], vec![110]));
         }
     }
     let room = next();
@@ -486,7 +524,7 @@ fn deployed_sql_vs_rust_stored_answers_and_multiteam_bursts() {
         Some(&postgres::error::SqlState::RAISE_EXCEPTION)
     );
     assert_eq!(points(&mut db, room, 1), (vec![110], vec![110]));
-    println!("pause, closed, late-join and stale-request incompatibilities catalogued; SQL device grant/revocation verified");
+    println!("four no-write snapshots match SQL; stale generation still rejected; SQL device grant/revocation verified");
 
     for (n, teams) in [(8, 2), (32, 4)] {
         for wave in 0..3 {

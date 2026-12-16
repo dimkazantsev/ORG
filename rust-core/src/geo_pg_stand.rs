@@ -11,8 +11,6 @@ pub enum Error {
     InvalidInput,
     Stale,
     Conflict,
-    Paused,
-    Closed,
     LegacyDeck,
     Database,
 }
@@ -44,31 +42,49 @@ pub struct Adapter<'a> {
 }
 
 const AUTH_LOCK: &str = r#"
-SELECT m.player,m.team,g.accepting,g.paused,g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,
-       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name
+WITH scope AS MATERIALIZED (
+SELECT m.player,m.team,m.eligible,g.id AS room,g.card,g.accepting,g.paused,
+       g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,g.pause_remaining_ms
 FROM qwiz_geo_stand.sessions s
-JOIN qwiz_geo_stand.memberships m ON m.subject=s.subject AND m.room=$2 AND m.eligible
+JOIN qwiz_geo_stand.memberships m ON m.subject=s.subject AND m.room=$2
 JOIN qwiz_geo_stand.rooms g ON g.id=m.room AND g.card=$3
-JOIN qwiz_geo_stand.runs r ON (r.room,r.card,r.player)=(g.id,g.card,m.player)
+WHERE s.digest=sha256($1::bytea) AND s.expires_at>clock_timestamp()
+FOR SHARE OF s,m,g
+)
+SELECT y.player,y.team,y.accepting,y.paused,y.deadline_us,y.question_seconds,y.answer_seconds,y.modes,
+       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms
+FROM scope y
+LEFT JOIN LATERAL (
+   SELECT * FROM qwiz_geo_stand.runs x
+   WHERE (x.room,x.card,x.player)=(y.room,y.card,y.player) AND y.eligible AND y.accepting
+   FOR UPDATE OF x
+) r ON true
 LEFT JOIN qwiz_geo_stand.catalog c ON
    r.deck->r.current_index->>'mode'='locate' AND c.id=r.deck->r.current_index->>'answer'
-WHERE s.digest=sha256($1::bytea) AND s.expires_at>clock_timestamp()
-FOR SHARE OF s,m,g FOR UPDATE OF r
 "#;
 
 #[cfg(feature = "http-stand")]
 const AUTH_VERIFIED: &str = r#"
-SELECT m.player,m.team,g.accepting,g.paused,g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,
-       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name
+WITH scope AS MATERIALIZED (
+SELECT m.player,m.team,m.eligible,g.id AS room,g.card,g.accepting,g.paused,
+       g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,g.pause_remaining_ms
 FROM qwiz_geo_stand.auth_sessions s
 JOIN qwiz_geo_stand.player_access a ON a.user_id=s.user_id AND a.room=$3
-JOIN qwiz_geo_stand.memberships m ON (m.room,m.subject)=(a.room,a.player_subject) AND m.eligible
+JOIN qwiz_geo_stand.memberships m ON (m.room,m.subject)=(a.room,a.player_subject)
 JOIN qwiz_geo_stand.rooms g ON g.id=m.room AND g.card=$4
-JOIN qwiz_geo_stand.runs r ON (r.room,r.card,r.player)=(g.id,g.card,m.player)
+WHERE s.id=$1 AND s.user_id=$2 AND (s.not_after IS NULL OR s.not_after>clock_timestamp())
+FOR SHARE OF s,a,m,g
+)
+SELECT y.player,y.team,y.accepting,y.paused,y.deadline_us,y.question_seconds,y.answer_seconds,y.modes,
+       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms
+FROM scope y
+LEFT JOIN LATERAL (
+   SELECT * FROM qwiz_geo_stand.runs x
+   WHERE (x.room,x.card,x.player)=(y.room,y.card,y.player) AND y.eligible AND y.accepting
+   FOR UPDATE OF x
+) r ON true
 LEFT JOIN qwiz_geo_stand.catalog c ON
    r.deck->r.current_index->>'mode'='locate' AND c.id=r.deck->r.current_index->>'answer'
-WHERE s.id=$1 AND s.user_id=$2 AND (s.not_after IS NULL OR s.not_after>clock_timestamp())
-FOR SHARE OF s,a,m,g FOR UPDATE OF r
 "#;
 
 #[cfg(feature = "http-stand")]
@@ -149,9 +165,9 @@ pub struct Projector<'a> {
 }
 
 const PROJECT: &str = r#"
-SELECT m.title, m.configured_count, m.pause_remaining_ms, g.deadline_us,
+SELECT m.title, m.configured_count, g.pause_remaining_ms, g.deadline_us,
        (extract(epoch FROM clock_timestamp())*1000000)::bigint,
-       a.players, a.answered, a.correct
+       a.players, a.answered, a.correct, g.paused
 FROM qwiz_geo_stand.projection_meta m
 JOIN qwiz_geo_stand.rooms g ON g.id=m.room
 CROSS JOIN LATERAL (
@@ -180,8 +196,10 @@ impl<'a> Projector<'a> {
         let Some(row) = self.db.query_opt(&self.read, &[&code])? else {
             return Ok(json!({"active":false}));
         };
-        let paused: Option<i64> = row.get(2);
-        let remaining_us = paused
+        let paused: bool = row.get(8);
+        let pause_ms: Option<i64> = row.get(2);
+        let remaining_us = pause_ms
+            .filter(|_| paused)
             .map(|ms| i128::from(ms) * 1_000)
             .unwrap_or_else(|| i128::from(row.get::<_, i64>(3)) - i128::from(row.get::<_, i64>(4)));
         let remaining =
@@ -189,7 +207,7 @@ impl<'a> Projector<'a> {
         Ok(json!({
             "active": true, "title":row.get::<_,Option<&str>>(0),
             "count":row.get::<_,Option<i32>>(1).unwrap_or(15).clamp(1,89),
-            "paused":paused.is_some(), "remaining":remaining,
+            "paused":paused, "remaining":remaining,
             "players":row.get::<_,i64>(5), "answered":row.get::<_,i64>(6), "correct":row.get::<_,i64>(7)
         }))
     }
@@ -285,6 +303,20 @@ impl<'a> Adapter<'a> {
             ),
         }?
         .ok_or(Error::Denied)?;
+        let accepting: bool = row.get(2);
+        let eligible: bool = row.get(14);
+        if !accepting || !eligible {
+            let response = if !accepting {
+                json!({"active":false})
+            } else {
+                json!({"active":false,"eligible":false})
+            };
+            tx.commit()?;
+            return Ok(Committed {
+                replayed: false,
+                response,
+            });
+        }
         if let Some(index) = old.get::<_, Option<i32>>(1) {
             if index != cmd.expected_index || old.get::<_, Option<bool>>(2) != Some(true) {
                 return Err(Error::Conflict);
@@ -296,23 +328,18 @@ impl<'a> Adapter<'a> {
                 response,
             });
         }
-        if !row.get::<_, bool>(2) {
-            return Err(Error::Closed);
-        }
-        if row.get::<_, bool>(3) {
-            return Err(Error::Paused);
-        }
+        let paused: bool = row.get(3);
         let now_us: i64 = old.get(0);
         let deadline: i64 = row.get(4);
-        let left = (i128::from(deadline) - i128::from(now_us)).max(0);
+        let pause_ms: Option<i64> = row.get(15);
+        let left = if let Some(ms) = pause_ms.filter(|_| paused) {
+            i128::from(ms) * 1_000
+        } else {
+            i128::from(deadline) - i128::from(now_us)
+        }
+        .max(0);
         let remaining_secs = ((left + 999_999) / 1_000_000).min(i128::from(u32::MAX)) as u32;
-        if remaining_secs == 0 {
-            return Err(Error::Closed);
-        }
-        let index: i32 = row.get(9);
-        if index != cmd.expected_index {
-            return Err(Error::Stale);
-        }
+        let index = row.get::<_, Option<i32>>(9).ok_or(Error::LegacyDeck)?;
         let modes: Vec<String> = row.get(7);
         let modes = modes
             .iter()
@@ -320,8 +347,12 @@ impl<'a> Adapter<'a> {
             .collect::<Option<Vec<_>>>()
             .ok_or(Error::LegacyDeck)?;
         let deck = RestoredDeck::decode(row.get(8), &modes).map_err(|_| Error::LegacyDeck)?;
-        if index as usize >= deck.len() {
-            return Err(Error::Closed);
+        if index as usize > deck.len() {
+            return Err(Error::LegacyDeck);
+        }
+        let can_progress = !paused && remaining_secs != 0 && (index as usize) < deck.len();
+        if can_progress && index != cmd.expected_index {
+            return Err(Error::Stale);
         }
         let question_seconds = row.get::<_, i32>(5) as u32;
         let answer_seconds: i32 = row.get(6);
@@ -341,8 +372,8 @@ impl<'a> Adapter<'a> {
                     now_us,
                     room_remaining_secs: remaining_secs,
                     question_seconds,
-                    paused: false,
-                    answer: Some(cmd.answer),
+                    paused,
+                    answer: can_progress.then_some(cmd.answer),
                 },
                 |_| catalog_label,
             )
@@ -360,11 +391,26 @@ impl<'a> Adapter<'a> {
             json!({"correct":a.correct,"correct_text":a.correct_text,
             "correct_region_id":a.correct_region_id,"selected_region_id":a.selected_region_id})
         });
-        let payload = json!({"active":true,"open":plan.was_open,"paused":false,"remaining":plan.remaining_secs,
+        // SQL rounds elapsed time upward just after resetting a timed-out
+        // question. Keep that first visible second on the wire; the durable
+        // start of the next question and the pure timer stay unchanged.
+        let remaining = if plan.timed_out {
+            plan.remaining_secs.min(question_seconds.saturating_sub(1))
+        } else {
+            plan.remaining_secs
+        };
+        let payload = json!({"active":true,"open":plan.was_open,"paused":paused,"remaining":remaining,
             "index":plan.next.index,"total":deck.len(),"question_seconds":question_seconds,"answer_seconds":answer_seconds,
             "score":plan.next.score,"correct":plan.next.correct,"finished":plan.next.index>=deck.len(),
             "last_correct":plan.last_correct,"timed_out":plan.timed_out,"last_award":plan.points_delta,
             "last_answer":last,"question":question});
+        if !can_progress {
+            tx.commit()?;
+            return Ok(Committed {
+                replayed: false,
+                response: payload,
+            });
+        }
         let next_index = i32::try_from(plan.next.index).map_err(|_| Error::LegacyDeck)?;
         let next_correct = i32::try_from(plan.next.correct).map_err(|_| Error::LegacyDeck)?;
         let ok: bool = tx

@@ -59,8 +59,6 @@ enum Problem {
     Busy,
     Stale,
     Conflict,
-    Closed,
-    Paused,
     Legacy,
     Database,
 }
@@ -71,8 +69,6 @@ impl From<DbError> for Problem {
             DbError::InvalidInput => Self::Input,
             DbError::Stale => Self::Stale,
             DbError::Conflict => Self::Conflict,
-            DbError::Closed => Self::Closed,
-            DbError::Paused => Self::Paused,
             DbError::LegacyDeck => Self::Legacy,
             DbError::Database | DbError::WrongDatabase => Self::Database,
         }
@@ -95,8 +91,6 @@ fn failure(problem: Problem) -> Response {
         Busy => (503, "stand_busy"),
         Stale => (409, "stale_question"),
         Conflict => (409, "request_id_conflict"),
-        Closed => (409, "closed"),
-        Paused => (409, "paused"),
         Legacy => (409, "legacy_path_required"),
         Database => (503, "stand_unavailable"),
     };

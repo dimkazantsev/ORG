@@ -52,6 +52,8 @@ fn bootstrap() -> Client {
     }
     db.batch_execute(include_str!("fixtures/geography_pg_auth.sql"))
         .unwrap();
+    db.batch_execute(include_str!("fixtures/geography_pg_snapshot.sql"))
+        .unwrap();
     Adapter::attach(&mut db).unwrap();
     db.batch_execute(
         "TRUNCATE qwiz_geo_stand.player_access,qwiz_geo_stand.auth_sessions,qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\
@@ -268,10 +270,10 @@ fn real_postgres_authorization_retries_atomicity_and_concurrency() {
         &[],
     )
     .unwrap();
-    assert!(matches!(
-        submit(&mut db, session(106, 0), cmd(106, 1, 0)),
-        Err(Error::Paused)
-    ));
+    let paused = submit(&mut db, session(106, 0), cmd(106, 1, 0)).unwrap();
+    assert_eq!(paused.response["paused"], true);
+    assert_eq!(paused.response["index"], 0);
+    assert!(!paused.replayed);
     db.execute(
         "UPDATE qwiz_geo_stand.runs SET deck='[]' WHERE room=107",
         &[],

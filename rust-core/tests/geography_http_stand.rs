@@ -240,6 +240,24 @@ async fn http_auth_error_projection_deduplication_and_db_updates() {
         let mut forged = request.clone();
         forged["player"] = json!("forged");
         assert_eq!(wire(addr, Some(&good), &forged.to_string()).0, 400);
+        let mut db = config().connect(postgres::NoTls).unwrap();
+        db.execute(
+            "UPDATE qwiz_geo_stand.rooms SET paused=true,pause_remaining_ms=9000 WHERE id=$1",
+            &[&room],
+        )
+        .unwrap();
+        let paused = wire(addr, Some(&good), &raw);
+        assert_eq!(paused.0, 200);
+        assert_eq!(paused.2["paused"], true);
+        assert_eq!(paused.2["remaining"], 9);
+        assert_eq!(paused.2["last_award"], 0);
+        assert!(paused.2["last_answer"].is_null());
+        assert!(!paused.1.contains("x-qwiz-replayed: true"));
+        db.execute(
+            "UPDATE qwiz_geo_stand.rooms SET paused=false,pause_remaining_ms=null WHERE id=$1",
+            &[&room],
+        )
+        .unwrap();
         let pair = std::thread::scope(|scope| {
             let a = scope.spawn(|| wire(addr, Some(&good), &raw));
             let b = scope.spawn(|| wire(addr, Some(&device_token), &raw));
@@ -298,6 +316,15 @@ async fn http_auth_error_projection_deduplication_and_db_updates() {
         .unwrap();
         assert_eq!(wire(addr, Some(&device_rotated), &raw).0, 403);
         assert_eq!(wire(addr, Some(&owner_rotated), &raw).0, 200);
+        db.execute(
+            "UPDATE qwiz_geo_stand.memberships SET eligible=false WHERE room=$1",
+            &[&room],
+        )
+        .unwrap();
+        let late = wire(addr, Some(&owner_rotated), &raw);
+        assert_eq!(late.0, 200);
+        assert_eq!(late.2, json!({"active":false,"eligible":false}));
+        assert!(!late.1.contains("x-qwiz-replayed: true"));
         db.execute(
             "UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp() WHERE id=$1",
             &[&owner_sid],
