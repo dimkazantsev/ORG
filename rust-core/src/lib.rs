@@ -144,3 +144,7 @@ impl Meter {
 #[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)]
 mod wasm;
+
+// Server-only answer keys must never be linked into the browser WASM module.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod round;
