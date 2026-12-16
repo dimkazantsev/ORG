@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 
 const CARD: &str = r#"
 SELECT c.card,c.first_index,c.last_index,c.stats_seconds,d.total,
- n.kind,n.first_index,n.lead_seconds,n.card
+ n.kind,n.first_index,n.lead_seconds,n.card,
+ EXISTS(SELECT FROM qwiz_round_stand.ordinary_round_results rr WHERE rr.room=c.room AND rr.card=c.card)
 FROM qwiz_round_stand.ordinary_cards c
 JOIN qwiz_round_stand.rewind_rooms w ON w.room=c.room AND w.external_effects_absent
 JOIN qwiz_round_stand.display d ON d.room=c.room
@@ -116,6 +117,7 @@ impl Boundary {
    Some((i,q))
   }else if next_kind=="finale"&&index.checked_add(1)==Some(total){None}
   else{return Ok(Step::Parked)};
+  if (phase=="intermission") != c.get::<_,bool>(9){return Ok(Step::Parked)}
   if phase=="result"{
    let duration:i32=c.get(3);
    let payload=self.summary(tx,room,first,index,false)?;
