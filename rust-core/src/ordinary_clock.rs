@@ -77,7 +77,7 @@ fn seconds(q: &Value, key: &str, default: i32, min: i32, max: i32) -> Option<i64
 }
 
 // Only basic prepared cards are driven here; media gates and bonus effects stay outside.
-fn basic(q: &Value) -> bool {
+pub(crate) fn basic(q: &Value) -> bool {
     q.is_object()
         && q["flag_memory"].is_null()
         && q["flag_assembly"].is_null()
@@ -118,6 +118,41 @@ pub enum Step {
     Parked,
 }
 
+
+/// Shared ordinary-question transition authority. The caller must hold the
+/// room row lock and validate the current generation and authorization.
+pub(crate) struct Transitions { reveal: Statement, next: Statement, start: Statement }
+impl Transitions {
+    pub(crate) fn attach(db: &mut Client) -> Result<Self, Error> {
+        Ok(Self { reveal: db.prepare(REVEAL)?, next: db.prepare(NEXT)?, start: db.prepare(START)? })
+    }
+    pub(crate) fn apply(&self, tx: &mut postgres::Transaction<'_>, room: &str, phase: &str,
+        generation: &str, index: i32, q: Value, now: i64) -> Result<Step, Error> {
+        if !basic(&q) {
+            return Ok(Step::Parked);
+        }
+        if phase == "question" {
+            let Some(s) = seconds(&q, "answer_duration", 8, 5, 30) else {
+                return Ok(Step::Parked);
+            };
+            tx.execute(&self.reveal, &[&room, &(now + s * 1_000_000), &now])?;
+                        return Ok(Step::Revealed);
+        }
+        let Some(row) = tx.query_opt(&self.next, &[&room, &generation, &index])? else {
+            return Ok(Step::Parked);
+        };
+        let q: Value = row.get(1);
+        let Some(s) = seconds(&q, "duration", 30, 10, 120).filter(|_| basic(&q)) else {
+            return Ok(Step::Parked);
+        };
+        tx.execute(
+            &self.start,
+            &[&room, &row.get::<_, String>(0), &q, &(now + s * 1_000_000)],
+        )?;
+                Ok(Step::NextQuestion)
+    }
+}
+
 struct Entry {
     ticket: Ticket,
     at: Instant,
@@ -128,9 +163,7 @@ pub struct Worker<'a> {
     db: &'a mut Client,
     plan: Statement,
     lock: Statement,
-    reveal: Statement,
-    next: Statement,
-    start: Statement,
+    transitions: Transitions,
     pending: HashMap<String, Entry>,
     deadlines: BTreeSet<(Instant, String)>,
 }
@@ -153,17 +186,13 @@ impl<'a> Worker<'a> {
         let plan = wake.prepare(&format!("{PLAN} AND r.id=$1::text::uuid"))?;
         let rows = wake.query(PLAN, &[])?;
         let lock = db.prepare(LOCK)?;
-        let reveal = db.prepare(REVEAL)?;
-        let next = db.prepare(NEXT)?;
-        let start = db.prepare(START)?;
+        let transitions = Transitions::attach(db)?;
         let mut w = Self {
             wake,
             db,
             plan,
             lock,
-            reveal,
-            next,
-            start,
+            transitions,
             pending: HashMap::new(),
             deadlines: BTreeSet::new(),
         };
@@ -227,30 +256,9 @@ impl<'a> Worker<'a> {
         if now < t.deadline {
             return Ok(Step::Retry);
         }
-        if !basic(&q) {
-            return Ok(Step::Parked);
-        }
-        if t.phase == "question" {
-            let Some(s) = seconds(&q, "answer_duration", 8, 5, 30) else {
-                return Ok(Step::Parked);
-            };
-            tx.execute(&self.reveal, &[&room, &(now + s * 1_000_000), &now])?;
-            tx.commit()?;
-            return Ok(Step::Revealed);
-        }
-        let Some(row) = tx.query_opt(&self.next, &[&room, &t.generation, &t.index])? else {
-            return Ok(Step::Parked);
-        };
-        let q: Value = row.get(1);
-        let Some(s) = seconds(&q, "duration", 30, 10, 120).filter(|_| basic(&q)) else {
-            return Ok(Step::Parked);
-        };
-        tx.execute(
-            &self.start,
-            &[&room, &row.get::<_, String>(0), &q, &(now + s * 1_000_000)],
-        )?;
-        tx.commit()?;
-        Ok(Step::NextQuestion)
+        let step = self.transitions.apply(&mut tx, room, &t.phase, &t.generation, t.index, q, now)?;
+        if matches!(step, Step::Revealed | Step::NextQuestion) { tx.commit()?; }
+        Ok(step)
     }
 
     fn fire(&mut self, room: String) -> Result<Step, Error> {
