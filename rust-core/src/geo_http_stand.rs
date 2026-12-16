@@ -57,6 +57,7 @@ enum Call {
     Host {
         selector: String,
         revision: Option<String>,
+        action: Option<String>,
     },
     Ordinary {
         room: String,
@@ -352,7 +353,7 @@ fn dispatch(
                 tag: None,
             })
         }
-        Call::Host { selector, revision } => {
+        Call::Host { selector, revision, action } => {
             return Ok(Reply {
                 value: api.host_rpc(
                     &who.sub,
@@ -360,6 +361,7 @@ fn dispatch(
                     who.exp,
                     &selector,
                     revision.as_deref(),
+                    action.as_deref(),
                 )?,
                 replayed: None,
                 tag: None,
