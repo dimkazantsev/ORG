@@ -141,3 +141,5 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_final_results(
  room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rewind_rooms(room),
  payload jsonb NOT NULL
 );
+
+ALTER TABLE qwiz_round_stand.rooms ADD COLUMN IF NOT EXISTS countdown_seconds int NOT NULL DEFAULT 5 CHECK(countdown_seconds BETWEEN 1 AND 5);
