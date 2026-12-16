@@ -85,7 +85,9 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        (SELECT jsonb_build_object('type','finale','title',c.title,'sound',c.sound)
           FROM qwiz_round_stand.ordinary_cards c WHERE c.room=r.id AND c.kind='finale' ORDER BY c.card DESC LIMIT 1),
        (SELECT fr.payload FROM qwiz_round_stand.ordinary_final_results fr WHERE fr.room=r.id),
-       r.countdown_seconds
+       r.countdown_seconds,
+       (SELECT rr.public_metrics FROM qwiz_round_stand.ordinary_round_results rr
+          WHERE rr.room=r.id AND r.question->'round_index'=to_jsonb(rr.card))
 FROM scope r CROSS JOIN team_rows
 "#;
 
@@ -144,8 +146,8 @@ impl View {
         let finished = phase == "finished";
         let mut activity: Option<Value> = if finished { row.get(29) } else if stats || phase == "countdown" { row.get(27) } else { None };
         let mut round_results: Option<Value> = if stats { row.get(28) } else { None };
-        let final_results: Option<Value> = if finished { row.get(30) } else { None };
-        if (stats && (activity.is_none() || round_results.is_none())) ||
+        let final_results: Option<Value> = if finished { row.get(30) } else if stats { row.get(32) } else { None };
+        if (stats && (activity.is_none() || round_results.is_none() || final_results.is_none())) ||
             (finished && (activity.is_none() || final_results.is_none())) {
             return Err(Error::Legacy);
         }
@@ -223,7 +225,7 @@ impl View {
         }
         if projector {
             frame.insert("teams".into(), json!(metrics));
-            frame.insert("question_stats".into(), json!([]));
+            frame.insert("question_stats".into(), final_results.as_ref().map(|f|f["question_stats"].clone()).unwrap_or(json!([])));
             frame.insert("player_count".into(), json!(row.get::<_, i64>(23)));
             if result {
                 frame.insert("answer".into(), reveal);
@@ -233,7 +235,7 @@ impl View {
               "eligible":row.get::<_,bool>(19),"me":row.get::<_,Option<Value>>(20),
               "teams":teams,"players":row.get::<_,Value>(22),
               "answers_count":row.get::<_,i64>(17),"has_answer":row.get::<_,bool>(18),
-              "public_stats":{"teams":metrics,"players":final_results.as_ref().map(|f|f["players"].clone()).unwrap_or(json!([])),"question_stats":[]}});
+              "public_stats":{"teams":metrics,"players":final_results.as_ref().map(|f|f["players"].clone()).unwrap_or(json!([])),"question_stats":final_results.as_ref().map(|f|f["question_stats"].clone()).unwrap_or(json!([]))}});
             frame.extend(private.as_object().cloned().ok_or(Error::Invalid)?);
             if host {
                 if let Some(revision) = row.get::<_, Option<String>>(26) {
