@@ -173,3 +173,6 @@ pub mod geo_phase;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
 pub mod geo_phase_pg;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
+pub mod geo_phase_worker;
