@@ -194,3 +194,6 @@ mod ordinary_view;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
 mod ordinary_control;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
+mod ordinary_rewind;
