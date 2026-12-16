@@ -123,7 +123,7 @@ CREATE INDEX IF NOT EXISTS rewind_answers_range ON qwiz_round_stand.answers(room
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  room uuid NOT NULL REFERENCES qwiz_round_stand.rewind_rooms(room),
  card int NOT NULL CHECK(card BETWEEN 0 AND 100000),
- kind text NOT NULL CHECK(kind IN ('round','finale')),
+ kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats')),
  title text NOT NULL, icon text NOT NULL DEFAULT 'round',
  first_index int, last_index int,
  stats_seconds int NOT NULL DEFAULT 7 CHECK(stats_seconds BETWEEN 5 AND 10),
@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  sound text NOT NULL DEFAULT 'fanfare',
  PRIMARY KEY(room,card),
  CHECK((kind='round' AND first_index IS NOT NULL AND last_index IS NOT NULL AND first_index>=0 AND last_index>=first_index)
- OR (kind='finale' AND first_index IS NULL AND last_index IS NULL))
+ OR (kind IN ('finale','break','intro','team_stats','player_stats') AND first_index IS NULL AND last_index IS NULL))
 );
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_round_results(
  room uuid NOT NULL,card int NOT NULL,payload jsonb NOT NULL,
@@ -164,3 +164,11 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_run_members(
 ALTER TABLE qwiz_round_stand.answers ADD COLUMN IF NOT EXISTS answered_us bigint;
 ALTER TABLE qwiz_round_stand.ordinary_round_results ADD COLUMN IF NOT EXISTS public_metrics jsonb;
 ALTER TABLE qwiz_round_stand.player_display ADD COLUMN IF NOT EXISTS joined_us bigint NOT NULL DEFAULT 0;
+
+-- Active non-question card cursor; card changes are included in the room
+-- generation/revision. No new browser RPC is introduced.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_activity(
+ room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rewind_rooms(room),
+ card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats')),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
