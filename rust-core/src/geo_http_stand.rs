@@ -9,7 +9,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
-pub use jwt::{AuthError, JwtVerifier, Links};
+pub use jwt::{AuthError, JwtVerifier, KeyCache};
 use postgres::{Config, NoTls};
 use serde::Deserialize;
 use serde_json::json;
@@ -41,14 +41,12 @@ struct Input {
 struct Job {
     input: Input,
     id: [u8; 16],
-    token: [u8; 32],
-    exp: u64,
+    identity: jwt::Verified,
     done: oneshot::Sender<Result<Committed, Problem>>,
 }
 #[derive(Clone)]
 struct Gate {
-    verifier: Arc<JwtVerifier>,
-    bindings: Arc<Links>,
+    verifier: Arc<KeyCache>,
     queue: mpsc::SyncSender<Job>,
 }
 #[derive(Clone, Copy)]
@@ -146,11 +144,13 @@ fn start_workers(mut cfg: Config, workers: usize) -> Result<mpsc::SyncSender<Job
                     let Ok(job) = job else {
                         return;
                     };
-                    let r = if jwt::clock().is_none_or(|t| t >= job.exp) {
+                    let r = if jwt::clock().is_none_or(|t| t >= job.identity.exp) {
                         Err(Problem::Token)
                     } else {
-                        api.submit(
-                            &job.token,
+                        api.submit_authenticated(
+                            &job.identity.sub,
+                            &job.identity.session_id,
+                            job.identity.exp,
                             Submission {
                                 room: job.input.room,
                                 card: job.input.card,
@@ -195,9 +195,6 @@ async fn answer(State(g): State<Gate>, r: Request) -> Response {
     let Ok(identity) = g.verifier.verify(bearer) else {
         return failure(Problem::Token);
     };
-    let Some((token, exp)) = g.bindings.resolve(identity) else {
-        return failure(Problem::Denied);
-    };
     let is_json = parts
         .headers
         .get(header::CONTENT_TYPE)
@@ -231,8 +228,7 @@ async fn answer(State(g): State<Gate>, r: Request) -> Response {
         .try_send(Job {
             input,
             id,
-            token,
-            exp,
+            identity,
             done,
         })
         .is_err()
@@ -268,8 +264,7 @@ impl Bound {
 }
 /// Binds IPv4 loopback only. The production API and browser are untouched.
 pub async fn bind(
-    verifier: JwtVerifier,
-    bindings: Links,
+    verifier: Arc<KeyCache>,
     cfg: Config,
     port: u16,
     workers: usize,
@@ -280,10 +275,6 @@ pub async fn bind(
     let queue = start_workers(cfg, workers)?;
     let router = Router::new()
         .route("/stand/geography/answer", post(answer))
-        .with_state(Gate {
-            verifier: Arc::new(verifier),
-            bindings: Arc::new(bindings),
-            queue,
-        });
+        .with_state(Gate { verifier, queue });
     Ok(Bound { listener, router })
 }

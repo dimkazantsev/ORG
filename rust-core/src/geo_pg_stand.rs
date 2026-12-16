@@ -38,6 +38,8 @@ pub struct Adapter<'a> {
     db: &'a mut Client,
     authorize: Statement,
     receipt: Statement,
+    #[cfg(feature = "http-stand")]
+    verified: (Statement, Statement),
     write: Statement,
 }
 
@@ -53,6 +55,43 @@ LEFT JOIN qwiz_geo_stand.catalog c ON
 WHERE s.digest=sha256($1::bytea) AND s.expires_at>clock_timestamp()
 FOR SHARE OF s,m,g FOR UPDATE OF r
 "#;
+
+#[cfg(feature = "http-stand")]
+const AUTH_VERIFIED: &str = r#"
+SELECT m.player,m.team,g.accepting,g.paused,g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,
+       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name
+FROM qwiz_geo_stand.auth_sessions s
+JOIN qwiz_geo_stand.player_access a ON a.user_id=s.user_id AND a.room=$3
+JOIN qwiz_geo_stand.memberships m ON (m.room,m.subject)=(a.room,a.player_subject) AND m.eligible
+JOIN qwiz_geo_stand.rooms g ON g.id=m.room AND g.card=$4
+JOIN qwiz_geo_stand.runs r ON (r.room,r.card,r.player)=(g.id,g.card,m.player)
+LEFT JOIN qwiz_geo_stand.catalog c ON
+   r.deck->r.current_index->>'mode'='locate' AND c.id=r.deck->r.current_index->>'answer'
+WHERE s.id=$1 AND s.user_id=$2 AND (s.not_after IS NULL OR s.not_after>clock_timestamp())
+FOR SHARE OF s,a,m,g FOR UPDATE OF r
+"#;
+
+#[cfg(feature = "http-stand")]
+const PEEK_VERIFIED: &str = r#"
+WITH wall AS MATERIALIZED (SELECT clock_timestamp() AS at)
+SELECT (extract(epoch FROM wall.at)*1000000)::bigint,
+       p.expected_index,p.answer_digest=sha256(convert_to($6::text,'UTF8')) AS same_answer,p.payload
+FROM wall CROSS JOIN qwiz_geo_stand.auth_sessions s
+LEFT JOIN qwiz_geo_stand.receipts p ON
+   (p.room,p.card,p.player,p.request_id)=($2,$3,$4,$5)
+WHERE s.id=$1 AND (s.not_after IS NULL OR s.not_after>wall.at)
+  AND wall.at<to_timestamp($7::bigint::double precision)
+"#;
+
+enum Identity<'a> {
+    Opaque(&'a [u8]),
+    #[cfg(feature = "http-stand")]
+    Verified {
+        sub: &'a str,
+        sid: &'a str,
+        expiry: i64,
+    },
+}
 
 // Read the receipt after taking the run lock. Under READ COMMITTED this
 // statement can see a duplicate committed just as the lock was released.
@@ -103,36 +142,66 @@ impl<'a> Adapter<'a> {
         }
         let authorize = db.prepare(AUTH_LOCK)?;
         let receipt = db.prepare(PEEK)?;
+        #[cfg(feature = "http-stand")]
+        let verified = (db.prepare(AUTH_VERIFIED)?, db.prepare(PEEK_VERIFIED)?);
         let write = db.prepare(WRITE)?;
         Ok(Self {
             db,
             authorize,
             receipt,
             write,
+            #[cfg(feature = "http-stand")]
+            verified,
         })
     }
 
     /// Session material belongs to the authorization transport, not the
     /// body. The player and team IDs are selected from locked DB membership.
     pub fn submit(&mut self, session: &[u8; 32], cmd: Submission<'_>) -> Result<Committed, Error> {
+        self.submit_as(Identity::Opaque(session), cmd)
+    }
+
+    #[cfg(feature = "http-stand")]
+    pub(super) fn submit_authenticated(
+        &mut self,
+        sub: &str,
+        sid: &str,
+        expiry: u64,
+        cmd: Submission<'_>,
+    ) -> Result<Committed, Error> {
+        let expiry = i64::try_from(expiry).map_err(|_| Error::Denied)?;
+        self.submit_as(Identity::Verified { sub, sid, expiry }, cmd)
+    }
+
+    fn submit_as(
+        &mut self,
+        identity: Identity<'_>,
+        cmd: Submission<'_>,
+    ) -> Result<Committed, Error> {
         if cmd.card < 0 || cmd.expected_index < 0 || cmd.answer.is_empty() || cmd.answer.len() > 800
         {
             return Err(Error::InvalidInput);
         }
-        let session: &[u8] = session;
         let request: &[u8] = &cmd.request_id;
         let mut tx = self
             .db
             .build_transaction()
             .isolation_level(postgres::IsolationLevel::ReadCommitted)
             .start()?;
-        let row = tx
-            .query_opt(&self.authorize, &[&session, &cmd.room, &cmd.card])?
-            .ok_or(Error::Denied)?;
+        let row = match identity {
+            Identity::Opaque(session) => {
+                tx.query_opt(&self.authorize, &[&session, &cmd.room, &cmd.card])
+            }
+            #[cfg(feature = "http-stand")]
+            Identity::Verified { sub, sid, .. } => {
+                tx.query_opt(&self.verified.0, &[&sid, &sub, &cmd.room, &cmd.card])
+            }
+        }?
+        .ok_or(Error::Denied)?;
         let player: i64 = row.get(0);
         let team: i64 = row.get(1);
-        let old = tx
-            .query_opt(
+        let old = match identity {
+            Identity::Opaque(session) => tx.query_opt(
                 &self.receipt,
                 &[
                     &session,
@@ -142,8 +211,22 @@ impl<'a> Adapter<'a> {
                     &request,
                     &cmd.answer,
                 ],
-            )?
-            .ok_or(Error::Denied)?;
+            ),
+            #[cfg(feature = "http-stand")]
+            Identity::Verified { sid, expiry, .. } => tx.query_opt(
+                &self.verified.1,
+                &[
+                    &sid,
+                    &cmd.room,
+                    &cmd.card,
+                    &player,
+                    &request,
+                    &cmd.answer,
+                    &expiry,
+                ],
+            ),
+        }?
+        .ok_or(Error::Denied)?;
         if let Some(index) = old.get::<_, Option<i32>>(1) {
             if index != cmd.expected_index || old.get::<_, Option<bool>>(2) != Some(true) {
                 return Err(Error::Conflict);

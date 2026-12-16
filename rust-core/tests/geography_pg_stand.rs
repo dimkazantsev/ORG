@@ -50,9 +50,11 @@ fn bootstrap() -> Client {
         db.batch_execute(include_str!("fixtures/geography_pg_stand.sql"))
             .unwrap();
     }
+    db.batch_execute(include_str!("fixtures/geography_pg_auth.sql"))
+        .unwrap();
     Adapter::attach(&mut db).unwrap();
     db.batch_execute(
-        "TRUNCATE qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\
+        "TRUNCATE qwiz_geo_stand.player_access,qwiz_geo_stand.auth_sessions,qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\
         qwiz_geo_stand.teams,qwiz_geo_stand.rooms,qwiz_geo_stand.sessions,qwiz_geo_stand.catalog;\
         INSERT INTO qwiz_geo_stand.catalog VALUES('r_a','Current catalog label')",
     )

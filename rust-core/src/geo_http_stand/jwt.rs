@@ -1,9 +1,10 @@
-//! Local Supabase-compatible ES256 verifier. Keys are pinned at startup.
+//! Local Supabase-compatible ES256 verifier. Key snapshots are pinned to one issuer.
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{Arc, RwLock},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -146,45 +147,78 @@ impl JwtVerifier {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Link {
-    subject: String,
-    session_id: String,
-    stand_token: String,
+struct Snapshot {
+    issuer: String,
+    fetched_at: u64,
+    jwks: serde_json::Value,
 }
-
-/// Explicit test-only bridge. The server never returns stand credentials.
-pub struct Links {
-    entries: HashMap<(String, String), [u8; 32]>,
+struct Generation {
+    fetched_at: u64,
+    valid_until: u64,
+    deadline: Instant,
+    verifier: JwtVerifier,
 }
-impl Links {
-    pub fn from_json(data: &str) -> Result<Self, AuthError> {
-        if data.len() > 1_048_576 {
+/// Bounded last-good snapshot, advanced only by a trusted out-of-band updater.
+pub struct KeyCache {
+    issuer: String,
+    lifetime: Duration,
+    active: RwLock<Arc<Generation>>,
+}
+impl KeyCache {
+    pub fn new(issuer: &str, snapshot: &str, lifetime: Duration) -> Result<Self, AuthError> {
+        if !(Duration::from_secs(1)..=Duration::from_secs(900)).contains(&lifetime)
+            || lifetime.subsec_nanos() != 0
+        {
             return Err(AuthError::Config);
         }
-        let rows: Vec<Link> = serde_json::from_str(data).map_err(|_| AuthError::Config)?;
-        if rows.is_empty() || rows.len() > 4096 {
-            return Err(AuthError::Config);
-        }
-        let mut entries = HashMap::new();
-        for row in rows {
-            if !uuid(&row.subject) || !uuid(&row.session_id) {
-                return Err(AuthError::Config);
-            }
-            let token = hex::<32>(&row.stand_token).ok_or(AuthError::Config)?;
-            if entries
-                .insert((row.subject, row.session_id), token)
-                .is_some()
-            {
-                return Err(AuthError::Config);
-            }
-        }
-        Ok(Self { entries })
+        let active = Self::parse(issuer, snapshot, lifetime)?;
+        Ok(Self {
+            issuer: issuer.into(),
+            lifetime,
+            active: RwLock::new(Arc::new(active)),
+        })
     }
-    pub(super) fn resolve(&self, id: Verified) -> Option<([u8; 32], u64)> {
-        self.entries
-            .get(&(id.sub, id.session_id))
-            .copied()
-            .map(|k| (k, id.exp))
+
+    fn parse(issuer: &str, input: &str, lifetime: Duration) -> Result<Generation, AuthError> {
+        if input.len() > 66_560 {
+            return Err(AuthError::Config);
+        }
+        let snap: Snapshot = serde_json::from_str(input).map_err(|_| AuthError::Config)?;
+        let now = clock().ok_or(AuthError::Config)?;
+        let valid_until = snap
+            .fetched_at
+            .checked_add(lifetime.as_secs())
+            .ok_or(AuthError::Config)?;
+        if snap.issuer != issuer || snap.fetched_at > now || valid_until <= now {
+            return Err(AuthError::Config);
+        }
+        let deadline = Instant::now() + Duration::from_secs(valid_until - now);
+        Ok(Generation {
+            fetched_at: snap.fetched_at,
+            valid_until,
+            deadline,
+            verifier: JwtVerifier::new(issuer, &snap.jwks.to_string())?,
+        })
+    }
+
+    pub fn refresh(&self, input: &str) -> Result<(), AuthError> {
+        let next = Self::parse(&self.issuer, input, self.lifetime)?;
+        let mut active = self.active.write().map_err(|_| AuthError::Config)?;
+        if next.fetched_at <= active.fetched_at {
+            return Err(AuthError::Config);
+        }
+        *active = Arc::new(next);
+        Ok(())
+    }
+
+    pub fn verify(&self, jwt: &str) -> Result<Verified, AuthError> {
+        let active = self.active.read().map_err(|_| AuthError::Invalid)?.clone();
+        if Instant::now() >= active.deadline || clock().is_none_or(|t| t >= active.valid_until) {
+            return Err(AuthError::Invalid);
+        }
+        let mut id = active.verifier.verify(jwt)?;
+        id.exp = id.exp.min(active.valid_until);
+        Ok(id)
     }
 }
 pub(super) fn hex<const N: usize>(s: &str) -> Option<[u8; N]> {

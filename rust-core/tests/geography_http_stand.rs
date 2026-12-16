@@ -1,6 +1,6 @@
 #![cfg(feature = "http-stand")]
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
-use qwiz_core::geo_http_stand::{bind, JwtVerifier, Links};
+use qwiz_core::geo_http_stand::{bind, JwtVerifier, KeyCache};
 use ring::{
     rand::SystemRandom,
     signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING},
@@ -15,6 +15,8 @@ use std::{
 const ISS: &str = "https://qwiz-fixture.invalid/auth/v1";
 const SUB: &str = "a1111111-1111-4111-8111-111111111111";
 const SID: &str = "b2222222-2222-4222-8222-222222222222";
+const DEVICE: &str = "c3333333-3333-4333-8333-333333333333";
+const DEVICE_SID: &str = "d4444444-4444-4444-8444-444444444444";
 const URL: &str = "QWIZ_GEO_STAND_URL";
 fn now() -> u64 {
     SystemTime::now()
@@ -70,13 +72,60 @@ fn verifier_pins_algorithm_issuer_audience_role_session_signature_and_time() {
         assert!(v.verify(&sign(&k, &c, "stand-1")).is_err(), "{claim}");
     }
 }
+fn snapshot(at: u64, key: &EcdsaKeyPair, kid: &str) -> String {
+    json!({"issuer":ISS,"fetched_at":at,
+        "jwks":serde_json::from_str::<Value>(&keys(key).replace("stand-1",kid)).unwrap()})
+    .to_string()
+}
+#[test]
+fn rotation_replaces_keys_without_accepting_bad_rollback_or_stale_snapshots() {
+    let a = key();
+    let b = key();
+    let t = now();
+    let cache = KeyCache::new(
+        ISS,
+        &snapshot(t - 1, &a, "stand-1"),
+        Duration::from_secs(60),
+    )
+    .unwrap();
+    let old = sign(&a, &claims(), "stand-1");
+    let new = sign(&b, &claims(), "stand-2");
+    assert!(cache.verify(&old).is_ok());
+    assert!(cache.verify(&new).is_err());
+    assert!(cache
+        .refresh(&snapshot(t, &b, "stand-2").replace(ISS, "https://wrong.invalid/auth/v1"))
+        .is_err());
+    assert!(cache.refresh("{").is_err());
+    assert!(cache.verify(&old).is_ok());
+    cache.refresh(&snapshot(t, &b, "stand-2")).unwrap();
+    assert!(cache.refresh(&snapshot(t - 1, &a, "stand-1")).is_err());
+    assert!(cache.refresh(&snapshot(t + 1, &a, "stand-1")).is_err());
+    assert!(cache.verify(&old).is_err());
+    assert!(cache.verify(&new).is_ok());
+    assert!(KeyCache::new(
+        ISS,
+        &snapshot(t - 61, &a, "stand-1"),
+        Duration::from_secs(60)
+    )
+    .is_err());
+}
+#[test]
+fn expired_cache_refuses_previously_valid_signature_without_refresh() {
+    let a = key();
+    let t = now();
+    let cache = KeyCache::new(ISS, &snapshot(t, &a, "stand-1"), Duration::from_secs(1)).unwrap();
+    let token = sign(&a, &claims(), "stand-1");
+    std::thread::sleep(Duration::from_millis(1050));
+    assert!(cache.verify(&token).is_err());
+}
+
 fn config() -> postgres::Config {
     let cfg: postgres::Config = std::env::var(URL).unwrap().parse().unwrap();
     assert_eq!(cfg.get_dbname(), Some("qwiz_geo_stand"));
     assert!(matches!(cfg.get_hosts(),[postgres::config::Host::Tcp(s)] if s=="127.0.0.1"));
     cfg
 }
-fn seed(token: [u8; 32]) -> i64 {
+fn seed() -> i64 {
     let room = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -87,7 +136,6 @@ fn seed(token: [u8; 32]) -> i64 {
         "district":"North","region_type":"region","flag":null,"options":[{"id":"r_a","text":"Saved label"}]});
     let deck = json!([item.clone(), item]);
     t.execute("INSERT INTO qwiz_geo_stand.catalog VALUES('r_a','Current catalog label') ON CONFLICT DO NOTHING",&[]).unwrap();
-    t.execute("INSERT INTO qwiz_geo_stand.sessions VALUES(sha256($1::bytea),$2,clock_timestamp()+interval '20 min')",&[&&token[..],&room]).unwrap();
     t.execute("INSERT INTO qwiz_geo_stand.rooms(id,card,deadline_us,question_seconds,answer_seconds,modes)
         VALUES($1,6,(extract(epoch FROM clock_timestamp())*1000000)::bigint+120000000,30,8,ARRAY['locate'])",&[&room]).unwrap();
     t.execute(
@@ -106,6 +154,14 @@ fn seed(token: [u8; 32]) -> i64 {
         &[&room, &deck],
     )
     .unwrap();
+    for (subject, sid, kind) in [(SUB, SID, "owner"), (DEVICE, DEVICE_SID, "device")] {
+        t.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '20 min')",&[&sid,&subject]).unwrap();
+        t.execute(
+            "INSERT INTO qwiz_geo_stand.player_access VALUES($1,$2,$1,$3)",
+            &[&room, &subject, &kind],
+        )
+        .unwrap();
+    }
     t.commit().unwrap();
     room
 }
@@ -127,26 +183,17 @@ fn wire(addr: SocketAddr, jwt: Option<&str>, raw: &str) -> (u16, String, Value) 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires the initialized disposable PostgreSQL fixture"]
 async fn http_auth_error_projection_deduplication_and_db_updates() {
-    let mut token = [0u8; 32];
-    getrandom::fill(&mut token).unwrap();
-    let room = tokio::task::spawn_blocking(move || seed(token))
-        .await
-        .unwrap();
+    let room = tokio::task::spawn_blocking(seed).await.unwrap();
     let k = key();
-    let api = bind(
-        JwtVerifier::new(ISS, &keys(&k)).unwrap(),
-        Links::from_json(
-            &json!([{"subject":SUB,"session_id":SID,
-            "stand_token":token.into_iter().map(|b|format!("{b:02x}")).collect::<String>()}])
-            .to_string(),
+    let keys = std::sync::Arc::new(
+        KeyCache::new(
+            ISS,
+            &snapshot(now() - 1, &k, "stand-1"),
+            Duration::from_secs(120),
         )
         .unwrap(),
-        config(),
-        0,
-        3,
-    )
-    .await
-    .unwrap();
+    );
+    let api = bind(keys.clone(), config(), 0, 3).await.unwrap();
     let addr = api.address().unwrap();
     assert!(addr.ip().is_loopback());
     let (stop, shutdown) = tokio::sync::oneshot::channel();
@@ -157,6 +204,12 @@ async fn http_auth_error_projection_deduplication_and_db_updates() {
     let mut alt = claims();
     alt["session_id"] = json!("c3333333-3333-4333-8333-333333333333");
     let unlinked = sign(&k, &alt, "stand-1");
+    alt["session_id"] = json!(DEVICE_SID);
+    let wrong_owner = sign(&k, &alt, "stand-1");
+    let mut cardholder = claims();
+    cardholder["sub"] = json!(DEVICE);
+    cardholder["session_id"] = json!(DEVICE_SID);
+    let device_token = sign(&k, &cardholder, "stand-1");
     let bad = sign(&key(), &claims(), "stand-1");
     tokio::task::spawn_blocking(move || {
         let request = json!({"room":room,"card":6,"expected_index":0,
@@ -165,6 +218,7 @@ async fn http_auth_error_projection_deduplication_and_db_updates() {
         assert_eq!(wire(addr, None, &raw).0, 401);
         assert_eq!(wire(addr, Some(&bad), &raw).0, 401);
         assert_eq!(wire(addr, Some(&unlinked), &raw).0, 403);
+        assert_eq!(wire(addr, Some(&wrong_owner), &raw).0, 403);
         let mut wrong = request.clone();
         wrong["room"] = json!(room - 1);
         assert_eq!(wire(addr, Some(&good), &wrong.to_string()).0, 403);
@@ -177,7 +231,7 @@ async fn http_auth_error_projection_deduplication_and_db_updates() {
         assert_eq!(wire(addr, Some(&good), &forged.to_string()).0, 400);
         let pair = std::thread::scope(|scope| {
             let a = scope.spawn(|| wire(addr, Some(&good), &raw));
-            let b = scope.spawn(|| wire(addr, Some(&good), &raw));
+            let b = scope.spawn(|| wire(addr, Some(&device_token), &raw));
             [a.join().unwrap(), b.join().unwrap()]
         });
         assert!(pair.iter().all(|r| r.0 == 200));
@@ -218,7 +272,27 @@ async fn http_auth_error_projection_deduplication_and_db_updates() {
             "24 HTTP replays incl. connection and ES256 verification: p50 {:.2} ms; p95 {:.2} ms",
             elapsed[11], elapsed[22]
         );
+        let next_key = key();
+        keys.refresh(&snapshot(now(), &next_key, "stand-2"))
+            .unwrap();
+        let owner_rotated = sign(&next_key, &claims(), "stand-2");
+        let device_rotated = sign(&next_key, &cardholder, "stand-2");
+        assert_eq!(wire(addr, Some(&good), &raw).0, 401);
+        assert_eq!(wire(addr, Some(&owner_rotated), &raw).0, 200);
         let mut db = config().connect(postgres::NoTls).unwrap();
+        db.execute(
+            "DELETE FROM qwiz_geo_stand.player_access WHERE room=$1 AND user_id=$2",
+            &[&room, &DEVICE],
+        )
+        .unwrap();
+        assert_eq!(wire(addr, Some(&device_rotated), &raw).0, 403);
+        assert_eq!(wire(addr, Some(&owner_rotated), &raw).0, 200);
+        db.execute(
+            "UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp() WHERE id=$1",
+            &[&SID],
+        )
+        .unwrap();
+        assert_eq!(wire(addr, Some(&owner_rotated), &raw).0, 403);
         let row = db
             .query_one(
                 "SELECT score,(SELECT count(*) FROM qwiz_geo_stand.receipts WHERE room=$1)

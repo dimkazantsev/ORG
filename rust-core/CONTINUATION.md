@@ -1,18 +1,16 @@
-# Rust migration checkpoint: Geography HTTP/auth stand
+# Rust checkpoint: Geography session authority and key rotation
 
-Branch: rust/migration-core-20261216 (draft PR #276). Previous checkpoint: b96dd1d.
+Branch: rust/migration-core-20261216 (draft PR #276). Previous checkpoint: fcaa8bd.
 
 ## Done in this slice
 
-- Opt-in native feature `http-stand`: Rust loopback POST endpoint for the existing isolated PostgreSQL transaction adapter. It retains prepared statements on a small bounded worker pool and refuses an external DB address. No production router, live user data, UI or game traffic was used.
-- Verifies Supabase-compatible ES256 claims and signatures with a startup-pinned public JWKS. Pins algorithm, key ID, issuer, authenticated audience/role, subject, session ID and time; unknown or invalid tokens fail closed. Resolves only explicitly configured synthetic subject/session bindings before the PostgreSQL membership/transaction check. No HTTP call is needed to verify a signature on this path.
-- One answer POST includes expected question index and request ID. Success preserves the stand adapter snapshot shape; replay status is a response header. Missing version fields, stale questions, key conflicts, ineligible scope and unsupported decks are refused before any inappropriate write. Existing browser/API contract is not changed.
-- Native integration used local PostgreSQL 17.9, generated test ES256 keys and HTTP sockets. No production Supabase token or JWKS was used. Local replay timings are not new-answer load or production latency.
+- Native loopback HTTP now reads issuer-bound ES256 key snapshots off the answer path. Valid snapshots replace the whole set; wrong issuer, malformed data, and stale or future snapshots never extend validity. The example checks its local file every five seconds and expires a snapshot after fifteen minutes. It never fetches public keys over the network. This limit does not measure upstream freshness.
+- HTTP no longer uses the synthetic JWT-to-opaque-token map. Disposable PostgreSQL checks the verified subject/session, explicit room-scoped owner or secondary-login grant, and eligible player in the answer transaction. Session and grant are locked; session/token expiry is checked again after the run lock. Same number of SQL statements as before: three for new answers or two for retries, excluding transaction control. No added browser requests.
+- Verified public RPC definitions via catalog metadata only: qwiz_geo_play(p_room uuid, p_answer text), fingerprint a2a0a1b6262358b3eda3d0ecb15631e4; qwiz_geo_projection, fingerprint 61f727fba3edee455a20ed0027642039. The player RPC accepts the primary account or explicit (room_id, player_id, user_id) device grant, checks team and stage eligibility; auth.sessions includes id, user_id and not_after. No live sessions or player rows read, no production changes.
+- Tests use generated keys and disposable PostgreSQL; not evidence of hosted speed, wire parity or full production session policy.
 
-## Resume here, without redoing prior modules
+## Resume here without redoing prior slices
 
-1. Read deployed `qwiz_geo_play`, assignment/secondary-device authorization and account/role rules read-only. On a separate staging database, implement real verified Supabase JWT issuer/JWKS refresh/rotation and map `sub` and `session_id` to the existing authorized player/device instead of the synthetic bridge. Validate actual project signing algorithm first; do not guess or use service-role tokens from clients. Keep existing clients on SQL until wire compatibility is demonstrated. ES256 only is implemented in this stand.
-2. Introduce expected question generation/index and a retry ID through the same existing answer request, not a new call. Stage a real-schema transaction, replay/authority checks and run labelled parity for `qwiz_geo_play` fields, room transition, device fallback, pause/timers and projections. Compare sustained load across teams and p95 against the same SQL workload. No additional browser polling/RPCs or subscriptions.
-3. Integrate other existing Rust modules under the same verified authority and staging transport. Any production switch requires hosting and rollback confirmation, equivalent auth/role behavior and the zero-active-room release gate.
-
-The local stand is an experiment, never a public deployment. It intentionally does not do production key rotation or live session revocation.
+1. Use the pinned SQL RPC and projection as oracles on a separate schema-shaped test stand. Compare output, failures, room generation, pause, timeout, reveals, team points, and primary/secondary grants. Keep legacy clients on SQL; add generation and retry ID within the existing answer request, never an extra request.
+2. Verify real-schema UUID mapping and Auth timebox/inactivity/logout semantics on staging. Add a trusted HTTPS refresh process with issuer and upstream freshness checks before any deployment; the current example only reloads a local snapshot.
+3. Measure both Rust and SQL on the same staged multi-team workload, then continue integrating remaining Rust modules. Keep design and live traffic unchanged. No live cutover before parity, safe rollback and the zero-active-room gate.
