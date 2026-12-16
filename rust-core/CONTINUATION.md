@@ -11,6 +11,6 @@ Draft PR #276, branch rust/migration-core-20261216. Previous checkpoint: fd8ae8c
 
 ## Resume here without repeating this slice
 
-1. Wire the durable marker into the real stage successor on an isolated schema-shaped stand. Compare the actual qwiz_tick / qwiz_tick_unlocked successor sequence and verify one transition per authoritative stage instance, including repeated card positions, simultaneous finishes, deadline-only completion, pause/resume and retry after restart. No new browser tick/poll.
+1. Wire the durable marker into the real stage successor on an isolated schema-shaped stand. Compare the deployed geography successor chain qwiz_tick -> qwiz_tick_pre_noise (catalog definition MD5 9b1e118b8a10ff1c338f87ba31f7d1c2) -> qwiz_advance_room (19b72984688fec666c7deac64504c9fd) and verify one transition per authoritative stage instance, including repeated card positions, simultaneous finishes, deadline-only completion, pause/resume and retry after restart. No new browser tick/poll.
 2. Stage real-schema UUID mapping, Auth session lifecycle and trusted HTTPS key refresh; confirm player/projector read parity, handoff and rollback.
 3. Repeat equivalent sustained load after stage successor parity. Leave production on SQL until verified rollback and zero active games.
