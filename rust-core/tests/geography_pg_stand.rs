@@ -1,6 +1,6 @@
 #![cfg(feature = "pg-stand")]
 use postgres::{Client, Config, NoTls};
-use qwiz_core::geo_pg_stand::{Adapter, Committed, Error, Submission};
+use qwiz_core::geo_pg_stand::{Adapter, Committed, Error, Projector, StageDriver, Submission};
 use serde_json::json;
 use std::{
     sync::{Arc, Barrier},
@@ -56,9 +56,11 @@ fn bootstrap() -> Client {
         .unwrap();
     db.batch_execute(include_str!("fixtures/geography_pg_finish.sql"))
         .unwrap();
+    db.batch_execute(include_str!("fixtures/geography_pg_stage.sql"))
+        .unwrap();
     Adapter::attach(&mut db).unwrap();
     db.batch_execute(
-        "TRUNCATE qwiz_geo_stand.finish_gate,qwiz_geo_stand.player_access,qwiz_geo_stand.auth_sessions,qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\
+        "TRUNCATE qwiz_geo_stand.stage_links,qwiz_geo_stand.stage_transitions,qwiz_geo_stand.projection_meta,qwiz_geo_stand.finish_gate,qwiz_geo_stand.player_access,qwiz_geo_stand.auth_sessions,qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\
         qwiz_geo_stand.teams,qwiz_geo_stand.rooms,qwiz_geo_stand.sessions,qwiz_geo_stand.catalog;\
         INSERT INTO qwiz_geo_stand.catalog VALUES('r_a','Current catalog label')",
     )
@@ -406,6 +408,174 @@ fn real_postgres_authorization_retries_atomicity_and_concurrency() {
             "paused or timed-out submission cannot signal early completion"
         );
     }
+
+    let room = 320;
+    seed(&mut db, room, 1, 0, 0);
+    db.batch_execute("
+        UPDATE qwiz_geo_stand.runs SET current_index=1 WHERE room=320;
+        INSERT INTO qwiz_geo_stand.stage_links VALUES(320,6,7,90,'Next map',2);
+        INSERT INTO qwiz_geo_stand.projection_meta VALUES('00000320',320,'intermission','russia_map','First map',2);
+        INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,updated_us)
+        SELECT room,7,player,deck,0 FROM qwiz_geo_stand.runs WHERE room=320;
+    ").unwrap();
+    assert_eq!(
+        StageDriver::attach(&mut db)
+            .unwrap()
+            .advance(room, 6)
+            .unwrap(),
+        None
+    );
+    let finished = submit(&mut db, session(room, 0), cmd(room, 2, 1)).unwrap();
+    assert_eq!(finished.response["finished"], true);
+    assert_eq!(
+        db.query_one("SELECT card FROM qwiz_geo_stand.rooms WHERE id=320", &[])
+            .unwrap()
+            .get::<_, i32>(0),
+        7
+    );
+    assert_eq!(
+        Projector::attach(&mut db)
+            .unwrap()
+            .read("00000320")
+            .unwrap()["title"],
+        "Next map"
+    );
+    let next_clock:bool=db.query_one("SELECT r.updated_us=t.opened_us AND g.deadline_us=t.opened_us+90000000 FROM qwiz_geo_stand.stage_transitions t JOIN qwiz_geo_stand.rooms g ON g.id=t.room JOIN qwiz_geo_stand.runs r ON (r.room,r.card)=(t.room,t.next_card) WHERE t.room=320",&[]).unwrap().get(0);
+    assert!(
+        next_clock,
+        "opening resets the deadline and next player's question clock"
+    );
+    assert!(matches!(
+        submit(&mut db, session(room, 0), cmd(room, 9, 1)),
+        Err(Error::Denied)
+    ));
+    let replay = submit(&mut db, session(room, 0), cmd(room, 2, 1)).unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.response, finished.response);
+    let fresh = Submission {
+        card: 7,
+        ..cmd(room, 2, 0)
+    };
+    assert_eq!(
+        submit(&mut db, session(room, 0), fresh).unwrap().response["index"],
+        1
+    );
+    assert_eq!(
+        StageDriver::attach(&mut db)
+            .unwrap()
+            .advance(room, 6)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        db.query_one(
+            "SELECT reason FROM qwiz_geo_stand.stage_transitions WHERE room=320 AND from_card=6",
+            &[]
+        )
+        .unwrap()
+        .get::<_, String>(0),
+        "complete"
+    );
+
+    // Timer delivery is external to the browser. Two copies race after resume.
+    let room = 321;
+    seed(&mut db, room, 1, 0, 0);
+    db.batch_execute(
+        "
+        UPDATE qwiz_geo_stand.rooms SET paused=true,deadline_us=1 WHERE id=321;
+        INSERT INTO qwiz_geo_stand.stage_links VALUES(321,6,7,90,'After deadline',2);
+        INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,updated_us)
+        SELECT room,7,player,deck,updated_us FROM qwiz_geo_stand.runs WHERE room=321;
+    ",
+    )
+    .unwrap();
+    assert_eq!(
+        StageDriver::attach(&mut db)
+            .unwrap()
+            .advance(room, 6)
+            .unwrap(),
+        None
+    );
+    db.execute("UPDATE qwiz_geo_stand.rooms SET paused=false,deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+10000000 WHERE id=321",&[]).unwrap();
+    assert_eq!(
+        StageDriver::attach(&mut db)
+            .unwrap()
+            .advance(room, 6)
+            .unwrap(),
+        None
+    );
+    db.execute(
+        "UPDATE qwiz_geo_stand.rooms SET deadline_us=1 WHERE id=321",
+        &[],
+    )
+    .unwrap();
+    let mut locked = conn();
+    let mut hold = locked.transaction().unwrap();
+    hold.query_one(
+        "SELECT id FROM qwiz_geo_stand.rooms WHERE id=$1 FOR UPDATE",
+        &[&room],
+    )
+    .unwrap();
+    assert_eq!(
+        StageDriver::attach(&mut db)
+            .unwrap()
+            .advance(room, 6)
+            .unwrap(),
+        None
+    );
+    hold.rollback().unwrap();
+    let gate = Arc::new(Barrier::new(2));
+    let moved: Vec<_> = std::thread::scope(|s| {
+        let h: Vec<_> = (0..2)
+            .map(|_| {
+                let gate = gate.clone();
+                let mut c = conn();
+                s.spawn(move || {
+                    let mut p = StageDriver::attach(&mut c).unwrap();
+                    gate.wait();
+                    p.advance(room, 6).unwrap()
+                })
+            })
+            .collect();
+        h.into_iter().filter_map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(moved.len(), 1);
+    assert_eq!(moved[0].next_card, 7);
+    assert_eq!(
+        db.query_one(
+            "SELECT reason FROM qwiz_geo_stand.stage_transitions WHERE room=321 AND from_card=6",
+            &[]
+        )
+        .unwrap()
+        .get::<_, String>(0),
+        "deadline"
+    );
+    assert_eq!(scoreboard(&mut db, room), (0, 0, 0));
+    println!("opened one scheduled successor after an early finish and one after a duplicated deadline callback");
+
+    // Bad stand setup must not advance the stage or create a journal entry.
+    let room = 322;
+    seed(&mut db, room, 1, 0, 0);
+    db.batch_execute(
+        "
+        UPDATE qwiz_geo_stand.rooms SET deadline_us=1 WHERE id=322;
+        INSERT INTO qwiz_geo_stand.stage_links VALUES(322,6,7,90,'Missing run',2);
+    ",
+    )
+    .unwrap();
+    assert_eq!(
+        StageDriver::attach(&mut db)
+            .unwrap()
+            .advance(room, 6)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        db.query_one("SELECT card FROM qwiz_geo_stand.rooms WHERE id=322", &[])
+            .unwrap()
+            .get::<_, i32>(0),
+        6
+    );
 
     for (r, n) in [(206, 6usize), (240, 40)] {
         seed(&mut db, r, n, 0, 0);

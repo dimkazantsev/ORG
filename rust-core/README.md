@@ -142,3 +142,7 @@ A new guarded stand fixture stores the remaining paused time on the synthetic ro
 ## Twelfth slice: early completion
 
 The guarded native stand records a durable room/card completion marker after the final eligible answer. Run the existing disposable PostgreSQL fixture, then the SQL parity test and restart test. Only a new final answer uses the serialized readiness check. No browser request, live route, or next-stage controller is added; see [CONTINUATION.md](CONTINUATION.md).
+
+## Thirteenth slice: opening a forward-only successor
+
+The disposable PostgreSQL fixture can pre-seed a next geography card and its runs. The Rust adapter attempts the handoff after the last accepted answer commits; a trusted server event can invoke the same guarded handler at the deadline. This does not start a scheduler, change the browser, or expose another endpoint. Run the native fixture and reopen test as described above.

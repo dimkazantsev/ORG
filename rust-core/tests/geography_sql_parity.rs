@@ -61,6 +61,8 @@ fn load(db: &mut Client) {
         .unwrap();
     db.batch_execute(include_str!("fixtures/geography_pg_finish.sql"))
         .unwrap();
+    db.batch_execute(include_str!("fixtures/geography_pg_stage.sql"))
+        .unwrap();
     Adapter::attach(db).expect("use initialized disposable stand");
     let mut tx = db.transaction().unwrap();
     tx.batch_execute(include_str!("fixtures/geography_sql_oracle.sql"))

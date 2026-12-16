@@ -70,4 +70,34 @@ fn committed_receipt_and_stage_closure_survive_database_process_restart() {
         .unwrap()
         .get(0);
     assert_eq!(stamp, after);
+    let current: i32 = client
+        .query_one("SELECT card FROM qwiz_geo_stand.rooms WHERE id=320", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(current, 7);
+    let mut token = [0; 32];
+    token[..8].copy_from_slice(&320i64.to_be_bytes());
+    let migrated = Adapter::attach(&mut client)
+        .unwrap()
+        .submit(
+            &token,
+            Submission {
+                room: 320,
+                card: 6,
+                expected_index: 1,
+                request_id: [2; 16],
+                answer: "r_a",
+            },
+        )
+        .unwrap();
+    assert!(migrated.replayed);
+    assert_eq!(migrated.response["finished"], true);
+    let repeats: i64 = client
+        .query_one(
+            "SELECT count(*) FROM qwiz_geo_stand.stage_transitions WHERE room=320",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(repeats, 1);
 }
