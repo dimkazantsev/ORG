@@ -1,0 +1,144 @@
+//! Pure game logic. Browser permissions, DOM, network and authority remain outside this crate.
+#![forbid(unsafe_code)]
+use std::collections::{HashMap, HashSet};
+
+pub const FRAME_MS: u32 = 200;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode { Devices, Hall }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase { Waiting, Rules, Permission, Calibration, Change, Measure, Settle, Results, Done }
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slot {
+    pub team: Option<String>, pub index: usize, pub start: f64, pub end: f64, pub expected: u32,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct Schedule {
+    pub start: f64, pub mode: Mode, pub permission: f64, pub calibration: f64,
+    pub measurement: f64, pub slots: Vec<Slot>, pub settle: f64, pub results: f64, pub done: f64,
+}
+
+pub fn timeline(start: f64, mode: Mode, team_ids: &[&str], seconds: f64, server_settle: f64) -> Option<Schedule> {
+    if !start.is_finite() { return None; }
+    let seconds = if seconds.is_finite() { seconds.round().clamp(5.0, 120.0) } else { 20.0 };
+    let duration = seconds * 1000.0;
+    let permission = start + 10000.0;
+    let calibration = permission + 7000.0;
+    let measurement = calibration + 3000.0;
+    let mut seen = HashSet::new();
+    let teams: Vec<Option<&str>> = match mode {
+        Mode::Devices => vec![None],
+        Mode::Hall => team_ids.iter().copied().filter(|id| seen.insert(*id)).map(Some).collect(),
+    };
+    let slots: Vec<Slot> = teams.into_iter().enumerate().map(|(index, team)| {
+        let start = measurement + index as f64 * (duration + 2000.0);
+        Slot { team: team.map(str::to_owned), index, start, end: start + duration, expected: (duration / FRAME_MS as f64) as u32 }
+    }).collect();
+    let settle = slots.last().map_or(measurement, |slot| slot.end);
+    let results = settle + if server_settle == 5000.0 { 5000.0 } else { 2000.0 };
+    Some(Schedule { start, mode, permission, calibration, measurement, slots, settle, results, done: results + 8000.0 })
+}
+
+pub fn phase_at(s: &Schedule, now: f64) -> (Phase, f64, Option<usize>) {
+    for (end, phase) in [(s.start, Phase::Waiting),(s.permission, Phase::Rules),
+        (s.calibration, Phase::Permission),(s.measurement, Phase::Calibration)] {
+        if now < end { return (phase, end, None); }
+    }
+    for slot in &s.slots {
+        if now < slot.start { return (Phase::Change, slot.start, Some(slot.index)); }
+        if now < slot.end { return (Phase::Measure, slot.end, Some(slot.index)); }
+    }
+    if now < s.results { (Phase::Settle, s.results, None) }
+    else if now < s.done { (Phase::Results, s.done, None) }
+    else { (Phase::Done, s.done, None) }
+}
+
+pub fn power(frame: &[f64]) -> f64 {
+    if frame.is_empty() { return f64::NAN; }
+    let (mut sum, mut squares) = (0.0, 0.0);
+    for &x in frame {
+        if !x.is_finite() { return f64::NAN; }
+        sum += x; squares += x*x;
+    }
+    variance(sum, squares, frame.len())
+}
+
+fn variance(sum: f64, squares: f64, n: usize) -> f64 {
+    let mean = sum / n as f64;
+    let v = squares / n as f64 - mean * mean;
+    if v.is_nan() { v } else { v.max(0.0) }
+}
+
+pub fn calibrate(frames: &[f64]) -> Option<(f64, f64)> {
+    let mut valid: Vec<f64> = frames.iter().copied().filter(|x| x.is_finite() && *x > 1e-10 && *x < 0.25).collect();
+    if valid.len() < 10 { return None; }
+    let index = (0.4 * (valid.len()-1) as f64).round() as usize;
+    // Only the requested percentile is needed; avoid sorting the entire sample.
+    let (_, base, _) = valid.select_nth_unstable_by(index, f64::total_cmp);
+    Some((*base, *base * 10_f64.powf(3.0/10.0)))
+}
+
+pub fn personal(quiet: f64, observed: f64, expected: f64) -> Option<f64> {
+    let safe_integer = |x: f64| x.is_finite() && x.fract() == 0.0 && x.abs() <= 9007199254740991.0;
+    if ![quiet, observed, expected].into_iter().all(safe_integer) || expected <= 0.0 || quiet < 0.0
+        || quiet > observed || observed > expected || observed * 10.0 < expected * 9.0 { return None; }
+    Some(quiet * 100.0 / expected)
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Team<'a> { pub id: &'a str, pub members: &'a [&'a str] }
+#[derive(Debug, Clone, PartialEq)]
+pub struct Standing {
+    pub id: String, pub total: usize, pub measured: usize, pub score: Option<f64>, pub place: Option<usize>,
+}
+pub fn standings(teams: &[Team<'_>], scores: &[(&str, f64)]) -> Vec<Standing> {
+    let scores: HashMap<_,_> = scores.iter().copied().collect();
+    let mut rows: Vec<(usize, Standing)> = teams.iter().enumerate().map(|(order, team)| {
+        let mut seen = HashSet::new();
+        let (mut total, mut measured, mut sum) = (0, 0, 0.0);
+        // Preserve the original member order for floating-point summation.
+        for &member in team.members {
+            if !seen.insert(member) { continue; }
+            total += 1;
+            if let Some(&v) = scores.get(member) {
+                if v.is_finite() && (0.0..=100.0).contains(&v) { measured += 1; sum += v; }
+            }
+        }
+        let score = if total > 0 && measured * 5 >= total * 4 {
+            Some((10.0 * sum / measured as f64).round() / 10.0)
+        } else { None };
+        (order, Standing { id: team.id.to_owned(), total, measured, score, place: None })
+    }).collect();
+    rows.sort_by(|(a,x),(b,y)| y.score.unwrap_or(-1.0).total_cmp(&x.score.unwrap_or(-1.0)).then(a.cmp(b)));
+    let mut prior = None;
+    let mut place = None;
+    rows.into_iter().enumerate().map(|(index,(_,mut row))| {
+        if row.score != prior { place = row.score.map(|_| index+1); }
+        prior = row.score; row.place = place; row
+    }).collect()
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Sample { pub power: f64, pub peak: f64, pub end_offset: usize }
+#[derive(Debug)]
+pub struct Meter { capacity: usize, samples: usize, sum: f64, squares: f64, peak: f64 }
+impl Meter {
+    pub fn new(capacity: usize) -> Self { Self {capacity:capacity.max(1),samples:0,sum:0.0,squares:0.0,peak:0.0} }
+    pub fn reset(&mut self) { self.samples=0; self.sum=0.0; self.squares=0.0; self.peak=0.0; }
+    pub fn pending(&self) -> usize { self.samples }
+    pub fn push(&mut self, input: &[f32], mut emit: impl FnMut(Sample)) {
+        if input.is_empty() { self.reset(); return; }
+        for (i,&sample) in input.iter().enumerate() {
+            let x = f64::from(sample);
+            self.samples += 1; self.sum += x; self.squares += x*x;
+            self.peak = if x.is_nan() || self.peak.is_nan() { f64::NAN } else { self.peak.max(x.abs()) };
+            if self.samples == self.capacity {
+                emit(Sample { power: variance(self.sum,self.squares,self.samples), peak:self.peak, end_offset:i+1 });
+                self.reset();
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod wasm;
