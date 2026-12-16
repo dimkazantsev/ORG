@@ -7,7 +7,7 @@ const scoreScope = {};
 runInNewContext(source('noise-score.js'),scoreScope);
 const old = scoreScope.QwizNoiseScore;
 const bytes = readFileSync(new URL('./target/wasm32-unknown-unknown/release/qwiz_core.wasm',import.meta.url));
-const {instance} = await WebAssembly.instantiate(bytes,{});
+const {module,instance} = await WebAssembly.instantiate(bytes,{});
 const w = instance.exports;
 const near=(a,b)=>{if(Number.isNaN(a)&&Number.isNaN(b))return;assert.ok(Math.abs(a-b)<=1e-12*Math.max(1,Math.abs(a),Math.abs(b)),String(a)+' != '+String(b));};
 const frame = input => new Float64Array(w.memory.buffer,w.qwiz_frame_ptr(),input.length).set(input);
@@ -57,17 +57,33 @@ assert.equal(compared,24);
 jsStep(block[0],1800);rustStep(block[0],1800);
 jsStep(new Float32Array(0),1801);assert.equal(rustStep(new Float32Array(0),1801),null);
 for(let i=0;i<75;i++){jsStep(block[i],i+1802);const got=rustStep(block[i],i+1802),expected=messages.shift();assert.equal(!!got,!!expected);if(got){near(got.power,expected.power);near(got.peak,expected.peak);near(got.end,expected.end);}}
-console.log(JSON.stringify({wasmBytes:bytes.length,numericFixtures:1000,meterFrames:compared,parity:'passed'}));
+
+// Exercise the actual processor's opt-in Rust branch, not only the raw ABI.
+const reference=new Worklet();
+const integrated=new Worklet({processorOptions:{rustModule:module}});
+assert.equal(reference.rust,null);
+assert.ok(integrated.rust,'processor did not activate Rust');
+let integratedFrames=0;
+for(let i=0;i<block.length;i++){
+ setFrame(i*128);
+ reference.process([[block[i]]]);const expected=messages.shift();
+ integrated.process([[block[i]]]);const actual=messages.shift();
+ assert.equal(!!actual,!!expected);
+ if(actual){near(actual.power,expected.power);near(actual.peak,expected.peak);near(actual.end,expected.end);integratedFrames++;}
+}
+assert.equal(integratedFrames,24);
+assert.equal(new Worklet({processorOptions:{rustModule:{invalid:true}}}).rust,null);
+console.log(JSON.stringify({wasmBytes:bytes.length,numericFixtures:1000,meterFrames:compared,integratedFrames,parity:'passed'}));
+
 
 // Compare the real existing JS worklet kernel to WASM including copying,
 // calls and results. Node is NOT a physical-phone/audio-thread benchmark.
 function measure(variant){
- meter=new Worklet();messages.length=0;w.qwiz_meter_reset(9600);
+ meter=variant==='wasm'?new Worklet({processorOptions:{rustModule:module}}):new Worklet();messages.length=0;
  let sum=0;const start=performance.now();
  for(let repeat=0;repeat<8;repeat++)for(let i=0;i<block.length;i++){
   const index=repeat*block.length+i;
-  if(variant==='js'){jsStep(block[i],index);const out=messages.shift();if(out)sum+=out.power;}
-  else{const out=rustStep(block[i],index);if(out)sum+=out.power;}
+  jsStep(block[i],index);const out=messages.shift();if(out)sum+=out.power;
  }
  return {ms:performance.now()-start,sum};
 }
