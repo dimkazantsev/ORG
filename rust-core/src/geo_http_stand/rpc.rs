@@ -133,6 +133,34 @@ pub(super) async fn handle(
         };
         return queue(&g, call, Some(identity)).await;
     }
+    if method == "qwiz_party_state_read" || method == "qwiz_party_projection_read" {
+        let projector = method == "qwiz_party_projection_read";
+        let identity = if projector {
+            None
+        } else {
+            match authenticate(&g, &parts.headers) {
+                Ok(v) => Some(v),
+                Err(e) => return failure(e),
+            }
+        };
+        let p: Projection = match body_json(&parts.headers, body).await {
+            Ok(v) => v,
+            Err(e) => return failure(e),
+        };
+        let code = if projector {
+            p.p_code
+        } else {
+            p.p_code.trim().to_ascii_uppercase()
+        };
+        if code.len() != 8
+            || !code
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'A'..=b'F'))
+        {
+            return failure(Problem::Input);
+        }
+        return queue(&g, Call::OrdinaryView { code, projector }, identity).await;
+    }
     if method == "qwiz_submit_answer" {
         let identity = match authenticate(&g, &parts.headers) {
             Ok(v) => v,

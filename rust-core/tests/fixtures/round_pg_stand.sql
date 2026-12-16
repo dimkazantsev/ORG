@@ -33,3 +33,21 @@ CREATE OR REPLACE FUNCTION qwiz_round_stand.normalize(p_text text) RETURNS text
 LANGUAGE sql STABLE SET search_path='' AS $fixture$
  select regexp_replace(lower(btrim(coalesce(p_text,'')) COLLATE qwiz_round_stand.answer_text),'\s+',' ','g')
 $fixture$;
+
+
+-- An explicit opt-in; existing rooms without display metadata stay on legacy.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.display(
+ room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rooms(id),code text NOT NULL UNIQUE,
+ title text NOT NULL,total int NOT NULL CHECK(total>0),owner_id text NOT NULL,show_projector bool NOT NULL DEFAULT false,
+ pause_remaining_us bigint CHECK(pause_remaining_us>=0)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.team_display(
+ room uuid NOT NULL,id bigint NOT NULL,public_id uuid NOT NULL,position int NOT NULL,name text NOT NULL,
+ PRIMARY KEY(room,id), UNIQUE(room,position), UNIQUE(room,public_id),
+ FOREIGN KEY(room,id) REFERENCES qwiz_round_stand.teams(room,id)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.player_display(
+ room uuid NOT NULL,id bigint NOT NULL,public_id uuid NOT NULL,nickname text NOT NULL,
+ PRIMARY KEY(room,id), UNIQUE(room,public_id),
+ FOREIGN KEY(room,id) REFERENCES qwiz_round_stand.players(room,id)
+);

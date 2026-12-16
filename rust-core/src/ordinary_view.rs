@@ -1,0 +1,370 @@
+//! Ordinary-round state on the disposable stand. One read-only MVCC snapshot,
+//! explicit public/private projections, and no tick or mutation on reconnect.
+use crate::ordinary_pg_stand::Error;
+use postgres::{Client, Statement};
+use serde_json::{json, Map, Value};
+
+pub(crate) struct Viewer<'a> {
+    pub sid: &'a str,
+    pub sub: &'a str,
+    pub expiry: u64,
+}
+pub(crate) struct View(Statement);
+
+const SNAPSHOT: &str = r#"
+WITH wall AS MATERIALIZED (SELECT clock_timestamp() AS at),
+ scope AS MATERIALIZED (
+  SELECT r.*,d.code,d.title,d.total,d.pause_remaining_us,w.at,
+     (extract(epoch FROM w.at)*1000000)::bigint AS at_us,
+     coalesce(s.user_id=d.owner_id AND a_admin.user_id IS NOT NULL,false) AS host,
+     a.player,p.eligible,coalesce(p.cut_seconds,0) AS cut,p.blind_indices
+  FROM qwiz_round_stand.display d
+  JOIN qwiz_round_stand.rooms r ON r.id=d.room
+  CROSS JOIN wall w
+  LEFT JOIN qwiz_geo_stand.auth_sessions s ON s.id=$2 AND s.user_id=$3
+    AND (s.not_after IS NULL OR s.not_after>w.at)
+    AND w.at<to_timestamp($4::bigint::double precision)
+  LEFT JOIN qwiz_geo_stand.host_admins a_admin ON a_admin.user_id=s.user_id
+  LEFT JOIN qwiz_round_stand.access a ON a.room=r.id AND a.user_id=s.user_id
+  LEFT JOIN qwiz_round_stand.players p ON (p.room,p.id)=(a.room,a.player)
+  WHERE d.code=$1 AND (
+   ($5::bool AND d.show_projector) OR
+   (NOT $5 AND s.id IS NOT NULL AND (a.player IS NOT NULL OR
+     (s.user_id=d.owner_id AND a_admin.user_id IS NOT NULL)))
+  )
+ ), answer_counts AS MATERIALIZED (
+  SELECT p.team,count(*) members,count(a.player) answered,count(*) FILTER(WHERE a.correct) correct
+  FROM scope r JOIN qwiz_round_stand.players p ON p.room=r.id
+  LEFT JOIN qwiz_round_stand.answers a ON (a.room,a.player,a.question_index,a.generation)=
+        (p.room,p.id,r.question_index,r.generation)
+  GROUP BY p.team
+ ), team_rows AS (
+  SELECT jsonb_agg(jsonb_build_object('id',d.public_id,'position',d.position,'name',d.name,'score',t.score,
+    'players',coalesce(c.members,0),'answered',coalesce(c.answered,0),'correct',coalesce(c.correct,0)) ORDER BY d.position) AS value
+  FROM scope r JOIN qwiz_round_stand.teams t ON t.room=r.id
+  JOIN qwiz_round_stand.team_display d ON (d.room,d.id)=(t.room,t.id)
+  LEFT JOIN answer_counts c ON c.team=t.id
+ )
+SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r.paused,r.deadline_us,
+       r.at_us,to_jsonb(r.at),r.question,r.host,r.cinema_wait_us,r.flag_unlock_us,r.cut,r.blind_indices,
+       (SELECT coalesce(sum(c.answered),0)::bigint FROM answer_counts c),
+       EXISTS(SELECT FROM qwiz_round_stand.answers a
+          WHERE (a.room,a.player,a.question_index,a.generation)=(r.id,r.player,r.question_index,r.generation)),
+       coalesce(r.eligible,true),
+       (SELECT jsonb_build_object('id',pd.public_id,'team_id',td.public_id)
+        FROM qwiz_round_stand.players p
+        JOIN qwiz_round_stand.player_display pd ON (pd.room,pd.id)=(p.room,p.id)
+        JOIN qwiz_round_stand.team_display td ON (td.room,td.id)=(p.room,p.team)
+        WHERE (p.room,p.id)=(r.id,r.player)),
+       coalesce(team_rows.value,'[]'::jsonb),
+       CASE WHEN r.host AND NOT $5 THEN
+          (SELECT coalesce(jsonb_agg(jsonb_build_object('id',pd.public_id,'name',pd.nickname,
+             'nickname',pd.nickname,'team_id',td.public_id) ORDER BY p.id),'[]'::jsonb)
+           FROM qwiz_round_stand.players p
+           JOIN qwiz_round_stand.player_display pd ON (pd.room,pd.id)=(p.room,p.id)
+           JOIN qwiz_round_stand.team_display td ON (td.room,td.id)=(p.room,p.team)
+           WHERE p.room=r.id)
+       ELSE '[]'::jsonb END,
+       (SELECT coalesce(sum(c.members),0)::bigint FROM answer_counts c),
+       to_jsonb(to_timestamp(
+         (CASE WHEN r.paused AND r.pause_remaining_us IS NOT NULL THEN r.at_us+r.pause_remaining_us
+          WHEN NOT r.paused THEN r.deadline_us ELSE NULL END -
+          CASE WHEN r.phase='question' AND NOT r.host AND NOT $5 THEN r.cut::bigint*1000000 ELSE 0 END
+         )::double precision/1000000)),
+       r.pause_remaining_us
+FROM scope r CROSS JOIN team_rows
+"#;
+
+impl View {
+    pub(crate) fn attach(db: &mut Client) -> Result<Option<Self>, postgres::Error> {
+        let available: bool = db
+            .query_one(
+                "SELECT to_regclass('qwiz_round_stand.display') IS NOT NULL",
+                &[],
+            )?
+            .get(0);
+        if available {
+            Ok(Some(Self(db.prepare(SNAPSHOT)?)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(crate) fn read(
+        &self,
+        db: &mut Client,
+        code: &str,
+        viewer: Option<Viewer<'_>>,
+    ) -> Result<Value, Error> {
+        let projector = viewer.is_none();
+        let sid = viewer.as_ref().map(|v| v.sid);
+        let sub = viewer.as_ref().map(|v| v.sub);
+        let expiry = viewer.and_then(|v| i64::try_from(v.expiry).ok());
+        let row = db
+            .query_opt(&self.0, &[&code, &sid, &sub, &expiry, &projector])?
+            .ok_or(Error::Denied)?;
+        let phase: &str = row.get(3);
+        let paused: bool = row.get(7);
+        let deadline: Option<i64> = row.get(8);
+        let now: i64 = row.get(9);
+        let q: Value = row.get(11);
+        let host: bool = row.get(12);
+        let cinema: Option<i64> = row.get(13);
+        let memory: Option<i64> = row.get(14);
+        let kind = q["kind"].as_str().unwrap_or("single");
+        if !supported(kind)
+            || !matches!(phase, "question" | "result")
+            || paused && row.get::<_, Option<i64>>(25).is_none()
+            || !paused && deadline.is_none_or(|d| d <= now)
+            || cinema.is_some()
+            || memory.is_some()
+            || !q["flag_memory"].is_null()
+            || !q["flag_assembly"].is_null()
+        {
+            // Never wake the legacy mutating tick for a Rust-owned room.
+            // The standalone ordinary phase driver is a later slice.
+            return Err(Error::Legacy);
+        }
+        let result = phase == "result";
+        let safe_question = question_view(&q, kind);
+        let reveal = if result {
+            answer_view(&q, kind)?
+        } else {
+            Value::Null
+        };
+        let cut: i32 = row.get(15);
+        let blind: Option<Vec<i32>> = row.get(16);
+        let raw: Value = row.get(21);
+        let raw = raw.as_array().ok_or(Error::Legacy)?;
+        let show_metrics = projector || host || result;
+        let metrics: Vec<_> = raw
+            .iter()
+            .filter(|_| show_metrics)
+            .map(|t| {
+                json!({
+                   "id":t["id"],"name":t["name"],"position":t["position"],
+                   "score":if result{t["score"].clone()}else{Value::Null},
+                   "members":t["players"],"answered":t["answered"],
+                   "correct":if result{t["correct"].clone()}else{Value::Null},
+                })
+            })
+            .collect();
+        let teams: Vec<_> = raw
+            .iter()
+            .map(|t| {
+                json!({"id":t["id"],"name":t["name"],"position":t["position"],
+            "score":t["score"],"players":t["players"]})
+            })
+            .collect();
+        let ends: Option<Value> = row.get(24);
+        let base_duration = if result {
+            int(&q["answer_duration"], 10).clamp(5, 30)
+        } else {
+            int(&q["duration"], 30)
+        };
+        let duration = (base_duration
+            - if !result && !projector && !host {
+                i64::from(cut)
+            } else {
+                0
+            })
+        .max(1);
+        let common = json!({"code":row.get::<_,&str>(1),"title":row.get::<_,&str>(2),"phase":phase,
+          "index":row.get::<_,i32>(4),"total":row.get::<_,i32>(5),"server_now":row.get::<_,Value>(10),
+          "ends_at":ends,"duration":duration,"question":safe_question,"activity":null,"round_results":null,
+          "paused":paused,"_transition":{"action":"none"}});
+        let mut frame = common.as_object().cloned().ok_or(Error::Invalid)?;
+        if !projector && !host && row.get::<_, Option<Value>>(20).is_none() {
+            return Err(Error::Legacy);
+        }
+        if projector {
+            frame.insert("teams".into(), json!(metrics));
+            frame.insert("question_stats".into(), json!([]));
+            frame.insert("player_count".into(), json!(row.get::<_, i64>(23)));
+            if result {
+                frame.insert("answer".into(), reveal);
+            }
+        } else {
+            let private = json!({"room_id":row.get::<_,&str>(0),"host":host,"answer":reveal,
+              "eligible":row.get::<_,bool>(19),"me":row.get::<_,Option<Value>>(20),
+              "teams":teams,"players":row.get::<_,Value>(22),
+              "answers_count":row.get::<_,i64>(17),"has_answer":row.get::<_,bool>(18),
+              "public_stats":{"teams":metrics,"players":[],"question_stats":[]}});
+            frame.extend(private.as_object().cloned().ok_or(Error::Invalid)?);
+            if !host && !result {
+                frame.insert("question_generation".into(), json!(row.get::<_, &str>(6)));
+                if cut > 0 {
+                    frame.insert(
+                        "penalty".into(),
+                        json!({"kind":"time_fog","cut_seconds":cut}),
+                    );
+                } else if let Some(indices) = blind {
+                    frame.insert(
+                        "penalty".into(),
+                        json!({"kind":"blind_zone","allowed_indices":indices}),
+                    );
+                }
+            }
+        }
+        Ok(Value::Object(frame))
+    }
+}
+
+fn int(number: &Value, default: i64) -> i64 {
+    number
+        .as_i64()
+        .or_else(|| number.as_str()?.parse().ok())
+        .unwrap_or(default)
+}
+fn supported(kind: &str) -> bool {
+    matches!(
+        kind,
+        "single"
+            | "boolean"
+            | "flag"
+            | "portrait"
+            | "image"
+            | "audio"
+            | "map"
+            | "poll"
+            | "multi"
+            | "order"
+            | "sequence"
+            | "match"
+            | "text"
+            | "riddle"
+            | "puzzle"
+            | "blitz"
+            | "date"
+            | "number"
+            | "estimate"
+    )
+}
+fn safe_url(v: &Value) -> Option<&str> {
+    let s = v.as_str()?;
+    ((s.starts_with("https://") || s.starts_with("./")) && !s.chars().any(char::is_whitespace))
+        .then_some(s)
+}
+fn option_label(v: &Value) -> Option<&str> {
+    v.as_str().or_else(|| v["label"].as_str())
+}
+fn question_view(q: &Value, kind: &str) -> Value {
+    let mut out = Map::new();
+    out.insert("kind".into(), json!(kind));
+    for key in [
+        "prompt",
+        "topic",
+        "round_sound",
+        "round_index",
+        "duration",
+        "answer_duration",
+    ] {
+        if q[key].is_string() || q[key].is_number() {
+            out.insert(key.into(), q[key].clone());
+        }
+    }
+    for key in ["media_url", "illustration_url"] {
+        if let Some(url) = safe_url(&q[key]) {
+            out.insert(key.into(), json!(url));
+        }
+    }
+    if let Some(options) = q["options"].as_array() {
+        out.insert("options".into(),json!(options.iter().map(|v|match v{
+            Value::String(_)=>v.clone(),
+            Value::Object(_)=>json!({"label":option_label(v).unwrap_or(""),"image_url":safe_url(&v["image_url"])}),
+            _=>Value::Null
+        }).collect::<Vec<_>>()));
+    }
+    if let Some(choices) = q["match_choices"].as_array() {
+        out.insert(
+            "match_choices".into(),
+            json!(choices.iter().filter_map(Value::as_str).collect::<Vec<_>>()),
+        );
+    }
+    Value::Object(out)
+}
+fn answer_view(q: &Value, kind: &str) -> Result<Value, Error> {
+    let sol = &q["solution"];
+    let mut indices = Vec::<usize>::new();
+    let mut image = None;
+    let options = || q["options"].as_array().ok_or(Error::Legacy);
+    let labels = |i: usize| {
+        sol["option_labels"]
+            .get(i)
+            .and_then(Value::as_str)
+            .or_else(|| options().ok()?.get(i).and_then(option_label))
+            .ok_or(Error::Legacy)
+    };
+    let text = match kind {
+        "poll" => "Голосование завершено".to_owned(),
+        "multi" => {
+            indices = sol["correct_indices"]
+                .as_array()
+                .ok_or(Error::Legacy)?
+                .iter()
+                .map(|v| {
+                    v.as_u64()
+                        .and_then(|i| usize::try_from(i).ok())
+                        .ok_or(Error::Legacy)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            indices
+                .iter()
+                .map(|&i| labels(i))
+                .collect::<Result<Vec<_>, _>>()?
+                .join(" · ")
+        }
+        "match" => {
+            let keys = sol["matches"].as_array().ok_or(Error::Legacy)?;
+            if options()?.len() != keys.len() {
+                return Err(Error::Legacy);
+            }
+            options()?
+                .iter()
+                .zip(keys)
+                .map(|(q, a)| {
+                    Ok(format!(
+                        "{} → {}",
+                        option_label(q).ok_or(Error::Legacy)?,
+                        a.as_str().ok_or(Error::Legacy)?
+                    ))
+                })
+                .collect::<Result<Vec<_>, Error>>()?
+                .join("; ")
+        }
+        "order" | "sequence" => sol["order"]
+            .as_array()
+            .ok_or(Error::Legacy)?
+            .iter()
+            .map(|v| v.as_str().ok_or(Error::Legacy))
+            .collect::<Result<Vec<_>, _>>()?
+            .join(" → "),
+        "text" | "number" | "estimate" | "date" | "riddle" | "puzzle" | "blitz" => {
+            sol["answer"].as_str().ok_or(Error::Legacy)?.to_owned()
+        }
+        _ => {
+            let i = q["correct"]
+                .as_u64()
+                .or_else(|| sol["correct"].as_u64())
+                .and_then(|i| usize::try_from(i).ok())
+                .ok_or(Error::Legacy)?;
+            indices.push(i);
+            image = options()?
+                .get(i)
+                .and_then(|v| safe_url(&v["image_url"]))
+                .filter(|u| {
+                    u.starts_with("https://")
+                        && u.split('?').next().is_some_and(|p| p.ends_with(".svg"))
+                });
+            labels(i)?.to_owned()
+        }
+    };
+    let sources = sol["source_urls"]
+        .as_array()
+        .map(|a| a.iter().filter_map(safe_url).collect::<Vec<_>>())
+        .unwrap_or_default();
+    Ok(
+        json!({"text":if text.is_empty(){"Ответ не указан"}else{&text},"image_url":image,
+        "explanation":q["explanation"].as_str().unwrap_or(""),"sources":sources,"indices":indices,"hotspot":null}),
+    )
+}

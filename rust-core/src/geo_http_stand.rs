@@ -62,6 +62,10 @@ enum Call {
         room: String,
         payload: serde_json::Value,
     },
+    OrdinaryView {
+        code: String,
+        projector: bool,
+    },
     Projection {
         code: String,
     },
@@ -242,6 +246,17 @@ fn dispatch(
             tag: None,
         });
     }
+    if let Call::OrdinaryView {
+        ref code,
+        projector: true,
+    } = call
+    {
+        return Ok(Reply {
+            value: api.ordinary_view_rpc(code, None)?,
+            replayed: None,
+            tag: None,
+        });
+    }
     let who = identity.ok_or(Problem::Token)?;
     if jwt::clock().is_none_or(|t| t >= who.exp) {
         return Err(Problem::Token);
@@ -304,6 +319,26 @@ fn dispatch(
                 tag: read.context.map(|c| rpc::tag(&room, c)),
             });
         }
+        Call::OrdinaryView {
+            code,
+            projector: false,
+        } => {
+            return Ok(Reply {
+                value: api.ordinary_view_rpc(
+                    &code,
+                    Some(crate::ordinary_view::Viewer {
+                        sid: &who.session_id,
+                        sub: &who.sub,
+                        expiry: who.exp,
+                    }),
+                )?,
+                replayed: None,
+                tag: None,
+            })
+        }
+        Call::OrdinaryView {
+            projector: true, ..
+        } => unreachable!("public read handled before auth"),
         Call::Ordinary { room, payload } => {
             return Ok(Reply {
                 value: api.ordinary_rpc(RoundSubmission {

@@ -1022,3 +1022,184 @@ async fn ordinary_rpc_preserves_acceptance_roles_and_one_atomic_reveal() {
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_micros() as i64;
+    let code = format!("{:08X}", stamp & 0xffff_ffff);
+    let room = run_sid(stamp, 20);
+    let roles: Vec<_> = (1..=6u32)
+        .map(|i| (run_sid(stamp, 100 + i), run_sid(stamp, i)))
+        .collect();
+    let (r0, c0, auth) = (room.clone(), code.clone(), roles.clone());
+    tokio::task::spawn_blocking(move|| {
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        db.batch_execute(include_str!("fixtures/round_pg_stand.sql")).unwrap();
+        let question=json!({"kind":"single","prompt":"Question","options":[{"label":"A","correct":true},
+            {"label":"B","solution":{"answer":"never-visible"}}],"correct":1,"solution":{"answer":"secret"},
+            "explanation":"Reason","duration":60,"answer_duration":8});
+        let mut tx=db.transaction().unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question)
+           VALUES($1::text::uuid,'question','visit-a',0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,$2)",
+           &[&r0,&question]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector)
+           VALUES($1::text::uuid,$2,'Safe ordinary view',3,$3,true)",&[&r0,&c0,&auth[3].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1),($2) ON CONFLICT DO NOTHING",
+            &[&auth[3].0,&auth[4].0]).unwrap();
+        for (i,(sub,sid)) in auth.iter().enumerate(){
+            tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",
+                &[&sid,&sub]).unwrap();
+            if i<2 {
+                let slot=i as i64+1;
+                tx.execute("INSERT INTO qwiz_round_stand.teams(room,id,score) VALUES($1::text::uuid,$2,$3)",
+                    &[&r0,&slot,&(i as i32*50)]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.team_display VALUES($1::text::uuid,$2,$3::text::uuid,$4,$5)",
+                    &[&r0,&slot,&run_sid(stamp,30+i as u32),&(i as i32+1),&format!("Team {i}")]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,$2,$2,true)",
+                    &[&r0,&slot]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.player_display VALUES($1::text::uuid,$2,$3::text::uuid,$4)",
+                    &[&r0,&slot,&run_sid(stamp,40+i as u32),&format!("Private {i}")]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,$3)",&[&r0,&sub,&slot]).unwrap();
+            }else if i==2{
+                tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,1)",&[&r0,&sub]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k = key();
+    let tokens: Vec<_> = roles
+        .iter()
+        .map(|(sub, sid)| {
+            let mut c = claims();
+            c["sub"] = json!(sub);
+            c["session_id"] = json!(sid);
+            sign(&k, &c, "stand-1")
+        })
+        .collect();
+    let cache = std::sync::Arc::new(
+        KeyCache::new(
+            ISS,
+            &snapshot(now() - 1, &k, "stand-1"),
+            Duration::from_secs(120),
+        )
+        .unwrap(),
+    );
+    let api = bind(cache, config(), 0, 4).await.unwrap();
+    let addr = api.address().unwrap();
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(api.serve(async {
+        let _ = shutdown.await;
+    }));
+    tokio::task::spawn_blocking(move||{
+        let private=|i:usize|rpc_wire(addr,"qwiz_party_state_read",Some(tokens[i].as_str()),&[],json!({"p_code":code.to_ascii_lowercase()}));
+        let public=||rpc_wire(addr,"qwiz_party_projection_read",None,&[],json!({"p_code":code}));
+        let answer_args=json!({"p_room":room,"p_payload":{"index":1,"expected_question_generation":"visit-a","expected_question_index":0}});
+        let body=answer_args.to_string();
+        assert_eq!(rpc_wire(addr,"qwiz_party_state_read",None,&[],json!({"p_code":code})).0,401);
+        assert_eq!(private(4).0,403);// Admin does not own this room.
+        assert_eq!(private(5).0,403);// No membership.
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut lock=db.transaction().unwrap();
+        lock.query_one("SELECT id FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid FOR UPDATE",&[&room]).unwrap();
+        let before=private(0);
+        let screen=public();
+        lock.commit().unwrap();
+        assert_eq!(before.0,200);
+        assert_eq!(before.2["has_answer"],false);
+        assert_eq!(before.2["question_generation"],"visit-a");
+        assert_eq!(before.2["public_stats"]["teams"],json!([]));
+        assert_eq!(before.2["teams"][1]["score"],50);
+        assert_eq!(screen.0,200);
+        assert_eq!(screen.2["teams"][1]["score"],Value::Null);
+        assert_eq!(screen.2["player_count"],2);
+        for field in ["me","players","answer","room_id","question_generation","has_answer"]{
+            assert!(screen.2.get(field).is_none(),"{field}");
+        }
+        for snap in [before.2,private(3).2,screen.2]{
+            assert!(!snap["question"].to_string().contains("never-visible"));
+            assert!(snap["question"].get("correct").is_none());
+            assert!(snap["question"].get("solution").is_none());
+            assert!(snap["question"]["options"][0].get("correct").is_none());
+        }
+        let host=private(3).2;
+        assert_eq!(host["host"],true);
+        assert_eq!(host["players"].as_array().unwrap().len(),2);
+        assert!(host.get("question_generation").is_none());
+        // Read only the status headers, then discard the body. PostgreSQL
+        // already committed, but the client's JSON acknowledgement is lost.
+        let mut c=TcpStream::connect(addr).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(c,"POST /rest/v1/rpc/qwiz_submit_answer HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            tokens[0],body.len()).unwrap();
+        let mut h=Vec::new();
+        while !h.ends_with(b"\r\n\r\n"){
+            let mut byte=[0u8];c.read_exact(&mut byte).unwrap();h.push(byte[0]);
+            assert!(h.len()<=8192);
+        }
+        assert!(String::from_utf8_lossy(&h).starts_with("HTTP/1.1 200"));
+        drop(c);
+        assert_eq!(private(0).2["has_answer"],true);
+        assert_eq!(private(2).2["has_answer"],true); // linked device, same membership
+        assert_eq!(private(1).2["has_answer"],false);
+        assert_eq!(private(1).2["answers_count"],1);
+        assert_eq!(public().2["teams"][0]["answered"],1);
+        assert!(public().2.get("answer").is_none());
+        assert_eq!(rpc_wire(addr,"qwiz_submit_answer",Some(&tokens[1]),&[],answer_args).0,200);
+        let result=public().2;
+        assert_eq!(result["phase"],"result");
+        assert_eq!(result["answer"]["text"],"B");
+        assert_eq!(result["answer"]["indices"],json!([1]));
+        assert_eq!(result["teams"][0]["score"],10);
+        assert_eq!(result["teams"][1]["score"],60);
+        assert!(result.get("players").is_none());
+        let receipts:i64=db.query_one("SELECT count(*) FROM qwiz_round_stand.answers WHERE room=$1::text::uuid",&[&room]).unwrap().get(0);
+        assert_eq!(receipts,2);
+        db.execute("UPDATE qwiz_round_stand.rooms SET phase='question',generation='visit-b' WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(private(0).2["question_generation"],"visit-b");
+        assert_eq!(private(0).2["has_answer"],false);
+        assert_eq!(private(0).2["answers_count"],0);
+        assert!(public().2.get("answer").is_none());
+        db.execute("UPDATE qwiz_round_stand.display SET show_projector=false WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(public().0,403);
+
+        // Batched fixture expansion: same round projection with a full
+        // synthetic roster, not a claim about 80 physical clients.
+        let mut bulk=db.transaction().unwrap();
+        bulk.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible)
+            SELECT $1::text::uuid,i,1+i%2,true FROM generate_series(3,80) i",
+            &[&room]).unwrap();
+        bulk.execute("INSERT INTO qwiz_round_stand.player_display(room,id,public_id,nickname)
+            SELECT $1::text::uuid,i,gen_random_uuid(),'Test '||i FROM generate_series(3,80) i",
+            &[&room]).unwrap();
+        bulk.execute("UPDATE qwiz_round_stand.display SET show_projector=true WHERE room=$1::text::uuid",&[&room]).unwrap();
+        bulk.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000
+            WHERE id=$1::text::uuid",&[&room]).unwrap();
+        bulk.commit().unwrap();
+        let start=std::sync::Barrier::new(40);
+        let mut timings=std::thread::scope(|scope|{
+            let start=&start;
+            let public=&public;
+            let private=&private;
+            let calls:Vec<_>=(0..40).map(|i|scope.spawn(move||{
+                start.wait();
+                let at=Instant::now();
+                let r=if i%2==0{public()}else{private(0)};
+                let elapsed=at.elapsed().as_secs_f64()*1000.0;
+                assert_eq!(r.0,200);
+                if i%2==0 {assert_eq!(r.2["player_count"],80);}
+                else {assert_eq!(r.2["has_answer"],false);}
+                elapsed
+            })).collect();
+            calls.into_iter().map(|c|c.join().unwrap()).collect::<Vec<_>>()
+        });
+        timings.sort_unstable_by(f64::total_cmp);
+        println!("80-seat synthetic ordinary room: 40 concurrent mixed HTTP reads, no writes; p95 {:.1} ms",timings[37]);
+
+    }).await.unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+}

@@ -185,3 +185,6 @@ pub mod geo_phase_feed;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
 mod ordinary_pg_stand;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
+mod ordinary_view;

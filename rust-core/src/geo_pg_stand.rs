@@ -43,6 +43,8 @@ pub struct Adapter<'a> {
     verified: (Statement, Statement, Statement, Statement, Statement),
     #[cfg(feature = "http-stand")]
     ordinary: Option<crate::ordinary_pg_stand::Ordinary>,
+    #[cfg(feature = "http-stand")]
+    ordinary_view: Option<crate::ordinary_view::View>,
     write: Statement,
     write_finish: Statement,
     close_stage: Statement,
@@ -386,6 +388,8 @@ impl<'a> Adapter<'a> {
             db.prepare(&format!("{PROJECT} AND g.generation>0 AND EXISTS (SELECT FROM qwiz_geo_stand.room_alias z WHERE z.room=g.id)"))?);
         #[cfg(feature = "http-stand")]
         let ordinary = crate::ordinary_pg_stand::Ordinary::attach(db)?;
+        #[cfg(feature = "http-stand")]
+        let ordinary_view = crate::ordinary_view::View::attach(db)?;
         let write = db.prepare(WRITE)?;
         let write_finish = db.prepare(&format!(
             "{}{FINISH_WRITE_TAIL}",
@@ -407,6 +411,8 @@ impl<'a> Adapter<'a> {
             verified,
             #[cfg(feature = "http-stand")]
             ordinary,
+            #[cfg(feature = "http-stand")]
+            ordinary_view,
         })
     }
 
@@ -485,6 +491,18 @@ impl<'a> Adapter<'a> {
             },
             context.generation,
         )
+    }
+
+    #[cfg(feature = "http-stand")]
+    pub(super) fn ordinary_view_rpc(
+        &mut self,
+        code: &str,
+        viewer: Option<crate::ordinary_view::Viewer<'_>>,
+    ) -> Result<Value, crate::ordinary_pg_stand::Error> {
+        self.ordinary_view
+            .as_ref()
+            .ok_or(crate::ordinary_pg_stand::Error::Legacy)?
+            .read(self.db, code, viewer)
     }
 
     #[cfg(feature = "http-stand")]
