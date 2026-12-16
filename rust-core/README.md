@@ -45,3 +45,24 @@ Native benchmark:
 ```sh
 cargo run --locked --release --manifest-path rust-core/Cargo.toml --example round_bench
 ```
+
+
+## Third slice: native minigame and bonus rules
+
+`src/minigame.rs` is native-only, excluded from public WASM. Its rules were extracted from read-only inspection of the deployed SQL functions for arcade duration, geography duration, Secret Code, captain memory, runner, roulette, consensus and bonus eligibility/voting/ranking.
+
+- Secret Code exact positions and the 10/6/3/0 result thresholds; 21 seconds of preparation/showing, then the existing configured answer window.
+- Captain memory: private deck, 12 tile bitmask, 640 ms mismatch delay, moves and completion.
+- Runner: closed-form exact millisecond obstacle times, original 720 ms early and 420 ms late windows.
+- Tap: existing token-bucket rate limit and 1–6 idempotent API batch size. Durable batch IDs and atomic writes remain adapter work.
+- Roulette: server-provided private blocked slots, picks/revotes, early settlement, forced cancellation, six-second results, next-card skip. Secure random draws and dynamic roster reconciliation are not yet implemented in Rust.
+- Bonus: existing strict-majority strategy, shared time window and 46% first-stage boundary, allowed effects and early completion; indexed ballot counts. Eligibility uses the current SQL thresholds and frozen-roster inputs. Actual effect application and durable votes remain adapter work.
+- Legacy consensus choice/timing and rank score calculations; exact rational comparisons before display rounding. Geography duration only; geography question generation, answers, map drawing, and data integration remain.
+- Oracle tests: 348 clock cases evaluated by production PostgreSQL, 21 SQL arithmetic cases, and 70,000 randomized voting transitions compared to an independent scan. These are synthetic inputs, not production player records.
+- Native microbenchmarks compare the closed-form runner calculation and indexed bonus counts to scanning algorithms, including output checksum equality. They do not measure live network or database performance.
+
+All new state machines require a trusted server adapter, durable transactional storage, authorization, concurrency tests and integration before use. Neither production database nor user interface nor the deployed Pages release is modified.
+
+```sh
+cargo run --locked --release --manifest-path rust-core/Cargo.toml --example minigame_bench
+```
