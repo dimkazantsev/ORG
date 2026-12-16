@@ -1,0 +1,42 @@
+name: QWIZ Rust migration QA
+on:
+  pull_request:
+    paths:
+      - 'rust-core/**'
+      - '.github/workflows/qwiz-rust.yml'
+      - 'next/noise-score.js'
+      - 'next/noise-meter-worklet.js'
+  push:
+    branches: ['rust/migration-core-20261216']
+    paths: ['rust-core/**', '.github/workflows/qwiz-rust.yml']
+permissions:
+  contents: read
+concurrency:
+  group: qwiz-rust-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain and target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add wasm32-unknown-unknown --toolchain stable
+          rustc +stable --version
+      - name: Native contracts
+        run: cargo +stable test --locked --manifest-path rust-core/Cargo.toml
+      - name: Build WebAssembly
+        run: cargo +stable build --locked --release --target wasm32-unknown-unknown --manifest-path rust-core/Cargo.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Existing game contracts
+        run: node --test next/noise-score.test.mjs
+      - name: Compare Rust WASM with the existing game and measure bridge overhead
+        run: node rust-core/parity.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qwiz-rust-experimental-wasm
+          path: rust-core/target/wasm32-unknown-unknown/release/qwiz_core.wasm
