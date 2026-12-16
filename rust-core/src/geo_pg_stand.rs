@@ -45,6 +45,8 @@ pub struct Adapter<'a> {
     ordinary: Option<crate::ordinary_pg_stand::Ordinary>,
     #[cfg(feature = "http-stand")]
     ordinary_view: Option<crate::ordinary_view::View>,
+    #[cfg(feature = "http-stand")]
+    ordinary_control: Option<crate::ordinary_control::Control>,
     write: Statement,
     write_finish: Statement,
     close_stage: Statement,
@@ -390,6 +392,8 @@ impl<'a> Adapter<'a> {
         let ordinary = crate::ordinary_pg_stand::Ordinary::attach(db)?;
         #[cfg(feature = "http-stand")]
         let ordinary_view = crate::ordinary_view::View::attach(db)?;
+        #[cfg(feature = "http-stand")]
+        let ordinary_control = crate::ordinary_control::Control::attach(db)?;
         let write = db.prepare(WRITE)?;
         let write_finish = db.prepare(&format!(
             "{}{FINISH_WRITE_TAIL}",
@@ -413,6 +417,8 @@ impl<'a> Adapter<'a> {
             ordinary,
             #[cfg(feature = "http-stand")]
             ordinary_view,
+            #[cfg(feature = "http-stand")]
+            ordinary_control,
         })
     }
 
@@ -524,15 +530,33 @@ impl<'a> Adapter<'a> {
         expiry: u64,
         selector: &str,
         revision: Option<&str>,
+        action: Option<&str>,
     ) -> Result<Value, Error> {
         let who = crate::geo_phase_pg::Host {
             sub,
             sid,
             expiry: i64::try_from(expiry).map_err(|_| Error::Denied)?,
         };
-        match revision {
-            Some(revision) => crate::geo_phase_pg::host_next(self.db, who, selector, revision),
-            None => crate::geo_phase_pg::host_state(self.db, who, selector),
+        if let Some(control) = &self.ordinary_control {
+            if control.owns(self.db, selector, revision.is_some())? {
+                if let Some(revision) = revision {
+                    return control.apply(self.db, who, selector, action.ok_or(Error::InvalidInput)?, revision);
+                }
+                let view = self.ordinary_view.as_ref().ok_or(Error::LegacyDeck)?
+                    .read(self.db, selector, Some(crate::ordinary_view::Viewer{sid, sub, expiry}))
+                    .map_err(|e| match e {
+                        crate::ordinary_pg_stand::Error::Denied => Error::Denied,
+                        crate::ordinary_pg_stand::Error::Database => Error::Database,
+                        _ => Error::LegacyDeck,
+                    })?;
+                if view["host"] != true {return Err(Error::Denied)}
+                return Ok(view);
+            }
+        }
+        match (revision,action) {
+            (Some(revision),Some("next")) => crate::geo_phase_pg::host_next(self.db, who, selector, revision),
+            (None,None) => crate::geo_phase_pg::host_state(self.db, who, selector),
+            _ => Err(Error::LegacyDeck),
         }
     }
 
