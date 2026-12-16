@@ -238,7 +238,7 @@ impl<'a> StageDriver<'a> {
     }
 }
 
-fn guard_database(db: &mut Client) -> Result<(), Error> {
+pub(crate) fn guard_database(db: &mut Client) -> Result<(), Error> {
     // Guard against accidentally using a general or live database. A test
     // runner creates the marker by explicit opt-in; this code never runs DDL.
     if db
