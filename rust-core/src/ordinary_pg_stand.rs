@@ -63,7 +63,10 @@ WITH scope AS MATERIALIZED (
 SELECT phase,generation,question_index,paused,deadline_us,cinema_wait_us,flag_unlock_us,question,
  player,team,eligible,cut_seconds,blind_indices,
  (extract(epoch FROM clock.at)*1000000)::bigint,
- pg_column_size($5::jsonb)
+ pg_column_size($5::jsonb),
+ (NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=scope.id)
+ OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_runs v JOIN qwiz_round_stand.ordinary_run_members m USING(room,question_index)
+ WHERE v.room=scope.id AND v.question_index=scope.question_index AND v.generation=scope.generation AND v.closed_us IS NULL AND m.player=scope.player))
 FROM scope CROSS JOIN clock
 WHERE (not_after IS NULL OR not_after>clock.at)
   AND clock.at<to_timestamp($4::bigint::double precision)
@@ -71,14 +74,14 @@ WHERE (not_after IS NULL OR not_after>clock.at)
 
 const WRITE: &str = r#"
 WITH accepted AS (
- INSERT INTO qwiz_round_stand.answers(room,player,question_index,generation,choice,correct,points,response)
- VALUES($1::text::uuid,$2,$3,$4,$5,$6,$7,$8::jsonb-'expected_question_generation'-'expected_question_index')
- ON CONFLICT(room,player,question_index) DO NOTHING RETURNING room
+ INSERT INTO qwiz_round_stand.answers(room,player,question_index,generation,choice,correct,points,response,answered_us)
+ VALUES($1::text::uuid,$2,$3,$4,$5,$6,$7,$8::jsonb-'expected_question_generation'-'expected_question_index',(extract(epoch FROM clock_timestamp())*1000000)::bigint)
+ ON CONFLICT(room,player,question_index) DO NOTHING RETURNING room,answered_us
 ), awarded AS (
  UPDATE qwiz_round_stand.teams t SET score=t.score+$7
  FROM accepted a WHERE (t.room,t.id)=(a.room,$9) AND $7>0
 ), clk AS MATERIALIZED (
- SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint AS at FROM accepted
+ SELECT answered_us AS at FROM accepted
 ), revealed AS (
  UPDATE qwiz_round_stand.rooms r SET phase='result',deadline_us=clk.at+$10::bigint*1000000
  FROM accepted a,clk WHERE r.id=a.room AND r.deadline_us IS NOT NULL AND NOT EXISTS(
@@ -87,6 +90,9 @@ WITH accepted AS (
    AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers x WHERE (x.room,x.player,x.question_index)=(r.id,p.id,$3))
  )
  RETURNING r.id,clk.at
+), closed AS (
+ UPDATE qwiz_round_stand.ordinary_runs v SET closed_us=r.at
+ FROM revealed r WHERE v.room=r.id AND v.question_index=$3 AND v.generation=$4 AND v.closed_us IS NULL
 ), event AS (
  INSERT INTO qwiz_round_stand.phase_events(room,generation,question_index,entered_us)
  SELECT id,$4,$3,at FROM revealed
@@ -166,7 +172,7 @@ impl Ordinary {
         if row.get::<_, &str>(1) != generation || row.get::<_, i32>(2) != index {
             return Err(Error::Stale);
         }
-        if !row.get::<_, bool>(10) {
+        if !row.get::<_, bool>(10) || !row.get::<_, bool>(15) {
             return Err(Error::Ineligible);
         }
         if deadline.is_some() && row.get::<_, Option<i64>>(6).is_some_and(|f| now < f) {
