@@ -53,7 +53,7 @@ SELECT (SELECT count(*) FROM revoked)=(SELECT count(*) FROM cleared)
 "#;
 const REOPEN: &str = r#"
 UPDATE qwiz_round_stand.rooms SET phase='countdown',question_index=$2,question=$3,
- generation=gen_random_uuid()::text,paused=false,deadline_us=$4,cinema_wait_us=NULL,flag_unlock_us=NULL
+ generation=gen_random_uuid()::text,paused=false,deadline_us=$4,cinema_wait_us=NULL,flag_unlock_us=NULL,countdown_seconds=5
 WHERE id=$1::text::uuid
 "#;
 
