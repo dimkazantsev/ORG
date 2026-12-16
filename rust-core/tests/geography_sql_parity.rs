@@ -1,0 +1,531 @@
+#![cfg(feature = "pg-stand")]
+use postgres::{Client, Config, NoTls};
+use qwiz_core::geo_pg_stand::{Adapter, Error, Projector, Submission};
+use serde_json::{json, Value};
+use std::{
+    sync::{Arc, Barrier},
+    thread,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+
+const PLAY: &str = "SELECT geo_sql_oracle.qwiz_geo_play($1::text::uuid,$2)";
+const ORACLES: [(&str, &str, &str); 4] = [
+    (
+        "qwiz_geo_question_seconds",
+        include_str!("../../next/migrations/20261027_arcade_metrics_not_points_geo_timer.sql"),
+        "ea924a622f426ece4081bd3cf4221a39",
+    ),
+    (
+        "qwiz_geo_total_seconds",
+        include_str!("../../next/migrations/20261207_minigame_open_duration.sql"),
+        "4e993c9e989afcaf977850e758520749",
+    ),
+    (
+        "qwiz_geo_play",
+        include_str!("../../next/migrations/20261208_map_no_repeat_counters.sql"),
+        "cbbecba012b343e05509c3eb85b638ef",
+    ),
+    (
+        "qwiz_geo_projection",
+        include_str!("../../next/migrations/20261027_geo_per_question_timing.sql"),
+        "2fbd29fa4704d2616feb4dac1947c173",
+    ),
+];
+fn conn() -> Client {
+    let mut c: Config = std::env::var("QWIZ_GEO_STAND_URL")
+        .expect("explicit disposable stand")
+        .parse()
+        .unwrap();
+    assert_eq!(c.get_dbname(), Some("qwiz_geo_stand"));
+    assert!(matches!(c.get_hosts(), [postgres::config::Host::Tcp(s)] if s=="127.0.0.1"));
+    c.options("-c statement_timeout=15000 -c lock_timeout=12000")
+        .connect(NoTls)
+        .unwrap()
+}
+fn load(db: &mut Client) {
+    Adapter::attach(db).expect("use initialized disposable stand");
+    let mut tx = db.transaction().unwrap();
+    tx.batch_execute(include_str!("fixtures/geography_sql_oracle.sql"))
+        .unwrap();
+    for (name, src, fingerprint) in ORACLES {
+        let prefix = format!("CREATE OR REPLACE FUNCTION public.{name}(");
+        let pos = src.find(&prefix).expect("deployed oracle not found");
+        let (header, rest) = src[pos..].split_once("$function$").unwrap();
+        let (body, _) = rest.split_once("$function$").unwrap();
+        let body = body.replace("\r\n", "\n");
+        assert_eq!(
+            format!("{:x}", md5::compute(body.trim())),
+            fingerprint,
+            "drift: {name}"
+        );
+        let def = format!("{header}$function${body}$function$;")
+            .replace("public.", "geo_sql_oracle.")
+            .replace("auth.uid()", "geo_sql_oracle.uid()");
+        tx.batch_execute(&def).unwrap();
+    }
+    tx.commit().unwrap();
+}
+fn uuid(room: i64, kind: u16, slot: usize) -> String {
+    format!(
+        "{:08x}-{:04x}-4{:03x}-8{kind:03x}-{slot:012x}",
+        (room >> 24) as u32,
+        (room >> 8) as u16,
+        (room & 255)
+    )
+}
+fn code(room: i64) -> String {
+    format!("{:08X}", room as u32)
+}
+fn token(room: i64, member: usize) -> [u8; 32] {
+    let mut t = [0; 32];
+    t[..8].copy_from_slice(&room.to_be_bytes());
+    t[8..16].copy_from_slice(&(member as u64).to_be_bytes());
+    t
+}
+#[derive(Clone, Copy)]
+struct Case {
+    age_us: i64,
+    index: i32,
+    paused: bool,
+    closed: bool,
+    eligible: bool,
+}
+const NORMAL: Case = Case {
+    age_us: 200_000,
+    index: 0,
+    paused: false,
+    closed: false,
+    eligible: true,
+};
+
+fn seed(db: &mut Client, room: i64, players: usize, teams: usize, case: Case) {
+    let r = uuid(room, 1, 0);
+    let task = json!({"mode":"locate","region":"p_a","answer":"p_a","name":"Stored label","capital":"A",
+        "district":"North","region_type":"region","flag":null,"options":[{"id":"p_a","text":"Stored label"}]});
+    let deck = json!([task.clone(), task]);
+    let start: f64 = db
+        .query_one(
+            "SELECT extract(epoch FROM clock_timestamp())::double precision",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    let deadline = start + if case.closed { -5.0 } else { 120.0 };
+    let deadline_us = (deadline * 1_000_000.0) as i64;
+    let question_start = start - (case.age_us as f64 / 1_000_000.0);
+    let question_start_us = (question_start * 1_000_000.0) as i64;
+    let entered = deadline - 120.0;
+    let joined = entered + if case.eligible { -5.0 } else { 1.0 };
+    let mut t = db.transaction().unwrap();
+    t.execute(
+        "INSERT INTO geo_sql_oracle.org_next_rooms VALUES ($1::text::uuid,$2,'intermission')",
+        &[&r, &code(room)],
+    )
+    .unwrap();
+    t.execute("INSERT INTO geo_sql_oracle.qwiz_room_activity VALUES($1::text::uuid,'{\"arcade_mode\":\"russia_map\",\"geo_count\":2,\"arcade_seconds\":120,\"seconds\":30,\"answer_seconds\":8,\"geo_modes\":[\"locate\"]}',to_timestamp($2),6,'Map')",&[&r,&entered]).unwrap();
+    if case.paused {
+        t.execute(
+            "INSERT INTO geo_sql_oracle.qwiz_room_pauses VALUES($1::text::uuid,25000)",
+            &[&r],
+        )
+        .unwrap();
+    }
+    t.execute("INSERT INTO qwiz_geo_stand.rooms(id,card,deadline_us,question_seconds,answer_seconds,modes,paused) VALUES($1,6,$2,30,8,ARRAY['locate'],$3)",&[&room,&deadline_us,&case.paused]).unwrap();
+    t.execute("INSERT INTO qwiz_geo_stand.projection_meta(code,room,phase,mode,title,configured_count,pause_remaining_ms) VALUES($1,$2,'intermission','russia_map','Map',2,$3)",&[&code(room),&room,&case.paused.then_some(25_000i64)]).unwrap();
+    for g in 1..=teams {
+        t.execute(
+            "INSERT INTO geo_sql_oracle.org_next_teams VALUES($1::text::uuid,$2::text::uuid,100)",
+            &[&uuid(room, 2, g), &r],
+        )
+        .unwrap();
+        t.execute(
+            "INSERT INTO qwiz_geo_stand.teams(room,id,score) VALUES($1,$2,100)",
+            &[&room, &(g as i64)],
+        )
+        .unwrap();
+    }
+    for i in 1..=players {
+        let p = uuid(room, 3, i);
+        let u = uuid(room, 4, i);
+        let g = 1 + (i - 1) % teams;
+        let player = i as i64;
+        // Per-room subject derived from the fixture; the opaque token is stand-only.
+        let subject = room + (i as i64) * 1024;
+        t.execute("INSERT INTO geo_sql_oracle.org_next_players VALUES($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::text::uuid,to_timestamp($5))",&[&p,&r,&uuid(room,2,g),&u,&joined]).unwrap();
+        t.execute("INSERT INTO geo_sql_oracle.qwiz_geo_runs(room_id,player_id,card_position,tasks,current_index,updated_at) VALUES($1::text::uuid,$2::text::uuid,6,$3,$4,to_timestamp($5))",&[&r,&p,&deck,&case.index,&question_start]).unwrap();
+        t.execute("INSERT INTO qwiz_geo_stand.sessions VALUES(sha256($1::bytea),$2,clock_timestamp()+interval '20 min')",&[&&token(room,i)[..],&subject]).unwrap();
+        t.execute("INSERT INTO qwiz_geo_stand.memberships(room,subject,player,team,eligible) VALUES($1,$2,$3,$4,$5)",&[&room,&subject,&player,&(g as i64),&case.eligible]).unwrap();
+        t.execute("INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,updated_us,current_index) VALUES($1,6,$2,$3,$4,$5)",&[&room,&player,&deck,&question_start_us,&case.index]).unwrap();
+    }
+    t.commit().unwrap();
+}
+
+fn user(db: &mut Client, u: &str) {
+    db.query_one("SELECT set_config('geo_oracle.uid',$1,false)", &[&u])
+        .unwrap();
+}
+fn sql(db: &mut Client, room: i64, member: usize, answer: &str) -> Value {
+    user(db, &uuid(room, 4, member));
+    db.query_one(PLAY, &[&uuid(room, 1, 0), &answer])
+        .unwrap()
+        .get(0)
+}
+fn command(room: i64, index: i32, answer: &str) -> Submission<'_> {
+    Submission {
+        room,
+        card: 6,
+        expected_index: index,
+        request_id: [(index + 1) as u8; 16],
+        answer,
+    }
+}
+fn rust(
+    db: &mut Client,
+    room: i64,
+    member: usize,
+    index: i32,
+    answer: &str,
+) -> Result<Value, Error> {
+    Adapter::attach(db)
+        .unwrap()
+        .submit(&token(room, member), command(room, index, answer))
+        .map(|c| c.response)
+}
+fn points(db: &mut Client, room: i64, teams: usize) -> (Vec<i32>, Vec<i32>) {
+    let sql=db.query("SELECT score FROM geo_sql_oracle.org_next_teams WHERE room_id=$1::text::uuid ORDER BY id",&[&uuid(room,1,0)]).unwrap();
+    let rust = db
+        .query(
+            "SELECT score FROM qwiz_geo_stand.teams WHERE room=$1 ORDER BY id",
+            &[&room],
+        )
+        .unwrap();
+    assert_eq!(sql.len(), teams);
+    assert_eq!(rust.len(), teams);
+    (
+        sql.iter().map(|row| row.get(0)).collect(),
+        rust.iter().map(|row| row.get(0)).collect(),
+    )
+}
+fn projection(db: &mut Client, room: i64) -> Value {
+    db.query_one(
+        "SELECT geo_sql_oracle.qwiz_geo_projection($1)",
+        &[&code(room)],
+    )
+    .unwrap()
+    .get(0)
+}
+fn rust_project(db: &mut Client, room: i64) -> Value {
+    Projector::attach(db).unwrap().read(&code(room)).unwrap()
+}
+fn compare_projection(db: &mut Client, room: i64) {
+    let a = projection(db, room);
+    let b = rust_project(db, room);
+    for k in [
+        "active", "title", "count", "paused", "players", "answered", "correct",
+    ] {
+        assert_eq!(a[k], b[k], "projector: {k}");
+    }
+    if b["active"] == true {
+        assert_eq!(b.as_object().unwrap().len(), 8);
+    }
+    if let (Some(a), Some(b)) = (a["remaining"].as_i64(), b["remaining"].as_i64()) {
+        // The two read-only calls have independent, sequential clocks.
+        assert!((0..=1).contains(&(a - b)));
+    } else {
+        assert_eq!(a, b);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Engine {
+    Sql,
+    Rust,
+}
+fn burst(room: i64, n: usize, engine: Engine) -> (Vec<Value>, f64) {
+    let ready = Arc::new(Barrier::new(n));
+    let pending = (1..=n)
+        .map(|i| {
+            let gate = ready.clone();
+            let mut db = conn();
+            let rq = uuid(room, 1, 0);
+            let stmt = match engine {
+                Engine::Sql => {
+                    user(&mut db, &uuid(room, 4, i));
+                    Some(db.prepare(PLAY).unwrap())
+                }
+                Engine::Rust => None,
+            };
+            (i, gate, db, rq, stmt)
+        })
+        .collect::<Vec<_>>();
+    let workers: Vec<_> = pending
+        .into_iter()
+        .map(|(i, gate, mut db, rq, stmt)| {
+            thread::spawn(move || {
+                let mut adapter = if stmt.is_none() {
+                    Some(Adapter::attach(&mut db).unwrap())
+                } else {
+                    None
+                };
+                gate.wait();
+                let start = Instant::now();
+                let data: Value = if let Some(ref mut a) = adapter {
+                    a.submit(&token(room, i), command(room, 0, "p_a"))
+                        .unwrap()
+                        .response
+                } else {
+                    db.query_one(stmt.as_ref().unwrap(), &[&rq, &"p_a"])
+                        .unwrap()
+                        .get(0)
+                };
+                (data, start.elapsed().as_secs_f64() * 1000.0)
+            })
+        })
+        .collect();
+    let (responses, mut samples): (Vec<_>, Vec<_>) =
+        workers.into_iter().map(|w| w.join().unwrap()).unzip();
+    samples.sort_unstable_by(f64::total_cmp);
+    (responses, samples[(95 * n).div_ceil(100) - 1])
+}
+
+#[test]
+#[ignore = "requires initialized disposable native PostgreSQL"]
+fn deployed_sql_vs_rust_stored_answers_and_multiteam_bursts() {
+    let mut db = conn();
+    load(&mut db);
+    let mut id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_micros() as i64;
+    let mut next = || {
+        id += 1;
+        id
+    };
+    assert_eq!(
+        Projector::attach(&mut db)
+            .unwrap()
+            .read("aa000000")
+            .unwrap(),
+        json!({"active":false})
+    );
+    let inactive = next();
+    seed(&mut db, inactive, 1, 1, NORMAL);
+    db.execute(
+        "UPDATE geo_sql_oracle.org_next_rooms SET phase='results' WHERE id=$1::text::uuid",
+        &[&uuid(inactive, 1, 0)],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE qwiz_geo_stand.projection_meta SET phase='results' WHERE room=$1",
+        &[&inactive],
+    )
+    .unwrap();
+    compare_projection(&mut db, inactive);
+    let empty = next();
+    seed(
+        &mut db,
+        empty,
+        0,
+        1,
+        Case {
+            paused: true,
+            ..NORMAL
+        },
+    );
+    db.execute("UPDATE geo_sql_oracle.qwiz_room_activity SET settings=jsonb_set(settings,'{geo_count}','123') WHERE room_id=$1::text::uuid",&[&uuid(empty,1,0)]).unwrap();
+    db.execute(
+        "UPDATE qwiz_geo_stand.projection_meta SET configured_count=123 WHERE room=$1",
+        &[&empty],
+    )
+    .unwrap();
+    compare_projection(&mut db, empty);
+    assert_eq!(
+        rust_project(&mut db, empty),
+        json!({"active":true,"title":"Map","count":89,
+        "paused":true,"remaining":25,"players":0,"answered":0,"correct":0})
+    );
+    let mut exact = 0;
+    for (name, case, answer, award) in [
+        ("correct", NORMAL, "p_a", 10),
+        ("incorrect", NORMAL, "wrong", 0),
+        ("finishes", Case { index: 1, ..NORMAL }, "p_a", 10),
+        (
+            "timeout",
+            Case {
+                age_us: 31_200_000,
+                ..NORMAL
+            },
+            "p_a",
+            0,
+        ),
+        (
+            "all timed out",
+            Case {
+                age_us: 61_200_000,
+                ..NORMAL
+            },
+            "p_a",
+            0,
+        ),
+    ] {
+        let room = next();
+        seed(&mut db, room, 1, 1, case);
+        let a = sql(&mut db, room, 1, answer);
+        let b = rust(&mut db, room, 1, case.index, answer).unwrap();
+        assert_eq!(a["last_award"], award, "{name}");
+        assert_eq!(a["timed_out"], case.age_us >= 30_000_000, "{name}");
+        if a == b {
+            exact += 1;
+        } else {
+            // The two implementations sample the wall clock differently after
+            // auto-expiry. Only an exact 29/30-style one-second delta is allowed.
+            assert_eq!(a["timed_out"], true, "{name}: {a} != {b}");
+            assert_eq!(
+                a["remaining"].as_i64().unwrap() + 1,
+                b["remaining"].as_i64().unwrap(),
+                "{name}"
+            );
+            let mut adjusted = a.clone();
+            adjusted["remaining"] = b["remaining"].clone();
+            assert_eq!(adjusted, b, "{name}");
+        }
+        assert_eq!(
+            points(&mut db, room, 1),
+            (vec![100 + award], vec![100 + award]),
+            "{name}"
+        );
+        compare_projection(&mut db, room);
+        let p = projection(&mut db, room);
+        let counts = rust_project(&mut db, room);
+        for k in ["answered", "correct", "players"] {
+            assert_eq!(p[k], counts[k], "{name}: {k}");
+        }
+        let ticks: i64 = db
+            .query_one(
+                "SELECT count(*) FROM geo_sql_oracle.ticks WHERE code=$1",
+                &[&code(room)],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(ticks, i64::from(name == "finishes"));
+    }
+    println!("5 stored-answer cases: {exact} strict JSON matches; any timeout-only clock drift <= 1 s; points and projection counters matched");
+
+    for (name, case, expected) in [
+        (
+            "pause",
+            Case {
+                paused: true,
+                ..NORMAL
+            },
+            Error::Paused,
+        ),
+        (
+            "room deadline",
+            Case {
+                closed: true,
+                ..NORMAL
+            },
+            Error::Closed,
+        ),
+        (
+            "late join",
+            Case {
+                eligible: false,
+                ..NORMAL
+            },
+            Error::Denied,
+        ),
+    ] {
+        let room = next();
+        seed(&mut db, room, 1, 1, case);
+        let a = sql(&mut db, room, 1, "p_a");
+        assert_eq!(rust(&mut db, room, 1, 0, "p_a").unwrap_err(), expected);
+        assert_eq!(points(&mut db, room, 1), (vec![100], vec![100]), "{name}");
+        assert_eq!(rust_project(&mut db, room)["answered"], 0);
+        compare_projection(&mut db, room);
+        match name {
+            "pause" => {
+                assert_eq!(a["paused"], true);
+                assert_eq!(a["index"], 0);
+                assert_eq!(projection(&mut db, room)["paused"], true);
+            }
+            "room deadline" => {
+                assert_eq!(a["open"], false);
+                assert_eq!(a["index"], 0);
+            }
+            _ => assert_eq!(a, json!({"active":false,"eligible":false})),
+        }
+    }
+    let room = next();
+    seed(&mut db, room, 1, 1, Case { index: 1, ..NORMAL });
+    assert_eq!(rust(&mut db, room, 1, 0, "p_a").unwrap_err(), Error::Stale);
+    assert_eq!(points(&mut db, room, 1), (vec![100], vec![100]));
+    assert_eq!(sql(&mut db, room, 1, "p_a")["index"], 2); // old, unversioned RPC cannot reject old index
+
+    let room = next();
+    seed(&mut db, room, 1, 1, NORMAL);
+    let device = uuid(room, 5, 1);
+    db.execute("INSERT INTO geo_sql_oracle.qwiz_player_device_access VALUES($1::text::uuid,$2::text::uuid,$3::text::uuid)",&[&uuid(room,1,0),&uuid(room,3,1),&device]).unwrap();
+    user(&mut db, &device);
+    let a: Value = db
+        .query_one(PLAY, &[&uuid(room, 1, 0), &"p_a"])
+        .unwrap()
+        .get(0);
+    assert_eq!(a, rust(&mut db, room, 1, 0, "p_a").unwrap());
+    db.execute(
+        "DELETE FROM geo_sql_oracle.qwiz_player_device_access WHERE room_id=$1::text::uuid",
+        &[&uuid(room, 1, 0)],
+    )
+    .unwrap();
+    let no_access = db
+        .query_one(PLAY, &[&uuid(room, 1, 0), &"p_a"])
+        .unwrap_err();
+    assert_eq!(
+        no_access.code(),
+        Some(&postgres::error::SqlState::RAISE_EXCEPTION)
+    );
+    assert_eq!(points(&mut db, room, 1), (vec![110], vec![110]));
+    println!("pause, closed, late-join and stale-request incompatibilities catalogued; SQL device grant/revocation verified");
+
+    for (n, teams) in [(8, 2), (32, 4)] {
+        for wave in 0..3 {
+            let room = next();
+            seed(&mut db, room, n, teams, NORMAL);
+            let (sql_side, rust_side) = if wave % 2 == 0 {
+                (burst(room, n, Engine::Sql), burst(room, n, Engine::Rust))
+            } else {
+                let b = burst(room, n, Engine::Rust);
+                (burst(room, n, Engine::Sql), b)
+            };
+            for (mut a, mut b) in sql_side.0.into_iter().zip(rust_side.0) {
+                for x in [&mut a, &mut b] {
+                    assert!((1..=30).contains(
+                        &x.as_object_mut()
+                            .unwrap()
+                            .remove("remaining")
+                            .unwrap()
+                            .as_i64()
+                            .unwrap()
+                    ));
+                    assert_eq!(x["index"], 1);
+                    assert_eq!(x["last_award"], 10);
+                }
+                assert_eq!(a, b);
+            }
+            let expected = vec![100 + (n / teams) as i32 * 10; teams];
+            assert_eq!(points(&mut db, room, teams), (expected.clone(), expected));
+            compare_projection(&mut db, room);
+            let p = projection(&mut db, room);
+            let m = rust_project(&mut db, room);
+            for k in ["players", "answered", "correct"] {
+                assert_eq!(p[k], m[k]);
+                assert_eq!(p[k], n);
+            }
+            println!(
+                "loopback burst {wave}: {n} players / {teams} teams, p95 SQL {:.2}ms Rust {:.2}ms",
+                sql_side.1, rust_side.1
+            );
+        }
+    }
+}

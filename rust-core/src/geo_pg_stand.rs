@@ -120,26 +120,84 @@ WITH r AS (
 SELECT EXISTS(SELECT FROM p)
 "#;
 
+fn guard_database(db: &mut Client) -> Result<(), Error> {
+    // Guard against accidentally using a general or live database. A test
+    // runner creates the marker by explicit opt-in; this code never runs DDL.
+    if db
+        .query_one("SELECT current_database()", &[])?
+        .get::<_, String>(0)
+        != "qwiz_geo_stand"
+    {
+        return Err(Error::WrongDatabase);
+    }
+    let marker = db
+        .query_opt(
+            "SELECT version FROM qwiz_geo_stand.marker WHERE version='geo-stand-v1'",
+            &[],
+        )
+        .map_err(|_| Error::WrongDatabase)?;
+    if marker.is_none() {
+        return Err(Error::WrongDatabase);
+    }
+    Ok(())
+}
+
+/// Isolated native equivalent of the projector read. Never wired to live traffic.
+pub struct Projector<'a> {
+    db: &'a mut Client,
+    read: Statement,
+}
+
+const PROJECT: &str = r#"
+SELECT m.title, m.configured_count, m.pause_remaining_ms, g.deadline_us,
+       (extract(epoch FROM clock_timestamp())*1000000)::bigint,
+       a.players, a.answered, a.correct
+FROM qwiz_geo_stand.projection_meta m
+JOIN qwiz_geo_stand.rooms g ON g.id=m.room
+CROSS JOIN LATERAL (
+   SELECT count(*) AS players,coalesce(sum(current_index),0) AS answered,
+          coalesce(sum(correct),0) AS correct
+   FROM qwiz_geo_stand.runs WHERE room=g.id AND card=g.card
+) a
+WHERE m.code=$1 AND m.phase='intermission' AND m.mode='russia_map'
+"#;
+
+impl<'a> Projector<'a> {
+    pub fn attach(db: &'a mut Client) -> Result<Self, Error> {
+        guard_database(db)?;
+        let read = db.prepare(PROJECT)?;
+        Ok(Self { db, read })
+    }
+
+    pub fn read(&mut self, code: &str) -> Result<Value, Error> {
+        if code.len() != 8
+            || !code
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'A'..=b'F'))
+        {
+            return Ok(json!({"active":false}));
+        }
+        let Some(row) = self.db.query_opt(&self.read, &[&code])? else {
+            return Ok(json!({"active":false}));
+        };
+        let paused: Option<i64> = row.get(2);
+        let remaining_us = paused
+            .map(|ms| i128::from(ms) * 1_000)
+            .unwrap_or_else(|| i128::from(row.get::<_, i64>(3)) - i128::from(row.get::<_, i64>(4)));
+        let remaining =
+            ((remaining_us.max(0) + 999_999) / 1_000_000).min(i128::from(i32::MAX)) as i32;
+        Ok(json!({
+            "active": true, "title":row.get::<_,Option<&str>>(0),
+            "count":row.get::<_,Option<i32>>(1).unwrap_or(15).clamp(1,89),
+            "paused":paused.is_some(), "remaining":remaining,
+            "players":row.get::<_,i64>(5), "answered":row.get::<_,i64>(6), "correct":row.get::<_,i64>(7)
+        }))
+    }
+}
+
 impl<'a> Adapter<'a> {
     pub fn attach(db: &'a mut Client) -> Result<Self, Error> {
-        // Guard against accidentally using a general or live database. A test
-        // runner creates the marker by explicit opt-in; this code never runs DDL.
-        if db
-            .query_one("SELECT current_database()", &[])?
-            .get::<_, String>(0)
-            != "qwiz_geo_stand"
-        {
-            return Err(Error::WrongDatabase);
-        }
-        let marker = db
-            .query_opt(
-                "SELECT version FROM qwiz_geo_stand.marker WHERE version='geo-stand-v1'",
-                &[],
-            )
-            .map_err(|_| Error::WrongDatabase)?;
-        if marker.is_none() {
-            return Err(Error::WrongDatabase);
-        }
+        guard_database(db)?;
         let authorize = db.prepare(AUTH_LOCK)?;
         let receipt = db.prepare(PEEK)?;
         #[cfg(feature = "http-stand")]
