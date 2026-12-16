@@ -21,7 +21,7 @@ class QwizQuietPower extends AudioWorkletProcessor {
   if(!input?.length){exports.qwiz_meter_push(0);return true;}
   for(let base=0;base<input.length;base+=128){
    const end=Math.min(base+128,input.length);
-   buffer.set(input.subarray(base,end));
+   buffer.set(base===0&&end===input.length?input:input.subarray(base,end));
    const offset=exports.qwiz_meter_push(end-base);
    if(offset>0)this.port.postMessage({power:exports.qwiz_meter_power(),
     peak:exports.qwiz_meter_peak(),end:(currentFrame+base+offset)/sampleRate});
