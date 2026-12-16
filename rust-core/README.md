@@ -94,3 +94,9 @@ cargo run --locked --release --manifest-path rust-core/Cargo.toml --example pena
 ```
 
 This benchmark compares pure native scan-and-sort with indexed lookup; index setup is amortized across calls. It does not measure production PostgreSQL, network or browser latency. Next work: complete the geography rule port, then connect an authenticated, transactional server adapter preserving existing response shapes and request counts.
+
+## Sixth slice: native Geography rules
+
+See [the continuation checkpoint](CONTINUATION.md) for implemented contracts and the next unstarted step. The pure rules in `src/geography.rs` and `src/geography/state.rs` remain native-only; the running game and Supabase are unchanged.
+
+The oracle uses the original `20261208_mini_catalog_no_repeat.sql` geography function with an injected fixed clock and synthetic surrounding services. Generate its fixture via `node rust-core/tests/fixtures/generate-geography-oracle.mjs <pglite-dist/index.js>` with a separately installed `@electric-sql/pglite@0.6.3`. Run the pure planner benchmark with `cargo run --locked --release --manifest-path rust-core/Cargo.toml --example geography_bench`. The benchmark matches exact output against an independent native scan/sort reference for Locate; it does not measure live database or website latency.

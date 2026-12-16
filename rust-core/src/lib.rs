@@ -158,3 +158,6 @@ pub mod effects;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod penalty;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod geography;
