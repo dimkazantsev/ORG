@@ -24,6 +24,14 @@ struct Projection {
     p_code: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Control {
+    p_room: String,
+    p_action: String,
+    p_revision: String,
+}
+
 pub(super) fn tag(room: &str, c: QuestionContext) -> HeaderValue {
     HeaderValue::from_str(&format!(
         "\"qg:{room}:{}:{}:{}\"",
@@ -77,6 +85,46 @@ pub(super) async fn handle(
         };
         // Public projector code resolves aggregated data only, never a member or an answer key.
         return queue(&g, Call::Projection { code: v.p_code }, None).await;
+    }
+    if method == "qwiz_party_state" || method == "qwiz_party_control_checked" {
+        let identity = match authenticate(&g, &parts.headers) {
+            Ok(v) => v,
+            Err(e) => return failure(e),
+        };
+        let call = if method == "qwiz_party_state" {
+            let p: Projection = match body_json(&parts.headers, body).await {
+                Ok(v) => v,
+                Err(e) => return failure(e),
+            };
+            if p.p_code.len() != 8
+                || !p
+                    .p_code
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'A'..=b'F'))
+            {
+                return failure(Problem::Input);
+            }
+            Call::Host {
+                selector: p.p_code,
+                revision: None,
+            }
+        } else {
+            let p: Control = match body_json(&parts.headers, body).await {
+                Ok(v) => v,
+                Err(e) => return failure(e),
+            };
+            if !jwt::uuid(&p.p_room) || jwt::hex::<16>(&p.p_revision).is_none() {
+                return failure(Problem::Input);
+            }
+            if p.p_action != "next" {
+                return failure(Problem::Legacy);
+            }
+            Call::Host {
+                selector: p.p_room,
+                revision: Some(p.p_revision),
+            }
+        };
+        return queue(&g, call, Some(identity)).await;
     }
     if method != "qwiz_geo_read" && method != "qwiz_geo_play" {
         return super::response(

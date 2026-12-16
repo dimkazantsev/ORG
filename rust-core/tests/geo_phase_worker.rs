@@ -40,6 +40,11 @@ fn seed(c: &mut Client, id: i64, after_us: i64) {
         &[&id],
     )
     .unwrap();
+    tx.execute(
+        "DELETE FROM qwiz_geo_stand.saved_geo_decks WHERE room=$1",
+        &[&id],
+    )
+    .unwrap();
     tx.execute("DELETE FROM qwiz_geo_stand.runs WHERE room=$1", &[&id])
         .unwrap();
     tx.execute(
@@ -187,11 +192,13 @@ fn deadline_worker_on_live_notifications() {
     wait_for(&mut w, |s| s == Step::Parked);
     assert_eq!(revision(&mut setup, PARKED), 10);
     assert_eq!(w.step(Duration::from_millis(10)).unwrap(), Step::Idle);
+    let tasks = json!([{"mode":"locate","region":"r_a","answer":"r_a","name":"Stored name","capital":"A",
+      "district":"North","region_type":"region","flag":null,"options":[{"id":"r_a","text":"Stored name"}]}]);
     setup
         .execute(
-            "INSERT INTO qwiz_geo_stand.runs(room,card,generation,player,deck,updated_us)
-          VALUES($1,0,11,1,'[{}]'::jsonb,0)",
-            &[&PARKED],
+            "INSERT INTO qwiz_geo_stand.saved_geo_decks VALUES($1,0,1,$2)
+         ON CONFLICT (room,card,player) DO UPDATE SET tasks=excluded.tasks",
+            &[&PARKED, &tasks],
         )
         .unwrap();
     wait_for(&mut w, |_| revision(&mut setup, PARKED) == 11);

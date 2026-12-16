@@ -11,6 +11,7 @@ pub enum Error {
     Denied,
     InvalidInput,
     Stale,
+    StaleControl,
     Conflict,
     LegacyDeck,
     Database,
@@ -477,6 +478,26 @@ impl<'a> Adapter<'a> {
             },
             context.generation,
         )
+    }
+
+    #[cfg(feature = "http-stand")]
+    pub(super) fn host_rpc(
+        &mut self,
+        sub: &str,
+        sid: &str,
+        expiry: u64,
+        selector: &str,
+        revision: Option<&str>,
+    ) -> Result<Value, Error> {
+        let who = crate::geo_phase_pg::Host {
+            sub,
+            sid,
+            expiry: i64::try_from(expiry).map_err(|_| Error::Denied)?,
+        };
+        match revision {
+            Some(revision) => crate::geo_phase_pg::host_next(self.db, who, selector, revision),
+            None => crate::geo_phase_pg::host_state(self.db, who, selector),
+        }
     }
 
     #[cfg(feature = "http-stand")]

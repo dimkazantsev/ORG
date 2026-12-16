@@ -19,3 +19,25 @@ CREATE TABLE IF NOT EXISTS qwiz_geo_stand.runtime_phase_events(
 );
 
 ALTER TABLE qwiz_geo_stand.runtime_rooms ADD COLUMN IF NOT EXISTS bound boolean NOT NULL DEFAULT false;
+
+-- Trusted snapshot/import tables on the disposable stand. Never served over HTTP.
+ALTER TABLE qwiz_geo_stand.runtime_rooms ADD COLUMN IF NOT EXISTS host_steps bigint NOT NULL DEFAULT 0;
+ALTER TABLE qwiz_geo_stand.runtime_rooms ADD COLUMN IF NOT EXISTS paused_at_us bigint;
+CREATE TABLE IF NOT EXISTS qwiz_geo_stand.saved_geo_decks(
+ room bigint NOT NULL, card integer NOT NULL CHECK(card>=0), player bigint NOT NULL,
+ tasks jsonb NOT NULL CHECK(jsonb_typeof(tasks)='array'),
+ PRIMARY KEY(room,card,player),
+ FOREIGN KEY (room,player) REFERENCES qwiz_geo_stand.memberships(room,player)
+);
+CREATE TABLE IF NOT EXISTS qwiz_geo_stand.room_build_snapshot(
+ room bigint PRIMARY KEY REFERENCES qwiz_geo_stand.rooms(id) ON DELETE CASCADE,
+ build_id uuid NOT NULL, timeline jsonb NOT NULL CHECK(jsonb_typeof(timeline)='array')
+);
+CREATE TABLE IF NOT EXISTS qwiz_geo_stand.host_owners(
+ room bigint PRIMARY KEY REFERENCES qwiz_geo_stand.rooms(id) ON DELETE CASCADE, owner_id text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS qwiz_geo_stand.host_admins(user_id text PRIMARY KEY);
+
+ALTER TABLE qwiz_geo_stand.runtime_phase_events DROP CONSTRAINT IF EXISTS runtime_phase_events_reason_check;
+ALTER TABLE qwiz_geo_stand.runtime_phase_events ADD CONSTRAINT runtime_phase_events_reason_check
+    CHECK(reason IN ('complete','deadline','host'));

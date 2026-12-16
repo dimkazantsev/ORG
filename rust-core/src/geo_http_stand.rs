@@ -53,6 +53,10 @@ enum Call {
         id: [u8; 16],
         answer: Option<String>,
     },
+    Host {
+        selector: String,
+        revision: Option<String>,
+    },
     Projection {
         code: String,
     },
@@ -82,6 +86,7 @@ enum Problem {
     Precondition,
     Busy,
     Stale,
+    StaleControl,
     Conflict,
     Legacy,
     Database,
@@ -92,6 +97,7 @@ impl From<DbError> for Problem {
             DbError::Denied => Self::Denied,
             DbError::InvalidInput => Self::Input,
             DbError::Stale => Self::Stale,
+            DbError::StaleControl => Self::StaleControl,
             DbError::Conflict => Self::Conflict,
             DbError::LegacyDeck => Self::Legacy,
             DbError::Database | DbError::WrongDatabase => Self::Database,
@@ -115,6 +121,7 @@ fn failure(problem: Problem) -> Response {
         Precondition => (428, "phase_context_required"),
         Busy => (503, "stand_busy"),
         Stale => (409, "stale_question"),
+        StaleControl => (409, "stale_control_revision"),
         Conflict => (409, "request_id_conflict"),
         Legacy => (409, "legacy_path_required"),
         Database => (503, "stand_unavailable"),
@@ -231,6 +238,19 @@ fn dispatch(
                 replayed: None,
                 tag: read.context.map(|c| rpc::tag(&room, c)),
             });
+        }
+        Call::Host { selector, revision } => {
+            return Ok(Reply {
+                value: api.host_rpc(
+                    &who.sub,
+                    &who.session_id,
+                    who.exp,
+                    &selector,
+                    revision.as_deref(),
+                )?,
+                replayed: None,
+                tag: None,
+            })
         }
         Call::Projection { .. } => unreachable!("handled before authentication"),
     };

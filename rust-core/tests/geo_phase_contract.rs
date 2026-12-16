@@ -118,3 +118,26 @@ fn invalid_integer_or_missing_timeline_fails_closed() {
     assert!(next(&play, &[], 0).is_err());
     assert!(next(&play, &[card("round", map)], 0).is_err());
 }
+
+#[test]
+fn deployed_geo_host_skip_block_is_pinned() {
+    // The catalog body includes later ordinary-question changes, but the
+    // entire geography skip block still matches this migration byte for byte
+    // after newline normalization. Captured offline fingerprint.
+    let src = include_str!("../../next/migrations/20261207_uniform_minigame_rules.sql")
+        .replace("\r\n", "\n");
+    let (_, host) = src
+        .split_once("CREATE OR REPLACE FUNCTION public.qwiz_party_control(")
+        .unwrap();
+    let start = host
+        .find("      if exists(select 1 from public.qwiz_geo_runs")
+        .unwrap();
+    let end = start
+        + host[start..]
+            .find("    if found and a.settings->>'arcade_mode' in")
+            .unwrap();
+    assert_eq!(
+        format!("{:x}", md5::compute(&host[start..end])),
+        "eb8cef6a6a4ee7b695aa7b18c7c0036e"
+    );
+}

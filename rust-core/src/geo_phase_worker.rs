@@ -95,11 +95,12 @@ impl<'a> Worker<'a> {
                 "SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgenabled IN ('O','A') AND
               (tgrelid,tgname) IN (('qwiz_geo_stand.runtime_rooms'::regclass,'wake_runtime_phase'),
                 ('qwiz_geo_stand.finish_gate'::regclass,'wake_geo_complete'),
-                ('qwiz_geo_stand.runs'::regclass,'wake_geo_decks'))",
+                ('qwiz_geo_stand.runs'::regclass,'wake_geo_decks'),
+                ('qwiz_geo_stand.saved_geo_decks'::regclass,'wake_archived_geo_decks'))",
                 &[],
             )?
             .get(0);
-        if available != 3 {
+        if available != 4 {
             return Err(Error::WrongDatabase);
         }
         let driver = Driver::attach(db)?;
@@ -179,7 +180,7 @@ impl<'a> Worker<'a> {
             Ok(moved) => moved.is_some(),
             // Invalid configuration is local to this room; don't stop timers
             // for all other rooms. A later state/deck change can wake it again.
-            Err(Error::InvalidInput) => return Ok(Step::Parked),
+            Err(Error::InvalidInput | Error::LegacyDeck) => return Ok(Step::Parked),
             Err(e) => return Err(e),
         };
         if let Some((ticket, at)) = self.read_room(room)? {

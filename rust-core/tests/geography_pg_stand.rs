@@ -63,7 +63,7 @@ fn bootstrap() -> Client {
         .unwrap();
     Adapter::attach(&mut db).unwrap();
     db.batch_execute(
-        "TRUNCATE qwiz_geo_stand.room_alias,qwiz_geo_stand.runtime_phase_events,qwiz_geo_stand.runtime_rooms,qwiz_geo_stand.stage_links,qwiz_geo_stand.stage_transitions,qwiz_geo_stand.projection_meta,qwiz_geo_stand.finish_gate,qwiz_geo_stand.player_access,qwiz_geo_stand.auth_sessions,qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\
+        "TRUNCATE qwiz_geo_stand.room_build_snapshot,qwiz_geo_stand.saved_geo_decks,qwiz_geo_stand.host_owners,qwiz_geo_stand.host_admins,qwiz_geo_stand.room_alias,qwiz_geo_stand.runtime_phase_events,qwiz_geo_stand.runtime_rooms,qwiz_geo_stand.stage_links,qwiz_geo_stand.stage_transitions,qwiz_geo_stand.projection_meta,qwiz_geo_stand.finish_gate,qwiz_geo_stand.player_access,qwiz_geo_stand.auth_sessions,qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\
         qwiz_geo_stand.teams,qwiz_geo_stand.rooms,qwiz_geo_stand.sessions,qwiz_geo_stand.catalog;\
         INSERT INTO qwiz_geo_stand.catalog VALUES('r_a','Current catalog label')",
     )

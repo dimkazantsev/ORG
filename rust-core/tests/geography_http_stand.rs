@@ -525,3 +525,129 @@ async fn uuid_rpc_fences_visits_and_preserves_player_and_projector_contracts() {
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn checked_host_next_restores_saved_build_and_decks() {
+    let room = tokio::task::spawn_blocking(seed).await.unwrap();
+    let k = key();
+    let cache = std::sync::Arc::new(
+        KeyCache::new(
+            ISS,
+            &snapshot(now() - 1, &k, "stand-1"),
+            Duration::from_secs(120),
+        )
+        .unwrap(),
+    );
+    let api = bind(cache, config(), 0, 3).await.unwrap();
+    let addr = api.address().unwrap();
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(api.serve(async {
+        let _ = shutdown.await;
+    }));
+    let host = run_sid(room, 20);
+    let host_session = run_sid(room, 21);
+    let mut owner = claims();
+    owner["sub"] = json!(host);
+    owner["session_id"] = json!(host_session);
+    let good = sign(&k, &owner, "stand-1");
+    let mut device = claims();
+    device["sub"] = json!(DEVICE);
+    device["session_id"] = json!(run_sid(room, 2));
+    let player = sign(&k, &device, "stand-1");
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let uuid=run_sid(room,9);
+        let code=format!("{:08X}",room & 0xffff_ffff);
+        let settings=json!({"arcade_mode":"russia_map","geo_modes":["locate"],"geo_count":3,"seconds":15,"stats_seconds":6});
+        let phase=json!({"Intermission":{"card":6,"title":"Saved map","kind":"card_intro",
+            "settings":{"queued_kind":"round","queued_settings":settings,"lead_seconds":10}}});
+        let mut cards=vec![json!({"type":"break","title":"Break","settings":{}});6];
+        cards.push(json!({"type":"round","title":"Saved map","settings":settings}));
+        cards.push(json!({"type":"finale","title":"Finale","settings":{}}));
+        let saved=json!(cards);
+        let mut tx=db.transaction().unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.room_alias VALUES($1::text::uuid,$2)",&[&uuid,&room]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.projection_meta VALUES($1,$2,'intermission','','Map',3)",&[&code,&room]).unwrap();
+        tx.execute("UPDATE qwiz_geo_stand.rooms SET generation=10,accepting=false WHERE id=$1",&[&room]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.runtime_rooms(id,generation,phase,timeline,question_index,entered_us,deadline_us,bound)
+            SELECT id,generation,$2,'[]'::jsonb,0,0,deadline_us,true FROM qwiz_geo_stand.rooms WHERE id=$1",&[&room,&phase]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.room_build_snapshot VALUES($1,$2::text::uuid,$3)",&[&room,&run_sid(room,8),&saved]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '20 min')",&[&host_session,&host]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.host_owners VALUES($1,$2)",&[&room,&host]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.memberships(room,subject,player,team) VALUES($1::bigint,$1::bigint+1,2,1)",&[&room]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.saved_geo_decks
+            SELECT room,card,player,deck||jsonb_build_array(deck->0) FROM qwiz_geo_stand.runs WHERE room=$1 AND generation=0",
+            &[&room]).unwrap();
+        tx.commit().unwrap();
+        let state=|j:&str|rpc_wire(addr,"qwiz_party_state",Some(j),&[],json!({"p_code":code}));
+        let next=|j:&str,rev:&str,act:&str|rpc_wire(addr,"qwiz_party_control_checked",Some(j),&[],json!({
+            "p_room":uuid,"p_action":act,"p_revision":rev
+        }));
+        assert_eq!(state(&good).0,403); // owner alone is not an administrator
+        db.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1),($2) ON CONFLICT DO NOTHING",&[&host,&DEVICE]).unwrap();
+        assert_eq!(state(&player).0,403); // administrator alone does not own this room
+        let rev=|value:Value|value["control_revision"].as_str().unwrap().to_owned();
+        let intro=rev(state(&good).2);
+        assert_eq!(next(&player,&intro,"next").0,403);
+        assert_eq!(next(&good,&intro,"back").2["error"],"legacy_path_required");
+        assert_eq!(next(&good,&intro,"next").2["error"],"legacy_path_required");
+        db.execute("INSERT INTO qwiz_geo_stand.saved_geo_decks VALUES($1,6,2,'[{}]'::jsonb)",&[&room]).unwrap();
+        assert_eq!(next(&good,&intro,"next").2["error"],"legacy_path_required");
+        let empty=db.query_one("SELECT count(*) FROM qwiz_geo_stand.runs WHERE room=$1 AND generation=11",&[&room]).unwrap();
+        assert_eq!(empty.get::<_,i64>(0),0);
+        assert_eq!(rev(state(&good).2),intro);
+        db.execute("UPDATE qwiz_geo_stand.saved_geo_decks dest SET tasks=src.tasks FROM
+            qwiz_geo_stand.saved_geo_decks src WHERE dest.room=$1 AND dest.player=2 AND src.room=$1 AND src.player=1",&[&room]).unwrap();
+        let mut mismatched=phase.clone();
+        mismatched["Intermission"]["settings"]["queued_settings"]["seconds"]=json!(7);
+        db.execute("UPDATE qwiz_geo_stand.runtime_rooms SET phase=$2 WHERE id=$1",&[&room,&mismatched]).unwrap();
+        assert_eq!(next(&good,&intro,"next").2["error"],"legacy_path_required");
+        db.execute("UPDATE qwiz_geo_stand.runtime_rooms SET phase=$2 WHERE id=$1",&[&room,&phase]).unwrap();
+        assert_eq!(next(&good,&intro,"next").2,json!({"phase":"intermission","paused":false}));
+        let rows=db.query("SELECT x.current_index,x.deck=d.tasks,x.updated_us=a.entered_us
+            FROM qwiz_geo_stand.runs x JOIN qwiz_geo_stand.saved_geo_decks d USING(room,card,player)
+            JOIN qwiz_geo_stand.runtime_rooms a ON a.id=x.room WHERE x.room=$1 AND x.generation=11",
+            &[&room]).unwrap();
+        assert_eq!(rows.len(),2);
+        assert!(rows.iter().all(|r|r.get::<_,i32>(0)==0 && r.get::<_,bool>(1) && r.get::<_,bool>(2)));
+        let active=rev(state(&good).2);
+        let frame=rpc_wire(addr,"qwiz_geo_read",Some(&player),&[],json!({"p_room":uuid}));
+        let tag=read_etag(&frame.1);
+        let answer=rpc_wire(addr,"qwiz_geo_play",Some(&player),&[("If-Match",tag),
+            ("Idempotency-Key","00000000000000000000000000012312")],json!({"p_room":uuid,"p_answer":"r_a"}));
+        assert_eq!(answer.2["last_award"],10);
+        assert_eq!(rev(state(&good).2),active);
+        assert!(qwiz_core::geo_phase_worker::set_paused(&mut db,room,11,true).unwrap());
+        let paused=state(&good).2;
+        assert_eq!(paused["paused"],true);
+        assert_eq!(next(&good,&active,"next").2["error"],"stale_control_revision");
+        let rev_paused=rev(paused);
+        let pair=std::thread::scope(|s|{
+            let a=s.spawn(||next(&good,&rev_paused,"next"));
+            let b=s.spawn(||next(&good,&rev_paused,"next"));
+            [a.join().unwrap(),b.join().unwrap()]
+        });
+        assert_eq!(pair.iter().filter(|r|r.0==200 && r.2==json!({"phase":"intermission","geo_advanced":true})).count(),1);
+        assert_eq!(pair.iter().filter(|r|r.2["error"]=="stale_control_revision").count(),1);
+        let after=state(&good).2;
+        assert_eq!(after["paused"],false);
+        let row=db.query_one("SELECT t.score,(SELECT array_agg(current_index ORDER BY player)
+            FROM qwiz_geo_stand.runs WHERE room=$1 AND generation=11) FROM qwiz_geo_stand.teams t WHERE room=$1",
+            &[&room]).unwrap();
+        assert_eq!(row.get::<_,i32>(0),10);
+        assert_eq!(row.get::<_,Vec<i32>>(1),vec![2,1]);
+        for _ in 0..2 {
+            let fresh=rev(state(&good).2);
+            assert_eq!(next(&good,&fresh,"next").2["geo_advanced"],true);
+        }
+        let fresh=rev(state(&good).2);
+        assert_eq!(next(&good,&fresh,"next").2,json!({"phase":"intermission","paused":false}));
+        let fresh=rev(state(&good).2);
+        assert_eq!(next(&good,&fresh,"next").2,json!({"phase":"finished","paused":false}));
+        let journal=db.query("SELECT reason FROM qwiz_geo_stand.runtime_phase_events WHERE room=$1 ORDER BY generation",&[&room]).unwrap();
+        assert_eq!(journal.iter().map(|r|r.get::<_,&str>(0)).collect::<Vec<_>>(),vec!["host";3]);
+    }).await.unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+}

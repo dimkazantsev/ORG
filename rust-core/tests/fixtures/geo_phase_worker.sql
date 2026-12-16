@@ -17,6 +17,8 @@ BEGIN
        AND (TG_OP='INSERT' OR OLD.advanced_us IS DISTINCT FROM NEW.advanced_us) THEN
       PERFORM pg_catalog.pg_notify('qwiz_geo_phase_v1',NEW.room::text);
     END IF;
+  ELSIF TG_TABLE_NAME='saved_geo_decks' THEN
+    PERFORM pg_catalog.pg_notify('qwiz_geo_phase_v1',NEW.room::text);
   ELSIF NEW.generation>0 THEN
     -- Prepared decks can wake a room parked because it could not start.
     PERFORM pg_catalog.pg_notify('qwiz_geo_phase_v1',NEW.room::text);
@@ -35,4 +37,9 @@ FOR EACH ROW EXECUTE FUNCTION qwiz_geo_stand.wake_phase_worker();
 
 CREATE OR REPLACE TRIGGER wake_geo_decks
 AFTER INSERT ON qwiz_geo_stand.runs
+FOR EACH ROW EXECUTE FUNCTION qwiz_geo_stand.wake_phase_worker();
+
+
+CREATE OR REPLACE TRIGGER wake_archived_geo_decks
+AFTER INSERT OR UPDATE OF tasks ON qwiz_geo_stand.saved_geo_decks
 FOR EACH ROW EXECUTE FUNCTION qwiz_geo_stand.wake_phase_worker();
