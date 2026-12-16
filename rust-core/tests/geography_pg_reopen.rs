@@ -4,7 +4,7 @@ use qwiz_core::geo_pg_stand::{Adapter, Submission};
 
 #[test]
 #[ignore = "run after the main stand test and a restart of its disposable PostgreSQL process"]
-fn committed_receipt_survives_database_process_restart() {
+fn committed_receipt_and_stage_closure_survive_database_process_restart() {
     let ds = std::env::var("QWIZ_GEO_STAND_URL").expect("explicit disposable stand DSN");
     let cfg: postgres::Config = ds.parse().unwrap();
     assert_eq!(cfg.get_dbname(), Some("qwiz_geo_stand"));
@@ -38,4 +38,36 @@ fn committed_receipt_survives_database_process_restart() {
         )
         .unwrap();
     assert_eq!((row.get::<_, i32>(0), row.get::<_, i64>(1)), (10, 1));
+    let stamp: i64 = client
+        .query_one(
+            "SELECT advanced_us FROM qwiz_geo_stand.finish_gate WHERE room=311 AND card=6",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    let mut token = [0; 32];
+    token[..8].copy_from_slice(&311i64.to_be_bytes());
+    let again = Adapter::attach(&mut client)
+        .unwrap()
+        .submit(
+            &token,
+            Submission {
+                room: 311,
+                card: 6,
+                expected_index: 1,
+                request_id: [2; 16],
+                answer: "r_a",
+            },
+        )
+        .unwrap();
+    assert!(again.replayed);
+    assert_eq!(again.response["finished"], true);
+    let after: i64 = client
+        .query_one(
+            "SELECT advanced_us FROM qwiz_geo_stand.finish_gate WHERE room=311 AND card=6",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(stamp, after);
 }

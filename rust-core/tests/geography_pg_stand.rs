@@ -54,9 +54,11 @@ fn bootstrap() -> Client {
         .unwrap();
     db.batch_execute(include_str!("fixtures/geography_pg_snapshot.sql"))
         .unwrap();
+    db.batch_execute(include_str!("fixtures/geography_pg_finish.sql"))
+        .unwrap();
     Adapter::attach(&mut db).unwrap();
     db.batch_execute(
-        "TRUNCATE qwiz_geo_stand.player_access,qwiz_geo_stand.auth_sessions,qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\
+        "TRUNCATE qwiz_geo_stand.finish_gate,qwiz_geo_stand.player_access,qwiz_geo_stand.auth_sessions,qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\
         qwiz_geo_stand.teams,qwiz_geo_stand.rooms,qwiz_geo_stand.sessions,qwiz_geo_stand.catalog;\
         INSERT INTO qwiz_geo_stand.catalog VALUES('r_a','Current catalog label')",
     )
@@ -285,6 +287,125 @@ fn real_postgres_authorization_retries_atomicity_and_concurrency() {
     ));
     assert_eq!(scoreboard(&mut db, 106), (0, 0, 0));
     assert_eq!(scoreboard(&mut db, 107), (0, 0, 0));
+
+    // Different teams avoid serializing the writes on a shared score row.
+    // One eligible player has no run; an ineligible player must not block.
+    let room = 310;
+    seed(&mut db, room, 4, 0, 0);
+    db.batch_execute(
+        "
+        INSERT INTO qwiz_geo_stand.teams(room,id) VALUES(310,2);
+        UPDATE qwiz_geo_stand.memberships SET team=2 WHERE room=310 AND player=2;
+        UPDATE qwiz_geo_stand.memberships SET eligible=false WHERE room=310 AND player=4;
+        DELETE FROM qwiz_geo_stand.runs WHERE room=310 AND player=3;
+        UPDATE qwiz_geo_stand.runs SET current_index=1 WHERE room=310;
+    ",
+    )
+    .unwrap();
+    for i in [0, 1] {
+        let ans = submit(&mut db, session(room, i), cmd(room, 2, 1)).unwrap();
+        assert_eq!(ans.response["finished"], true);
+    }
+    let read_mark = |db: &mut Client| -> Option<i64> {
+        db.query_opt(
+            "SELECT advanced_us FROM qwiz_geo_stand.finish_gate WHERE room=$1 AND card=6",
+            &[&room],
+        )
+        .unwrap()
+        .and_then(|r| r.get(0))
+    };
+    assert_eq!(
+        read_mark(&mut db),
+        None,
+        "missing eligible run blocks early advance"
+    );
+    db.batch_execute(
+        "
+        INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,current_index,updated_us)
+        SELECT room,card,3,deck,1,(extract(epoch FROM clock_timestamp())*1000000)::bigint
+        FROM qwiz_geo_stand.runs WHERE room=310 AND player=1;
+    ",
+    )
+    .unwrap();
+    assert!(
+        submit(&mut db, session(room, 2), cmd(room, 2, 1))
+            .unwrap()
+            .response["finished"]
+            == true
+    );
+    let marked = read_mark(&mut db).expect("last eligible answer must close the stage");
+    let retry = submit(&mut conn(), session(room, 2), cmd(room, 2, 1)).unwrap();
+    assert!(retry.replayed);
+    assert_eq!(read_mark(&mut db), Some(marked));
+
+    // Two simultaneous finishers on different teams, plus a retry.
+    let room = 311;
+    seed(&mut db, room, 2, 0, 0);
+    db.batch_execute(
+        "
+        INSERT INTO qwiz_geo_stand.teams(room,id) VALUES(311,2);
+        UPDATE qwiz_geo_stand.memberships SET team=2 WHERE room=311 AND player=2;
+        UPDATE qwiz_geo_stand.runs SET current_index=1 WHERE room=311;
+    ",
+    )
+    .unwrap();
+    let start = Arc::new(Barrier::new(3));
+    let result: Vec<_> = std::thread::scope(|s| {
+        let workers: Vec<_> = [0, 1, 0]
+            .into_iter()
+            .map(|i| {
+                let start = start.clone();
+                let mut db = conn();
+                s.spawn(move || {
+                    let mut a = Adapter::attach(&mut db).unwrap();
+                    start.wait();
+                    a.submit(&session(room, i), cmd(room, 2, 1)).unwrap()
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap()).collect()
+    });
+    assert!(result.iter().all(|r| r.response["finished"] == true));
+    assert_eq!(result.iter().filter(|r| r.replayed).count(), 1);
+    let row=db.query_one("SELECT count(*),count(advanced_us),(SELECT count(*) FROM qwiz_geo_stand.receipts WHERE room=$1) FROM qwiz_geo_stand.finish_gate WHERE room=$1 AND card=6",&[&room]).unwrap();
+    assert_eq!(
+        (
+            row.get::<_, i64>(0),
+            row.get::<_, i64>(1),
+            row.get::<_, i64>(2)
+        ),
+        (1, 1, 2)
+    );
+    println!("one geography stage closure after concurrent cross-team finishers and a replay");
+
+    for (room, paused, age) in [(312, true, 0), (313, false, 40_000_000)] {
+        seed(&mut db, room, 1, age, 0);
+        db.execute(
+            "UPDATE qwiz_geo_stand.runs SET current_index=1 WHERE room=$1",
+            &[&room],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE qwiz_geo_stand.rooms SET paused=$2 WHERE id=$1",
+            &[&room, &paused],
+        )
+        .unwrap();
+        let r = submit(&mut db, session(room, 0), cmd(room, 2, 1)).unwrap();
+        assert_eq!(r.response["last_award"], 0);
+        assert_eq!(r.response["paused"], paused);
+        assert_eq!(r.response["timed_out"], !paused);
+        let n: i64 = db
+            .query_one(
+                "SELECT count(*) FROM qwiz_geo_stand.finish_gate WHERE room=$1",
+                &[&room],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            n, 0,
+            "paused or timed-out submission cannot signal early completion"
+        );
+    }
 
     for (r, n) in [(206, 6usize), (240, 40)] {
         seed(&mut db, r, n, 0, 0);

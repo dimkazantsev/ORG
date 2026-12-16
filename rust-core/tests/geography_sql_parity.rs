@@ -9,7 +9,12 @@ use std::{
 };
 
 const PLAY: &str = "SELECT geo_sql_oracle.qwiz_geo_play($1::text::uuid,$2)";
-const ORACLES: [(&str, &str, &str); 4] = [
+const ORACLES: [(&str, &str, &str); 5] = [
+    (
+        "qwiz_geo_player_eligible",
+        include_str!("../../next/migrations/20261208_atomic_early_completion.sql"),
+        "71a53eb84a2699d4345ec50118893e31",
+    ),
     (
         "qwiz_geo_question_seconds",
         include_str!("../../next/migrations/20261027_arcade_metrics_not_points_geo_timer.sql"),
@@ -54,6 +59,8 @@ fn load(db: &mut Client) {
     );
     db.batch_execute(include_str!("fixtures/geography_pg_snapshot.sql"))
         .unwrap();
+    db.batch_execute(include_str!("fixtures/geography_pg_finish.sql"))
+        .unwrap();
     Adapter::attach(db).expect("use initialized disposable stand");
     let mut tx = db.transaction().unwrap();
     tx.batch_execute(include_str!("fixtures/geography_sql_oracle.sql"))
@@ -61,8 +68,12 @@ fn load(db: &mut Client) {
     for (name, src, fingerprint) in ORACLES {
         let prefix = format!("CREATE OR REPLACE FUNCTION public.{name}(");
         let pos = src.find(&prefix).expect("deployed oracle not found");
-        let (header, rest) = src[pos..].split_once("$function$").unwrap();
-        let (body, _) = rest.split_once("$function$").unwrap();
+        let decl = &src[pos..];
+        let tag_start = decl.find("AS $").unwrap() + 3;
+        let tag_end = tag_start + decl[tag_start + 1..].find('$').unwrap() + 1;
+        let tag = &decl[tag_start..=tag_end];
+        let (header, rest) = decl.split_once(tag).unwrap();
+        let (body, _) = rest.split_once(tag).unwrap();
         let body = body.replace("\r\n", "\n");
         assert_eq!(
             format!("{:x}", md5::compute(body.trim())),
@@ -74,6 +85,39 @@ fn load(db: &mut Client) {
             .replace("auth.uid()", "geo_sql_oracle.uid()");
         tx.batch_execute(&def).unwrap();
     }
+    // The room-question branch differs in production; the prior catalog diff
+    // showed the geography branch is byte-identical. Exercise just that branch.
+    let source = include_str!("../../next/perf/postgres-20261209/read-write-locks.sql")
+        .replace("\r\n", "\n");
+    let body = source
+        .split_once("CREATE OR REPLACE FUNCTION public.qwiz_stage_everyone_done(")
+        .unwrap()
+        .1
+        .split_once(" IF a.settings->>'arcade_mode'='russia_map' THEN\n")
+        .unwrap()
+        .1
+        .split_once("\n END IF;\n SELECT * INTO ar")
+        .unwrap()
+        .0;
+    assert_eq!(
+        format!("{:x}", md5::compute(body.trim())),
+        "38cb82c21dc6141d98c3e629e154691e"
+    );
+    let stage = format!(
+        r#"CREATE OR REPLACE FUNCTION geo_sql_oracle.qwiz_stage_everyone_done(r uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SET search_path TO '' AS $stage$
+DECLARE p_room ALIAS FOR $1; a geo_sql_oracle.qwiz_room_activity%rowtype; eligible int;
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM geo_sql_oracle.org_next_rooms WHERE id=p_room AND phase='intermission')
+  OR geo_sql_oracle.qwiz_party_paused(p_room) THEN RETURN false; END IF;
+ SELECT * INTO a FROM geo_sql_oracle.qwiz_room_activity WHERE room_id=p_room;
+ IF NOT FOUND OR a.kind IN ('card_intro','round_stats') OR a.settings->>'arcade_mode' IS DISTINCT FROM 'russia_map'
+ THEN RETURN false; END IF;
+ {}
+END $stage$;"#,
+        body.replace("public.", "geo_sql_oracle.")
+    );
+    tx.batch_execute(&stage).unwrap();
     tx.commit().unwrap();
 }
 fn uuid(room: i64, kind: u16, slot: usize) -> String {
@@ -145,8 +189,8 @@ fn seed(db: &mut Client, room: i64, players: usize, teams: usize, case: Case) {
     t.execute("INSERT INTO qwiz_geo_stand.projection_meta(code,room,phase,mode,title,configured_count) VALUES($1,$2,'intermission','russia_map','Map',2)",&[&code(room),&room]).unwrap();
     for g in 1..=teams {
         t.execute(
-            "INSERT INTO geo_sql_oracle.org_next_teams VALUES($1::text::uuid,$2::text::uuid,100)",
-            &[&uuid(room, 2, g), &r],
+            "INSERT INTO geo_sql_oracle.org_next_teams(id,room_id,score,position) VALUES($1::text::uuid,$2::text::uuid,100,$3)",
+            &[&uuid(room, 2, g), &r, &(g as i32)],
         )
         .unwrap();
         t.execute(
@@ -429,7 +473,9 @@ fn deployed_sql_vs_rust_stored_answers_and_multiteam_bursts() {
             )
             .unwrap()
             .get(0);
+        let marked:i64=db.query_one("SELECT count(advanced_us) FROM qwiz_geo_stand.finish_gate WHERE room=$1 AND card=6",&[&room]).unwrap().get(0);
         assert_eq!(ticks, i64::from(name == "finishes"));
+        assert_eq!(marked, ticks);
     }
     println!("5 stored-answer cases: {exact} strict JSON matches; any timeout-only clock drift <= 1 s; points and projection counters matched");
 
@@ -525,6 +571,45 @@ fn deployed_sql_vs_rust_stored_answers_and_multiteam_bursts() {
     );
     assert_eq!(points(&mut db, room, 1), (vec![110], vec![110]));
     println!("four no-write snapshots match SQL; stale generation still rejected; SQL device grant/revocation verified");
+
+    // The SQL eligibility function is loaded verbatim. Stand membership
+    // stores its normalized outcome, never caller-supplied eligibility.
+    for exclusion in ["team_cap", "player_cap", "skip"] {
+        let room = next();
+        seed(&mut db, room, 2, 2, Case { index: 1, ..NORMAL });
+        let rid = uuid(room, 1, 0);
+        if exclusion == "skip" {
+            db.execute(
+                "INSERT INTO geo_sql_oracle.roulette_skips VALUES($1::text::uuid,$2::text::uuid,6)",
+                &[&rid, &uuid(room, 3, 2)],
+            )
+            .unwrap();
+        } else {
+            db.execute("UPDATE geo_sql_oracle.qwiz_room_activity SET settings=jsonb_set(settings,ARRAY[$2::text],'1') WHERE room_id=$1::text::uuid",&[&rid,&exclusion]).unwrap();
+        }
+        db.execute(
+            "UPDATE qwiz_geo_stand.memberships SET eligible=false WHERE room=$1 AND player=2",
+            &[&room],
+        )
+        .unwrap();
+        let rejected = sql(&mut db, room, 2, "p_a");
+        assert_eq!(rejected, json!({"active":false,"eligible":false}));
+        assert_eq!(rust(&mut db, room, 2, 1, "p_a").unwrap(), rejected);
+        assert_eq!(
+            sql(&mut db, room, 1, "p_a"),
+            rust(&mut db, room, 1, 1, "p_a").unwrap()
+        );
+        let a: i64 = db
+            .query_one(
+                "SELECT count(*) FROM geo_sql_oracle.ticks WHERE code=$1",
+                &[&code(room)],
+            )
+            .unwrap()
+            .get(0);
+        let b:i64=db.query_one("SELECT count(advanced_us) FROM qwiz_geo_stand.finish_gate WHERE room=$1 AND card=6",&[&room]).unwrap().get(0);
+        assert_eq!((a, b), (1, 1), "{exclusion}");
+    }
+    println!("early completion agrees for team cap, player cap, and skipped player");
 
     for (n, teams) in [(8, 2), (32, 4)] {
         for wave in 0..3 {

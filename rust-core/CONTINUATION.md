@@ -1,16 +1,16 @@
-# Rust checkpoint: Geography answer snapshots aligned with SQL
+# Rust checkpoint: Geography early-completion gate
 
-Draft PR #276, branch rust/migration-core-20261216. Previous checkpoint: 9df6a97.
+Draft PR #276, branch rust/migration-core-20261216. Previous checkpoint: fd8ae8c.
 
 ## Done in this slice
 
-- The loopback Rust answer path now returns the legacy-shaped player snapshots for a paused room, elapsed room deadline, inactive stage, a finished run, and a late-joining member with no eligible run. None writes a score, advances the question, or consumes a retry ID. An authorized paused player can resubmit the same ID after resume. A missing grant, wrong room/card, or expired session is still denied. Becoming ineligible hides even a previously saved answer receipt.
-- Player and projector use the same synthetic room pause source. The authenticated scope and device grant are locked before the player's run. New answers still use three prepared SQL statements excluding transaction control; snapshot responses use two. The browser makes no added requests.
-- A timed-out answer only advances the expired question(s), never scores the next question, and returns the SQL-style rounded display time. The wire value after expiry uses the first elapsed second; the durable timer start stays unchanged. The SQL oracle can theoretically sample both timestamps in the same microsecond; the parity test permits that specific one-second boundary.
-- Native PostgreSQL paired tests use the pinned deployed SQL from repository migrations and synthetic twin rooms; the test still substitutes adjacent stage helpers. The old SQL request has no generation/retry ID and is not routed through the stand. The five stored-answer payloads matched in the run, including the two timeout examples. On the 32-player / 4-team synthetic burst, median p95 across three pairs was 286.69 ms SQL and 116.99 ms Rust, warm loopback without HTTP; no production speed claim. No user interface, WASM, live traffic, or deployment changed.
+- A final accepted answer can now close the geography stage in the disposable Rust/PostgreSQL stand by recording one durable completion marker for its room/card. Score, question progress, replay receipt and the marker are in one transaction. Two cross-team last answers racing with a retry still produce one marker and two scoring receipts. Nonfinal answers keep their previous SQL statement count, and the extra readiness check is server-side only after a new final answer. No new client request.
+- A dedicated per-card marker serializes final submissions without upgrading the shared room lock. The check runs in a fresh READ COMMITTED statement, after waiting for a previous finisher, so the fast finisher cannot miss the other's committed progress. The test fixture expects roster/generation updates to obey room-lock discipline; this is not a live Supabase rollout.
+- The separate native SQL oracle uses the fingerprinted deployed geography eligibility function (repository 20261208_atomic_early_completion.sql) and the geography branch of qwiz_stage_everyone_done (next/perf/postgres-20261209/read-write-locks.sql; the deployed ordinary-question branch differs). Team and player caps, excluded players, missing runs and paused/expired answers are exercised. The roulette lookup and stage tick use test substitutes. The Rust marker is not wired to the actual post-stage successor or the public projector.
+- The exact deployed qwiz_tick body was identified in qwiz_tick_nonblocking_perf.sql. This change did not port its next-phase orchestration or timeout/backstop, did not implement repeated activation of the same card position, and changed no design, WASM, browser/game traffic or live tables.
 
-## Resume here without repeating validated slices
+## Resume here without repeating this slice
 
-1. Replace the stage eligibility and early-advance shims. Start from repo candidates 20261208_atomic_early_completion.sql and 20261209_distinct_sabotage_effects.sql, pin the actually installed qwiz_geo_player_eligible, qwiz_stage_everyone_done and qwiz_tick bodies via read-only metadata, and replay them with schema-shaped fixtures. Rust does not yet advance a stage: verify the last eligible answer, simultaneous finishers, paused/timeout runs, and one transition per exact room/card generation. Do not add a client tick request.
-2. Stage real-schema UUID mapping, Auth session lifecycle and trusted HTTPS key refresh; compare existing player and projector requests without adding polling or answer calls.
-3. Measure equal sustained workloads once behavior is equivalent. Leave production on SQL until verified rollback and zero active games.
+1. Wire the durable marker into the real stage successor on an isolated schema-shaped stand. Compare the actual qwiz_tick / qwiz_tick_unlocked successor sequence and verify one transition per authoritative stage instance, including repeated card positions, simultaneous finishes, deadline-only completion, pause/resume and retry after restart. No new browser tick/poll.
+2. Stage real-schema UUID mapping, Auth session lifecycle and trusted HTTPS key refresh; confirm player/projector read parity, handoff and rollback.
+3. Repeat equivalent sustained load after stage successor parity. Leave production on SQL until verified rollback and zero active games.

@@ -138,3 +138,7 @@ The test replays the identified deployed function bodies from existing migration
 ## Eleventh slice: geography answer snapshots
 
 A new guarded stand fixture stores the remaining paused time on the synthetic room so player and projector reads agree. Run the existing PostgreSQL stand bootstrap test before starting the HTTP example. The answer endpoint now returns no-write, legacy-shaped snapshots when an authenticated room member cannot advance the current game due to pause, deadline, stage, a finished run or late join. Stale-generation and retry conflicts still block writes. Production clients remain on the existing SQL path.
+
+## Twelfth slice: early completion
+
+The guarded native stand records a durable room/card completion marker after the final eligible answer. Run the existing disposable PostgreSQL fixture, then the SQL parity test and restart test. Only a new final answer uses the serialized readiness check. No browser request, live route, or next-stage controller is added; see [CONTINUATION.md](CONTINUATION.md).

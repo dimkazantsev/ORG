@@ -39,6 +39,8 @@ pub struct Adapter<'a> {
     #[cfg(feature = "http-stand")]
     verified: (Statement, Statement),
     write: Statement,
+    write_finish: Statement,
+    close_stage: Statement,
 }
 
 const AUTH_LOCK: &str = r#"
@@ -136,6 +138,36 @@ WITH r AS (
 SELECT EXISTS(SELECT FROM p)
 "#;
 
+// Appended only on a player's last accepted answer. Serialize finishers
+// on a per-(room, card) marker, not by upgrading the shared room lock.
+const FINISH_WRITE_TAIL: &str = r#"
+, gate AS (
+    INSERT INTO qwiz_geo_stand.finish_gate AS g(room,card)
+    SELECT $1,$2 WHERE EXISTS(SELECT FROM p)
+    ON CONFLICT (room,card) DO UPDATE SET advanced_us=g.advanced_us
+    RETURNING 1
+)
+SELECT EXISTS(SELECT FROM gate)
+"#;
+
+// This must follow the marker write as a new SQL statement. READ COMMITTED
+// takes a fresh snapshot here, AFTER the previous finisher commits. A check in
+// the upsert's statement could miss a simultaneous last answer on another team.
+const CLOSE_STAGE: &str = r#"
+UPDATE qwiz_geo_stand.finish_gate g
+SET advanced_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint
+WHERE (g.room,g.card)=($1,$2) AND g.advanced_us IS NULL
+  AND coalesce((
+    SELECT bool_and(CASE WHEN jsonb_typeof(r.deck)='array'
+      THEN jsonb_array_length(r.deck)>0 AND r.current_index>=jsonb_array_length(r.deck)
+      ELSE false END)
+    FROM qwiz_geo_stand.memberships m
+    LEFT JOIN qwiz_geo_stand.runs r
+      ON (r.room,r.card,r.player)=(m.room,g.card,m.player)
+    WHERE m.room=g.room AND m.eligible
+  ),false)
+"#;
+
 fn guard_database(db: &mut Client) -> Result<(), Error> {
     // Guard against accidentally using a general or live database. A test
     // runner creates the marker by explicit opt-in; this code never runs DDL.
@@ -221,11 +253,20 @@ impl<'a> Adapter<'a> {
         #[cfg(feature = "http-stand")]
         let verified = (db.prepare(AUTH_VERIFIED)?, db.prepare(PEEK_VERIFIED)?);
         let write = db.prepare(WRITE)?;
+        let write_finish = db.prepare(&format!(
+            "{}{FINISH_WRITE_TAIL}",
+            WRITE
+                .strip_suffix("SELECT EXISTS(SELECT FROM p)\n")
+                .ok_or(Error::Database)?
+        ))?;
+        let close_stage = db.prepare(CLOSE_STAGE)?;
         Ok(Self {
             db,
             authorize,
             receipt,
             write,
+            write_finish,
+            close_stage,
             #[cfg(feature = "http-stand")]
             verified,
         })
@@ -413,9 +454,14 @@ impl<'a> Adapter<'a> {
         }
         let next_index = i32::try_from(plan.next.index).map_err(|_| Error::LegacyDeck)?;
         let next_correct = i32::try_from(plan.next.correct).map_err(|_| Error::LegacyDeck)?;
+        let write = if plan.check_early_finish {
+            &self.write_finish
+        } else {
+            &self.write
+        };
         let ok: bool = tx
             .query_one(
-                &self.write,
+                write,
                 &[
                     &cmd.room,
                     &cmd.card,
@@ -435,6 +481,9 @@ impl<'a> Adapter<'a> {
             .get(0);
         if !ok {
             return Err(Error::Database);
+        }
+        if plan.check_early_finish {
+            tx.execute(&self.close_stage, &[&cmd.room, &cmd.card])?;
         }
         tx.commit()?;
         Ok(Committed {
