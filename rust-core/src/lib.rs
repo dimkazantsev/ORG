@@ -164,3 +164,6 @@ pub mod geography;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
 pub mod geo_pg_stand;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
+pub mod geo_http_stand;

@@ -120,3 +120,11 @@ cargo test --locked --release --features pg-stand --manifest-path rust-core/Carg
 The concurrent measurements exclude connection setup and target the same team score row. They are not production performance or proof of an improvement over the deployed SQL. See [CONTINUATION.md](CONTINUATION.md) for the exact next integration point and the legacy wire gap.
 
 For a durable receipt check, restart only that disposable PostgreSQL process after this suite, then run the same command with `--test geography_pg_reopen`. The restart check does not reseed or truncate the database.
+
+## Ninth slice: loopback geography HTTP/auth stand
+
+Enable the native `http-stand` feature only on the disposable environment described above. Run `cargo test --locked --features http-stand --manifest-path rust-core/Cargo.toml --test geography_http_stand -- --include-ignored --nocapture` with `QWIZ_GEO_STAND_URL` pointing to the initialized PG fixture. The integration test generates ephemeral ES256 keys; neither tokens nor private keys are committed.
+
+To run the separate loopback example, provide `QWIZ_GEO_STAND_URL`, `QWIZ_STAND_JWT_ISSUER`, `QWIZ_STAND_JWKS_FILE`, and `QWIZ_STAND_LINKS_FILE` (local file containing test-only `subject`, `session_id`, `stand_token` links, the latter encoded as 64 lowercase hex characters). Start `cargo run --locked --features http-stand --manifest-path rust-core/Cargo.toml --example geography_http_server`; optional `QWIZ_STAND_HTTP_PORT` defaults to a free loopback port. POST JSON to `/stand/geography/answer` with the test JWT in the Authorization header and body fields `room`, `card`, `expected_index`, `request_id` (32 lowercase hex characters), and `answer`. Do not expose this service to a network or use it for production.
+
+The key set is pinned in memory at startup. This fixture does not fetch live keys or support live identity migration, JWKS rotation and revocation. See [CONTINUATION.md](CONTINUATION.md) for the remaining staging work.
