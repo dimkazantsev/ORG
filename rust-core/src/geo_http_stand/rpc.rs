@@ -114,6 +114,7 @@ pub(super) async fn handle(
             Call::Host {
                 selector: p.p_code,
                 revision: None,
+                action: None,
             }
         } else {
             let p: Control = match body_json(&parts.headers, body).await {
@@ -123,12 +124,13 @@ pub(super) async fn handle(
             if !jwt::uuid(&p.p_room) || jwt::hex::<16>(&p.p_revision).is_none() {
                 return failure(Problem::Input);
             }
-            if p.p_action != "next" {
+            if !matches!(p.p_action.as_str(), "next" | "reveal" | "pause" | "resume") {
                 return failure(Problem::Legacy);
             }
             Call::Host {
                 selector: p.p_room,
                 revision: Some(p.p_revision),
+                action: Some(p.p_action),
             }
         };
         return queue(&g, call, Some(identity)).await;
