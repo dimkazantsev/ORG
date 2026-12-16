@@ -28,3 +28,20 @@ node rust-core/parity.mjs
 ```
 
 The generated WASM artifact is experimental; not included in Pages. No extra browser requests in the current production release.
+
+## Second slice: native round authority
+
+The native-only module `src/round.rs` ports typed grading and question gates from the live definitions of `public.qwiz_submit_answer` and `public.qwiz_stage_everyone_done`, inspected through a read-only Supabase catalog query. The deployed function now includes expected_question_generation and expected_question_index; the Rust gate preserves that contract for typed input. The module is explicitly excluded from browser WASM.
+
+- Choice/poll, multi, ordered/match, pre-normalized text/alternative answers, numeric and hotspot scoring. Correct answers are worth 10; polls score zero. Choice masks preserve blind-zone validation.
+- Exact fixed decimal math to 18 fractional digits and checked range, with a 256-bit square for hotspot distances. Unsupported precision returns NeedsSqlNumeric, not a guessed result. Text and flag color normalization must still be supplied by a trusted SQL adapter; raw JSON and PostgreSQL locale/type/null semantics are not implemented by this slice.
+- Round gates: phase, pause, question generation, cinema wait, eligibility, flag memorization, team time fog and duplicate answers. Database transaction/authorization order and error payloads are not replaced.
+- Indexed progress uses counters for the ordinary no-time-fog path and consults individual deadlines only when needed. Rebuild from authoritative data after a rollback, roster change or reconnect. Do not use it as a distributed database or publish stale in-memory state.
+- Tests include 16 synthetic boundary cases evaluated in actual PostgreSQL (no user data or writes), and 28,000 randomized progress comparisons with an independent scan reference across 6/15/30/40/60/80/100 players. The native benchmark measures only in-memory CPU and includes initialization; it is not a database/network or concurrent-player load test.
+
+Remaining integration: build the trusted server-side wire decoder and exact normalization, choose the runtime host, implement transaction boundaries, authentication and durable idempotency, verify against full schema and all game types. No production RPCs, DB tables, HTML or CSS were changed by this slice.
+
+Native benchmark:
+```sh
+cargo run --locked --release --manifest-path rust-core/Cargo.toml --example round_bench
+```
