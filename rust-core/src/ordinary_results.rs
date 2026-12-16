@@ -22,6 +22,45 @@ WHERE c.room=$1::text::uuid AND c.kind='round' AND c.last_index=$2
   AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
 FOR SHARE OF c,n,w,d,q
 "#;
+
+const ACTIVE: &str = r#"
+SELECT a.card,c.first_index,c.last_index,c.stats_seconds,d.total,
+ n.kind,n.first_index,n.lead_seconds,n.card,true
+FROM qwiz_round_stand.ordinary_activity a
+JOIN qwiz_round_stand.ordinary_cards c ON (c.room,c.card,c.kind)=(a.room,a.card,a.kind)
+JOIN qwiz_round_stand.ordinary_cards n ON n.room=c.room AND n.card=c.card+1
+JOIN qwiz_round_stand.rewind_rooms w ON w.room=c.room AND w.external_effects_absent
+JOIN qwiz_round_stand.display d ON d.room=c.room
+JOIN qwiz_round_stand.rewind_questions q ON q.room=c.room AND q.question_index=$2
+WHERE a.room=$1::text::uuid AND q.question=$3
+ AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_round_results rr WHERE rr.room=c.room AND q.question->'round_index'=to_jsonb(rr.card))
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=c.room
+  AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
+FOR UPDATE OF a FOR SHARE OF c,n,w,d,q
+"#;
+const FINISH_ALLOWED: &str = r#"
+SELECT EXISTS(
+ SELECT FROM qwiz_round_stand.rewind_rooms w
+ JOIN qwiz_round_stand.rewind_questions q ON q.room=w.room AND q.question_index=$2
+ WHERE w.room=$1::text::uuid AND w.external_effects_absent AND q.question=$3
+ AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=w.room AND c.kind='finale')
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=w.room
+  AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=w.room AND a.answered_us IS NULL)
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_runs v WHERE v.room=w.room AND v.closed_us IS NULL AND
+  ($4<>'question' OR v.question_index<>$2))
+ AND (SELECT count(*) FROM qwiz_round_stand.ordinary_runs v WHERE v.room=w.room AND v.question_index<$2 AND v.closed_us IS NOT NULL)=$2::bigint
+ AND ($4<>'question' OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_runs v JOIN qwiz_round_stand.rooms r ON r.id=v.room
+ WHERE v.room=w.room AND v.question_index=$2 AND v.generation=r.generation AND v.closed_us IS NULL))
+ AND ($4 NOT IN ('result','intermission') OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_runs v
+ WHERE v.room=w.room AND v.question_index=$2 AND v.closed_us IS NOT NULL))
+ AND ($4<>'countdown' OR NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_runs v WHERE v.room=w.room AND v.question_index=$2))
+)
+"#;
+fn passive_seconds(kind:&str)->Option<i64>{
+ match kind{"break"=>Some(12),"intro"|"team_stats"|"player_stats"=>Some(9),_=>None}
+}
+
 const QUESTION: &str = r#"
 SELECT q.question FROM qwiz_round_stand.rewind_questions q
 WHERE q.room=$1::text::uuid AND q.question_index=$2
@@ -111,13 +150,19 @@ FROM qwiz_round_stand.teams t JOIN qwiz_round_stand.team_display td ON (td.room,
 WHERE t.room=$1::text::uuid ORDER BY td.name,td.position
 "#;
 pub(crate) struct Boundary {
- card:Statement,question:Statement,players:Statement,teams:Statement,metrics:Statement,
+ card:Statement,active:Statement,question:Statement,players:Statement,teams:Statement,metrics:Statement,
+ finish_allowed:Statement,close_run:Statement,clear_activity:Statement,set_activity:Statement,activate:Statement,
  round_save:Statement,final_save:Statement,stats:Statement,countdown:Statement,finish:Statement,
 }
 impl Boundary {
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{
   Ok(Self{
-   card:db.prepare(CARD)?,question:db.prepare(QUESTION)?,players:db.prepare(PLAYERS)?,teams:db.prepare(TEAMS)?,metrics:db.prepare(METRICS)?,
+   card:db.prepare(CARD)?,active:db.prepare(ACTIVE)?,question:db.prepare(QUESTION)?,
+   finish_allowed:db.prepare(FINISH_ALLOWED)?,
+   close_run:db.prepare("UPDATE qwiz_round_stand.ordinary_runs v SET closed_us=greatest(v.started_us,least($3,coalesce(r.deadline_us,$3))) FROM qwiz_round_stand.rooms r WHERE r.id=v.room AND v.room=$1::text::uuid AND v.question_index=$2 AND v.closed_us IS NULL")?,
+   clear_activity:db.prepare("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid")?,
+   set_activity:db.prepare("INSERT INTO qwiz_round_stand.ordinary_activity(room,card,kind) VALUES($1::text::uuid,$2,$3) ON CONFLICT(room) DO UPDATE SET card=excluded.card,kind=excluded.kind")?,
+   activate:db.prepare("UPDATE qwiz_round_stand.rooms SET phase='intermission',paused=false,generation=gen_random_uuid()::text,deadline_us=$2 WHERE id=$1::text::uuid")?,players:db.prepare(PLAYERS)?,teams:db.prepare(TEAMS)?,metrics:db.prepare(METRICS)?,
    round_save:db.prepare("INSERT INTO qwiz_round_stand.ordinary_round_results(room,card,payload,public_metrics) VALUES($1::text::uuid,$2,$3,$4)")?,
    final_save:db.prepare("INSERT INTO qwiz_round_stand.ordinary_final_results VALUES($1::text::uuid,$2)")?,
    stats:db.prepare("UPDATE qwiz_round_stand.rooms SET phase='intermission',paused=false,deadline_us=$2 WHERE id=$1::text::uuid")?,
@@ -152,10 +197,23 @@ impl Boundary {
   let groups:Vec<_>=groups.into_iter().map(|(_,_,t)|t).collect();
   Ok(json!({"mode":"","team_unit":"баллы за вопросы","player_unit":"баллы за вопросы","metric_unit":null,"teams":groups,"players":people,"reward":null}))
  }
+ pub(crate) fn finish_early(&self,tx:&mut Transaction<'_>,room:&str,phase:&str,index:i32,q:&Value,now:i64)->Result<(),Error>{
+  if !matches!(phase,"question"|"result"|"countdown"|"intermission")||!basic(q)||!tx.query_one(&self.finish_allowed,&[&room,&index,q,&phase])?.get::<_,bool>(0){return Err(Error::LegacyDeck)}
+  if phase=="question" && tx.execute(&self.close_run,&[&room,&index,&now])?!=1{return Err(Error::LegacyDeck)}
+  let payload:Value=tx.query_one(&self.metrics,&[&room,&index,&true])?.get(0);
+  tx.execute(&self.final_save,&[&room,&payload])?;
+  tx.execute(&self.clear_activity,&[&room])?;
+  tx.execute(&self.finish,&[&room])?;
+  Ok(())
+ }
  pub(crate) fn apply(&self,tx:&mut Transaction<'_>,room:&str,phase:&str,index:i32,q:&Value,now:i64)->Result<Step,Error>{
   if !matches!(phase,"result"|"intermission"){return Ok(Step::Parked)}
-  let Some(c)=tx.query_opt(&self.card,&[&room,&index,q])? else{return Ok(Step::Parked)};
-  let card:i32=c.get(0);let first:i32=c.get(1);let total:i32=c.get(4);
+  let active=if phase=="intermission"{tx.query_opt(&self.active,&[&room,&index,q])?}else{None};
+  let (c,passive)=match active{Some(c)=>(c,true),None=>{
+   let Some(c)=tx.query_opt(&self.card,&[&room,&index,q])? else{return Ok(Step::Parked)};
+   (c,false)
+  }};
+  let card:i32=c.get(0);let total:i32=c.get(4);
   let next_kind:&str=c.get(5);
   let next_index:Option<i32>=c.get(6);
   let next_card:i32=c.get(8);
@@ -166,17 +224,24 @@ impl Boundary {
    let q:Value=row.get(0);
    if !basic(&q)||q["round_index"].as_i64()!=Some(i64::from(next_card)){return Ok(Step::Parked)}
    Some((i,q))
-  }else if next_kind=="finale"&&index.checked_add(1)==Some(total){None}
+  }else if (next_kind=="finale"&&index.checked_add(1)==Some(total))||passive_seconds(next_kind).is_some(){None}
   else{return Ok(Step::Parked)};
-  if (phase=="intermission") != c.get::<_,bool>(9){return Ok(Step::Parked)}
+  if !passive && (phase=="intermission") != c.get::<_,bool>(9){return Ok(Step::Parked)}
   if phase=="result"{
    let duration:i32=c.get(3);
+   let first:i32=c.get(1);
    let payload=self.summary(tx,room,first,index)?;
    let metrics:Value=tx.query_one(&self.metrics,&[&room,&index,&false])?.get(0);
    tx.execute(&self.round_save,&[&room,&card,&payload,&metrics])?;
    tx.execute(&self.stats,&[&room,&(now+i64::from(duration)*1_000_000)])?;
    return Ok(Step::RoundStats)
   }
+  if let Some(duration)=passive_seconds(next_kind){
+   tx.execute(&self.set_activity,&[&room,&next_card,&next_kind])?;
+   tx.execute(&self.activate,&[&room,&(now+duration*1_000_000)])?;
+   return Ok(Step::Activity)
+  }
+  tx.execute(&self.clear_activity,&[&room])?;
   if let Some((i,q))=next{
    let lead:i32=c.get(7);
    tx.execute(&self.countdown,&[&room,&i,&q,&(now+i64::from(lead)*1_000_000),&lead])?;
