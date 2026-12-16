@@ -1,16 +1,17 @@
-# Rust checkpoint: Ordinary-round server timer and prepared next question
+# Rust checkpoint: Checked ordinary host controls
 
-Draft PR #276, branch rust/migration-core-20261216. Previous checkpoint: e2f0f5c.
+Draft PR #276, branch rust/migration-core-20261216. Resumed the actual Dot checkpoint 56080f2 (not the older e2f0f5c).
 
-## Done in this slice
+## Done
+- Native disposable host controls for reveal, next (question to result, prepared same-round result to question), pause and resume. Both manual and clock transitions use ordinary_clock::Transitions under the room lock. A different round index or missing prepared successor fails closed.
+- Existing checked host RPC shape retained. Ordinary host snapshots issue a revision only for opted-in rooms and authorized owner/admin sessions. Revision includes phase, index, generation, deadline, pause state and monotonic host epoch. Player/projector cannot receive it. A stale or unauthorized command cannot write. Concurrent moderator commands share the revision gate. Geography retains the existing next route.
+- Pause remaining time is rounded down to milliseconds, resume has a 1 ms minimum. Next can clear pause; reveal requires resumption. No browser calls added and no production UI/DB changes.
+- Added real TCP/PG regression ordinary_host_commands_share_timer_authority_and_reject_stale_revisions. First run 49916157616 passed the new test and 8 other HTTP tests; two older import tests failed because Docker port forwarding violated the intentional loopback-only importer guard. Fixed test environment without weakening the guard: host-network PostgreSQL listening only on 127.0.0.1:55432. Browser install on ubuntu-latest failed (26.04 unsupported by pinned Playwright 1.56.1); pinned 24.04 in code/workflow commit 84470dd. Native/WASM/JS regression job passed.
+- Both final CI jobs passed on 84470dd, run 49916833817. Inspect the linked logs for full results.
 
-- The disposable ordinary-question clock worker listens to committed PostgreSQL notifications. It schedules one monotonic timer per explicitly opted-in room, recovers outstanding deadlines on reconnect, and makes no periodic database reads while idle. It validates the exact generation, index, phase and deadline under a nonblocking lock and uses the PostgreSQL clock before changing state.
-- An expired basic question enters results and records the event in the same transaction. Result duration uses the existing default and clamp (8s, 5–30s). On result expiry only an explicitly prepared same-round successor can start, with its own generation and standard duration (30s, 10–120s). Old answers and scores remain intact. No automatic jump across a card or round boundary; if the next edge isn't ready, the worker waits for a commit notification. Media gates, flag study/assembly and active timed player effects requiring next-question parity remain out of scope.
-- Run the standalone disposable worker after installing the fixture with `cargo run --locked --features pg-stand --manifest-path rust-core/Cargo.toml --example ordinary_phase_worker`. It rejects non-loopback/non-stand connections. This is not the production timer and is not invoked by the browser. No changes to shipped JS, CSS, WASM or the live game; no new client requests.
-- Disposable PostgreSQL tests cover no writes before opt-in, lock contention and retry, pausing before expiry is applied, competing timers, recovery of an expired result, a missing successor arriving by notification, exact duration limits, and preservation of scores/answer history. Loopback HTTP checks verify player/host/projector views across real committed timer transitions and no early answer disclosure.
+## Resume here
+1. Inspect GitHub Actions run 49916833817 and the latest branch/this checkpoint first. If any failure, fix only the remaining failure, do not reimplement the host controls. Then implement checked Back for same-round ordinary rooms, with durable score/answer reversal, generation rotation and countdown. Respect milestone/wallet rollback constraints from live qwiz_party_control; reject unsupported cases rather than silently diverge. Add real PostgreSQL tests for Back and stale/duplicate submissions.
+2. Extend shared transitions to countdown, round_stats and card boundaries, finish and full role-safe wire/ranking parity. Preserve current visual assets and client RPC count.
+3. Finish remaining room lifecycle, bonus/minigame integrations, private Realtime and safe fallback. Run full parity and sustained 6/15/30/40/60/80/100 player load with recovery and rollback, then publish only a fully verified release. Need production runtime hosting and live-schema staging; current loopback stand is not a production deployment.
 
-## Resume here without repeating this slice
-
-1. Add authenticated, checked host controls for ordinary rooms (reveal/next, then pause/resume/back), using the same transition authority and expected revision. Extend to countdowns, end-of-round statistics/card transitions, and full feedback/ranking parity. Compare full live wire behavior; the current read adapter remains deliberately limited and never starts a legacy mutating tick.
-2. Preserve private Realtime and safe legacy fallback in staging; test real full-room rollout, reconnect, rollback and sustained play. The main Supabase project remains untouched.
-3. Migrate the remaining lobby, voting/effects and other game modes. Release the entire game only after matching visual and request behavior, supported load, rollback proof and zero unfinished rooms.
+No publication or production schema changes. No paid services added.
