@@ -14,3 +14,22 @@ CREATE TABLE IF NOT EXISTS qwiz_geo_stand.projection_meta(
  code text PRIMARY KEY,room bigint NOT NULL UNIQUE,phase text NOT NULL,mode text NOT NULL,
  title text,configured_count integer
 );
+
+-- This isolated upgrade preserves existing comparator fixtures as generation zero.
+DO $stand$
+BEGIN
+ IF NOT EXISTS (SELECT FROM information_schema.columns
+   WHERE table_schema='qwiz_geo_stand' AND table_name='rooms' AND column_name='generation') THEN
+   ALTER TABLE qwiz_geo_stand.rooms ADD COLUMN generation bigint NOT NULL DEFAULT 0 CHECK(generation>=0);
+   ALTER TABLE qwiz_geo_stand.runs ADD COLUMN generation bigint NOT NULL DEFAULT 0 CHECK(generation>=0);
+   ALTER TABLE qwiz_geo_stand.receipts ADD COLUMN generation bigint NOT NULL DEFAULT 0 CHECK(generation>=0);
+   ALTER TABLE qwiz_geo_stand.finish_gate ADD COLUMN generation bigint NOT NULL DEFAULT 0 CHECK(generation>=0);
+   ALTER TABLE qwiz_geo_stand.receipts DROP CONSTRAINT receipts_room_card_player_fkey, DROP CONSTRAINT receipts_pkey;
+   ALTER TABLE qwiz_geo_stand.runs DROP CONSTRAINT runs_pkey;
+   ALTER TABLE qwiz_geo_stand.finish_gate DROP CONSTRAINT finish_gate_pkey;
+   ALTER TABLE qwiz_geo_stand.runs ADD PRIMARY KEY(room,card,generation,player);
+   ALTER TABLE qwiz_geo_stand.receipts ADD PRIMARY KEY(room,card,generation,player,request_id),
+     ADD FOREIGN KEY(room,card,generation,player) REFERENCES qwiz_geo_stand.runs(room,card,generation,player);
+   ALTER TABLE qwiz_geo_stand.finish_gate ADD PRIMARY KEY(room,card,generation);
+ END IF;
+END $stand$;

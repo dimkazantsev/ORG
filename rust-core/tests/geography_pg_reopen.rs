@@ -100,4 +100,37 @@ fn committed_receipt_and_stage_closure_survive_database_process_restart() {
         .unwrap()
         .get(0);
     assert_eq!(repeats, 1);
+
+    let mut token = [0; 32];
+    token[..8].copy_from_slice(&323_i64.to_be_bytes());
+    for generation in [11, 21] {
+        let r = Adapter::attach(&mut client)
+            .unwrap()
+            .submit_activation(
+                &token,
+                Submission {
+                    room: 323,
+                    card: 6,
+                    expected_index: 1,
+                    request_id: [18; 16],
+                    answer: "r_a",
+                },
+                generation,
+            )
+            .unwrap();
+        assert!(r.replayed);
+        assert_eq!(r.response["finished"], true);
+    }
+    let row=client.query_one("SELECT r.generation,t.score,
+        (SELECT count(*) FROM qwiz_geo_stand.runtime_phase_events WHERE room=r.id AND reason='complete')
+        FROM qwiz_geo_stand.rooms r JOIN qwiz_geo_stand.teams t ON r.id=t.room
+        WHERE r.id=323 AND t.id=1",&[]).unwrap();
+    assert_eq!(
+        (
+            row.get::<_, i64>(0),
+            row.get::<_, i32>(1),
+            row.get::<_, i64>(2)
+        ),
+        (22, 80, 2)
+    );
 }

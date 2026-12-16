@@ -1,5 +1,6 @@
 //! Experimental transaction adapter for the disposable geography PostgreSQL stand.
 //! Not an HTTP endpoint and not compatible with the live Supabase schema.
+use crate::geo_phase_pg::{Driver, Trigger};
 use crate::geography::{Mode, RestoredDeck, Run, StepInput};
 use postgres::{Client, Statement};
 use serde_json::{json, Value};
@@ -47,7 +48,7 @@ pub struct Adapter<'a> {
 const AUTH_LOCK: &str = r#"
 WITH scope AS MATERIALIZED (
 SELECT m.player,m.team,m.eligible,g.id AS room,g.card,g.accepting,g.paused,
-       g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,g.pause_remaining_ms
+       g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,g.pause_remaining_ms,g.generation
 FROM qwiz_geo_stand.sessions s
 JOIN qwiz_geo_stand.memberships m ON m.subject=s.subject AND m.room=$2
 JOIN qwiz_geo_stand.rooms g ON g.id=m.room
@@ -55,11 +56,11 @@ WHERE s.digest=sha256($1::bytea) AND s.expires_at>clock_timestamp()
 FOR SHARE OF s,m,g
 )
 SELECT y.player,y.team,y.accepting,y.paused,y.deadline_us,y.question_seconds,y.answer_seconds,y.modes,
-       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms,y.card
+       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms,y.card,y.generation
 FROM scope y
 LEFT JOIN LATERAL (
    SELECT * FROM qwiz_geo_stand.runs x
-   WHERE (x.room,x.card,x.player)=(y.room,y.card,y.player) AND y.card=$3 AND y.eligible AND y.accepting
+   WHERE (x.room,x.card,x.player)=(y.room,y.card,y.player) AND y.card=$3 AND x.generation=$4 AND y.generation=$4 AND y.eligible AND y.accepting
    FOR UPDATE OF x
 ) r ON true
 LEFT JOIN qwiz_geo_stand.catalog c ON
@@ -70,7 +71,7 @@ LEFT JOIN qwiz_geo_stand.catalog c ON
 const AUTH_VERIFIED: &str = r#"
 WITH scope AS MATERIALIZED (
 SELECT m.player,m.team,m.eligible,g.id AS room,g.card,g.accepting,g.paused,
-       g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,g.pause_remaining_ms
+       g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,g.pause_remaining_ms,g.generation
 FROM qwiz_geo_stand.auth_sessions s
 JOIN qwiz_geo_stand.player_access a ON a.user_id=s.user_id AND a.room=$3
 JOIN qwiz_geo_stand.memberships m ON (m.room,m.subject)=(a.room,a.player_subject)
@@ -79,11 +80,11 @@ WHERE s.id=$1 AND s.user_id=$2 AND (s.not_after IS NULL OR s.not_after>clock_tim
 FOR SHARE OF s,a,m,g
 )
 SELECT y.player,y.team,y.accepting,y.paused,y.deadline_us,y.question_seconds,y.answer_seconds,y.modes,
-       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms,y.card
+       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms,y.card,y.generation
 FROM scope y
 LEFT JOIN LATERAL (
    SELECT * FROM qwiz_geo_stand.runs x
-   WHERE (x.room,x.card,x.player)=(y.room,y.card,y.player) AND y.card=$4 AND y.eligible AND y.accepting
+   WHERE (x.room,x.card,x.player)=(y.room,y.card,y.player) AND y.card=$4 AND x.generation=$5 AND y.generation=$5 AND y.eligible AND y.accepting
    FOR UPDATE OF x
 ) r ON true
 LEFT JOIN qwiz_geo_stand.catalog c ON
@@ -97,7 +98,7 @@ SELECT (extract(epoch FROM wall.at)*1000000)::bigint,
        p.expected_index,p.answer_digest=sha256(convert_to($6::text,'UTF8')) AS same_answer,p.payload
 FROM wall CROSS JOIN qwiz_geo_stand.auth_sessions s
 LEFT JOIN qwiz_geo_stand.receipts p ON
-   (p.room,p.card,p.player,p.request_id)=($2,$3,$4,$5)
+   (p.room,p.card,p.player,p.request_id)=($2,$3,$4,$5) AND p.generation=$8
 WHERE s.id=$1 AND (s.not_after IS NULL OR s.not_after>wall.at)
   AND wall.at<to_timestamp($7::bigint::double precision)
 "#;
@@ -119,20 +120,20 @@ SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint AS now_us,
        p.expected_index,p.answer_digest=sha256(convert_to($6::text,'UTF8')) AS same_answer,p.payload
 FROM qwiz_geo_stand.sessions s
 LEFT JOIN qwiz_geo_stand.receipts p ON
-   (p.room,p.card,p.player,p.request_id)=($2,$3,$4,$5)
+   (p.room,p.card,p.player,p.request_id)=($2,$3,$4,$5) AND p.generation=$7
 WHERE s.digest=sha256($1::bytea) AND s.expires_at>clock_timestamp()
 "#;
 
 const WRITE: &str = r#"
 WITH r AS (
     UPDATE qwiz_geo_stand.runs SET current_index=$4,score=$5,correct=$6,updated_us=$7
-    WHERE (room,card,player)=($1,$2,$3) RETURNING 1
+    WHERE (room,card,player,generation)=($1,$2,$3,$14) RETURNING 1
 ), t AS (
     UPDATE qwiz_geo_stand.teams SET score=score+$9::integer
     WHERE (room,id)=($1,$8) AND $9::integer<>0 AND EXISTS(SELECT FROM r) RETURNING 1
 ), p AS (
-    INSERT INTO qwiz_geo_stand.receipts(room,card,player,request_id,expected_index,answer_digest,payload)
-    SELECT $1,$2,$3,$10,$11,sha256(convert_to($12::text,'UTF8')),$13
+    INSERT INTO qwiz_geo_stand.receipts(room,card,player,request_id,expected_index,answer_digest,payload,generation)
+    SELECT $1,$2,$3,$10,$11,sha256(convert_to($12::text,'UTF8')),$13,$14
     WHERE EXISTS(SELECT FROM r) AND ($9::integer=0 OR EXISTS(SELECT FROM t))
     RETURNING 1
 )
@@ -143,9 +144,9 @@ SELECT EXISTS(SELECT FROM p)
 // on a per-(room, card) marker, not by upgrading the shared room lock.
 const FINISH_WRITE_TAIL: &str = r#"
 , gate AS (
-    INSERT INTO qwiz_geo_stand.finish_gate AS g(room,card)
-    SELECT $1,$2 WHERE EXISTS(SELECT FROM p)
-    ON CONFLICT (room,card) DO UPDATE SET advanced_us=g.advanced_us
+    INSERT INTO qwiz_geo_stand.finish_gate AS g(room,card,generation)
+    SELECT $1,$2,$14 WHERE EXISTS(SELECT FROM p)
+    ON CONFLICT (room,card,generation) DO UPDATE SET advanced_us=g.advanced_us
     RETURNING 1
 )
 SELECT EXISTS(SELECT FROM gate)
@@ -157,24 +158,24 @@ SELECT EXISTS(SELECT FROM gate)
 const CLOSE_STAGE: &str = r#"
 UPDATE qwiz_geo_stand.finish_gate g
 SET advanced_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint
-WHERE (g.room,g.card)=($1,$2) AND g.advanced_us IS NULL
+WHERE (g.room,g.card,g.generation)=($1,$2,$3) AND g.advanced_us IS NULL
   AND coalesce((
     SELECT bool_and(CASE WHEN jsonb_typeof(r.deck)='array'
       THEN jsonb_array_length(r.deck)>0 AND r.current_index>=jsonb_array_length(r.deck)
       ELSE false END)
     FROM qwiz_geo_stand.memberships m
     LEFT JOIN qwiz_geo_stand.runs r
-      ON (r.room,r.card,r.player)=(m.room,g.card,m.player)
+      ON (r.room,r.card,r.player,r.generation)=(m.room,g.card,m.player,g.generation)
     WHERE m.room=g.room AND m.eligible
   ),false)
-RETURNING EXISTS(SELECT FROM qwiz_geo_stand.stage_links l WHERE (l.room,l.from_card)=(g.room,g.card))
+RETURNING g.generation>0 OR EXISTS(SELECT FROM qwiz_geo_stand.stage_links l WHERE (l.room,l.from_card)=(g.room,g.card))
 "#;
 
 // One guarded server event. No polling and no client-facing endpoint.
 const ADVANCE: &str = r#"
 WITH locked AS MATERIALIZED (
     SELECT id,card,deadline_us FROM qwiz_geo_stand.rooms
-    WHERE (id,card)=($1,$2) AND accepting AND NOT paused
+    WHERE (id,card)=($1,$2) AND accepting AND NOT paused AND generation=0
     FOR UPDATE SKIP LOCKED
 ), candidate AS MATERIALIZED (
     SELECT r.id,r.card,l.next_card,l.duration_seconds,l.next_title,l.next_count,
@@ -182,10 +183,10 @@ WITH locked AS MATERIALIZED (
            g.advanced_us IS NOT NULL AS complete,r.deadline_us
     FROM locked r
     JOIN qwiz_geo_stand.stage_links l ON (l.room,l.from_card)=(r.id,r.card)
-    LEFT JOIN qwiz_geo_stand.finish_gate g ON (g.room,g.card)=(r.id,r.card)
+    LEFT JOIN qwiz_geo_stand.finish_gate g ON (g.room,g.card)=(r.id,r.card) AND g.generation=0
     WHERE NOT EXISTS (
       SELECT FROM qwiz_geo_stand.memberships m
-      LEFT JOIN qwiz_geo_stand.runs n ON (n.room,n.card,n.player)=(r.id,l.next_card,m.player)
+      LEFT JOIN qwiz_geo_stand.runs n ON (n.room,n.card,n.player)=(r.id,l.next_card,m.player) AND n.generation=0
       WHERE m.room=r.id AND m.eligible
         AND NOT coalesce(CASE WHEN jsonb_typeof(n.deck)='array'
           THEN jsonb_array_length(n.deck)>0 AND n.current_index=0
@@ -200,7 +201,7 @@ WITH locked AS MATERIALIZED (
     RETURNING c.*
 ), clocks AS (
     UPDATE qwiz_geo_stand.runs n SET updated_us=m.opened
-    FROM moved m WHERE (n.room,n.card)=(m.id,m.next_card)
+    FROM moved m WHERE (n.room,n.card)=(m.id,m.next_card) AND n.generation=0
 ), projector AS (
     UPDATE qwiz_geo_stand.projection_meta p SET title=m.next_title,configured_count=m.next_count
     FROM moved m WHERE p.room=m.id AND p.mode='russia_map'
@@ -275,7 +276,7 @@ JOIN qwiz_geo_stand.rooms g ON g.id=m.room
 CROSS JOIN LATERAL (
    SELECT count(*) AS players,coalesce(sum(current_index),0) AS answered,
           coalesce(sum(correct),0) AS correct
-   FROM qwiz_geo_stand.runs WHERE room=g.id AND card=g.card
+   FROM qwiz_geo_stand.runs WHERE room=g.id AND card=g.card AND generation=g.generation
 ) a
 WHERE m.code=$1 AND m.phase='intermission' AND m.mode='russia_map'
 "#;
@@ -347,7 +348,21 @@ impl<'a> Adapter<'a> {
     /// Session material belongs to the authorization transport, not the
     /// body. The player and team IDs are selected from locked DB membership.
     pub fn submit(&mut self, session: &[u8; 32], cmd: Submission<'_>) -> Result<Committed, Error> {
-        self.submit_as(Identity::Opaque(session), cmd)
+        self.submit_as(Identity::Opaque(session), cmd, 0)
+    }
+
+    /// Explicit stand-only authorization context for the currently displayed visit.
+    /// Existing HTTP payloads stay on generation zero until their contract is migrated.
+    pub fn submit_activation(
+        &mut self,
+        session: &[u8; 32],
+        cmd: Submission<'_>,
+        generation: i64,
+    ) -> Result<Committed, Error> {
+        if generation <= 0 {
+            return Err(Error::InvalidInput);
+        }
+        self.submit_as(Identity::Opaque(session), cmd, generation)
     }
 
     #[cfg(feature = "http-stand")]
@@ -359,13 +374,14 @@ impl<'a> Adapter<'a> {
         cmd: Submission<'_>,
     ) -> Result<Committed, Error> {
         let expiry = i64::try_from(expiry).map_err(|_| Error::Denied)?;
-        self.submit_as(Identity::Verified { sub, sid, expiry }, cmd)
+        self.submit_as(Identity::Verified { sub, sid, expiry }, cmd, 0)
     }
 
     fn submit_as(
         &mut self,
         identity: Identity<'_>,
         cmd: Submission<'_>,
+        generation: i64,
     ) -> Result<Committed, Error> {
         if cmd.card < 0 || cmd.expected_index < 0 || cmd.answer.is_empty() || cmd.answer.len() > 800
         {
@@ -378,13 +394,15 @@ impl<'a> Adapter<'a> {
             .isolation_level(postgres::IsolationLevel::ReadCommitted)
             .start()?;
         let row = match identity {
-            Identity::Opaque(session) => {
-                tx.query_opt(&self.authorize, &[&session, &cmd.room, &cmd.card])
-            }
+            Identity::Opaque(session) => tx.query_opt(
+                &self.authorize,
+                &[&session, &cmd.room, &cmd.card, &generation],
+            ),
             #[cfg(feature = "http-stand")]
-            Identity::Verified { sub, sid, .. } => {
-                tx.query_opt(&self.verified.0, &[&sid, &sub, &cmd.room, &cmd.card])
-            }
+            Identity::Verified { sub, sid, .. } => tx.query_opt(
+                &self.verified.0,
+                &[&sid, &sub, &cmd.room, &cmd.card, &generation],
+            ),
         }?
         .ok_or(Error::Denied)?;
         let player: i64 = row.get(0);
@@ -399,6 +417,7 @@ impl<'a> Adapter<'a> {
                     &player,
                     &request,
                     &cmd.answer,
+                    &generation,
                 ],
             ),
             #[cfg(feature = "http-stand")]
@@ -412,13 +431,16 @@ impl<'a> Adapter<'a> {
                     &request,
                     &cmd.answer,
                     &expiry,
+                    &generation,
                 ],
             ),
         }?
         .ok_or(Error::Denied)?;
         let accepting: bool = row.get(2);
         let eligible: bool = row.get(14);
-        if !accepting || !eligible {
+        // The legacy inactive response is kept at generation zero. For
+        // versioned visits an eligible member can still replay the exact receipt.
+        if (generation == 0 && !accepting) || !eligible {
             let response = if !accepting {
                 json!({"active":false})
             } else {
@@ -441,10 +463,17 @@ impl<'a> Adapter<'a> {
                 response,
             });
         }
-        if row.get::<_, i32>(16) != cmd.card {
+        if row.get::<_, i32>(16) != cmd.card || row.get::<_, i64>(17) != generation {
             // An authorized matching receipt remains replayable after handoff.
             // A new submission to the previous card is still denied.
             return Err(Error::Denied);
+        }
+        if !accepting {
+            tx.commit()?;
+            return Ok(Committed {
+                replayed: false,
+                response: json!({"active":false}),
+            });
         }
         let paused: bool = row.get(3);
         let now_us: i64 = old.get(0);
@@ -553,6 +582,7 @@ impl<'a> Adapter<'a> {
                     &cmd.expected_index,
                     &cmd.answer,
                     &payload,
+                    &generation,
                 ],
             )?
             .get(0);
@@ -561,18 +591,27 @@ impl<'a> Adapter<'a> {
         }
         let advance = plan.check_early_finish
             && tx
-                .query_opt(&self.close_stage, &[&cmd.room, &cmd.card])?
+                .query_opt(&self.close_stage, &[&cmd.room, &cmd.card, &generation])?
                 .is_some_and(|r| r.get::<_, bool>(0));
         tx.commit()?;
         // No shared-to-exclusive lock upgrade in the answer transaction.
         // The durable marker remains if the immediate attempt is busy or fails.
-        if advance
-            && self
-                .db
-                .query_opt(&self.advance, &[&cmd.room, &cmd.card])
-                .is_err()
-        {
-            eprintln!("Geography stand successor attempt failed; completion remains durable.");
+        if advance {
+            let result = if generation > 0 {
+                Driver::attach_validated(self.db)
+                    .and_then(|mut driver| {
+                        driver.advance(cmd.room, generation, Trigger::GeographyComplete)
+                    })
+                    .map(|_| ())
+            } else {
+                self.db
+                    .query_opt(&self.advance, &[&cmd.room, &cmd.card])
+                    .map(|_| ())
+                    .map_err(Error::from)
+            };
+            if result.is_err() {
+                eprintln!("Geography stand successor attempt failed; completion remains durable.");
+            }
         }
         Ok(Committed {
             replayed: false,

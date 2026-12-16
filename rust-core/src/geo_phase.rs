@@ -44,7 +44,7 @@ fn mode(settings: &Value) -> Option<&str> {
     settings.get("arcade_mode").and_then(Value::as_str)
 }
 
-fn int(settings: &Value, key: &str, default: i32) -> Result<i32, InvalidTimeline> {
+pub(crate) fn int(settings: &Value, key: &str, default: i32) -> Result<i32, InvalidTimeline> {
     match settings.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(Value::String(s)) => s.trim().parse().map_err(|_| InvalidTimeline),
@@ -175,7 +175,7 @@ pub(crate) fn from_cards(
     }))
 }
 
-fn geo_question_seconds(settings: &Value) -> Result<i32, InvalidTimeline> {
+pub(crate) fn geo_question_seconds(settings: &Value) -> Result<i32, InvalidTimeline> {
     if settings["seconds"] == "" {
         return Ok(30);
     }

@@ -1,6 +1,7 @@
 #![cfg(feature = "pg-stand")]
 use postgres::{Client, Config, NoTls};
 use qwiz_core::geo_pg_stand::{Adapter, Committed, Error, Projector, StageDriver, Submission};
+use qwiz_core::geo_phase_pg::{Driver, Trigger};
 use serde_json::json;
 use std::{
     sync::{Arc, Barrier},
@@ -58,9 +59,11 @@ fn bootstrap() -> Client {
         .unwrap();
     db.batch_execute(include_str!("fixtures/geography_pg_stage.sql"))
         .unwrap();
+    db.batch_execute(include_str!("fixtures/geo_phase_pg.sql"))
+        .unwrap();
     Adapter::attach(&mut db).unwrap();
     db.batch_execute(
-        "TRUNCATE qwiz_geo_stand.stage_links,qwiz_geo_stand.stage_transitions,qwiz_geo_stand.projection_meta,qwiz_geo_stand.finish_gate,qwiz_geo_stand.player_access,qwiz_geo_stand.auth_sessions,qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\
+        "TRUNCATE qwiz_geo_stand.runtime_phase_events,qwiz_geo_stand.runtime_rooms,qwiz_geo_stand.stage_links,qwiz_geo_stand.stage_transitions,qwiz_geo_stand.projection_meta,qwiz_geo_stand.finish_gate,qwiz_geo_stand.player_access,qwiz_geo_stand.auth_sessions,qwiz_geo_stand.receipts,qwiz_geo_stand.runs,qwiz_geo_stand.memberships,\
         qwiz_geo_stand.teams,qwiz_geo_stand.rooms,qwiz_geo_stand.sessions,qwiz_geo_stand.catalog;\
         INSERT INTO qwiz_geo_stand.catalog VALUES('r_a','Current catalog label')",
     )
@@ -577,6 +580,8 @@ fn real_postgres_authorization_retries_atomicity_and_concurrency() {
         6
     );
 
+    versioned_answer_to_phase(&mut db);
+
     for (r, n) in [(206, 6usize), (240, 40)] {
         seed(&mut db, r, n, 0, 0);
         let requests: Vec<_> = (0..n).map(|i| (i, 1)).collect();
@@ -594,4 +599,204 @@ fn real_postgres_authorization_retries_atomicity_and_concurrency() {
         println!("{} concurrent same-team players: {}/{} accepted; p50 {:.2} ms, p95 {:.2} ms (loopback, pre-opened connections)",
             n,n,n,ms[(n*50).div_ceil(100)-1],ms[(n*95).div_ceil(100)-1]);
     }
+}
+
+fn versioned_answer_to_phase(db: &mut Client) {
+    let room = 323_i64;
+    seed(db, room, 2, 0, 0);
+    let map = json!({"arcade_mode":"russia_map","seconds":11,"answer_seconds":7,
+        "geo_count":2,"stats_seconds":6,"geo_modes":["locate"]});
+    let cards = json!([{"type":"bonus","title":"Break","settings":{}},
+        {"type":"bonus","title":"Break","settings":{}},{"type":"bonus","title":"Break","settings":{}},
+        {"type":"bonus","title":"Break","settings":{}},{"type":"bonus","title":"Break","settings":{}},
+        {"type":"bonus","title":"Break","settings":{}},{"type":"round","title":"Geo","settings":map},
+        {"type":"bonus","title":"Code","settings":{"arcade_mode":"sequence_memory"}}]);
+    let intro = json!({"Intermission":{"card":6,"kind":"card_intro","title":"Geo","settings":{
+        "queued_kind":"round","queued_settings":map,"lead_seconds":10}}});
+    db.execute(
+        "UPDATE qwiz_geo_stand.rooms SET generation=10,accepting=false WHERE id=$1",
+        &[&room],
+    )
+    .unwrap();
+    db.execute("INSERT INTO qwiz_geo_stand.runtime_rooms(id,generation,phase,timeline,question_index,entered_us,deadline_us,bound)
+        VALUES($1,10,$2,$3,0,0,0,true)", &[&room,&intro,&cards]).unwrap();
+    db.execute("INSERT INTO qwiz_geo_stand.projection_meta VALUES('CF000323',$1,'intermission','',null,null)",
+        &[&room]).unwrap();
+
+    let visit = |db: &mut Client, g| {
+        Driver::attach(db)
+            .unwrap()
+            .advance(room, g, Trigger::Deadline)
+            .unwrap()
+    };
+    assert_eq!(visit(db, 10), None); // No decks: phase, journal, and clocks roll back.
+    let seed_visit = |db: &mut Client, g: i64| {
+        db.execute(
+            "INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,updated_us,generation)
+        SELECT room,card,player,deck,0,$2 FROM qwiz_geo_stand.runs WHERE room=$1 AND generation=0",
+            &[&room, &g],
+        )
+        .unwrap()
+    };
+    assert_eq!(seed_visit(db, 11), 2);
+    let first = visit(db, 10).unwrap();
+    assert_eq!(first.generation, 11);
+    let verify_open = |db: &mut Client, g: i64| {
+        let row = db.query_one("SELECT r.accepting,r.deadline_us=a.deadline_us,a.deadline_us-a.entered_us,
+           r.question_seconds,r.answer_seconds,count(n.*)
+           FROM qwiz_geo_stand.rooms r JOIN qwiz_geo_stand.runtime_rooms a ON (r.id,r.generation)=(a.id,a.generation)
+           JOIN qwiz_geo_stand.runs n ON (n.room,n.card,n.generation)=(r.id,r.card,r.generation) AND n.updated_us=a.entered_us
+           WHERE r.id=$1 AND r.generation=$2 GROUP BY r.id,a.id", &[&room,&g]).unwrap();
+        assert!(row.get::<_, bool>(0) && row.get::<_, bool>(1));
+        assert_eq!(
+            (
+                row.get::<_, i64>(2),
+                row.get::<_, i32>(3),
+                row.get::<_, i32>(4),
+                row.get::<_, i64>(5)
+            ),
+            (36_000_000, 11, 7, 2)
+        );
+        let value = Projector::attach(db).unwrap().read("CF000323").unwrap();
+        assert_eq!(value["answered"], 0);
+        assert_eq!(value["count"], 2);
+    };
+    verify_open(db, 11);
+    assert_eq!(
+        Driver::attach(db)
+            .unwrap()
+            .advance(room, 11, Trigger::GeographyComplete)
+            .unwrap(),
+        None
+    );
+    let req = |i, id| Submission {
+        room,
+        card: 6,
+        expected_index: i,
+        request_id: [id; 16],
+        answer: "r_a",
+    };
+    let action = |c: &mut Client, player, request, g| {
+        Adapter::attach(c)
+            .unwrap()
+            .submit_activation(&session(room, player), request, g)
+    };
+    assert!(matches!(
+        submit(db, session(room, 0), req(0, 1)),
+        Err(Error::Denied)
+    ));
+    for p in 0..2 {
+        assert_eq!(action(db, p, req(0, 17), 11).unwrap().response["index"], 1);
+    }
+    let gate = Arc::new(Barrier::new(2));
+    thread::scope(|s| {
+        let gate = &gate;
+        let action = &action;
+        let jobs: Vec<_> = (0..2)
+            .map(|p| {
+                s.spawn(move || {
+                    let mut c = conn();
+                    gate.wait();
+                    action(&mut c, p, req(1, 18), 11).unwrap()
+                })
+            })
+            .collect();
+        for j in jobs {
+            assert_eq!(j.join().unwrap().response["finished"], true);
+        }
+    });
+    let status = db.query_one("SELECT generation,phase#>>'{Intermission,kind}' FROM qwiz_geo_stand.runtime_rooms WHERE id=$1",&[&room]).unwrap();
+    assert_eq!(status.get::<_, i64>(0), 12);
+    assert_eq!(status.get::<_, String>(1), "round_stats");
+    assert!(!db
+        .query_one(
+            "SELECT accepting FROM qwiz_geo_stand.rooms WHERE id=$1",
+            &[&room]
+        )
+        .unwrap()
+        .get::<_, bool>(0));
+    assert!(action(db, 0, req(1, 18), 11).unwrap().replayed);
+    assert_eq!(
+        Projector::attach(db).unwrap().read("CF000323").unwrap()["active"],
+        false
+    );
+    assert!(visit(db, 12).is_none()); // Results timer not yet due.
+    db.execute(
+        "UPDATE qwiz_geo_stand.runtime_rooms SET deadline_us=0 WHERE id=$1",
+        &[&room],
+    )
+    .unwrap();
+    assert_eq!(visit(db, 12).unwrap().generation, 13);
+
+    // Seed the moderator-driven revisit on the stand, using new deck rows
+    // for the identical logical card. The adapter cannot infer a visit from card alone.
+    {
+        let mut tx = db.transaction().unwrap();
+        tx.execute("UPDATE qwiz_geo_stand.runtime_rooms SET generation=20,phase=$2,deadline_us=0 WHERE id=$1",
+            &[&room,&intro]).unwrap();
+        tx.execute(
+            "UPDATE qwiz_geo_stand.rooms SET generation=20,accepting=false WHERE id=$1",
+            &[&room],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    assert_eq!(seed_visit(db, 21), 2);
+    assert_eq!(visit(db, 20).unwrap().generation, 21);
+    verify_open(db, 21);
+    assert!(matches!(action(db, 0, req(0, 99), 11), Err(Error::Denied)));
+    assert!(action(db, 0, req(0, 17), 11).unwrap().replayed);
+    // Same authorized request ID and index reused in a fresh activation is a new answer.
+    assert!(!action(db, 0, req(0, 17), 21).unwrap().replayed);
+    assert!(action(db, 0, req(0, 17), 21).unwrap().replayed);
+    assert_eq!(action(db, 1, req(0, 17), 21).unwrap().response["index"], 1);
+    // Answers can commit under the shared room lock. The post-commit
+    // transition must yield to it and preserve the new activation's marker.
+    let mut holder = conn();
+    let mut held = holder.transaction().unwrap();
+    held.query_one(
+        "SELECT id FROM qwiz_geo_stand.rooms WHERE id=$1 FOR SHARE",
+        &[&room],
+    )
+    .unwrap();
+    for p in 0..2 {
+        assert_eq!(
+            action(db, p, req(1, 18), 21).unwrap().response["finished"],
+            true
+        );
+    }
+    assert!(Driver::attach(db)
+        .unwrap()
+        .advance(room, 21, Trigger::GeographyComplete)
+        .unwrap()
+        .is_none());
+    held.commit().unwrap();
+    assert_eq!(
+        Driver::attach(db)
+            .unwrap()
+            .advance(room, 21, Trigger::GeographyComplete)
+            .unwrap()
+            .unwrap()
+            .generation,
+        22
+    );
+    assert!(Driver::attach(db)
+        .unwrap()
+        .advance(room, 21, Trigger::GeographyComplete)
+        .unwrap()
+        .is_none());
+    let row=db.query_one("SELECT (SELECT score FROM qwiz_geo_stand.teams WHERE room=$1),
+        (SELECT count(*) FROM qwiz_geo_stand.finish_gate WHERE room=$1 AND advanced_us IS NOT NULL),
+        (SELECT count(*) FROM qwiz_geo_stand.runtime_phase_events WHERE room=$1 AND reason='complete')",&[&room]).unwrap();
+    assert_eq!(
+        (
+            row.get::<_, i32>(0),
+            row.get::<_, i64>(1),
+            row.get::<_, i64>(2)
+        ),
+        (80, 2, 2)
+    );
+    println!(
+        "versioned geography: same card can reopen with fresh clocks, receipt and finish scope"
+    );
 }

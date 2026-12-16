@@ -17,3 +17,5 @@ CREATE TABLE IF NOT EXISTS qwiz_geo_stand.runtime_phase_events(
  reason text NOT NULL CHECK(reason IN ('complete','deadline')),
  PRIMARY KEY(room,generation)
 );
+
+ALTER TABLE qwiz_geo_stand.runtime_rooms ADD COLUMN IF NOT EXISTS bound boolean NOT NULL DEFAULT false;
