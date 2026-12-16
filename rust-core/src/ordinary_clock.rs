@@ -136,12 +136,14 @@ impl Transitions {
                 return Ok(Step::Parked);
             };
             tx.execute(&self.reveal, &[&room, &(now + s * 1_000_000), &now])?;
-                        return Ok(Step::Revealed);
+            return Ok(Step::Revealed);
         }
         let Some(row) = tx.query_opt(&self.next, &[&room, &generation, &index])? else {
             return Ok(Step::Parked);
         };
-        let q: Value = row.get(1);
+        let next: Value = row.get(1);
+        if q.get("round_index") != next.get("round_index") { return Ok(Step::Parked); }
+        let q = next;
         let Some(s) = seconds(&q, "duration", 30, 10, 120).filter(|_| basic(&q)) else {
             return Ok(Step::Parked);
         };
@@ -149,7 +151,7 @@ impl Transitions {
             &self.start,
             &[&room, &row.get::<_, String>(0), &q, &(now + s * 1_000_000)],
         )?;
-                Ok(Step::NextQuestion)
+        Ok(Step::NextQuestion)
     }
 }
 
