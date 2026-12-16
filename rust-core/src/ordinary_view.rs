@@ -14,7 +14,7 @@ pub(crate) struct View(Statement);
 const SNAPSHOT: &str = r#"
 WITH wall AS MATERIALIZED (SELECT clock_timestamp() AS at),
  scope AS MATERIALIZED (
-  SELECT r.*,d.code,d.title,d.total,d.pause_remaining_us,w.at,
+  SELECT r.*,d.code,d.title,d.total,d.pause_remaining_us,d.control_epoch,w.at,
      (extract(epoch FROM w.at)*1000000)::bigint AS at_us,
      coalesce(s.user_id=d.owner_id AND a_admin.user_id IS NOT NULL,false) AS host,
      a.player,p.eligible,coalesce(p.cut_seconds,0) AS cut,p.blind_indices
@@ -71,7 +71,10 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
           WHEN NOT r.paused THEN r.deadline_us ELSE NULL END -
           CASE WHEN r.phase='question' AND NOT r.host AND NOT $5 THEN r.cut::bigint*1000000 ELSE 0 END
          )::double precision/1000000)),
-       r.pause_remaining_us
+       r.pause_remaining_us,
+       CASE WHEN r.host AND NOT $5 AND EXISTS(SELECT FROM qwiz_round_stand.clock_rooms c WHERE c.room=r.id) THEN
+         md5(jsonb_build_array(r.id,r.phase,r.generation,r.question_index,r.deadline_us,r.paused,r.pause_remaining_us,r.control_epoch)::text)
+       END
 FROM scope r CROSS JOIN team_rows
 "#;
 
@@ -191,6 +194,11 @@ impl View {
               "answers_count":row.get::<_,i64>(17),"has_answer":row.get::<_,bool>(18),
               "public_stats":{"teams":metrics,"players":[],"question_stats":[]}});
             frame.extend(private.as_object().cloned().ok_or(Error::Invalid)?);
+            if host {
+                if let Some(revision) = row.get::<_, Option<String>>(26) {
+                    frame.insert("control_revision".into(), json!(revision));
+                }
+            }
             if !host && !result {
                 frame.insert("question_generation".into(), json!(row.get::<_, &str>(6)));
                 if cut > 0 {
