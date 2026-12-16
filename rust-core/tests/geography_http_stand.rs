@@ -16,7 +16,6 @@ const ISS: &str = "https://qwiz-fixture.invalid/auth/v1";
 const SUB: &str = "a1111111-1111-4111-8111-111111111111";
 const SID: &str = "b2222222-2222-4222-8222-222222222222";
 const DEVICE: &str = "c3333333-3333-4333-8333-333333333333";
-const DEVICE_SID: &str = "d4444444-4444-4444-8444-444444444444";
 const URL: &str = "QWIZ_GEO_STAND_URL";
 fn now() -> u64 {
     SystemTime::now()
@@ -125,6 +124,13 @@ fn config() -> postgres::Config {
     assert!(matches!(cfg.get_hosts(),[postgres::config::Host::Tcp(s)] if s=="127.0.0.1"));
     cfg
 }
+fn run_sid(room: i64, role: u32) -> String {
+    format!(
+        "{role:08x}-{:04x}-4000-8000-{:012x}",
+        room >> 48,
+        room & 0xffff_ffff_ffff
+    )
+}
 fn seed() -> i64 {
     let room = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -154,7 +160,8 @@ fn seed() -> i64 {
         &[&room, &deck],
     )
     .unwrap();
-    for (subject, sid, kind) in [(SUB, SID, "owner"), (DEVICE, DEVICE_SID, "device")] {
+    for (subject, role, kind) in [(SUB, 1, "owner"), (DEVICE, 2, "device")] {
+        let sid = run_sid(room, role);
         t.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '20 min')",&[&sid,&subject]).unwrap();
         t.execute(
             "INSERT INTO qwiz_geo_stand.player_access VALUES($1,$2,$1,$3)",
@@ -200,15 +207,19 @@ async fn http_auth_error_projection_deduplication_and_db_updates() {
     let server = tokio::spawn(api.serve(async {
         let _ = shutdown.await;
     }));
-    let good = sign(&k, &claims(), "stand-1");
-    let mut alt = claims();
-    alt["session_id"] = json!("c3333333-3333-4333-8333-333333333333");
+    let owner_sid = run_sid(room, 1);
+    let device_sid = run_sid(room, 2);
+    let mut owner = claims();
+    owner["session_id"] = json!(owner_sid);
+    let good = sign(&k, &owner, "stand-1");
+    let mut alt = owner.clone();
+    alt["session_id"] = json!(run_sid(room, 3));
     let unlinked = sign(&k, &alt, "stand-1");
-    alt["session_id"] = json!(DEVICE_SID);
+    alt["session_id"] = json!(device_sid);
     let wrong_owner = sign(&k, &alt, "stand-1");
     let mut cardholder = claims();
     cardholder["sub"] = json!(DEVICE);
-    cardholder["session_id"] = json!(DEVICE_SID);
+    cardholder["session_id"] = json!(device_sid);
     let device_token = sign(&k, &cardholder, "stand-1");
     let bad = sign(&key(), &claims(), "stand-1");
     tokio::task::spawn_blocking(move || {
@@ -275,7 +286,7 @@ async fn http_auth_error_projection_deduplication_and_db_updates() {
         let next_key = key();
         keys.refresh(&snapshot(now(), &next_key, "stand-2"))
             .unwrap();
-        let owner_rotated = sign(&next_key, &claims(), "stand-2");
+        let owner_rotated = sign(&next_key, &owner, "stand-2");
         let device_rotated = sign(&next_key, &cardholder, "stand-2");
         assert_eq!(wire(addr, Some(&good), &raw).0, 401);
         assert_eq!(wire(addr, Some(&owner_rotated), &raw).0, 200);
@@ -289,7 +300,7 @@ async fn http_auth_error_projection_deduplication_and_db_updates() {
         assert_eq!(wire(addr, Some(&owner_rotated), &raw).0, 200);
         db.execute(
             "UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp() WHERE id=$1",
-            &[&SID],
+            &[&owner_sid],
         )
         .unwrap();
         assert_eq!(wire(addr, Some(&owner_rotated), &raw).0, 403);
