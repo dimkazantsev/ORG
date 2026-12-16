@@ -156,6 +156,7 @@ pub enum Step {
     NextQuestion,
     RoundStats,
     RoundIntro,
+    Activity,
     Finished,
     Retry,
     Parked,
@@ -168,6 +169,9 @@ pub(crate) struct Transitions { reveal: Statement, next: Statement, start: State
 impl Transitions {
     pub(crate) fn attach(db: &mut Client) -> Result<Self, Error> {
         Ok(Self { reveal: db.prepare(REVEAL)?, next: db.prepare(NEXT)?, start: db.prepare(START)?, open_countdown: db.prepare(OPEN_COUNTDOWN)?, boundary: crate::ordinary_results::Boundary::attach(db)? })
+    }
+    pub(crate) fn finish_early(&self, tx: &mut postgres::Transaction<'_>, room:&str,phase:&str,index:i32,q:&Value,now:i64)->Result<(),Error>{
+        self.boundary.finish_early(tx,room,phase,index,q,now)
     }
     pub(crate) fn apply(&self, tx: &mut postgres::Transaction<'_>, room: &str, phase: &str,
         generation: &str, index: i32, q: Value, now: i64) -> Result<Step, Error> {
@@ -308,7 +312,7 @@ impl<'a> Worker<'a> {
             return Ok(Step::Retry);
         }
         let step = self.transitions.apply(&mut tx, room, &t.phase, &t.generation, t.index, q, now)?;
-        if matches!(step, Step::Revealed | Step::NextQuestion | Step::RoundStats | Step::RoundIntro | Step::Finished) { tx.commit()?; }
+        if matches!(step, Step::Revealed | Step::NextQuestion | Step::RoundStats | Step::RoundIntro | Step::Activity | Step::Finished) { tx.commit()?; }
         Ok(step)
     }
 
