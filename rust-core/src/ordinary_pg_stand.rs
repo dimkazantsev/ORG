@@ -86,6 +86,8 @@ WITH accepted AS (
  UPDATE qwiz_round_stand.rooms r SET phase='result',deadline_us=clk.at+$10::bigint*1000000
  FROM accepted a,clk WHERE r.id=a.room AND r.deadline_us IS NOT NULL AND NOT EXISTS(
    SELECT FROM qwiz_round_stand.players p WHERE p.room=r.id AND p.id<>$2 AND p.eligible
+   AND (NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_runs v WHERE v.room=r.id AND v.question_index=$3)
+    OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_run_members m WHERE m.room=r.id AND m.question_index=$3 AND m.player=p.id))
    AND (p.cut_seconds=0 OR clk.at<r.deadline_us-p.cut_seconds::bigint*1000000)
    AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers x WHERE (x.room,x.player,x.question_index)=(r.id,p.id,$3))
  )
