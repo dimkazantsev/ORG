@@ -63,6 +63,11 @@ impl Control {
         }
         let reply=|phase:&str,paused:bool|json!({"phase":phase,"paused":paused});
         let result=match action{
+            "finish"=>{
+                self.transitions.finish_early(&mut tx,room,&phase,index,&q,now)?;
+                tx.execute(&self.revision,&[&room,&None::<i64>])?;
+                reply("finished",false)
+            }
             "back"=>{
                 if phase=="intermission"{return Err(Error::LegacyDeck)}
                 let result=self.rewind.apply(&mut tx,room,index,&q,now)?;
@@ -87,7 +92,7 @@ impl Control {
             "reveal"|"next"=>{
                 if action=="reveal"&&(paused||phase!="question"){return Err(Error::LegacyDeck)}
                 let step=self.transitions.apply(&mut tx,room,&phase,&generation,index,q,now)?;
-                let target=match step{Step::Revealed=>"result",Step::NextQuestion=>"question",Step::RoundStats=>"intermission",Step::RoundIntro=>"countdown",Step::Finished=>"finished",_=>return Err(Error::LegacyDeck)};
+                let target=match step{Step::Revealed=>"result",Step::NextQuestion=>"question",Step::RoundStats|Step::Activity=>"intermission",Step::RoundIntro=>"countdown",Step::Finished=>"finished",_=>return Err(Error::LegacyDeck)};
                 if paused{
                     // Transition already installed its deadline; only remove pause.
                     tx.execute("UPDATE qwiz_round_stand.rooms SET paused=false WHERE id=$1::text::uuid",&[&room])?;
