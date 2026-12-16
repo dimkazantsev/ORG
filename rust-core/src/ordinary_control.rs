@@ -27,6 +27,7 @@ const REVISION: &str = "UPDATE qwiz_round_stand.display SET pause_remaining_us=$
 pub(crate) struct Control {
     by_code:Statement, by_id:Statement, lock:Statement,
     pause:Statement,resume:Statement,revision:Statement,transitions:Transitions,
+    rewind:crate::ordinary_rewind::Rewind,
 }
 impl Control {
     pub(crate) fn attach(db:&mut Client)->Result<Option<Self>,Error>{
@@ -37,6 +38,7 @@ impl Control {
             by_id:db.prepare("SELECT EXISTS(SELECT FROM qwiz_round_stand.display WHERE room=$1::text::uuid)")?,
             lock:db.prepare(LOCK)?,pause:db.prepare(PAUSE)?,resume:db.prepare(RESUME)?,
             revision:db.prepare(REVISION)?,transitions:Transitions::attach(db)?,
+            rewind:crate::ordinary_rewind::Rewind::attach(db)?,
         }))
     }
     pub(crate) fn owns(&self,db:&mut Client,selector:&str,by_id:bool)->Result<bool,Error>{
@@ -54,13 +56,18 @@ impl Control {
         let q:Value=row.get(5);
         let remaining:Option<i64>=row.get(6);
         let now:i64=row.get(10);
-        if !matches!(phase.as_str(),"question"|"result")||!basic(&q)
+        if !matches!(phase.as_str(),"question"|"result"|"countdown")||!basic(&q)
             ||row.get::<_,Option<i64>>(7).is_some()||row.get::<_,Option<i64>>(8).is_some()
             ||if paused{remaining.is_none()||deadline.is_some()}else{deadline.is_none()||remaining.is_some()}{
             return Err(Error::LegacyDeck)
         }
         let reply=|phase:&str,paused:bool|json!({"phase":phase,"paused":paused});
         let result=match action{
+            "back"=>{
+                let result=self.rewind.apply(&mut tx,room,index,&q,now)?;
+                tx.execute(&self.revision,&[&room,&None::<i64>])?;
+                result
+            }
             "pause" if paused=>return Ok(reply(&phase,true)),
             "resume" if !paused=>return Ok(reply(&phase,false)),
             "pause"=>{
