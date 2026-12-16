@@ -1241,3 +1241,78 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn ordinary_host_commands_share_timer_authority_and_reject_stale_revisions() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,200);
+    let code=format!("{:08X}",stamp & 0xffff_ffff);
+    let roles:Vec<_>=(1..=3u32).map(|i|(run_sid(stamp,200+i),run_sid(stamp,300+i))).collect();
+    let (r,c,ids)=(room.clone(),code.clone(),roles.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let q=json!({"kind":"single","options":["A","B"],"correct":1,"duration":60,"answer_duration":8,"round_index":0});
+        let target=json!({"kind":"single","prompt":"Prepared successor","options":["C","D"],"correct":0,"duration":30,"round_index":0});
+        let mut tx=db.transaction().unwrap();
+        for (sub,sid) in &ids {tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();}
+        for i in [0,1] {tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1) ON CONFLICT DO NOTHING",&[&ids[i].0]).unwrap();}
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question) VALUES($1::text::uuid,'question','host-a',0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,$2)",&[&r,&q]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Host fixture',2,$3,true)",&[&r,&c,&ids[0].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.teams VALUES($1::text::uuid,1,10)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.team_display VALUES($1::text::uuid,1,gen_random_uuid(),1,'Team')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,1,1,true)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.player_display VALUES($1::text::uuid,1,gen_random_uuid(),'Player')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,1)",&[&r,&ids[2].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.clock_next VALUES($1::text::uuid,'host-a',0,'host-b',$2)",&[&r,&target]).unwrap();
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();
+    let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();
+    let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    tokio::task::spawn_blocking(move||{
+        let read=|i:usize|rpc_wire(addr,"qwiz_party_state_read",Some(&tokens[i]),&[],json!({"p_code":code}));
+        let revision=||read(0).2["control_revision"].as_str().unwrap().to_owned();
+        let control=|i:usize,action:&str,rev:&str|rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[i]),&[],json!({"p_room":room,"p_action":action,"p_revision":rev}));
+        let rev=revision();
+        assert_eq!(read(1).0,403);
+        assert!(read(2).2.get("control_revision").is_none());
+        assert_eq!(rpc_wire(addr,"qwiz_party_state",Some(&tokens[0]),&[],json!({"p_code":code})).2["control_revision"],rev);
+        assert_eq!(control(1,"next",&rev).0,403);
+        assert_eq!(control(2,"next",&rev).0,403);
+        assert_eq!(control(0,"pause",&rev).2["paused"],true);
+        assert_eq!(control(0,"next",&rev).0,409);
+        let paused=revision();assert_ne!(paused,rev);
+        assert_eq!(control(0,"reveal",&paused).0,409);
+        assert_eq!(control(0,"resume",&paused).2["paused"],false);
+        let active=revision();assert_ne!(active,paused);
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        // Two host clicks on the same revision serialize; only one reveal is written.
+        let outcomes=std::thread::scope(|scope|{
+            let a=scope.spawn(||control(0,"reveal",&active).0);
+            let b=scope.spawn(||control(0,"next",&active).0);
+            [a.join().unwrap(),b.join().unwrap()]
+        });
+        assert!(outcomes==[200,409]||outcomes==[409,200],"{outcomes:?}");
+        assert_eq!(read(0).2["phase"],"result");
+        assert_eq!(read(2).2["answer"]["text"],"B");
+        assert_eq!(control(0,"next",&revision()).2["phase"],"question");
+        let state=read(2);
+        assert_eq!(state.2["question_generation"],"host-b");
+        assert_eq!(state.2["index"],1);
+        assert!(state.2["answer"].is_null());
+        assert_eq!(control(0,"next",&revision()).2["phase"],"result");
+        // Missing successor (round boundary) must not change phase or revision.
+        let last=revision();assert_eq!(control(0,"next",&last).0,409);assert_eq!(revision(),last);
+        let row=db.query_one("SELECT (SELECT count(*) FROM qwiz_round_stand.phase_events WHERE room=r.id),(SELECT score FROM qwiz_round_stand.teams WHERE room=r.id) FROM qwiz_round_stand.rooms r WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(row.get::<_,i64>(0),2);assert_eq!(row.get::<_,i32>(1),10);
+        db.execute("DELETE FROM qwiz_round_stand.clock_next WHERE room=$1::text::uuid",&[&room]).unwrap();
+        db.execute("DELETE FROM qwiz_round_stand.clock_rooms WHERE room=$1::text::uuid",&[&room]).unwrap();
+    }).await.unwrap();
+    stop.send(()).unwrap();server.await.unwrap().unwrap();
+}
