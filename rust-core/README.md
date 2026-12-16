@@ -100,3 +100,9 @@ This benchmark compares pure native scan-and-sort with indexed lookup; index set
 See [the continuation checkpoint](CONTINUATION.md) for implemented contracts and the next unstarted step. The pure rules in `src/geography.rs` and `src/geography/state.rs` remain native-only; the running game and Supabase are unchanged.
 
 The oracle uses the original `20261208_mini_catalog_no_repeat.sql` geography function with an injected fixed clock and synthetic surrounding services. Generate its fixture via `node rust-core/tests/fixtures/generate-geography-oracle.mjs <pglite-dist/index.js>` with a separately installed `@electric-sql/pglite@0.6.3`. Run the pure planner benchmark with `cargo run --locked --release --manifest-path rust-core/Cargo.toml --example geography_bench`. The benchmark matches exact output against an independent native scan/sort reference for Locate; it does not measure live database or website latency.
+
+## Seventh slice: persisted geography tasks
+
+The native-only decoder in `src/geography/restore.rs` reads trusted stored task arrays and rebuilds the player view and grading access without regenerating any choice. It rejects malformed payloads with no answer or token in the error. `tests/fixtures/postgres_geography_restore.json` records nine saved snapshots and grades from the same synthetic PostgreSQL harness. The adapter is not deployed; session scope, row locks, atomic score persistence and legacy fallback must be wired before use. See [CONTINUATION.md](CONTINUATION.md).
+
+For a local CPU measurement, use `cargo run --locked --release --manifest-path rust-core/Cargo.toml --example geography_restore_bench`. It compares JSON decode plus one public projection to repeated projections from an already validated local deck. It says nothing about live reconnect latency or a deployed cache.

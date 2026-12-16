@@ -35,24 +35,48 @@ pub struct Step<'a> {
     pub remaining_secs: u32,
     pub question_index: Option<usize>,
 }
-fn reveal<'a>(task: &Task<'a>, answer: Option<&'a str>, hit: Option<bool>) -> Reveal<'a> {
-    let locate = task.mode == Mode::Locate;
+pub(super) struct AuthorityTask<'a> {
+    pub answer: &'a str,
+    pub correct_text: &'a str,
+    pub locate_id: Option<&'a str>,
+}
+
+fn reveal<'a>(task: AuthorityTask<'a>, answer: Option<&'a str>, hit: Option<bool>) -> Reveal<'a> {
     Reveal {
         correct: hit,
-        correct_text: label(task.mode, task.answer_region),
-        correct_region_id: locate.then_some(task.answer_region.id),
-        selected_region_id: if locate { answer } else { None },
+        correct_text: task.correct_text,
+        correct_region_id: task.locate_id,
+        selected_region_id: if task.locate_id.is_some() {
+            answer
+        } else {
+            None
+        },
     }
 }
 
-/// The adapter checks session/room/role/roster, observes one trusted timestamp,
-/// and writes this plan atomically. Do not accept state or answer keys from clients.
+/// The adapter checks session/room/role/roster and writes the plan atomically.
 pub fn plan_step<'a>(
-    tasks: &[Task<'a>],
+    tasks: &'a [Task<'a>],
     state: Run,
     input: StepInput<'a>,
 ) -> Result<Step<'a>, GeoError> {
-    if input.question_seconds == 0 || state.index > tasks.len() {
+    plan_from(tasks.len(), state, input, |i| {
+        let task = &tasks[i];
+        Ok(AuthorityTask {
+            answer: &task.answer,
+            correct_text: label(task.mode, task.answer_region),
+            locate_id: (task.mode == Mode::Locate).then_some(task.answer_region.id),
+        })
+    })
+}
+
+pub(super) fn plan_from<'a>(
+    count: usize,
+    state: Run,
+    input: StepInput<'a>,
+    task_at: impl Fn(usize) -> Result<AuthorityTask<'a>, GeoError>,
+) -> Result<Step<'a>, GeoError> {
+    if input.question_seconds == 0 || state.index > count {
         return Err(GeoError::InvalidRun);
     }
     let mut next = state;
@@ -63,12 +87,12 @@ pub fn plan_step<'a>(
     let mut points_delta = 0;
     let room_open = input.room_remaining_secs > 0;
     let elapsed = |start: i64| (i128::from(input.now_us) - i128::from(start)).max(0);
-    if room_open && !input.paused && next.index < tasks.len() {
+    if room_open && !input.paused && next.index < count {
         let expired = elapsed(next.updated_us) / (i128::from(input.question_seconds) * 1_000_000);
         if expired > 0 {
-            feedback = Some(reveal(&tasks[next.index], None, None));
+            feedback = Some(reveal(task_at(next.index)?, None, None));
             last_correct = Some(false);
-            let expired = expired.min((tasks.len() - next.index) as i128) as usize;
+            let expired = expired.min((count - next.index) as i128) as usize;
             next.index += expired;
             next.updated_us = input.now_us;
             timed_out = true;
@@ -80,9 +104,9 @@ pub fn plan_step<'a>(
         .saturating_sub(spent)
         .max(0) as u32;
     let remaining_secs = input.room_remaining_secs.min(remaining);
-    let was_open = room_open && next.index < tasks.len();
+    let was_open = room_open && next.index < count;
     if let Some(given) = answer.filter(|_| was_open && !input.paused) {
-        let task = &tasks[next.index];
+        let task = task_at(next.index)?;
         let hit = given == task.answer;
         points_delta = if hit { 10 } else { 0 };
         next.score = next
@@ -106,7 +130,7 @@ pub fn plan_step<'a>(
         reveal: feedback,
         was_open,
         remaining_secs,
-        question_index: (was_open && next.index < tasks.len()).then_some(next.index),
-        check_early_finish: answer.is_some() && next.index >= tasks.len(),
+        question_index: (was_open && next.index < count).then_some(next.index),
+        check_early_finish: answer.is_some() && next.index >= count,
     })
 }

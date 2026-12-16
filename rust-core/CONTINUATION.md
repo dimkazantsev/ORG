@@ -1,18 +1,18 @@
-# Rust migration checkpoint: Geography rules
+# Rust migration checkpoint: Restore saved geography runs
 
-Branch: rust/migration-core-20261216 (draft PR #276). Previous checkpoint: 20c95fb.
+Branch: rust/migration-core-20261216 (draft PR #276). Previous checkpoint: 2d4ade4.
 
 ## Done in this slice
 
-- Native geography task planning for all eight existing modes, with deterministic region/distractor choice and the existing no-repeat priorities. The planner indexes prior usage once, and keeps only the top three distractors instead of sorting all candidates.
-- Private, one-time answer tokens for textual choices and uniform option order using OS entropy. Locate map choices retain their region IDs. The public projection omits answer keys and hides mode-specific fields as before.
-- Native read/answer step: expiry, stale reply in the same expired request, pause, ten-point answers, feedback, and the early-finish hint. No writes or reads from the actual runtime. Do not treat roster eligibility, role authorization, storage idempotency or production state as ported by these pure functions.
-- Differential regression: 24 generated task rows and 180 response rows against the actual repository qwiz_geo_play definition on in-memory PostgreSQL. The harness uses synthetic data and stubs surrounding authorization/eligibility/tick services, pinning the server clock. It is not a production-schema or concurrency test.
+- Added a bounded, server-only decoder for the existing `qwiz_geo_runs.tasks` JSON shape. Original questions, choice order, question labels, location IDs and opaque answer tokens survive reconnect and restart without new randomness.
+- Restore validates supported modes, answer/option membership, unique opaque tokens, and payload shape. Unexpected legacy data produces a structured error with no private field values; the future adapter must keep that run on the legacy SQL path. No data is migrated in place.
+- Restored and generated tasks share one grading/timing engine; the public restored projection matches the existing allowlist. A trusted catalog supplies the current Locate answer label only during feedback; the question shows its original saved text. Missing trusted label returns a fallback error.
+- In-memory PostgreSQL oracle: 9 saved question projections and 9 grading results from the original RPC; the 204 geography comparisons from the previous checkpoint still pass. This does not exercise live authentication, authorization, concurrency, locks or commit behavior.
 
-## Resume here, without repeating the completed ports
+## Next unstarted implementation
 
-1. Design and build a trusted geography storage decoder/adapter: rehydrate existing tasks and opaque tokens without drawing again, scope player and team via the authenticated session, verify the configured modes/roster/round caps, and preserve open/paused/index/last-answer response fields. Mirror deployed PostgreSQL function definitions and keep invalid legacy inputs on the existing path until parity is proven.
-2. Run first on an isolated transactional PostgreSQL-backed Rust endpoint. Preserve locking, updates to the run and team score, retry/idempotency, early completion and no extra queries or subscriptions. Test no double scoring with retries and concurrent submissions, timeout boundaries, pause/reconnect, early completion, and persistence across a restart. Validate private answer keys never leak to player/projector packets.
-3. Then integrate the other already-ported native modules via the same server adapter. Preserve exact HTML/CSS and compare throughput/latency against the same load before deployment. No paid or production cutover until hosting, rollback and the zero-active-room release gate are satisfied.
+1. Add an isolated transactional geography API adapter using `geography/restore.rs` and `state.rs`. Bind the authenticated session and existing role/roster rules to room, team, player and card before loading private tasks. Preserve the existing RPC response/projection and load the current trusted Locate label without adding client requests.
+2. Lock or version-check the authoritative run, persist the run and team score in one transaction, and prove that retries or simultaneous submissions do not duplicate points or use a stale answer. Document legacy input behavior when the client does not provide an idempotency key. Reconnect and restart must keep original tokens and snapshots. Handle invalid decks with the existing SQL implementation.
+3. Then link other Rust game modules through the same adapter, and run production-like latency/request-budget and role parity gates independently. No paid hosting, live database changes or production switch until rollback, deployment approval and safe room state are verified.
 
-The browser WASM is not linked to the private geography module. Branch publication is not an activation or deployment to the working game.
+The main branch, browser WASM and live room/API paths are unchanged.

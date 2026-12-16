@@ -89,5 +89,26 @@ try {
   }
  }
  await writeFile(new URL('postgres_geography.tsv',import.meta.url),out.join('\n')+'\n','utf8');
+ // Read each already-stored question through the unchanged production projection.
+ const historical = [...allModes,'flag'].map((mode,i) => {
+  const locate = mode==='locate';
+  const ids = locate ? ['a','b'] : [BigInt(i*2+1),BigInt(i*2+2)].map(v=>v.toString(16).padStart(32,'0'));
+  return {mode,region:locate?'b':'a',answer:ids[1],name:'Архивное «имя»',
+   capital:'Старый центр',district:'Старый округ',region_type:'область',
+   flag:i===allModes.length?null:'flag-a',options:ids.map((id,k)=>({id,text:k===0?'Ответ "А"':'Ответ Б'}))};
+ });
+ const snapshots=[];
+ for (const [i,task] of historical.entries()) {
+  await db.exec('truncate qwiz_geo_runs,qwiz_room_pauses,geo_ticks; update org_next_teams set score=100;');
+  await db.query("update qwiz_room_activity set entered_at=public.geo_test_now()");
+  await db.query("insert into qwiz_geo_runs values($1,$2,6,$3::jsonb,$4,20,2,public.geo_test_now())",
+   [room,player,JSON.stringify(historical),i]);
+  const {rows:[{o}]}=await db.query(query,[room,null]);
+  const {rows:[{o:grade}]}=await db.query(query,[room,task.answer]);
+  snapshots.push({question:o.question,score:grade.score,correct:grade.correct,remaining:grade.remaining,
+   points:grade.last_award,last_answer:grade.last_answer});
+ }
+ await writeFile(new URL('postgres_geography_restore.json',import.meta.url), JSON.stringify({stored:historical,snapshots},null,2)+'\n','utf8');
+ console.log(snapshots.length+' restored projection/answer pairs');
  console.log('PostgreSQL '+(await db.query('show server_version')).rows[0].server_version+': '+(out.length-1)+' geography rows');
 } finally {await db.close();}

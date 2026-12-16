@@ -1,6 +1,8 @@
 //! Native geography contract for qwiz_geo_play. No RPC, authentication or writes.
 use std::collections::{HashMap, HashSet};
+mod restore;
 mod state;
+pub use restore::{RestoreError, RestoredDeck};
 pub use state::{plan_step, Reveal, Run, Step, StepInput};
 
 #[repr(u8)]
@@ -63,6 +65,7 @@ pub enum GeoError {
     ScoreOverflow,
     EntropyUnavailable,
     RandomLimit,
+    MissingLocateLabel,
 }
 
 pub struct TaskPlan<'a> {
