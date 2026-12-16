@@ -106,3 +106,17 @@ The oracle uses the original `20261208_mini_catalog_no_repeat.sql` geography fun
 The native-only decoder in `src/geography/restore.rs` reads trusted stored task arrays and rebuilds the player view and grading access without regenerating any choice. It rejects malformed payloads with no answer or token in the error. `tests/fixtures/postgres_geography_restore.json` records nine saved snapshots and grades from the same synthetic PostgreSQL harness. The adapter is not deployed; session scope, row locks, atomic score persistence and legacy fallback must be wired before use. See [CONTINUATION.md](CONTINUATION.md).
 
 For a local CPU measurement, use `cargo run --locked --release --manifest-path rust-core/Cargo.toml --example geography_restore_bench`. It compares JSON decode plus one public projection to repeated projections from an already validated local deck. It says nothing about live reconnect latency or a deployed cache.
+
+## Eighth slice: transactional geography stand
+
+`src/geo_pg_stand.rs` is compiled only with the native `pg-stand` feature. It verifies a disposable DB marker, scopes an expiring hashed session to an eligible player, restores existing tasks, and commits run progress, team score and the scoped retry receipt together. Prepared statements are reused for requests on an attached connection. The stand has no HTTP listener, Supabase JWT verification, production table access, or automatic deployment.
+
+To reproduce, point `QWIZ_GEO_STAND_URL` at an explicitly disposable loopback PostgreSQL instance and set the database name to `qwiz_geo_stand`; keep the credential in a local environment variable, not the repository. The integration test creates that database if missing (the test role requires CREATE DATABASE only for bootstrap), creates the fixture schema, and truncates its synthetic tables on rerun. Run from the repo root:
+
+```sh
+cargo test --locked --release --features pg-stand --manifest-path rust-core/Cargo.toml --test geography_pg_stand -- --ignored --nocapture
+```
+
+The concurrent measurements exclude connection setup and target the same team score row. They are not production performance or proof of an improvement over the deployed SQL. See [CONTINUATION.md](CONTINUATION.md) for the exact next integration point and the legacy wire gap.
+
+For a durable receipt check, restart only that disposable PostgreSQL process after this suite, then run the same command with `--test geography_pg_reopen`. The restart check does not reseed or truncate the database.

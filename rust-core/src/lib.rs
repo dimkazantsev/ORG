@@ -161,3 +161,6 @@ pub mod penalty;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod geography;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
+pub mod geo_pg_stand;

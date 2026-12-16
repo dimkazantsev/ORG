@@ -1,0 +1,41 @@
+#![cfg(feature = "pg-stand")]
+use postgres::NoTls;
+use qwiz_core::geo_pg_stand::{Adapter, Submission};
+
+#[test]
+#[ignore = "run after the main stand test and a restart of its disposable PostgreSQL process"]
+fn committed_receipt_survives_database_process_restart() {
+    let ds = std::env::var("QWIZ_GEO_STAND_URL").expect("explicit disposable stand DSN");
+    let cfg: postgres::Config = ds.parse().unwrap();
+    assert_eq!(cfg.get_dbname(), Some("qwiz_geo_stand"));
+    assert!(matches!(cfg.get_hosts(),[postgres::config::Host::Tcp(s)] if s=="127.0.0.1"));
+    let mut client = cfg.connect(NoTls).unwrap();
+    let token = {
+        let mut t = [0u8; 32];
+        t[..8].copy_from_slice(&100i64.to_be_bytes());
+        t
+    };
+    let r = Adapter::attach(&mut client)
+        .unwrap()
+        .submit(
+            &token,
+            Submission {
+                room: 100,
+                card: 6,
+                expected_index: 0,
+                request_id: [1; 16],
+                answer: "r_a",
+            },
+        )
+        .unwrap();
+    assert!(r.replayed);
+    assert_eq!(r.response["last_award"], 10);
+    let row = client
+        .query_one(
+            "SELECT score,(SELECT count(*) FROM qwiz_geo_stand.receipts WHERE room=100)
+        FROM qwiz_geo_stand.teams WHERE room=100 AND id=1",
+            &[],
+        )
+        .unwrap();
+    assert_eq!((row.get::<_, i32>(0), row.get::<_, i64>(1)), (10, 1));
+}
