@@ -2529,3 +2529,85 @@ fn native_wake_planner_hundred_frozen_members() {
     assert_eq!(read(&mut tx),deadline);
     tx.rollback().unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn captain_flip_persists_private_board_and_rejects_stale_or_foreign_requests(){
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,1800);
+    let roles:Vec<_>=(1..=4u32).map(|i|(run_sid(stamp,1800+i),run_sid(stamp,1900+i))).collect();
+    let (r,ids)=(room.clone(),roles.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut tx=db.transaction().unwrap();
+        for(sub,sid)in &ids{tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();}
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question) VALUES($1::text::uuid,'intermission','captain-visit',0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,'{}')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title) VALUES($1::text::uuid,1,'captain','Prepared Duel')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_activity VALUES($1::text::uuid,1,'captain')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.teams VALUES($1::text::uuid,1,20),($1::text::uuid,2,30)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.captain_runs(room,card,generation,started_us,duration_seconds) VALUES($1::text::uuid,1,'captain-visit',(extract(epoch FROM clock_timestamp())*1000000)::bigint,60)",&[&r]).unwrap();
+        for i in 1..=3_i64{
+            let team=if i<3{1_i64}else{2_i64};
+            tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,$2,$3,true)",&[&r,&i,&team]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,$3)",&[&r,&ids[(i-1) as usize].0,&i]).unwrap();
+        }
+        tx.execute("INSERT INTO qwiz_round_stand.captain_boards(room,card,team,player,deck) VALUES($1::text::uuid,1,1,1,ARRAY[0,1,0,1,2,2,3,3,4,4,5,5]),($1::text::uuid,1,2,3,ARRAY[5,5,4,4,3,3,2,2,1,1,0,0])",&[&r]).unwrap();
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    tokio::task::spawn_blocking(move||{
+        let flip=|i:Option<usize>,tile:i32|rpc_wire(addr,"qwiz_arcade_play",i.map(|j|tokens[j].as_str()),&[],json!({"p_room":room,"p_action":"flip","p_tile":tile}));
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        assert_eq!(flip(None,0).0,401);
+        assert_eq!(flip(Some(1),0).0,403);
+        assert_eq!(flip(Some(3),0).0,403);
+        assert_eq!(flip(Some(0),12).0,400);
+        assert_eq!(flip(Some(0),0).2,json!({"ok":true,"first":0,"icon":"🚀"}));
+        assert_eq!(flip(Some(2),0).2,json!({"ok":true,"first":0,"icon":"🎯"}));
+        assert_eq!(flip(Some(0),0).2,json!({"ok":false,"already_open":true}));
+        assert_eq!(flip(Some(0),1).2,json!({"ok":true,"match":false,"first_icon":"🚀","icon":"🌈","hide_ms":640}));
+        // Re-read the persisted lock and extend it for a deterministic wait
+        // assertion without sleeping through the actual UI delay.
+        let saved=db.query_one("SELECT first_tile,second_tile,matched,moves,hide_until_us IS NOT NULL FROM qwiz_round_stand.captain_boards WHERE room=$1::text::uuid AND team=1",&[&room]).unwrap();
+        assert_eq!(saved.get::<_,Option<i32>>(0),Some(0));assert_eq!(saved.get::<_,Option<i32>>(1),Some(1));
+        assert_eq!(saved.get::<_,i32>(2),0);assert_eq!(saved.get::<_,i32>(3),1);assert!(saved.get::<_,bool>(4));
+        db.execute("UPDATE qwiz_round_stand.captain_boards SET hide_until_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+1000000 WHERE room=$1::text::uuid AND team=1",&[&room]).unwrap();
+        let waiting=flip(Some(0),2).2;assert_eq!(waiting["wait"],true);assert!((1..=700).contains(&waiting["retry_ms"].as_i64().unwrap()));
+        db.execute("UPDATE qwiz_round_stand.captain_boards SET hide_until_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1 WHERE room=$1::text::uuid AND team=1",&[&room]).unwrap();
+        assert_eq!(flip(Some(0),2).2,json!({"ok":true,"first":2,"icon":"🚀"}));
+        assert_eq!(flip(Some(0),0).2,json!({"ok":true,"match":true,"pairs":1,"completed":false,"first_icon":"🚀","icon":"🚀"}));
+        db.execute("UPDATE qwiz_round_stand.rooms SET paused=true WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(flip(Some(0),1).0,409);
+        db.execute("UPDATE qwiz_round_stand.rooms SET paused=false,generation='stale' WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(flip(Some(0),1).0,403);
+        db.execute("UPDATE qwiz_round_stand.rooms SET generation='captain-visit' WHERE id=$1::text::uuid",&[&room]).unwrap();
+        // Two simultaneous opens of the same tile can yield only one first
+        // flip; the second is a duplicate with no additional move.
+        let barrier=std::sync::Barrier::new(2);
+        let replies=std::thread::scope(|s|{
+            let a=s.spawn(||{barrier.wait();flip(Some(0),1).2});
+            let b=s.spawn(||{barrier.wait();flip(Some(0),1).2});
+            [a.join().unwrap(),b.join().unwrap()]
+        });
+        assert_eq!(replies.iter().filter(|v|v["first"]==1).count(),1);
+        assert_eq!(replies.iter().filter(|v|v["already_open"]==true).count(),1);
+        assert_eq!(flip(Some(0),3).2["pairs"],2);
+        for(a,b)in [(4,5),(6,7),(8,9),(10,11)]{
+            assert_eq!(flip(Some(0),a).0,200);
+            assert_eq!(flip(Some(0),b).0,200);
+        }
+        assert_eq!(flip(Some(0),11).2,json!({"ok":true,"completed":true}));
+        let final_row=db.query_one("SELECT matched,moves,completed_us IS NOT NULL FROM qwiz_round_stand.captain_boards WHERE room=$1::text::uuid AND team=1",&[&room]).unwrap();
+        assert_eq!(final_row.get::<_,i32>(0),4095);assert_eq!(final_row.get::<_,i32>(1),7);assert!(final_row.get::<_,bool>(2));
+        assert_eq!(db.query_one("SELECT matched=0 AND first_tile=0 AND moves=0 FROM qwiz_round_stand.captain_boards WHERE room=$1::text::uuid AND team=2",&[&room]).unwrap().get::<_,bool>(0),true);
+        db.execute("UPDATE qwiz_round_stand.captain_runs SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-61000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(flip(Some(2),1).0,409);
+        db.execute("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(flip(Some(0),0).0,403);
+    }).await.unwrap();
+    stop.send(()).unwrap();server.await.unwrap().unwrap();
+}
