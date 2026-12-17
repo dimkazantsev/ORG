@@ -428,6 +428,8 @@ impl GeographyLifecycle {
   if stage=="intro"{
    if v.get::<_,bool>(7)||v.get::<_,i32>(6)>=card{return Ok(Some(Step::Parked))}
    let generation=v.get::<_,i64>(5).checked_add(1).ok_or(Error::InvalidInput)?;
+   let clean:bool=tx.query_one("SELECT NOT EXISTS(SELECT FROM qwiz_geo_stand.runs WHERE (room,card,generation)=($1,$2,$3)) AND NOT EXISTS(SELECT FROM qwiz_geo_stand.finish_gate WHERE (room,card,generation)=($1,$2,$3))",&[&geo,&card,&generation])?.get(0);
+   if !clean{return Ok(Some(Step::Parked))}
    let modes:Vec<String>=v.get(10);
    let allowed=modes.iter().map(|m|Mode::parse(m)).collect::<Option<Vec<_>>>().ok_or(Error::LegacyDeck)?;
    let rows=tx.query(&self.roster,&[&room,&card,&geo])?;
