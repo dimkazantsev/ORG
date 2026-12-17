@@ -185,6 +185,7 @@ globalThis.QwizNoiseRound=(()=>{
   v.mic?.destroy();v.mic=null;
   const capture=v.capture,attempt=v.snapshot.attempt;
   const mic=QwizNoiseMic.create({
+   rustModule:capture.rustModule||null,
    onState(state){v.micState=state;if(['hidden','interrupted'].includes(state))capture.invalidate(Date.now()+v.offset);},
    onSample(frame){
     if(v.closed||v.capture!==capture)return;
@@ -221,7 +222,11 @@ globalThis.QwizNoiseRound=(()=>{
     if(!v.snapshot||v.snapshot.attempt!==data.attempt||v.snapshot.start!==data.start){
      if(v.snapshot){v.scene=null;v.mic?.destroy();v.mic=null;v.micState='off';v.sent.clear();v.pending.clear();v.nextSend.clear();v.firstSend.clear();v.boundary=null;v.claimed=false;v.note='';v.lastPhase=null;v.ranking=undefined;resetMeter(v);}
      v.schedule=QwizNoiseScore.timeline(Date.parse(data.start),data.mode,data.teams.map(t=>t.id),data.seconds,data.settle_ms);
-     v.capture=QwizNoiseCapture.create(v.schedule);
+     // Trusted opt-in only. The compiled module is shared with the worklet,
+     // but every capture owns an independent WASM instance and measurement.
+     const config=globalThis.QwizRustClient;
+     v.capture=QwizNoiseCapture.create(v.schedule,QwizNoiseScore,
+      !v.preview&&config?.enabled===true?config.noiseModule:null);
     }
     v.snapshot=data;v.missing=false;v.lastGood=Date.now();v.failures=0;
     if(data.paused||data.cancelled){v.capture.invalidate(serverNow(v));v.mic?.stop();}

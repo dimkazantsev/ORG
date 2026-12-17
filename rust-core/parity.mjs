@@ -96,3 +96,48 @@ for(let i=0;i<5;i++){
 }
 const median=xs=>xs.sort((a,b)=>a-b)[Math.floor(xs.length/2)];
 console.log(JSON.stringify({environment:'Node same V8 realm, synthetic 128-sample blocks, including bridge copies',runs,jsMedianMs:median(runs.map(x=>x.js)),wasmMedianMs:median(runs.map(x=>x.wasm))}));
+
+
+// Exercise the actual capture adapter with independent instances against the
+// untouched legacy capture. No fake WASM implementation or mocked scoring.
+const captureScope={WebAssembly};
+runInNewContext(source('noise-score.js'),captureScope);
+runInNewContext(source('noise-capture.js'),captureScope);
+const n=captureScope.QwizNoiseScore,create=captureScope.QwizNoiseCapture.create;
+const plain=x=>JSON.parse(JSON.stringify(x));
+let captureCases=0,frames=0;
+for(let trial=0;trial<120;trial++){
+ const mode=trial%2?'hall':'devices';
+ const s=n.timeline(1700000000000+trial*1000000,mode,['a','b','a','c'],5+trial%6,trial%3?2000:5000);
+ const legacy=create(s),native=create(s,n,module);
+ assert.equal(native.rustModule,module);
+ assert.equal(create(s,n,{}).rustModule,undefined);
+ function add(p,peak,now){
+  const a=legacy.add({power:p,peak},now),b=native.add({power:p,peak},now);
+  assert.equal(!!a,!!b);
+  if(a){near(a.relativeDb,b.relativeDb);assert.equal(a.loud,b.loud)}
+  frames++;
+ }
+ const base=0.0001;
+ for(let i=0;i<15;i++){
+  const at=s.calibration+200*(i+1);
+  add(trial%7===0?0:base,0.04,at);
+  if(i%3===0)add(base,0.04,at);
+ }
+ for(const slot of s.slots){
+  if(trial%11===0&&slot.index>0){legacy.invalidate(slot.start-100);native.invalidate(slot.start-100)}
+  for(let i=0;i<slot.expected;i++){
+   if(trial%5===0&&i%3===0)continue;
+   const at=slot.start+200*(i+1);
+   add(i%4===0?base*10**(3/10):i%4===1?0:random()*.0004,i%13===0?.97:.04,at);
+   add(base,0.04,at); // duplicates
+  }
+  assert.deepEqual(plain(native.snapshot(slot.index)),plain(legacy.snapshot(slot.index)));
+  assert.equal(native.diagnostic(slot.index),legacy.diagnostic(slot.index));
+  captureCases++;
+ }
+ const fresh=create(s,n,module);
+ assert.equal(fresh.snapshot(0),null);
+ assert.equal(fresh.diagnostic(0),'Не удалось определить тихий фон');
+}
+console.log(JSON.stringify({clientNoiseCapture:'passed',captureCases,frames,wasmBytes:bytes.length}));

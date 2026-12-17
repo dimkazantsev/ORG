@@ -140,6 +140,8 @@ impl Meter {
     }
 }
 
+pub mod client_noise;
+
 // The exported symbol attributes require a lint exception; the ABI contains no unsafe blocks.
 #[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)]

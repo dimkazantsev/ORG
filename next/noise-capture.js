@@ -1,7 +1,60 @@
 'use strict';
 /* Maps device-local 200 ms readings to a fixed round clock. Raw samples stay on-device. */
 globalThis.QwizNoiseCapture=(()=>{
- function create(schedule,score=globalThis.QwizNoiseScore){
+ // Only an explicitly supplied, already compiled module is accepted. No
+ // request/compile is made on the measurement or permission path.
+ function rustCapture(schedule,module){
+  try{
+   if(!(module instanceof WebAssembly.Module)||schedule.slots.length>15)return null;
+   const w=new WebAssembly.Instance(module,{}).exports;
+   if(!['qwiz_frame_ptr','qwiz_capture_init','qwiz_capture_add','qwiz_capture_base','qwiz_capture_snapshot','qwiz_capture_diagnostic','qwiz_capture_invalidate'].every(k=>typeof w[k]==='function'))return null;
+   const slots=schedule.slots;
+   if(!slots.every((s,i)=>s.index===i&&Number.isSafeInteger(s.start)&&Number.isSafeInteger(s.end)&&Number.isSafeInteger(s.expected)))return null;
+   const buffer=new Float64Array(w.memory.buffer,w.qwiz_frame_ptr(),slots.length*3);
+   slots.forEach((s,i)=>buffer.set([s.start,s.end,s.expected],i*3));
+   if(w.qwiz_capture_init(schedule.calibration,schedule.measurement,slots.length)!==1)return null;
+   let failed=false;
+   const valid=index=>Number.isInteger(index)&&index>=0&&index<slots.length;
+   return Object.freeze({
+    rustModule:module,
+    add(data,now){
+     if(failed)return;
+     const {power,peak}=data||{};
+     if(![power,peak,now].every(Number.isFinite))return;
+     try{
+      const kind=w.qwiz_capture_add(power,peak,now);
+      if(!kind)return;
+      const base=w.qwiz_capture_base();
+      if(![1,2].includes(kind)||!Number.isFinite(base)||base<=0)throw Error('invalid capture');
+      return {relativeDb:10*Math.log10(Math.max(1e-10,power)/base),loud:kind===2};
+     }catch{failed=true;}
+    },
+    snapshot(index){
+     if(failed||!valid(index))return null;
+     try{
+      const packed=w.qwiz_capture_snapshot(index)>>>0;
+      if(packed===0xffffffff)return null;
+      const quiet=packed&1023,observed=packed>>>10;
+      if(quiet>observed||observed>slots[index].expected)throw Error('invalid capture');
+      return {quiet,observed};
+     }catch{failed=true;return null}
+    },
+    diagnostic(index){
+     if(failed||!valid(index))return 'Замер прерван';
+     try{
+      const packed=w.qwiz_capture_diagnostic(index)>>>0;
+      return ['Замер прерван','Не удалось определить тихий фон','Недостаточно измерений: '+(packed>>>2)+' из '+slots[index].expected,'Замер готов к отправке'][packed&3];
+     }catch{failed=true;return 'Замер прерван'}
+    },
+    invalidate(now){try{if(!failed)w.qwiz_capture_invalidate(now)}catch{failed=true}}
+   });
+  }catch{return null}
+ }
+ function create(schedule,score=globalThis.QwizNoiseScore,module=null){
+  // Custom scoring test adapters keep their original behavior.
+  if(module&&score===globalThis.QwizNoiseScore){
+   const capture=rustCapture(schedule,module);if(capture)return capture;
+  }
   const calibration=new Map(),totals=schedule.slots.map(()=>({bins:new Set(),quiet:0,invalid:false}));
   let baseline=null,freeze=false;
   function add(data,now){

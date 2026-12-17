@@ -50,3 +50,53 @@ pub extern "C" fn qwiz_meter_push(len: usize) -> i32 {
 pub extern "C" fn qwiz_meter_power() -> f64 { OUTPUT.with(|o| o.borrow().power) }
 #[no_mangle]
 pub extern "C" fn qwiz_meter_peak() -> f64 { OUTPUT.with(|o| o.borrow().peak) }
+
+use crate::client_noise::{Capture,Window,Diagnostic};
+thread_local! {
+    static CAPTURE: RefCell<Option<Capture>> = const { RefCell::new(None) };
+}
+// The existing frame buffer holds three f64 values per window during init.
+#[no_mangle]
+pub extern "C" fn qwiz_capture_init(calibration:f64,measurement:f64,count:usize)->u32{
+    let candidate=if count>15{None}else{
+        FRAME.with(|f|{
+            let f=f.borrow();
+            let mut windows=Vec::with_capacity(count);
+            for row in f[..count*3].chunks_exact(3){
+                if !row[2].is_finite()||row[2].fract()!=0.0||!(25.0..=600.0).contains(&row[2]){return None}
+                windows.push(Window{start:row[0],end:row[1],expected:row[2] as u32});
+            }
+            Capture::new(calibration,measurement,windows)
+        })
+    };
+    let ok=candidate.is_some();
+    CAPTURE.with(|c|*c.borrow_mut()=candidate);
+    u32::from(ok)
+}
+#[no_mangle]
+pub extern "C" fn qwiz_capture_add(power:f64,peak:f64,now:f64)->u32{
+    CAPTURE.with(|c|match c.borrow_mut().as_mut().and_then(|c|c.add(power,peak,now)){
+        Some(false)=>1,Some(true)=>2,None=>0
+    })
+}
+#[no_mangle]
+pub extern "C" fn qwiz_capture_base()->f64{
+    CAPTURE.with(|c|c.borrow().as_ref().and_then(Capture::baseline).unwrap_or(f64::NAN))
+}
+#[no_mangle]
+pub extern "C" fn qwiz_capture_snapshot(index:usize)->u32{
+    CAPTURE.with(|c|c.borrow().as_ref().and_then(|c|c.snapshot(index))
+        .map_or(u32::MAX,|(quiet,observed)|(observed<<10)|quiet))
+}
+#[no_mangle]
+pub extern "C" fn qwiz_capture_diagnostic(index:usize)->u32{
+    CAPTURE.with(|c|{
+        let (status,observed)=c.borrow().as_ref().map_or((Diagnostic::Interrupted,0),|c|c.diagnostic(index));
+        let status=match status{Diagnostic::Interrupted=>0,Diagnostic::NoBaseline=>1,Diagnostic::Insufficient=>2,Diagnostic::Ready=>3};
+        (observed<<2)|status
+    })
+}
+#[no_mangle]
+pub extern "C" fn qwiz_capture_invalidate(now:f64){
+    CAPTURE.with(|c|{if let Some(c)=c.borrow_mut().as_mut(){c.invalidate(now)}});
+}
