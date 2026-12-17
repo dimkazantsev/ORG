@@ -17,7 +17,7 @@ WITH wall AS MATERIALIZED (SELECT clock_timestamp() AS at),
   SELECT r.*,d.code,d.title,d.total,d.pause_remaining_us,d.control_epoch,w.at,
      (extract(epoch FROM w.at)*1000000)::bigint AS at_us,
      coalesce(s.user_id=d.owner_id AND a_admin.user_id IS NOT NULL,false) AS host,
-     a.player,p.eligible,coalesce(p.cut_seconds,0) AS cut,p.blind_indices
+     a.player,p.eligible,coalesce(m.cut_micros,p.cut_seconds::bigint*1000000,0) AS cut,coalesce(m.blind_indices,p.blind_indices) AS blind_indices,m.penalty_remaining
   FROM qwiz_round_stand.display d
   JOIN qwiz_round_stand.rooms r ON r.id=d.room
   CROSS JOIN wall w
@@ -27,6 +27,7 @@ WITH wall AS MATERIALIZED (SELECT clock_timestamp() AS at),
   LEFT JOIN qwiz_geo_stand.host_admins a_admin ON a_admin.user_id=s.user_id
   LEFT JOIN qwiz_round_stand.access a ON a.room=r.id AND a.user_id=s.user_id
   LEFT JOIN qwiz_round_stand.players p ON (p.room,p.id)=(a.room,a.player)
+  LEFT JOIN qwiz_round_stand.ordinary_run_members m ON (m.room,m.question_index,m.player)=(r.id,r.question_index,p.id)
   WHERE d.code=$1 AND (
    ($5::bool AND d.show_projector) OR
    (NOT $5 AND s.id IS NOT NULL AND (a.player IS NOT NULL OR
@@ -69,7 +70,7 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        to_jsonb(to_timestamp(
          (CASE WHEN r.paused AND r.pause_remaining_us IS NOT NULL THEN r.at_us+r.pause_remaining_us
           WHEN NOT r.paused THEN r.deadline_us ELSE NULL END -
-          CASE WHEN r.phase='question' AND NOT r.host AND NOT $5 THEN r.cut::bigint*1000000 ELSE 0 END
+          CASE WHEN r.phase='question' AND NOT r.host AND NOT $5 THEN r.cut ELSE 0 END
          )::double precision/1000000)),
        r.pause_remaining_us,
        CASE WHEN r.host AND NOT $5 AND EXISTS(SELECT FROM qwiz_round_stand.clock_rooms c WHERE c.room=r.id) THEN
@@ -94,7 +95,7 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
           ON (c.room,c.card,c.kind)=(a.room,a.card,a.kind)
         LEFT JOIN qwiz_round_stand.secret_runs s ON (s.room,s.card)=(a.room,a.card)
         LEFT JOIN qwiz_round_stand.secret_config sc ON (sc.room,sc.card)=(a.room,a.card) WHERE a.room=r.id),
-       EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.secret_runs s USING(room,card) WHERE a.room=r.id AND s.stage='settled')
+       EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.secret_runs s USING(room,card) WHERE a.room=r.id AND s.stage='settled'),r.penalty_remaining
 FROM scope r CROSS JOIN team_rows
 "#;
 
@@ -183,7 +184,7 @@ impl View {
         } else {
             Value::Null
         };
-        let cut: i32 = row.get(15);
+        let cut: i64 = row.get(15);
         let blind: Option<Vec<i32>> = row.get(16);
         let raw: Value = row.get(21);
         let raw = raw.as_array().ok_or(Error::Legacy)?;
@@ -216,13 +217,9 @@ impl View {
         } else {
             int(&q["duration"], 30).clamp(10, 120)
         };
-        let duration = (base_duration
-            - if phase == "question" && !projector && !host {
-                i64::from(cut)
-            } else {
-                0
-            })
-        .max(1);
+        let duration = seconds_json((base_duration.saturating_mul(1_000_000)
+            - if phase == "question" && !projector && !host { cut } else { 0 })
+            .max(1_000_000));
         let common = json!({"code":row.get::<_,&str>(1),"title":row.get::<_,&str>(2),"phase":phase,
           "index":row.get::<_,i32>(4),"total":row.get::<_,i32>(5),"server_now":row.get::<_,Value>(10),
           "ends_at":ends,"duration":duration,"question":safe_question,"activity":activity,"round_results":round_results,
@@ -255,7 +252,7 @@ impl View {
                 if cut > 0 {
                     frame.insert(
                         "penalty".into(),
-                        json!({"kind":"time_fog","cut_seconds":cut}),
+                        json!({"kind":"time_fog","cut_seconds":seconds_json(cut)}),
                     );
                 } else if let Some(indices) = blind {
                     frame.insert(
@@ -263,12 +260,19 @@ impl View {
                         json!({"kind":"blind_zone","allowed_indices":indices}),
                     );
                 }
+                if let (Some(remaining),Some(penalty))=(row.get::<_,Option<i32>>(35),frame.get_mut("penalty")) {
+                    penalty["remaining"]=json!(remaining);
+                }
             }
         }
         Ok(Value::Object(frame))
     }
 }
 
+// Preserve the legacy integer JSON representation for whole seconds.
+fn seconds_json(micros:i64)->Value {
+    if micros%1_000_000==0 { json!(micros/1_000_000) } else { json!(micros as f64/1_000_000.0) }
+}
 fn int(number: &Value, default: i64) -> i64 {
     number
         .as_i64()
