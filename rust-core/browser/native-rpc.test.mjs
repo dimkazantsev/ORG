@@ -245,17 +245,21 @@ test('native profile transport executes actual profile RPC, with session scope a
  await rpc('me');x.rotate('second');await rpc('update',update);
  assert.deepEqual(x.calls.map(c=>JSON.parse(c.body)),[{p_action:'me',p_data:{}},{p_action:'update',p_data:update}]);
  assert.deepEqual(x.calls.map(c=>c.headers.authorization),['Bearer first','Bearer second']);
- for(const [action,data] of [['register',{}],['login',{}],['change_password',{}],['pair_create',{}],['pair_claim',{}],['me',{account_id:room}],['update',{...update,account_id:room}],['update',{...update,avatar:null}]]){
+ const accepted=[['register',{...update,login:'tester',password:'fixture-secret'}],['login',{login:'tester',password:'fixture-secret'}],['change_password',{old_password:'fixture-secret',new_password:'fixture-new-secret'}],['pair_create',{}],['pair_claim',{token:'a'.repeat(48)}]];
+ for(const [action,data] of accepted)await rpc(action,data);
+ assert.deepEqual(x.calls.slice(2).map(c=>JSON.parse(c.body)),accepted.map(([p_action,p_data])=>({p_action,p_data})));
+ for(const [action,data] of [['register',{}],['login',{}],['change_password',{}],['pair_create',{extra:true}],['pair_claim',{}],['logout',{}],['me',{account_id:room}],['update',{...update,account_id:room}],['update',{...update,avatar:null}]]){
   await assert.rejects(rpc(action,data),/unsupported_native_rpc/);
  }
  assert.equal((await x.api.rpc('qwiz_party_state_read',{p_code:code})).error.code,'unsupported_native_rpc');
  const player=setup();await player.api.rpc('qwiz_student_identity',{p_action:'me',p_data:{}});
  assert.equal(player.calls.length,1);
- assert.equal((await player.api.rpc('qwiz_student_identity',{p_action:'update',p_data:update})).error.code,'unsupported_native_rpc');
+ for(const [p_action,p_data] of [['update',update],...accepted])assert.equal((await player.api.rpc('qwiz_student_identity',{p_action,p_data})).error.code,'unsupported_native_rpc');
+ assert.equal(player.calls.length,1);
  for(const role of ['host','projector']){
   const y=setup({role});assert.equal((await y.api.rpc('qwiz_student_identity',{p_action:'me',p_data:{}})).error.code,'unsupported_native_rpc');
   assert.equal(y.calls.length,0);assert.equal(y.counts().auth,0);
  }
- assert.equal(x.calls.length,2);assert.deepEqual(x.counts(),{legacy:0,auth:2});
+ assert.equal(x.calls.length,7);assert.deepEqual(x.counts(),{legacy:0,auth:7});
  x.api.close();await assert.rejects(rpc('me'),/aborted/);
 });

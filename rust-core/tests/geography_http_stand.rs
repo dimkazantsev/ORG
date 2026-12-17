@@ -4411,7 +4411,7 @@ async fn student_identity_profile_is_session_scoped_and_deduplicates_disclosed_a
         assert_eq!(other.2["stats"],json!({"games":1,"answers":1,"correct":0,"points":0}));
         assert_eq!(other.2["nickname"],"Other");
         assert_eq!(request(Some(&tokens[0]),"me",json!({"account_id":accounts[1]})).0,400);
-        assert_eq!(request(Some(&tokens[0]),"register",json!({})).0,409);
+        assert_eq!(request(Some(&tokens[0]),"register",json!({})).0,400);
         assert_eq!(update(3,json!({"full_name":"Unlinked Student","nickname":"Unknown","avatar":"fox"})).0,403);
         assert_eq!(update(0,json!({"full_name":"A","nickname":"Good","avatar":"fox"})).0,400);
         assert_eq!(update(0,json!({"full_name":"Valid Student","nickname":"Good","avatar":"unrecognized"})).0,400);
@@ -4430,6 +4430,99 @@ async fn student_identity_profile_is_session_scoped_and_deduplicates_disclosed_a
         db.execute("DELETE FROM qwiz_round_stand.student_links WHERE user_id=$1",&[&roles[0].0]).unwrap();
         assert_eq!(me(0).2,json!({"registered":false}));
         println!("nativeStudentProfile: session scopes, linked devices, profile update, private stats and disclosure fence passed");
+    }).await.unwrap();
+    stop.send(()).unwrap();server.await.unwrap().unwrap();
+}
+
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn student_identity_credentials_and_pairing_are_atomic_and_session_scoped() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let roles:Vec<_>=(0..6u32).map(|i|(run_sid(stamp,1210+i),run_sid(stamp,1220+i))).collect();
+    let ids=roles.clone();
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        for (sub,sid) in &ids {
+            db.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();
+        }
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    tokio::task::spawn_blocking(move||{
+        let login=format!("c{:016x}",stamp);
+        let password="fixture-old-123";
+        let new_password="fixture-new-456";
+        let request=|i:usize,action:&str,data:serde_json::Value|rpc_wire(addr,"qwiz_student_identity",Some(&tokens[i]),&[],json!({"p_action":action,"p_data":data}));
+        let me=|i|request(i,"me",json!({}));
+        let credentials=|pass:&str|json!({"login":login,"password":pass});
+        let registration=json!({"login":login.to_ascii_uppercase(),"password":password,"full_name":" Test Student ","nickname":" Tester ","avatar":"wolf"});
+        assert_eq!(request(0,"register",json!({"login":login,"password":"short","full_name":"Test Student","nickname":"Tester","avatar":"wolf"})).0,400);
+        let (one,two)=std::thread::scope(|scope|{
+            let a=scope.spawn(||request(0,"register",registration.clone()));
+            let b=scope.spawn(||request(0,"register",registration.clone()));
+            (a.join().unwrap(),b.join().unwrap())
+        });
+        assert_eq!(one.0,200);assert_eq!(two.0,200);
+        assert_ne!(one.2["ok"],two.2["ok"]);
+        assert_eq!(me(0).2["login"],login);assert_eq!(me(0).2["nickname"],"Tester");
+        assert_eq!(me(0).2.as_object().unwrap().len(),6);
+        assert_eq!(request(1,"register",registration.clone()).2["ok"],false);
+        assert_eq!(me(1).2,json!({"registered":false}));
+        for _ in 0..5{
+            let r=request(1,"login",credentials("wrong-password"));
+            assert_eq!(r.0,200);assert_eq!(r.2["ok"],false);
+        }
+        assert_eq!(request(1,"login",credentials(password)).2["ok"],false);
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let row=db.query_one("SELECT pass_hash IS NOT NULL AND pass_hash<>$2 AND pass_hash LIKE '$2a$11$%',locked_until>clock_timestamp() FROM qwiz_round_stand.student_accounts WHERE login=$1",&[&login,&password]).unwrap();
+        assert!(row.get::<_,bool>(0));assert!(row.get::<_,bool>(1));
+        db.execute("UPDATE qwiz_round_stand.student_accounts SET locked_until=clock_timestamp()-interval '1 second' WHERE login=$1",&[&login]).unwrap();
+        assert_eq!(request(1,"login",credentials(password)).2,json!({"ok":true}));
+        assert_eq!(me(0).2,me(1).2);
+        assert_eq!(request(0,"change_password",json!({"old_password":"wrong-password","new_password":new_password})).2["ok"],false);
+        assert_eq!(request(0,"change_password",json!({"old_password":password,"new_password":"short"})).0,400);
+        let before_change=request(0,"pair_create",json!({}));assert_eq!(before_change.0,200);
+        assert_eq!(request(0,"change_password",json!({"old_password":password,"new_password":new_password})).2,json!({"ok":true}));
+        assert_eq!(request(2,"pair_claim",json!({"token":before_change.2["token"]})).2["ok"],false);
+        assert_eq!(request(2,"login",credentials(password)).2["ok"],false);
+        assert_eq!(request(2,"login",credentials(new_password)).2,json!({"ok":true}));
+        assert_eq!(me(2).2,me(0).2);
+        assert_eq!(request(3,"pair_create",json!({})).0,403);
+        let pair=request(0,"pair_create",json!({}));assert_eq!(pair.0,200);
+        let old=pair.2["token"].as_str().unwrap();
+        assert_eq!(old.len(),48);assert_eq!(pair.2["expires_seconds"],300);
+        let next=request(1,"pair_create",json!({}));assert_eq!(next.0,200);
+        let token=next.2["token"].as_str().unwrap();assert_ne!(old,token);
+        assert_eq!(request(3,"pair_claim",json!({"token":old})).2["ok"],false);
+        let (a,b)=std::thread::scope(|scope|{
+            let x=scope.spawn(||request(3,"pair_claim",json!({"token":token})));
+            let y=scope.spawn(||request(4,"pair_claim",json!({"token":token})));
+            (x.join().unwrap(),y.join().unwrap())
+        });
+        assert_eq!(a.0,200);assert_eq!(b.0,200);assert_ne!(a.2["ok"],b.2["ok"]);
+        let winner=if a.2["ok"]==true{3}else{4};let loser=if winner==3{4}else{3};
+        assert_eq!(me(winner).2,me(0).2);assert_eq!(me(loser).2,json!({"registered":false}));
+        let second_login=format!("d{:016x}",stamp);
+        assert_eq!(request(loser,"register",json!({"login":second_login,"password":password,"full_name":"Other Student","nickname":"Other","avatar":"owl"})).2["ok"],true);
+        assert_eq!(request(loser,"login",credentials(new_password)).2["ok"],false);
+        let restricted_pair=request(0,"pair_create",json!({}));assert_eq!(restricted_pair.0,200);
+        assert_eq!(request(loser,"pair_claim",json!({"token":restricted_pair.2["token"]})).2["ok"],false);
+        assert_eq!(me(loser).2["login"],second_login);
+        assert_eq!(request(winner,"pair_claim",json!({"token":restricted_pair.2["token"]})).2,json!({"ok":true}));
+        let expired=request(0,"pair_create",json!({}));
+        db.execute("UPDATE qwiz_round_stand.student_pairings SET expires_at=clock_timestamp()-interval '1 second' WHERE account_id=(SELECT id FROM qwiz_round_stand.student_accounts WHERE login=$1)",&[&login]).unwrap();
+        assert_eq!(request(loser,"pair_claim",json!({"token":expired.2["token"]})).2["ok"],false);
+        db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1",&[&roles[5].1]).unwrap();
+        assert_eq!(request(5,"login",credentials(new_password)).0,403);
+        assert_eq!(request(5,"pair_claim",json!({"token":token})).0,403);
+        assert_eq!(request(5,"register",registration).0,403);
+        let count=db.query_one("SELECT count(*) FROM qwiz_round_stand.student_links WHERE account_id=(SELECT id FROM qwiz_round_stand.student_accounts WHERE login=$1)",&[&login]).unwrap();
+        assert_eq!(count.get::<_,i64>(0),4);
+        println!("nativeStudentCredentials: registration race, bcrypt, lockout, password rotation, one-time pairing, expiry and session revocation passed");
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
 }

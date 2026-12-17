@@ -150,6 +150,12 @@ pub(super) async fn handle(
             "me" if p.p_data.as_object().is_some_and(|o|o.is_empty())=>crate::student_identity::Action::Me,
             "me"=>return failure(Problem::Input),
             "update"=>match serde_json::from_value(p.p_data){Ok(v)=>crate::student_identity::Action::Update(v),Err(_)=>return failure(Problem::Input)},
+            "register"=>match serde_json::from_value(p.p_data){Ok(v)=>crate::student_identity::Action::Register(v),Err(_)=>return failure(Problem::Input)},
+            "login"=>match serde_json::from_value(p.p_data){Ok(v)=>crate::student_identity::Action::Login(v),Err(_)=>return failure(Problem::Input)},
+            "change_password"=>match serde_json::from_value(p.p_data){Ok(v)=>crate::student_identity::Action::ChangePassword(v),Err(_)=>return failure(Problem::Input)},
+            "pair_create" if p.p_data.as_object().is_some_and(|o|o.is_empty())=>crate::student_identity::Action::PairCreate,
+            "pair_create"=>return failure(Problem::Input),
+            "pair_claim"=>match serde_json::from_value(p.p_data){Ok(v)=>crate::student_identity::Action::PairClaim(v),Err(_)=>return failure(Problem::Input)},
             _=>return failure(Problem::Legacy)
         };
         return queue(&g,Call::StudentIdentity{action},Some(identity)).await;

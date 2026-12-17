@@ -1,7 +1,7 @@
-//! Disposable student profile authority. Passwords and pairing are not yet
-//! supported. Never install this fixture or adapter on the production database.
+//! Disposable student profile and account authority using PostgreSQL pgcrypto.
+//! Never install this fixture or adapter on the production database.
 use crate::{ordinary_pg_stand::Error,ordinary_view::Viewer};
-use postgres::{Client,Statement};
+use postgres::{Client,Statement,Transaction};
 use serde::Deserialize;
 use serde_json::{json,Value};
 
@@ -12,9 +12,23 @@ pub(crate) struct ProfileUpdate {
     nickname:String,
     avatar:String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Registration {
+    login:String,password:String,full_name:String,nickname:String,avatar:String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Credentials {login:String,password:String}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PasswordChange {old_password:String,new_password:String}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PairClaim {token:String}
 pub(crate) enum Action {
-    Me,
-    Update(ProfileUpdate),
+    Me, Update(ProfileUpdate), Register(Registration), Login(Credentials),
+    ChangePassword(PasswordChange), PairCreate, PairClaim(PairClaim),
 }
 
 pub(crate) struct Identity(Statement,Statement);
@@ -79,8 +93,16 @@ impl Identity {
     }
     pub(crate) fn execute(&self,db:&mut Client,viewer:Viewer<'_>,action:Action)->Result<Value,Error>{
         let expiry=i64::try_from(viewer.expiry).map_err(|_|Error::Denied)?;
-        match action {
-            Action::Me=>Ok(db.query_opt(&self.0,&[&viewer.sid,&viewer.sub,&expiry])?.ok_or(Error::Denied)?.get(0)),
+        if matches!(&action,Action::Me){
+            return Ok(db.query_opt(&self.0,&[&viewer.sid,&viewer.sub,&expiry])?.ok_or(Error::Denied)?.get(0))
+        }
+        let mut tx=db.transaction()?;
+        // Serialize account mutations for a device, including distinct valid
+        // sessions of the same subject. Account rows serialize shared devices.
+        tx.query_one("SELECT pg_advisory_xact_lock(hashtextextended('qwiz-student:'||$1::text,0))",&[&viewer.sub])?;
+        authorize(&mut tx,&viewer,expiry)?;
+        let result=match action {
+            Action::Me=>unreachable!(),
             Action::Update(p)=>{
                 let name=p.full_name.trim();
                 let nick=p.nickname.trim();
@@ -88,9 +110,123 @@ impl Identity {
                     ||name.contains('\0')||nick.contains('\0')||!AVATARS.contains(&p.avatar.as_str()){
                     return Err(Error::Invalid)
                 }
-                db.query_opt(&self.1,&[&viewer.sid,&viewer.sub,&expiry,&name,&nick,&p.avatar])?.ok_or(Error::Denied)?;
-                Ok(json!({"ok":true}))
+                tx.query_opt(&self.1,&[&viewer.sid,&viewer.sub,&expiry,&name,&nick,&p.avatar])?.ok_or(Error::Denied)?;
+                json!({"ok":true})
             }
-        }
+            Action::Register(p)=>register(&mut tx,viewer.sub,p)?,
+            Action::Login(p)=>login(&mut tx,viewer.sub,p)?,
+            Action::ChangePassword(p)=>change_password(&mut tx,viewer.sub,p)?,
+            Action::PairCreate=>pair_create(&mut tx,viewer.sub)?,
+            Action::PairClaim(p)=>pair_claim(&mut tx,viewer.sub,p)?,
+        };
+        authorize(&mut tx,&viewer,expiry)?;
+        tx.commit()?;
+        Ok(result)
     }
+}
+fn authorize(tx:&mut Transaction<'_>,viewer:&Viewer<'_>,expiry:i64)->Result<(),Error>{
+    tx.query_opt("SELECT id FROM qwiz_geo_stand.auth_sessions WHERE id=$1 AND user_id=$2
+      AND (not_after IS NULL OR not_after>clock_timestamp()) AND clock_timestamp()<to_timestamp($3::bigint::double precision)
+      FOR SHARE",&[&viewer.sid,&viewer.sub,&expiry])?.ok_or(Error::Denied)?;
+    Ok(())
+}
+fn valid_password(p:&str)->bool{(8..=72).contains(&p.len())&&!p.contains('\0')}
+fn normalized_login(s:&str)->Option<String>{
+    let s=s.trim().to_ascii_lowercase();
+    ((3..=25).contains(&s.len())&&s.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'.'|b'_'|b'-'))).then_some(s)
+}
+fn rejected(message:&str)->Value{json!({"ok":false,"message":message})}
+// A device may join the same account again, but not silently transfer its
+// old room access/history to another account. Cross-account switching needs
+// the canonical room/account migration and remains explicitly unsupported.
+fn can_link(tx:&mut Transaction<'_>,sub:&str,id:&str)->Result<bool,Error>{
+    Ok(tx.query_opt("SELECT account_id=$2::text::uuid FROM qwiz_round_stand.student_links WHERE user_id=$1 FOR SHARE",&[&sub,&id])?
+        .is_none_or(|row|row.get::<_,bool>(0)))
+}
+fn link(tx:&mut Transaction<'_>,sub:&str,id:&str)->Result<(),Error>{
+    tx.execute("INSERT INTO qwiz_round_stand.student_links(user_id,account_id) VALUES($1,$2::text::uuid)
+      ON CONFLICT(user_id) DO NOTHING",&[&sub,&id])?;
+    if !can_link(tx,sub,id)?{return Err(Error::Denied)}
+    Ok(())
+}
+fn account(tx:&mut Transaction<'_>,sub:&str)->Result<String,Error>{
+    Ok(tx.query_opt("SELECT a.id::text FROM qwiz_round_stand.student_links l
+      JOIN qwiz_round_stand.student_accounts a ON a.id=l.account_id WHERE l.user_id=$1 FOR UPDATE OF a",
+      &[&sub])?.ok_or(Error::Denied)?.get(0))
+}
+fn register(tx:&mut Transaction<'_>,sub:&str,p:Registration)->Result<Value,Error>{
+    let login=normalized_login(&p.login).ok_or(Error::Invalid)?;
+    let name=p.full_name.trim();let nick=p.nickname.trim();
+    if !valid_password(&p.password)||!(2..=100).contains(&name.chars().count())||!(2..=50).contains(&nick.chars().count())
+      ||name.contains('\0')||nick.contains('\0')||!AVATARS.contains(&p.avatar.as_str()){return Err(Error::Invalid)}
+    if tx.query_opt("SELECT user_id FROM qwiz_round_stand.student_links WHERE user_id=$1",&[&sub])?.is_some(){
+        return Ok(rejected("Профиль уже привязан"))
+    }
+    let row=tx.query_opt("INSERT INTO qwiz_round_stand.student_accounts(id,login,full_name,nickname,avatar,pass_hash)
+      VALUES(gen_random_uuid(),$1,$2,$3,$4,public.crypt($5,public.gen_salt('bf',11)))
+      ON CONFLICT(login) DO NOTHING RETURNING id::text",&[&login,&name,&nick,&p.avatar,&p.password])?;
+    let Some(row)=row else{return Ok(rejected("Логин уже занят"))};
+    let id:String=row.get(0);link(tx,sub,&id)?;
+    Ok(json!({"ok":true,"registered":true}))
+}
+// Never return or fetch password hashes into Rust. Lock the account before
+// checking the hash; failed attempts commit instead of being rolled back.
+fn verify(tx:&mut Transaction<'_>,id:&str,password:&str)->Result<bool,Error>{
+    if !valid_password(password){return Ok(false)}
+    let row=tx.query_one("SELECT coalesce(locked_until>clock_timestamp(),false),pass_hash IS NOT NULL
+       FROM qwiz_round_stand.student_accounts WHERE id=$1::text::uuid FOR UPDATE",&[&id])?;
+    if row.get::<_,bool>(0)||!row.get::<_,bool>(1){return Ok(false)}
+    let good:bool=tx.query_one("SELECT pass_hash=public.crypt($2,pass_hash)
+       FROM qwiz_round_stand.student_accounts WHERE id=$1::text::uuid",&[&id,&password])?.get(0);
+    if good{
+        tx.execute("UPDATE qwiz_round_stand.student_accounts SET failures=0,locked_until=NULL WHERE id=$1::text::uuid",&[&id])?;
+    }else{
+        tx.execute("UPDATE qwiz_round_stand.student_accounts SET failures=CASE WHEN failures>=4 THEN 0 ELSE failures+1 END,
+         locked_until=CASE WHEN failures>=4 THEN clock_timestamp()+interval '10 minutes' ELSE NULL END WHERE id=$1::text::uuid",&[&id])?;
+    }
+    Ok(good)
+}
+fn login(tx:&mut Transaction<'_>,sub:&str,p:Credentials)->Result<Value,Error>{
+    let denied=||rejected("Проверьте логин и пароль");
+    let Some(login)=normalized_login(&p.login) else{return Ok(denied())};
+    if !valid_password(&p.password){return Ok(denied())}
+    let Some(row)=tx.query_opt("SELECT id::text FROM qwiz_round_stand.student_accounts WHERE login=$1 FOR UPDATE",&[&login])? else{return Ok(denied())};
+    let id:String=row.get(0);
+    if !verify(tx,&id,&p.password)?{return Ok(denied())}
+    if !can_link(tx,sub,&id)?{return Ok(rejected("На устройстве уже привязан другой профиль"))}
+    link(tx,sub,&id)?;
+    Ok(json!({"ok":true}))
+}
+fn change_password(tx:&mut Transaction<'_>,sub:&str,p:PasswordChange)->Result<Value,Error>{
+    if !valid_password(&p.new_password){return Err(Error::Invalid)}
+    let id=account(tx,sub)?;
+    if !verify(tx,&id,&p.old_password)?{return Ok(rejected("Старый пароль неверный"))}
+    tx.execute("UPDATE qwiz_round_stand.student_accounts SET pass_hash=public.crypt($2,public.gen_salt('bf',11))
+      WHERE id=$1::text::uuid",&[&id,&p.new_password])?;
+    // Invalidate outstanding pairing secrets on password change.
+    tx.execute("DELETE FROM qwiz_round_stand.student_pairings WHERE account_id=$1::text::uuid",&[&id])?;
+    Ok(json!({"ok":true}))
+}
+fn pair_create(tx:&mut Transaction<'_>,sub:&str)->Result<Value,Error>{
+    let id=account(tx,sub)?;
+    let token:String=tx.query_one("SELECT encode(public.gen_random_bytes(24),'hex')",&[])?.get(0);
+    tx.execute("DELETE FROM qwiz_round_stand.student_pairings WHERE account_id=$1::text::uuid",&[&id])?;
+    tx.execute("INSERT INTO qwiz_round_stand.student_pairings(token_hash,account_id,expires_at)
+       VALUES(public.digest($1::text,'sha256'),$2::text::uuid,clock_timestamp()+interval '5 minutes')",&[&token,&id])?;
+    Ok(json!({"ok":true,"token":token,"expires_seconds":300}))
+}
+fn pair_claim(tx:&mut Transaction<'_>,sub:&str,p:PairClaim)->Result<Value,Error>{
+    let token=p.token.trim().to_ascii_lowercase();
+    if token.len()!=48||!token.bytes().all(|b|b.is_ascii_hexdigit()){return Ok(rejected("Код недействителен"))}
+    let denied=||rejected("QR-код истек или использован");
+    let Some(row)=tx.query_opt("SELECT account_id::text FROM qwiz_round_stand.student_pairings
+      WHERE token_hash=public.digest($1::text,'sha256') AND expires_at>clock_timestamp()",&[&token])? else{return Ok(denied())};
+    let id:String=row.get(0);
+    // All pairing mutations lock account first, then consume the token.
+    if tx.query_opt("SELECT id FROM qwiz_round_stand.student_accounts WHERE id=$1::text::uuid FOR UPDATE",&[&id])?.is_none(){return Ok(denied())}
+    if !can_link(tx,sub,&id)?{return Ok(rejected("На устройстве уже привязан другой профиль"))}
+    if tx.query_opt("DELETE FROM qwiz_round_stand.student_pairings WHERE account_id=$2::text::uuid
+       AND token_hash=public.digest($1::text,'sha256') AND expires_at>clock_timestamp() RETURNING account_id",&[&token,&id])?.is_none(){return Ok(denied())}
+    link(tx,sub,&id)?;
+    Ok(json!({"ok":true}))
 }

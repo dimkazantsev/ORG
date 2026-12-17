@@ -943,8 +943,9 @@ CREATE OR REPLACE TRIGGER revoke_hidden_projector AFTER UPDATE OF show_projector
 ON qwiz_round_stand.display FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.revoke_hidden_projector();
 
 
--- Explicit synthetic profile accounts and device links. No passwords, public
--- account registration or production data import is supported by this fixture.
+-- Disposable profile accounts, credentials and device links only.
+-- No production data import. Keep pgcrypto in this isolated database.
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.student_accounts(
  id uuid PRIMARY KEY, login text UNIQUE NOT NULL CHECK(login ~ '^[a-z0-9._-]{3,25}$'),
  full_name text NOT NULL CHECK(char_length(full_name) BETWEEN 2 AND 100),
@@ -956,3 +957,11 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.student_links(
 );
 CREATE INDEX IF NOT EXISTS student_links_account_idx ON qwiz_round_stand.student_links(account_id,user_id);
 CREATE INDEX IF NOT EXISTS student_profile_access_idx ON qwiz_round_stand.access(user_id,room,player);
+ALTER TABLE qwiz_round_stand.student_accounts ADD COLUMN IF NOT EXISTS pass_hash text;
+ALTER TABLE qwiz_round_stand.student_accounts ADD COLUMN IF NOT EXISTS failures int NOT NULL DEFAULT 0 CHECK(failures BETWEEN 0 AND 4);
+ALTER TABLE qwiz_round_stand.student_accounts ADD COLUMN IF NOT EXISTS locked_until timestamptz;
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.student_pairings(
+ token_hash bytea PRIMARY KEY CHECK(octet_length(token_hash)=32),
+ account_id uuid NOT NULL UNIQUE REFERENCES qwiz_round_stand.student_accounts(id) ON DELETE CASCADE,
+ expires_at timestamptz NOT NULL
+);

@@ -95,7 +95,9 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
   if(method==='qwiz_student_identity'){
    if(!exact(args,['p_action','p_data'])||!args.p_data||typeof args.p_data!=='object'||Array.isArray(args.p_data))return false;
    if(args.p_action==='me')return (role==='player'||role==='profile')&&exact(args.p_data,[]);
-   return role==='profile'&&args.p_action==='update'&&exact(args.p_data,['full_name','nickname','avatar'])&&
+   if(role!=='profile')return false;
+   const shapes={update:['full_name','nickname','avatar'],register:['login','password','full_name','nickname','avatar'],login:['login','password'],change_password:['old_password','new_password'],pair_create:[],pair_claim:['token']};
+   return Object.hasOwn(shapes,args.p_action)&&exact(args.p_data,shapes[args.p_action])&&
     Object.values(args.p_data).every(v=>typeof v==='string');
   }
   if(method==='org_next_join'||method==='qwiz_join_team'){
