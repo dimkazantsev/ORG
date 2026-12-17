@@ -1,0 +1,152 @@
+//! Durable voting on a single admitted Secret Code card. Room lock is the
+//! write authority; vote snapshots are read-only and contain no private keys.
+use crate::{geo_pg_stand::Error, minigame::{Choice,Strategy,VoteStage}};
+use postgres::{Client,Statement,Transaction};
+use serde_json::{json,Value};
+
+struct Tally{members:i64,support:i64,sabotage:i64,options:i64,counts:Value}
+impl Tally{
+ fn strategy(&self)->Option<Strategy>{if self.support>self.members/2{Some(Strategy::Support)}else if self.sabotage>self.members/2{Some(Strategy::Sabotage)}else{None}}
+ fn stage(&self,elapsed:i64,window:i64)->VoteStage{
+  if elapsed>=first(window)||(self.strategy().is_some()&&self.members>0&&self.support+self.sabotage==self.members){VoteStage::Option}else{VoteStage::Strategy}
+ }
+ fn complete(&self,elapsed:i64,window:i64)->bool{
+  self.members==0||if self.strategy().is_none(){self.support+self.sabotage==self.members}else{self.options==self.members&&(self.support+self.sabotage==self.members||elapsed>=first(window))}
+ }
+ fn effect(&self)->Option<&'static str>{
+  let choices=match self.strategy()?{Strategy::Support=>["headstart","teamwork","momentum"],Strategy::Sabotage=>["time_fog","blind_zone","resource_intercept"]};
+  choices.into_iter().find(|c|self.counts[*c].as_i64().unwrap_or(0)>self.members/2)
+ }
+}
+fn first(window:i64)->i64{((window/1_000_000*46+99)/100)*1_000_000}
+fn stage_name(stage:VoteStage)->&'static str{match stage{VoteStage::Strategy=>"strategy",VoteStage::Option=>"option"}}
+fn strategy_name(strategy:Strategy)->&'static str{match strategy{Strategy::Support=>"support",Strategy::Sabotage=>"sabotage"}}
+fn choice(s:&str)->Option<Choice>{Some(match s{"support"=>Choice::Support,"sabotage"=>Choice::Sabotage,"headstart"=>Choice::Headstart,"teamwork"=>Choice::Teamwork,"momentum"=>Choice::Momentum,"time_fog"=>Choice::TimeFog,"blind_zone"=>Choice::BlindZone,"resource_intercept"=>Choice::ResourceIntercept,_=>return None})}
+const TALLY:&str=r#"
+WITH electorate AS MATERIALIZED (
+ SELECT m.player FROM qwiz_round_stand.secret_members m JOIN qwiz_round_stand.secret_runs s USING(room,card)
+ WHERE m.room=$1::text::uuid AND m.card=$2 AND m.team=s.winner
+), counts AS (
+ SELECT b.choice,count(*) n FROM qwiz_round_stand.secret_ballots b JOIN electorate e USING(player)
+ WHERE b.room=$1::text::uuid AND b.card=$2 GROUP BY b.choice
+)
+SELECT (SELECT count(*) FROM electorate),
+ coalesce(sum(n) FILTER(WHERE choice='support'),0)::bigint,
+ coalesce(sum(n) FILTER(WHERE choice='sabotage'),0)::bigint,
+ coalesce(sum(n) FILTER(WHERE choice NOT IN ('support','sabotage')),0)::bigint,
+ coalesce(jsonb_object_agg(choice,n),'{}'::jsonb) FROM counts
+"#;
+fn tally(db:&mut impl postgres::GenericClient,stmt:&Statement,room:&str,card:i32)->Result<Tally,Error>{
+ let r=db.query_one(stmt,&[&room,&card])?;
+ Ok(Tally{members:r.get(0),support:r.get(1),sabotage:r.get(2),options:r.get(3),counts:r.get(4)})
+}
+pub(crate) struct Resolve{tally:Statement,target:Statement,save:Statement,clear:Statement,deadline:Statement}
+impl Resolve{
+ pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{Ok(Self{
+  tally:db.prepare(TALLY)?,
+  target:db.prepare("SELECT c.card FROM qwiz_round_stand.ordinary_cards c WHERE c.room=$1::text::uuid AND c.card>$2 AND c.kind='round' ORDER BY c.card LIMIT 1")?,
+  save:db.prepare("INSERT INTO qwiz_round_stand.secret_boost_decisions(room,card,choice,target_team,target_round) VALUES($1::text::uuid,$2,$3,$4,$5)")?,
+  clear:db.prepare("UPDATE qwiz_round_stand.secret_runs SET bonus_pending=false WHERE room=$1::text::uuid AND card=$2 AND bonus_pending")?,
+  deadline:db.prepare("UPDATE qwiz_round_stand.rooms SET deadline_us=$2,generation=gen_random_uuid()::text WHERE id=$1::text::uuid")?,
+ })}
+ // Returns true only once the decision can be recorded. Unsupported penalties
+ // are persisted, but their target-round entry must park until supported.
+ pub(crate) fn resolve(&self,tx:&mut Transaction<'_>,room:&str,card:i32,now:i64,start:i64,seconds:i32,winner:i64,ranking:&Value)->Result<bool,Error>{
+  let window=i64::from(seconds)*1_000_000;let elapsed=now.saturating_sub(start);
+  let t=tally(tx,&self.tally,room,card)?;
+  if elapsed<window&&!t.complete(elapsed,window){
+   // Keep the shared worker asleep until the real full-window deadline.
+   tx.execute(&self.deadline,&[&room,&start.saturating_add(window)])?;
+   return Ok(false)
+  }
+  let target_round:Option<i32>=tx.query_opt(&self.target,&[&room,&card])?.map(|r|r.get(0));
+  let mut effect=t.effect().filter(|_|target_round.is_some());
+  let mut recipient=Some(winner);
+  if t.strategy()==Some(Strategy::Sabotage){
+   // Ranking stores public IDs; resolve the runner-up within this room only.
+   let id=ranking.as_array().and_then(|a|a.get(1)).and_then(|v|v["id"].as_str());
+   recipient=if let Some(id)=id{tx.query_opt("SELECT id FROM qwiz_round_stand.team_display WHERE room=$1::text::uuid AND public_id=$2::text::uuid",&[&room,&id])?.map(|r|r.get(0))}else{None};
+  }
+  if recipient.is_none(){effect=None;}
+  tx.execute(&self.save,&[&room,&card,&effect,&recipient.filter(|_|effect.is_some()),&target_round.filter(|_|effect.is_some())])?;
+  if tx.execute(&self.clear,&[&room,&card])?!=1{return Err(Error::Conflict)}
+  Ok(true)
+ }
+}
+#[cfg(feature="http-stand")]
+pub(crate) struct Rpc{lock:Statement,tally:Statement,save:Statement,expire:Statement,view:Statement}
+#[cfg(feature="http-stand")]
+impl Rpc{
+ pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{Ok(Self{
+  lock:db.prepare(r#"
+WITH locked AS MATERIALIZED (
+ SELECT r.id,r.phase,r.paused,s.card,s.awarded_us,c.bonus_vote_seconds,m.player,
+ u.not_after,EXISTS(SELECT FROM qwiz_round_stand.teams t WHERE t.room=r.id AND t.id<>s.winner) rival
+ FROM qwiz_round_stand.rooms r JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id AND a.kind='secret'
+ JOIN qwiz_round_stand.secret_runs s ON (s.room,s.card)=(a.room,a.card) AND s.bonus_pending
+ JOIN qwiz_round_stand.secret_config c USING(room,card)
+ JOIN qwiz_round_stand.access x ON x.room=r.id AND x.user_id=$2
+ JOIN qwiz_round_stand.secret_members m ON (m.room,m.card,m.player)=(s.room,s.card,x.player) AND m.team=s.winner
+ JOIN qwiz_geo_stand.auth_sessions u ON u.id=$1 AND u.user_id=$2
+ WHERE r.id=$4::text::uuid AND s.stage='settled'
+ FOR UPDATE OF r,s FOR SHARE OF c,x,m,u
+), wall AS MATERIALIZED(SELECT clock_timestamp() at FROM locked)
+SELECT l.phase,l.paused,l.card,l.awarded_us,l.bonus_vote_seconds,l.player,l.rival,(extract(epoch FROM w.at)*1000000)::bigint
+FROM locked l CROSS JOIN wall w WHERE (l.not_after IS NULL OR l.not_after>w.at) AND w.at<to_timestamp($3::bigint::double precision)
+"#)?,
+  tally:db.prepare(TALLY)?,
+  save:db.prepare("INSERT INTO qwiz_round_stand.secret_ballots VALUES($1::text::uuid,$2,$3,$4,$5) ON CONFLICT(room,card,player,phase) DO UPDATE SET choice=excluded.choice")?,
+  expire:db.prepare("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid")?,
+  view:db.prepare(r#"
+SELECT r.id::text,s.card,s.awarded_us,c.bonus_vote_seconds,s.ranking,
+ t.public_id::text,m.player,(extract(epoch FROM clock_timestamp())*1000000)::bigint
+FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room
+JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id AND a.kind='secret'
+JOIN qwiz_round_stand.secret_runs s ON (s.room,s.card)=(a.room,a.card) AND s.bonus_pending
+JOIN qwiz_round_stand.secret_config c USING(room,card)
+JOIN qwiz_round_stand.team_display t ON (t.room,t.id)=(s.room,s.winner)
+LEFT JOIN qwiz_geo_stand.auth_sessions u ON u.id=$2 AND u.user_id=$3 AND (u.not_after IS NULL OR u.not_after>clock_timestamp()) AND clock_timestamp()<to_timestamp($4::bigint::double precision)
+LEFT JOIN qwiz_round_stand.access x ON x.room=r.id AND x.user_id=u.user_id
+LEFT JOIN qwiz_round_stand.secret_members m ON (m.room,m.card,m.player)=(s.room,s.card,x.player) AND m.team=s.winner
+WHERE d.code=$1 AND r.phase='intermission' AND s.stage='settled'
+"#)?,
+ })}
+ pub(crate) fn vote(&self,db:&mut Client,who:crate::ordinary_view::Viewer<'_>,room:&str,raw:&str)->Result<Value,Error>{
+  let selected=choice(raw).ok_or(Error::InvalidInput)?;
+  let expiry=i64::try_from(who.expiry).map_err(|_|Error::Denied)?;
+  let mut tx=db.transaction()?;
+  let r=tx.query_opt(&self.lock,&[&who.sid,&who.sub,&expiry,&room])?.ok_or(Error::Denied)?;
+  let card:i32=r.get(2);let start:i64=r.get(3);let window=i64::from(r.get::<_,i32>(4))*1_000_000;let player:i64=r.get(5);let now:i64=r.get(7);
+  let elapsed=now.saturating_sub(start);
+  if r.get::<_,&str>(0)!="intermission"||r.get::<_,bool>(1)||elapsed<0||elapsed>=window{return Err(Error::Conflict)}
+  let t=tally(&mut tx,&self.tally,room,card)?;
+  if t.complete(elapsed,window){return Err(Error::Conflict)}
+  let stage=t.stage(elapsed,window);
+  let valid=match(stage,t.strategy()){
+   (VoteStage::Strategy,_)=>selected==Choice::Support||(selected==Choice::Sabotage&&r.get::<_,bool>(6)),
+   (VoteStage::Option,Some(Strategy::Support))=>matches!(selected,Choice::Headstart|Choice::Teamwork|Choice::Momentum),
+   (VoteStage::Option,Some(Strategy::Sabotage))=>matches!(selected,Choice::TimeFog|Choice::BlindZone|Choice::ResourceIntercept),
+   _=>false,
+  };
+  if !valid{return Err(Error::InvalidInput)}
+  tx.execute(&self.save,&[&room,&card,&player,&stage_name(stage),&raw])?;
+  if tally(&mut tx,&self.tally,room,card)?.complete(elapsed,window){tx.execute(&self.expire,&[&room,&now])?;}
+  tx.commit()?;Ok(json!({"ok":true,"stage":stage_name(stage),"choice":raw}))
+ }
+ // Called only after the existing arcade read has verified room access.
+ pub(crate) fn view(&self,db:&mut Client,code:&str,viewer:Option<&crate::ordinary_view::Viewer<'_>>)->Result<Value,Error>{
+  let sid=viewer.map(|v|v.sid);let sub=viewer.map(|v|v.sub);let expiry=viewer.and_then(|v|i64::try_from(v.expiry).ok());
+  let Some(r)=db.query_opt(&self.view,&[&code,&sid,&sub,&expiry])?else{return Ok(Value::Null)};
+  let room:&str=r.get(0);let card:i32=r.get(1);let start:i64=r.get(2);let seconds:i32=r.get(3);let window=i64::from(seconds)*1_000_000;let elapsed=r.get::<_,i64>(7)-start;
+  if elapsed<0||elapsed>=window{return Ok(Value::Null)}
+  let t=tally(db,&self.tally,room,card)?;let stage=t.stage(elapsed,window);let player:Option<i64>=r.get(6);
+  let picked:Option<String>=db.query_opt("SELECT choice FROM qwiz_round_stand.secret_ballots WHERE room=$1::text::uuid AND card=$2 AND player=$3 AND phase=$4",&[&room,&card,&player,&stage_name(stage)])?.map(|r|r.get(0));
+  let counts:serde_json::Map<String,Value>=t.counts.as_object().into_iter().flatten().filter(|(k,_)|(stage==VoteStage::Strategy)==matches!(k.as_str(),"support"|"sabotage")).map(|(k,v)|(k.clone(),v.clone())).collect();
+  let rank:Value=r.get(4);
+  let time=db.query_one("SELECT to_jsonb(to_timestamp($1::bigint::double precision/1000000)),to_jsonb(to_timestamp($2::bigint::double precision/1000000))",&[&(start+if stage==VoteStage::Strategy{first(window)}else{window}),&(start+window)])?;
+  Ok(json!({"winner_team":r.get::<_,&str>(5),"team_members":t.members,"counts":counts,"my_choice":picked,"stage":stage_name(stage),
+   "strategy":t.strategy().map(strategy_name),"target_name":rank.get(1).and_then(|v|v["name"].as_str()),
+   "can_vote":player.is_some()&&(stage==VoteStage::Strategy||t.strategy().is_some())&&!t.complete(elapsed,window),
+   "open":true,"auto_vote_seconds":seconds,"vote_ends_at":time.get::<_,Value>(0),"full_vote_ends_at":time.get::<_,Value>(1)}))
+ }
+}
