@@ -20,7 +20,7 @@ WHERE (l.not_after IS NULL OR l.not_after>w.at) AND w.at<to_timestamp($3::bigint
 const READ:&str=r#"
 WITH wall AS MATERIALIZED(SELECT clock_timestamp() at),
 scope AS MATERIALIZED(
- SELECT b.*,w.at,(extract(epoch FROM w.at)*1000000)::bigint now_us,m.slot,m.outcome,m.player
+ SELECT b.*,w.at,(extract(epoch FROM w.at)*1000000)::bigint now_us,m.slot,m.outcome,m.player,r.paused
  FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room
  JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id AND a.kind='roulette'
  JOIN qwiz_round_stand.roulette_runs b ON (b.room,b.card,b.generation)=(r.id,a.card,r.generation)
@@ -45,7 +45,7 @@ SELECT s.card,s.started_us,s.betting_ends_us,s.now_us,s.settled_us IS NOT NULL,s
  to_jsonb(to_timestamp(s.started_us::double precision/1000000)),
  to_jsonb(to_timestamp((s.started_us+10000000)::double precision/1000000)),
  to_jsonb(to_timestamp(s.betting_ends_us::double precision/1000000)),
- to_jsonb(to_timestamp(s.result_ends_us::double precision/1000000))
+ to_jsonb(to_timestamp(s.result_ends_us::double precision/1000000)),s.paused
  FROM scope s CROSS JOIN counts c
 "#;
 pub(crate) struct Rpc{lock:Statement,save:Statement,remaining:Statement,read:Statement,lifecycle:Lifecycle}
@@ -80,7 +80,7 @@ impl Rpc{
   // the timer is due. A read never forces settlement.
   let (stage,deadline)=if cancelled{("cancelled",19)}else if settled{("result",19)}else if now<start.saturating_add(10_000_000){("intro",17)}else{("betting",18)};
   let roulette=json!({"stage":stage,"blocked_count":r.get::<_,i32>(6),"accepted":r.get::<_,i64>(12),"eligible_count":r.get::<_,i64>(11),
-   "can_pick":r.get::<_,bool>(10)&&!settled&&!cancelled&&now>=start.saturating_add(10_000_000)&&now<bet,
+   "can_pick":r.get::<_,bool>(10)&&!r.get::<_,bool>(20)&&!settled&&!cancelled&&now>=start.saturating_add(10_000_000)&&now<bet,
    "my_pick":r.get::<_,Option<i32>>(8),"betting_ends_at":r.get::<_,Value>(18),"result_ends_at":r.get::<_,Value>(19),
    "blocked_slots":r.get::<_,Option<Vec<i32>>>(7),"survived":if settled&&!cancelled{Some(r.get::<_,i64>(13))}else{None},
    "eliminated":if settled&&!cancelled{Some(r.get::<_,i64>(14))}else{None},"my_result":if settled&&!cancelled{r.get::<_,Option<String>>(9)}else{None}});
