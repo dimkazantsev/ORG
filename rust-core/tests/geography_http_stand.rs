@@ -2662,6 +2662,10 @@ async fn captain_flip_persists_private_board_and_rejects_stale_or_foreign_reques
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires initialized disposable PostgreSQL"]
 async fn captain_timeline_launch_freezes_captains_and_deals_private_pairs() {
+    captain_timeline(false).await;
+    captain_timeline(true).await;
+}
+async fn captain_timeline(timeout:bool) {
     use qwiz_core::ordinary_clock::{Step,Worker};
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
     let room=run_sid(stamp,2000);let code=format!("{:08X}",stamp & 0xffff_ffff);
@@ -2733,7 +2737,7 @@ async fn captain_timeline_launch_freezes_captains_and_deals_private_pairs() {
         let deadline:i64=db.query_one("SELECT deadline_us FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get(0);
         for (team,i) in [(1_i64,1_usize),(2,2)]{
             let deck:Vec<i32>=db.query_one("SELECT deck FROM qwiz_round_stand.captain_boards WHERE room=$1::text::uuid AND team=$2",&[&room,&team]).unwrap().get(0);
-            for pair in 0..6{
+            for pair in 0..if timeout&&team==2{2}else{6}{
                 for (tile,&icon) in deck.iter().enumerate(){if icon==pair{assert_eq!(flip(i,tile as i32).0,200);}}
             }
             if team==1{
@@ -2741,9 +2745,18 @@ async fn captain_timeline_launch_freezes_captains_and_deals_private_pairs() {
                 assert!(arcade(i)["awarded_at"].is_null());
             }
         }
-        assert!(db.query_one("SELECT deadline_us<$2 FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room,&deadline]).unwrap().get::<_,bool>(0));
+        if timeout{
+            assert_eq!(db.query_one("SELECT deadline_us FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),deadline);
+            db.execute("UPDATE qwiz_round_stand.captain_runs SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-61000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
+            db.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1 WHERE id=$1::text::uuid",&[&room]).unwrap();
+        }else{
+            assert!(db.query_one("SELECT deadline_us<$2 FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room,&deadline]).unwrap().get::<_,bool>(0));
+        }
         // Stable ranking across slow CI runners: synthetic authoritative elapsed fixture.
-        db.execute("UPDATE qwiz_round_stand.captain_boards m SET completed_us=b.started_us+CASE WHEN m.team=1 THEN 1000000 ELSE 3000000 END FROM qwiz_round_stand.captain_runs b WHERE m.room=b.room AND m.room=$1::text::uuid",&[&room]).unwrap();
+        db.execute("UPDATE qwiz_round_stand.captain_boards m SET completed_us=b.started_us+CASE WHEN m.team=1 THEN 1000000 ELSE 3000000 END FROM qwiz_round_stand.captain_runs b WHERE m.room=b.room AND m.room=$1::text::uuid AND m.completed_us IS NOT NULL",&[&room]).unwrap();
+        let active=arcade(1);
+        assert_eq!(active["teams"][0]["points"],99);
+        assert_eq!(active["teams"][1]["points"],if timeout{20}else{97});
         db.batch_execute("ALTER TABLE qwiz_round_stand.rewind_wallets ADD CONSTRAINT captain_award_test_fail CHECK(credits<>20) NOT VALID").unwrap();
         let start=Instant::now();loop{assert!(start.elapsed()<Duration::from_secs(3));if clock.step(Duration::from_millis(50)).is_err(){break}}
         let rolled=db.query_one("SELECT awarded_us IS NULL,(SELECT sum(score)::bigint FROM qwiz_round_stand.teams WHERE room=b.room),(SELECT count(*) FROM qwiz_round_stand.captain_awards WHERE room=b.room) FROM qwiz_round_stand.captain_runs b WHERE room=$1::text::uuid",&[&room]).unwrap();
@@ -2756,6 +2769,13 @@ async fn captain_timeline_launch_freezes_captains_and_deals_private_pairs() {
         assert_eq!(result.get::<_,i64>(0),1);assert!(result.get::<_,bool>(1));
         assert_eq!(result.get::<_,Vec<i32>>(2),vec![15,0]);assert_eq!(result.get::<_,Vec<i32>>(3),vec![20,5]);
         assert_eq!(arcade(0)["vote"]["can_vote"],true);assert_eq!(arcade(1)["vote"]["can_vote"],true);assert_eq!(arcade(2)["vote"]["can_vote"],false);
+        let stats=read()["round_results"].clone();
+        assert_eq!(stats["mode"],"captain");assert_eq!(stats["teams"][0]["score"],15);
+        assert_eq!(stats["teams"][0]["metric"],99);
+        let people=stats["players"].as_array().unwrap();assert_eq!(people.len(),3);
+        let metric=|name:&str|people.iter().find(|p|p["nickname"]==name).unwrap()["metric"].clone();
+        assert_eq!(metric("Player 1"),0);assert_eq!(metric("Player 2"),99);
+        assert_eq!(metric("Player 3"),if timeout{20}else{97});
         assert_eq!(flip(1,0).0,409);
         assert_eq!(next().0,200); // close pending vote with no effect and advance
         assert_eq!(read()["phase"],"finished");

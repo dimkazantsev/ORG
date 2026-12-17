@@ -81,8 +81,11 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
            'icon',c.icon,'settings',jsonb_build_object('stats_seconds',c.stats_seconds,'round_card',c.card,'lead_seconds',c.lead_seconds))
         FROM qwiz_round_stand.ordinary_cards c WHERE c.room=r.id AND c.kind='round'
           AND r.question->'round_index'=to_jsonb(c.card)),
-       (SELECT rr.payload FROM qwiz_round_stand.ordinary_round_results rr
-          WHERE rr.room=r.id AND r.question->'round_index'=to_jsonb(rr.card)),
+       coalesce((SELECT cp.round_results FROM qwiz_round_stand.ordinary_activity a
+          JOIN qwiz_round_stand.captain_runs cp USING(room,card)
+          WHERE a.room=r.id AND a.kind='captain' AND cp.generation=r.generation AND cp.awarded_us IS NOT NULL),
+          (SELECT rr.payload FROM qwiz_round_stand.ordinary_round_results rr
+          WHERE rr.room=r.id AND r.question->'round_index'=to_jsonb(rr.card))),
        (SELECT jsonb_build_object('type','finale','title',c.title,'sound',c.sound)
           FROM qwiz_round_stand.ordinary_cards c WHERE c.room=r.id AND c.kind='finale' ORDER BY c.card DESC LIMIT 1),
        (SELECT fr.payload FROM qwiz_round_stand.ordinary_final_results fr WHERE fr.room=r.id),
@@ -162,7 +165,8 @@ impl View {
         let stats = phase == "intermission" && passive.is_none();
         let finished = phase == "finished";
         let mut activity: Option<Value> = if finished { row.get(29) } else if passive.is_some() {passive.clone()} else if stats || phase == "countdown" { row.get(27) } else { None };
-        let mut round_results: Option<Value> = if stats { row.get(28) } else { None };
+        let captain_results=passive.as_ref().is_some_and(|a|a["settings"]["arcade_mode"]=="captain")&&row.get::<_,bool>(34);
+        let mut round_results: Option<Value> = if stats || captain_results { row.get(28) } else { None };
         let final_results: Option<Value> = if finished { row.get(30) } else if stats || passive.as_ref().is_some_and(|p|matches!(p["type"].as_str(),Some("team_stats"|"player_stats"))) { row.get(32) } else { None };
         if (stats && (activity.is_none() || round_results.is_none() || final_results.is_none())) ||
             (finished && (activity.is_none() || final_results.is_none())) {

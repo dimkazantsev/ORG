@@ -3,7 +3,7 @@ use crate::{geo_pg_stand::Error,ordinary_clock::Step,minigame::{self,Mode,TeamSc
 use serde_json::{json,Value};
 use postgres::{Client,Statement,Transaction};
 
-pub(crate) struct Lifecycle{admit:Statement,run:Statement,open:Statement,boards:Statement,deadline:Statement,members:Statement,rank:Statement,settle:Statement,score:Statement,award:Statement,bonus:crate::bonus_pg_stand::Resolve}
+pub(crate) struct Lifecycle{admit:Statement,run:Statement,open:Statement,boards:Statement,deadline:Statement,members:Statement,rank:Statement,settle:Statement,score:Statement,award:Statement,summary:Statement,bonus:crate::bonus_pg_stand::Resolve}
 impl Lifecycle{
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{
   Ok(Self{
@@ -53,6 +53,28 @@ impl Lifecycle{
     SELECT $1::text::uuid,team,least(1000,credits) FROM totals
     ON CONFLICT(room,team) DO UPDATE SET credits=least(1000,w.credits+excluded.credits)
    "#)?,
+   summary:db.prepare(r#"
+UPDATE qwiz_round_stand.captain_runs b SET round_results=jsonb_build_object(
+ 'mode','captain','team_unit','баллы рейтинга','player_unit','баллы за вопросы','metric_unit','результат мэмори',
+ 'teams',coalesce((SELECT jsonb_agg(jsonb_build_object('id',d.public_id,'name',d.name,
+  'score',CASE WHEN d.id=b.winner THEN b.rating_points ELSE 0 END,'metric',x.v->'points',
+  'total_score',t.score,'answers',0,'correct',0) ORDER BY x.pos)
+  FROM jsonb_array_elements(b.ranking) WITH ORDINALITY x(v,pos)
+  JOIN qwiz_round_stand.team_display d ON d.room=b.room AND d.public_id::text=x.v->>'id'
+  JOIN qwiz_round_stand.teams t ON (t.room,t.id)=(d.room,d.id)),'[]'::jsonb),
+ 'players',coalesce((SELECT jsonb_agg(jsonb_build_object('id',pd.public_id,'nickname',pd.nickname,
+  'team_id',td.public_id,'team_name',td.name,'score',0,'metric',
+  CASE WHEN cb.player=m.player THEN coalesce((SELECT (x->>'points')::numeric FROM jsonb_array_elements(b.ranking) x WHERE x->>'id'=td.public_id::text),0) ELSE 0 END,
+  'answers',0,'correct',0) ORDER BY
+  CASE WHEN cb.player=m.player THEN coalesce((SELECT (x->>'points')::numeric FROM jsonb_array_elements(b.ranking) x WHERE x->>'id'=td.public_id::text),0) ELSE 0 END DESC,pd.nickname)
+ FROM qwiz_round_stand.captain_members m
+ JOIN qwiz_round_stand.player_display pd ON (pd.room,pd.id)=(m.room,m.player)
+ JOIN qwiz_round_stand.team_display td ON (td.room,td.id)=(m.room,m.team)
+ LEFT JOIN qwiz_round_stand.captain_boards cb ON (cb.room,cb.card,cb.team)=(m.room,m.card,m.team)
+ WHERE (m.room,m.card)=(b.room,b.card)),'[]'::jsonb),
+ 'reward',NULL)
+ WHERE b.room=$1::text::uuid AND b.card=$2 AND b.awarded_us IS NOT NULL AND b.round_results IS NULL
+"#)?,
    bonus:crate::bonus_pg_stand::Resolve::attach(db)?,
   })
  }
@@ -99,6 +121,7 @@ impl Lifecycle{
    if tx.execute(&self.settle,&[&room,&card,&now,&winner_id,&json!(public),&pending])?!=1{return Err(Error::Conflict)}
    if let Some(team)=winner_id{if tx.execute(&self.score,&[&room,&team,&run.get::<_,i32>(2)])?!=1{return Err(Error::Conflict)}}
    tx.execute(&self.award,&[&room,&card,&json!(awards)])?;
+   if tx.execute(&self.summary,&[&room,&card])?!=1{return Err(Error::Conflict)}
    let delay=if pending{i64::from(run.get::<_,i32>(5))*1_000_000}else{7_000_000};
    tx.execute(&self.deadline,&[&room,&now.checked_add(delay).ok_or(Error::InvalidInput)?])?;
    return Ok(Some(Step::Activity))

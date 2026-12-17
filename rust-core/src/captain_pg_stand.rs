@@ -42,12 +42,13 @@ scope AS MATERIALIZED(
  AND (x.player IS NOT NULL OR (s.user_id=d.owner_id AND h.user_id IS NOT NULL))))
 ), progress AS MATERIALIZED(
  SELECT d.public_id id,d.name,d.position,p.nickname,
- bit_count(m.matched::bit(12))::int/2 pairs,m.moves,m.completed_us,
+ coalesce(bit_count(m.matched::bit(12))::int/2,0) pairs,coalesce(m.moves,0) moves,m.completed_us,
+ CASE WHEN m.completed_us IS NOT NULL THEN 60+greatest(0,40-least(40,ceil(greatest(0,m.completed_us-s.started_us)::numeric/1000000))) ELSE coalesce(bit_count(m.matched::bit(12))::int/2,0)*10 END points,
  (SELECT count(*) FROM qwiz_round_stand.captain_members p WHERE (p.room,p.card,p.team)=(s.room,s.card,d.id)) members,
  CASE WHEN m.completed_us IS NOT NULL THEN greatest(0,round((m.completed_us-s.started_us)::numeric/1000)) END completed_ms
  FROM scope s JOIN qwiz_round_stand.team_display d ON d.room=s.room
- JOIN qwiz_round_stand.captain_boards m ON (m.room,m.card,m.team)=(s.room,s.card,d.id)
- JOIN qwiz_round_stand.player_display p ON (p.room,p.id)=(m.room,m.player)
+ LEFT JOIN qwiz_round_stand.captain_boards m ON (m.room,m.card,m.team)=(s.room,s.card,d.id)
+ LEFT JOIN qwiz_round_stand.player_display p ON (p.room,p.id)=(m.room,m.player)
 )
 SELECT s.card,to_jsonb(to_timestamp(s.started_us::double precision/1000000)),
  to_jsonb(to_timestamp((s.started_us+s.duration_seconds::bigint*1000000)::double precision/1000000)),
@@ -66,9 +67,9 @@ SELECT s.card,to_jsonb(to_timestamp(s.started_us::double precision/1000000)),
  to_jsonb(to_timestamp(m.hide_until_us::double precision/1000000)),
  coalesce((SELECT jsonb_agg(jsonb_build_object('team_id',id,'captain',nickname,'pairs',pairs,'moves',moves,'completed_ms',completed_ms)
  ORDER BY completed_us NULLS LAST,pairs DESC,moves,position) FROM progress),'[]'::jsonb),
- coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'points',pairs*10,
+ coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'points',points,
  'place',place,'active',CASE WHEN moves>0 THEN 1 ELSE 0 END,'members',members,'taps',0) ORDER BY place)
- FROM (SELECT *,row_number() OVER(ORDER BY pairs DESC,moves,position) place FROM progress) ranked),'[]'::jsonb),
+ FROM (SELECT *,row_number() OVER(ORDER BY points DESC,moves,position) place FROM progress) ranked),'[]'::jsonb),
  CASE WHEN s.player IS NOT NULL THEN jsonb_build_object('team_id',td.public_id,'player_id',pd.public_id,
  'captain',m.player IS NOT NULL,'credits',coalesce(wallet.credits,0),'turbo',0,'grip',0,'navigator',0,'achievements','[]'::jsonb) END,
  s.ranking,(SELECT public_id::text FROM qwiz_round_stand.team_display d WHERE (d.room,d.id)=(s.room,s.winner)),s.bonus_pending,

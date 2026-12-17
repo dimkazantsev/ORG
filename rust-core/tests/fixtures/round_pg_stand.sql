@@ -534,3 +534,6 @@ CREATE OR REPLACE VIEW qwiz_round_stand.bonus_members AS
  SELECT room,card,player,team FROM qwiz_round_stand.secret_members
  UNION ALL SELECT room,card,player,team FROM qwiz_round_stand.blitz_members
  UNION ALL SELECT room,card,player,team FROM qwiz_round_stand.captain_members;
+
+-- Persist the settled Captain statistics, not a mutable lobby projection.
+ALTER TABLE qwiz_round_stand.captain_runs ADD COLUMN IF NOT EXISTS round_results jsonb;
