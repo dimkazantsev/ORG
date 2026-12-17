@@ -166,7 +166,7 @@ async function selectPlayerClient(primary,create=false,readSession=authSession){
  }
  return {client,session};
 }
-function usePlayerClient(client){if(ctx.client!==client){clearAnswerClaim();ctx.answerAck=null;ctx.pickedAnswer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.roomReader=null;ctx.client=client}}
+function usePlayerClient(client){if(ctx.client!==client){clearAnswerClaim();ctx.answerAck=null;ctx.pickedAnswer=null;if(ctx.channel){(globalThis.QwizRoomEvents?QwizRoomEvents.remove(ctx.client,ctx.channel):ctx.client?.removeChannel(ctx.channel));ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.roomReader=null;ctx.client=client}}
 async function ensureAuth(){const primary=await authSession(ctx.teacherClient);const {client,session}=await selectPlayerClient(primary,true);usePlayerClient(client);return session}
 function questionGeneration(room){
  const generation=room?.question_generation;
@@ -258,11 +258,11 @@ function updateConnectionHealth(connected){
   delete input.dataset.connectionHold;
  }
 }
-function cleanupRoom(){ctx.assemblyVerdictRead=null;clearAnswerClaim();window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
+function cleanupRoom(){ctx.assemblyVerdictRead=null;clearAnswerClaim();window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){(globalThis.QwizRoomEvents?QwizRoomEvents.remove(ctx.client,ctx.channel):ctx.client?.removeChannel(ctx.channel));ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
 function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.channel.topic==='realtime:org-next-'+code)return;ctx.lastRealtimeStatus=null;const generation=ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;
  const current=()=>ctx.roomCode===code&&ctx.roomChannelGeneration===generation;
- if(ctx.channel)ctx.client.removeChannel(ctx.channel);
- ctx.channel=ctx.client.channel('org-next-'+code,{config:{broadcast:{ack:false}}})
+ if(ctx.channel)(globalThis.QwizRoomEvents?QwizRoomEvents.remove(ctx.client,ctx.channel):ctx.client.removeChannel(ctx.channel));
+ ctx.channel=(globalThis.QwizRoomEvents?.channel(ctx.client,code,ctx.room?.room_id,ctx.mode==='studio'?'host':'player')??ctx.client.channel('org-next-'+code,{config:{broadcast:{ack:false}}}))
  .on('broadcast',{event:'phase'},()=>{if(current())scheduleRefresh(350+Math.floor(Math.random()*850))})
  .on('broadcast',{event:'team'},message=>{
   if(!current())return;
