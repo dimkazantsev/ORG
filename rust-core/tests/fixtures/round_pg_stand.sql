@@ -910,3 +910,23 @@ END
 $events$;
 CREATE OR REPLACE TRIGGER geo_linked_room_event AFTER UPDATE OF card,generation,accepting,paused,deadline_us ON qwiz_geo_stand.rooms
 FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.geo_linked_room_event_trigger();
+
+
+-- One short-lived, revocable projector credential for an ordinary-owned room.
+-- Store only its digest. The host's authenticated session stays on the host.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.projector_tickets(
+ room uuid PRIMARY KEY REFERENCES qwiz_round_stand.display(room) ON DELETE CASCADE,
+ digest bytea NOT NULL UNIQUE CHECK(octet_length(digest)=32),
+ issuer text NOT NULL,session_id text NOT NULL,expires_at timestamptz NOT NULL
+);
+CREATE OR REPLACE FUNCTION qwiz_round_stand.revoke_hidden_projector()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $events$
+BEGIN
+ IF NOT NEW.show_projector OR OLD.owner_id IS DISTINCT FROM NEW.owner_id THEN
+  DELETE FROM qwiz_round_stand.projector_tickets WHERE room=NEW.room;
+ END IF;
+ RETURN NULL;
+END
+$events$;
+CREATE OR REPLACE TRIGGER revoke_hidden_projector AFTER UPDATE OF show_projector,owner_id
+ON qwiz_round_stand.display FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.revoke_hidden_projector();
