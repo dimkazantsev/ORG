@@ -3034,6 +3034,15 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
             let row=db.query_one("SELECT settled_us IS NULL,(SELECT count(slot) FROM qwiz_round_stand.roulette_members WHERE room=b.room),(SELECT count(*) FROM qwiz_geo_stand.card_exclusions WHERE room=$2) FROM qwiz_round_stand.roulette_runs b WHERE room=$1::text::uuid",&[&room,&stamp]).unwrap();
             assert!(row.get::<_,bool>(0));assert_eq!(row.get::<_,i64>(1),2);assert_eq!(row.get::<_,i64>(2),0);
             db.execute("INSERT INTO qwiz_geo_stand.import_player_alias SELECT $1,13,public_id FROM qwiz_round_stand.player_display WHERE room=$2::text::uuid AND id=3",&[&stamp,&room]).unwrap();
+            // An inactive room is not proof that its target card has never
+            // started. Reject active, already reached and already passed cards.
+            for (geo_card,accepting) in [(2_i32,true),(2,false),(3,false)] {
+                db.execute("UPDATE qwiz_geo_stand.rooms SET card=$2,accepting=$3 WHERE id=$1",&[&stamp,&geo_card,&accepting]).unwrap();
+                assert_eq!(pick(Some(2),1,5).0,409);
+                let rollback=db.query_one("SELECT settled_us IS NULL,(SELECT count(slot) FROM qwiz_round_stand.roulette_members WHERE room=b.room),(SELECT count(*) FROM qwiz_geo_stand.card_exclusions WHERE room=$2) FROM qwiz_round_stand.roulette_runs b WHERE room=$1::text::uuid",&[&room,&stamp]).unwrap();
+                assert_eq!((rollback.get::<_,bool>(0),rollback.get::<_,i64>(1),rollback.get::<_,i64>(2)),(true,2,0));
+            }
+            db.execute("UPDATE qwiz_geo_stand.rooms SET card=1,accepting=false WHERE id=$1",&[&stamp]).unwrap();
             assert_eq!(pick(Some(2),1,5).0,200);
         }else if timeout{
             assert_eq!(pick(Some(1),1,1).0,200);
