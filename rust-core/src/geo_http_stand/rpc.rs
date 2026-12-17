@@ -34,6 +34,9 @@ struct Control {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BonusVote {p_room:String,p_choice:String}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SecretSubmit {
     p_room:String,
     p_answer:Vec<String>,
@@ -98,6 +101,12 @@ pub(super) async fn handle(
         let p:Projection=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
         if p.p_code.len()!=8||!p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')){return failure(Problem::Input)}
         return queue(&g,Call::SecretRead{code:p.p_code,arcade:method=="qwiz_party_arcade_read"},identity).await;
+    }
+    if method=="qwiz_vote_boost"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:BonusVote=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room)||p.p_choice.len()>32{return failure(Problem::Input)}
+        return queue(&g,Call::BonusVote{room:p.p_room,choice:p.p_choice},Some(identity)).await;
     }
     if method=="qwiz_secret_code_submit"{
         let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
