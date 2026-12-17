@@ -156,6 +156,7 @@ WHERE t.room=$1::text::uuid ORDER BY td.name,td.position
 pub(crate) struct Boundary {
  card:Statement,active:Statement,question:Statement,players:Statement,teams:Statement,metrics:Statement,
  secret:crate::secret_pg_stand::Lifecycle,
+ blitz:crate::blitz_lifecycle::Lifecycle,
  finish_allowed:Statement,close_run:Statement,clear_activity:Statement,set_activity:Statement,activate:Statement,
  round_save:Statement,final_save:Statement,stats:Statement,countdown:Statement,finish:Statement,
 }
@@ -164,6 +165,7 @@ impl Boundary {
   Ok(Self{
    card:db.prepare(CARD)?,active:db.prepare(ACTIVE)?,question:db.prepare(QUESTION)?,
    secret:crate::secret_pg_stand::Lifecycle::attach(db)?,
+   blitz:crate::blitz_lifecycle::Lifecycle::attach(db)?,
    finish_allowed:db.prepare(FINISH_ALLOWED)?,
    close_run:db.prepare("UPDATE qwiz_round_stand.ordinary_runs v SET closed_us=greatest(v.started_us,least($3,coalesce(r.deadline_us,$3))) FROM qwiz_round_stand.rooms r WHERE r.id=v.room AND v.room=$1::text::uuid AND v.question_index=$2 AND v.closed_us IS NULL")?,
    clear_activity:db.prepare("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid")?,
@@ -220,9 +222,7 @@ impl Boundary {
    (c,false)
   }};
   let card:i32=c.get(0);let total:i32=c.get(4);
-  // Blitz writes are admitted only on a prepared stand visit. Until its
-  // settlement is wired, neither worker nor host may skip that card.
-  if passive && c.get::<_,&str>(10)=="blitz" {return Ok(Step::Parked)}
+  if passive && c.get::<_,&str>(10)=="blitz" {return self.blitz.advance(tx,room,card,now)}
   if passive && c.get::<_,&str>(10)=="secret" {
    if let Some(step)=self.secret.advance(tx,room,card,now)? {return Ok(step)}
   }
@@ -236,7 +236,7 @@ impl Boundary {
    let q:Value=row.get(0);
    if !basic(&q)||q["round_index"].as_i64()!=Some(i64::from(next_card)){return Ok(Step::Parked)}
    Some((i,q))
-  }else if (next_kind=="finale"&&index.checked_add(1)==Some(total))||passive_seconds(next_kind).is_some()||next_kind=="secret"{None}
+  }else if (next_kind=="finale"&&index.checked_add(1)==Some(total))||passive_seconds(next_kind).is_some()||matches!(next_kind,"secret"|"blitz"){None}
   else{return Ok(Step::Parked)};
   if !passive && (phase=="intermission") != c.get::<_,bool>(9){return Ok(Step::Parked)}
   if phase=="result"{
@@ -247,6 +247,12 @@ impl Boundary {
    tx.execute(&self.round_save,&[&room,&card,&payload,&metrics])?;
    tx.execute(&self.stats,&[&room,&(now+i64::from(duration)*1_000_000)])?;
    return Ok(Step::RoundStats)
+  }
+  if next_kind=="blitz" {
+   if !self.blitz.admit(tx,room,next_card)? {return Ok(Step::Parked)}
+   tx.execute(&self.set_activity,&[&room,&next_card,&next_kind])?;
+   tx.execute(&self.activate,&[&room,&(now+10_000_000)])?;
+   return Ok(Step::Activity)
   }
   if next_kind=="secret" {
    if !self.secret.enter(tx,room,next_card)? {return Ok(Step::Parked)}

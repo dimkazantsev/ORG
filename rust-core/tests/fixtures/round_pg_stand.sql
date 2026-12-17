@@ -330,3 +330,18 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_decisions(
 
 ALTER TABLE qwiz_round_stand.blitz_runs ADD COLUMN IF NOT EXISTS media_url text NOT NULL DEFAULT '';
 ALTER TABLE qwiz_round_stand.blitz_runs ADD COLUMN IF NOT EXISTS explanation text;
+
+-- Prepared stand input; no live question bank/import is routed here yet.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_config(
+ room uuid PRIMARY KEY,card int NOT NULL,duration_seconds int NOT NULL CHECK(duration_seconds BETWEEN 5 AND 2147480000),
+ prompt text NOT NULL, options text[] NOT NULL CHECK(cardinality(options)=4 AND array_position(options,NULL) IS NULL),
+ option_order int[] NOT NULL CHECK(cardinality(option_order)=4 AND option_order @> ARRAY[0,1,2,3]),
+ correct int NOT NULL CHECK(correct BETWEEN 0 AND 3),media_url text NOT NULL DEFAULT '',explanation text,
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_captains(
+ room uuid NOT NULL,team bigint NOT NULL,player bigint NOT NULL,PRIMARY KEY(room,team),
+ FOREIGN KEY(room) REFERENCES qwiz_round_stand.blitz_config(room),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id),
+ FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id)
+);
