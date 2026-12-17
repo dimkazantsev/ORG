@@ -1,3 +1,20 @@
+# Current checkpoint: Captain Duel private recovery and prepared timeline launch
+
+Resumed PR #276 head 5a94c70525ef988cfd5b5fecc4f24cbe4e8b81d6. Searched available Dot history; no later verified implementation found. Previous 19 HTTP/PG tests and one clock test passed at 6a852efb. Current QA 49994770338 contract passed but HTTP failed: job 154106796039, 19 passed / 1 failed. Exact failure is PostgreSQL foreign key ordinary_cards_room_fkey (prepared Captain fixture missing rewind_rooms binding), before any Captain HTTP assertion. Do not describe previous Captain integration test as successful yet.
+
+## Implemented this slice
+- 5a39763e9be8ffff0a8f74c705fe04c5c1fec630: Captain read-only single snapshot via existing qwiz_party_arcade_read with legacy extra.kind=memory, 12 private tile projections for the assigned captain only, open/matched icons, expired mismatch hidden without writes, public/team spectator progress, own team wallet and role. No deck is sent to spectators/host/projector. Extended existing HTTP test with reconnect reads, two independent decks, observer privacy, expiry, completion and disabled projector. Current dispatch adds one failed Captain lookup for non-Captain modes; unify mode dispatch later. Active team points are pairs*10, full completion-speed scoring and awards still pending.
+- 67cf39af61ed37185d657ad3bfac119939177605: add missing rewind_rooms binding to failing test fixture before inserting ordinary_cards. Intermediate push QA 49995338044 contract succeeded; HTTP cancelled by next push, so correction not yet verified.
+- 049408c46b79ff0ac48563698d4ede680cc06449: native Captain timeline entry after ordinary round results, 10s intro, prepared duration/config, explicit elected captain or earliest joined eligible fallback, independent shuffled six pairs per selected captain in one SQL insert, generation-scoped run, deadline and role-compatible state projection. Added actual timeline HTTP/PG test verifying intro, automatic launch, selected/fallback captains, valid private decks, spectator and no skip. No settlement yet; worker/host park launched Captain card intentionally. One visit per room retained pending generation-aware client protocol. Push QA 49995545549 pending at inspection. No new benchmark or load measurements.
+- Rust Development Studio, UI/UX Design Studio (director, multiplayer screens, visual regression) and Software Engineering Studio (director, auth, CI, incremental, locks) instructions applied. Only rust-core source/fixtures/tests/checkpoint modified; no HTML/CSS/JS/media. No real screenshots/device test, no native production release.
+
+## Resume here
+1. Verify final head CI. Specifically captain_flip_persists_private_board_and_rejects_stale_or_foreign_requests, captain_timeline_launch_freezes_captains_and_deals_private_pairs and memory_durable_tests. Repair exact failures without disabling tests. Do not repeat completed read and launch code.
+2. Implement Captain atomic settlement using existing captain_score/rank_teams, legacy ranking/reward rules and shared bonus authority. Freeze team roster and rating/bonus settings at launch; all captains finished triggers worker wake; timeout and host Next semantics, rollback and restart tests, public rank/awards and per-player stats. Remove park only when verified. Keep private board separation.
+3. Complete outstanding Blitz statistics/nonzero resource intercept/tie/no-target, Secret Code Next/pause/Finish and autonomous fog eligibility rearm. Unify arcade dispatch and measure it; then Noise/Tug, Roulette, remaining modes, multi-card generation identity, import/lobby/media, client/WebSocket. Sustained 100-client staging load, visual/physical-device parity, native Rust hosting and actual release remain open. Draft PR #276 unmerged.
+
+---
+
 # Current checkpoint: measured faster native timer, Blitz bonus parity, Captain Duel write authority
 
 Resumed actual PR #276 head a91a0b503577745d3490658ee078e312cd0e2015. Checked available Dot history and actual branch; no more recent implementation found at resume. Do not repeat earlier timer optimization or bonus authority.
