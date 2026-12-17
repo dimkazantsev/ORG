@@ -3093,3 +3093,117 @@ async fn noise_prepared(hall:bool){
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn noise_hundred_clients_burst_and_aggregate_benchmark(){
+    use std::sync::Barrier;
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,3000);let attempt=run_sid(stamp,3100);let owner=run_sid(stamp,3200);
+    let code=format!("{:08X}",stamp & 0xffff_ffff);
+    let roles:Vec<_>=(1..=100u32).map(|i|(run_sid(stamp,3300+i),run_sid(stamp,3500+i))).collect();
+    let (r,a,c,ids)=(room.clone(),attempt.clone(),code.clone(),roles.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();let mut tx=db.transaction().unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question) VALUES($1::text::uuid,'intermission','noise-load',0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,'{}')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Noise load',1,$3,true)",&[&r,&c,&owner]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rewind_rooms VALUES($1::text::uuid,true)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title) VALUES($1::text::uuid,1,'noise','Load')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_activity VALUES($1::text::uuid,1,'noise')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.teams(room,id,score) SELECT $1::text::uuid,i,0 FROM generate_series(1,10) i",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.team_display SELECT room,id,gen_random_uuid(),id::int,'Team '||id FROM qwiz_round_stand.teams WHERE room=$1::text::uuid",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) SELECT $1::text::uuid,i,(i-1)/10+1,true FROM generate_series(1,100) i",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.player_display(room,id,public_id,nickname) SELECT room,id,gen_random_uuid(),'Player '||id FROM qwiz_round_stand.players WHERE room=$1::text::uuid",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.noise_attempts(id,room,card,generation,mode,seconds,started_us) VALUES($1::text::uuid,$2::text::uuid,1,'noise-load','devices',5,(extract(epoch FROM clock_timestamp())*1000000)::bigint)",&[&a,&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.noise_teams SELECT $1::text::uuid,(id-1)::int,id FROM qwiz_round_stand.teams WHERE room=$2::text::uuid",&[&a,&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.noise_members SELECT $1::text::uuid,id,team FROM qwiz_round_stand.players WHERE room=$2::text::uuid",&[&a,&r]).unwrap();
+        for (i,(sub,sid)) in ids.iter().enumerate(){
+            tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,$3)",&[&r,sub,&((i+1) as i64)]).unwrap();
+        }
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,8).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        // Three synchronized 100-client read bursts and one measurement
+        // submission burst. New TCP connection for every attempt; explicitly
+        // count backpressure retries rather than hiding them.
+        for wave in 0..4{
+            let submit=wave==3;
+            let gate=Barrier::new(tokens.len()+1);
+            let results=std::thread::scope(|s|{
+                let mut handles=Vec::new();
+                for token in &tokens{
+                    let g=&gate;let a=&attempt;let c=&code;
+                    handles.push(s.spawn(move||{
+                        g.wait();
+                        let start=Instant::now();let mut busy=0;
+                        loop{
+                            let (status,_,value)=if submit{
+                                rpc_wire(addr,"qwiz_noise_submit",Some(token),&[],json!({"p_attempt":a,"p_slot":0,"p_quiet":20,"p_observed":25}))
+                            }else{
+                                rpc_wire(addr,"qwiz_noise_snapshot",Some(token),&[],json!({"p_code":c}))
+                            };
+                            if status==503&&busy<12{
+                                busy+=1;std::thread::sleep(Duration::from_millis(25));continue;
+                            }
+                            assert_eq!(status,200);
+                            if submit{assert_eq!(value,true);}else{assert_eq!(value["attempt"],a.as_str());}
+                            return (start.elapsed().as_micros(),busy);
+                        }
+                    }));
+                }
+                if submit{
+                    db.execute("UPDATE qwiz_round_stand.noise_attempts SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-25100000 WHERE id=$1::text::uuid",&[&attempt]).unwrap();
+                }
+                gate.wait();
+                handles.into_iter().map(|h|h.join().unwrap()).collect::<Vec<_>>()
+            });
+            let mut times:Vec<_>=results.iter().map(|r|r.0).collect();times.sort_unstable();
+            let retries:u32=results.iter().map(|r|r.1).sum();
+            println!("NOISE_100_CLIENT_BURST wave={wave} submit={submit} clients=100 accepted=100 busy_retries={retries} p50_us={} p95_us={} max_us={}",times[49],times[94],times[99]);
+        }
+        assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.noise_results WHERE attempt=$1::text::uuid",&[&attempt]).unwrap().get::<_,i64>(0),100);
+        // Same connection, prepared statements, alternating order, 10 warmups,
+        // 100 measured observations. SQL oracle is the former correlated path.
+        let old=db.prepare(r#"
+            SELECT d.public_id::text,d.name,t.slot,count(m.player),
+             (SELECT count(*) FROM qwiz_round_stand.noise_results z WHERE (z.attempt,z.team)=(t.attempt,t.team)),
+             (SELECT coalesce(sum(z.quiet),0)::bigint FROM qwiz_round_stand.noise_results z WHERE (z.attempt,z.team)=(t.attempt,t.team))
+            FROM qwiz_round_stand.noise_attempts a JOIN qwiz_round_stand.noise_teams t ON t.attempt=a.id
+            JOIN qwiz_round_stand.team_display d ON (d.room,d.id)=(a.room,t.team)
+            LEFT JOIN qwiz_round_stand.noise_members m ON (m.attempt,m.team)=(t.attempt,t.team)
+            WHERE a.id=$1::text::uuid GROUP BY d.public_id,d.name,t.slot,t.attempt,t.team ORDER BY t.slot
+        "#).unwrap();
+        let new=db.prepare("SELECT * FROM qwiz_round_stand.noise_totals($1::text::uuid) ORDER BY slot").unwrap();
+        let mut times:[Vec<u128>;2]=Default::default();
+        for i in 0..110{
+            let mut observed=Vec::new();
+            for j in [i%2,1-i%2]{
+                let at=Instant::now();
+                let rows=db.query(if j==0{&old}else{&new},&[&attempt]).unwrap();
+                let us=at.elapsed().as_micros();
+                let normalized:Vec<_>=rows.iter().map(|r|(r.get::<_,String>(0),r.get::<_,String>(1),r.get::<_,i32>(2),r.get::<_,i64>(3),r.get::<_,i64>(4),r.get::<_,i64>(5))).collect();
+                assert_eq!(normalized.len(),10);
+                assert!(normalized.iter().all(|r|r.3==10&&r.4==10&&r.5==200));
+                observed.push(normalized);
+                if i>=10{times[j].push(us);}
+            }
+            assert_eq!(observed[0],observed[1]);
+        }
+        for t in &mut times{t.sort_unstable();}
+        println!("NOISE_AGG_COMPARE samples=100 members=100 teams=10 old_p50_us={} old_p95_us={} new_p50_us={} new_p95_us={}",times[0][49],times[0][94],times[1][49],times[1][94]);
+        db.execute("UPDATE qwiz_round_stand.noise_attempts SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-31000000 WHERE id=$1::text::uuid",&[&attempt]).unwrap();
+        let (status,_,result)=rpc_wire(addr,"qwiz_noise_snapshot",None,&[],json!({"p_code":code}));
+        assert_eq!(status,200);
+        assert!(result["rating"].as_array().unwrap().iter().all(|t|t["score"].as_f64()==Some(80.0)&&t["valid"]==10));
+        db.execute("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid",&[&room]).unwrap();
+        db.execute("UPDATE qwiz_round_stand.rooms SET phase='finished',deadline_us=NULL WHERE id=$1::text::uuid",&[&room]).unwrap();
+    }).await.unwrap();
+    stop.send(()).unwrap();server.await.unwrap().unwrap();
+}
