@@ -20,7 +20,7 @@ use std::{
     future::Future,
     io,
     net::{Ipv4Addr, SocketAddr},
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc, Mutex, atomic::{AtomicU64,Ordering}},
     thread,
     time::{Duration, Instant},
 };
@@ -186,6 +186,7 @@ fn start_workers(
     mut cfg: Config,
     workers: usize,
     queue_slots: usize,
+    started_reads:Option<Arc<AtomicU64>>,
 ) -> Result<mpsc::SyncSender<Job>, StartError> {
     if !(1..=8).contains(&workers)
         || !(1..=80).contains(&queue_slots)
@@ -203,6 +204,7 @@ fn start_workers(
         let cfg = cfg.clone();
         let rx = rx.clone();
         let ready = ready.clone();
+        let started_reads=started_reads.clone();
         thread::Builder::new()
             .name("qwiz-local-pg".into())
             .spawn(move || {
@@ -234,6 +236,7 @@ fn start_workers(
                         let _ = job.done.send(Err(Problem::Busy));
                         continue;
                     }
+                    if let Some(count)=&started_reads{count.fetch_add(1,Ordering::Relaxed);}
                     let r = dispatch(&mut api, job.identity.as_ref(), job.call);
                     // Disconnecting the HTTP client does not undo a committed answer.
                     let _ = job.done.send(r);
@@ -512,12 +515,21 @@ async fn answer(State(g): State<Gate>, r: Request) -> Response {
     }
     queue(&g, Call::Legacy { input, id }, Some(identity)).await
 }
+/// Local diagnostics; never exposed through an HTTP endpoint.
+#[derive(Clone)]
+pub struct RealtimeDiagnostics{started:Arc<AtomicU64>,slots:Arc<tokio::sync::Semaphore>}
+impl RealtimeDiagnostics{
+    pub fn reads_started(&self)->u64{self.started.load(Ordering::Relaxed)}
+    pub fn available_slots(&self)->usize{self.slots.available_permits()}
+}
 pub struct Bound {
+    diagnostics:RealtimeDiagnostics,
     listener: TcpListener,
     router: Router,
     stop:tokio::sync::watch::Sender<bool>,
 }
 impl Bound {
+    pub fn realtime_diagnostics(&self)->RealtimeDiagnostics{self.diagnostics.clone()}
     pub fn address(&self) -> io::Result<SocketAddr> {
         self.listener.local_addr()
     }
@@ -550,17 +562,19 @@ pub async fn bind_with_queue(
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .await
         .map_err(|_| StartError::Listener)?;
-    let queue = start_workers(cfg.clone(), workers, queue_slots)?;
+    let queue = start_workers(cfg.clone(), workers, queue_slots,None)?;
     // Separate bounded read admission: socket fanout cannot occupy mutation slots.
     let mut event_cfg=cfg.clone();
     event_cfg.application_name(&format!("qwiz-room-read-{}",listener.local_addr().map_err(|_|StartError::Listener)?.port()));
-    let event_queue=start_workers(event_cfg,2,4)?;
+    let started=Arc::new(AtomicU64::new(0));
+    let event_queue=start_workers(event_cfg,2,4,Some(started.clone()))?;
     let (stop,signal)=tokio::sync::watch::channel(false);
     let realtime=realtime::start(cfg,signal,listener.local_addr().map_err(|_|StartError::Listener)?.port())?;
+    let diagnostics=RealtimeDiagnostics{started,slots:realtime.connection_slots()};
     let router = Router::new()
         .route("/stand/geography/answer", post(answer))
         .route("/rest/v1/rpc/{method}", post(rpc::handle))
         .route("/stand/room-events/ws",get(realtime::upgrade))
         .with_state(Gate { verifier, queue, realtime, event_queue });
-    Ok(Bound { listener, router, stop })
+    Ok(Bound { listener, router, stop,diagnostics })
 }
