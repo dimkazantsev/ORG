@@ -1832,18 +1832,28 @@ async fn secret_lifecycle(eligible_bonus:bool) {
         assert_eq!(state["mine"]["credits"],1000);
         assert_eq!(state["bonus_pending"],eligible_bonus);
         assert!(arcade(None).2["secret_code"]["my_points"].is_null());
-        let rev=revision();
+        let mut rev=revision();
         let scores=|db:&mut postgres::Client|{
             let r=db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id),ARRAY(SELECT credits FROM qwiz_round_stand.rewind_wallets WHERE room=$1::text::uuid ORDER BY team),(SELECT count(*) FROM qwiz_round_stand.secret_awards WHERE room=$1::text::uuid),(SELECT count(*) FROM qwiz_round_stand.secret_answers WHERE room=$1::text::uuid)",&[&room]).unwrap();
             (r.get::<_,Vec<i32>>(0),r.get::<_,Vec<i32>>(1),r.get::<_,i64>(2),r.get::<_,i64>(3))
         };
         assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
         if eligible_bonus{
-            // Genuine eligibility: preserve the award and park rather than inventing a vote.
+            let vote=|i:usize,choice:&str|rpc_wire(addr,"qwiz_vote_boost",Some(&tokens[i]),&[],json!({"p_room":room,"p_choice":choice}));
             assert_eq!(control(0,"next",&rev).0,409);
+            assert_eq!(arcade(Some(1)).2["vote"]["stage"],"strategy");
+            assert_eq!(arcade(Some(2)).2["vote"]["can_vote"],false);
+            assert_eq!(vote(2,"support").0,403);
+            assert_eq!(vote(1,"headstart").0,400);
+            assert_eq!(vote(1,"support").2["stage"],"strategy");
+            assert_eq!(arcade(Some(1)).2["vote"]["stage"],"option");
+            assert_eq!(vote(1,"time_fog").0,400);
+            assert_eq!(vote(1,"headstart").2["stage"],"option");
+            assert_ne!(vote(1,"headstart").0,200);
+            assert_eq!(next().0,200); // resolve completed vote; persist unique decision
+            assert_eq!(db.query_one("SELECT choice FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,String>(0),"headstart");
             assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
-            assert_eq!(read(0).2["phase"],"intermission");
-            return;
+            rev=revision();
         }
         let barrier=std::sync::Barrier::new(2);
         let outcomes=std::thread::scope(|s|{
@@ -1857,13 +1867,14 @@ async fn secret_lifecycle(eligible_bonus:bool) {
         assert_ne!(submit(Some(1),correct.clone()).0,200);
         assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
         assert_eq!(next().0,200);
+        if eligible_bonus {assert_eq!(scores(&mut db),(vec![52,50],vec![1000,5],3,2));}
         let generation=read(1).2["question_generation"].as_str().unwrap().to_owned();
         assert_eq!(answer(1,&generation,1,0).0,200);
         assert_eq!(answer(2,&generation,1,0).0,200);
         assert_eq!(next().0,200); // stats
         assert_eq!(next().0,200); // finale
         assert_eq!(read(0).2["phase"],"finished");
-        assert_eq!(scores(&mut db),(vec![50,60],vec![1000,5],3,2));
+        assert_eq!(scores(&mut db),(vec![if eligible_bonus{62}else{50},60],vec![1000,5],3,2));
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
 }
