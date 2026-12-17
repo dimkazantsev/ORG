@@ -1728,6 +1728,7 @@ async fn secret_code_lifecycle_settlement_is_atomic_and_bonus_is_not_skipped() {
     secret_lifecycle(Some("teamwork")).await;
     secret_lifecycle(Some("momentum")).await;
     secret_lifecycle(Some("resource_intercept")).await;
+    secret_lifecycle(Some("timeout")).await;
     secret_lifecycle(Some("time_fog")).await;
     secret_lifecycle(Some("blind_zone")).await;
 }
@@ -1871,6 +1872,18 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
             assert_eq!(public["winner_team"],initial["winner_team"]);
             assert_eq!(vote(2,"support").0,403);
             assert_eq!(vote(1,"headstart").0,400);
+            if bonus==Some("timeout"){
+                assert_eq!(vote(1,"support").0,200);
+                // Expire the shared window without an option majority.
+                db.execute("UPDATE qwiz_round_stand.secret_runs SET awarded_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-61000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
+                assert_ne!(vote(1,"headstart").0,200);
+                assert_eq!(next().0,200);
+                let receipt=db.query_one("SELECT choice,target_team,target_round FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap();
+                assert_eq!(receipt.get::<_,Option<String>>(0),None);
+                assert_eq!(receipt.get::<_,Option<i64>>(1),None);
+                assert_eq!(receipt.get::<_,Option<i32>>(2),None);
+                assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
+            }else{
             let selected=bonus.unwrap();
             let strategy=if matches!(selected,"headstart"|"teamwork"|"momentum"){"support"}else{"sabotage"};
             assert_eq!(vote(1,strategy).2["stage"],"strategy");
@@ -1893,6 +1906,7 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
             assert_eq!(next().0,200); // resolve completed vote; persist unique decision
             assert_eq!(db.query_one("SELECT choice FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,String>(0),selected);
             assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
+            }
             rev=revision();
         }
         let barrier=std::sync::Barrier::new(2);
@@ -1925,7 +1939,7 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
             _=>(40,50),
         };
         assert_eq!(scores(&mut db),(vec![winner_base,rival_base],vec![1000,5],3,2));
-        if eligible_bonus {
+        if eligible_bonus && bonus!=Some("timeout") {
             assert!(db.query_one("SELECT applied FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,bool>(0));
             assert_ne!(control(0,"next",&rev).0,200);
             assert_eq!(scores(&mut db),(vec![winner_base,rival_base],vec![1000,5],3,2));
