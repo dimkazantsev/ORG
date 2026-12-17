@@ -39,6 +39,27 @@ try{
   for(const s of [host,player,screen]){
     const p=await page(s);assert.equal(p.head,fixture.head);assert.equal(p.next,fixture.head);assert.deepEqual(p.events,[]);
   }
+  // Hold the event table briefly to queue real authenticated journal reads.
+  // Terminate all waiting clients while both dedicated readers are blocked.
+  await command('read_lock');
+  const waiting=Array.from({length:20},()=>new RawSocket(fixture.ws));
+  await Promise.all(waiting.map(s=>deadline(new Promise((resolve,reject)=>{
+    s.once('error',reject);
+    s.once('open',()=>{
+      s.send(JSON.stringify({room:fixture.room,after:fixture.head,auth:member}),err=>err?reject(err):resolve());
+    });
+  }))));
+  await command('read_blocked');
+  const closed=waiting.map(s=>new Promise(resolve=>s.once('close',resolve)));
+  waiting.forEach(s=>s.terminate());
+  await Promise.all(closed);
+  await command('read_release');
+  const readProbe=open(member,fixture.head);
+  assert.equal((await page(readProbe)).next,fixture.head);
+  readProbe.ws.close();await readProbe.next();
+  console.log(JSON.stringify({command:'cancel_pass'}));
+  await nextLine();
+
   browserTest=await browserRoomEvents(fixture);
   const rolled=await command('rollback');assert.equal(rolled.head,fixture.head);
   const committed=await command('commit');assert.equal(committed.head,fixture.head+1);
