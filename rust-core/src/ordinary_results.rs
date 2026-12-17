@@ -335,7 +335,7 @@ struct GeographyLifecycle {
  admit:Statement,enter:Statement,visit:Statement,roster:Statement,
  members:Statement,decks:Statement,open:Statement,projection:Statement,
  playing:Statement,completion:Statement,close:Statement,award:Statement,
- stats:Statement,deadline:Statement,skip:Statement,
+ stats:Statement,deadline:Statement,skip:Statement,summary:Statement,
 }
 impl GeographyLifecycle {
  fn attach(db:&mut Client)->Result<Self,Error>{
@@ -384,6 +384,25 @@ impl GeographyLifecycle {
     JOIN qwiz_geo_stand.runs r ON (r.room,r.card,r.generation,r.player)=($2,$3,$4,m.geo_player)
     WHERE m.room=$1::text::uuid GROUP BY m.team
    ) UPDATE qwiz_round_stand.teams t SET score=(t.score+v.score)::int FROM totals v WHERE t.room=$1::text::uuid AND t.id=v.team"#)?,
+   summary:db.prepare(r#"WITH people AS (
+    SELECT pd.public_id id,pd.nickname,td.public_id team_id,td.name team_name,m.team,
+      r.score,r.current_index answers,r.correct
+    FROM qwiz_round_stand.geography_timeline_members m
+    JOIN qwiz_geo_stand.runs r ON (r.room,r.card,r.generation,r.player)=($2,$3,$4,m.geo_player)
+    JOIN qwiz_round_stand.player_display pd ON (pd.room,pd.id)=(m.room,m.player)
+    JOIN qwiz_round_stand.team_display td ON (td.room,td.id)=(m.room,m.team)
+    WHERE m.room=$1::text::uuid
+   ), groups AS (
+    SELECT d.public_id id,d.name,d.position,t.score total_score,
+      coalesce(sum(p.score),0) score,coalesce(sum(p.answers),0) answers,coalesce(sum(p.correct),0) correct
+    FROM qwiz_round_stand.teams t JOIN qwiz_round_stand.team_display d ON (d.room,d.id)=(t.room,t.id)
+    LEFT JOIN people p ON p.team=t.id WHERE t.room=$1::text::uuid
+    GROUP BY d.public_id,d.name,d.position,t.score
+   ) INSERT INTO qwiz_round_stand.ordinary_round_results(room,card,payload)
+   SELECT $1::text::uuid,$3,jsonb_build_object('mode','russia_map','team_unit','баллы за вопросы',
+     'player_unit','баллы за вопросы','metric_unit',NULL,'reward',NULL,
+     'teams',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'score',score,'total_score',total_score,'metric',NULL,'answers',answers,'correct',correct) ORDER BY score DESC,position) FROM groups),'[]'::jsonb),
+     'players',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'nickname',nickname,'team_id',team_id,'team_name',team_name,'score',score,'metric',NULL,'answers',answers,'correct',correct) ORDER BY score DESC,nickname,id) FROM people),'[]'::jsonb))"#)?,
    stats:db.prepare("UPDATE qwiz_round_stand.geography_timeline SET stage='stats' WHERE room=$1::text::uuid AND stage='playing'")?,
    deadline:db.prepare("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid")?,
    skip:db.prepare(r#"UPDATE qwiz_geo_stand.runs n SET current_index=current_index+1,updated_us=$4
@@ -448,6 +467,7 @@ impl GeographyLifecycle {
   // commits. Transfer only this visit's points, exactly once with its stage.
   if tx.execute(&self.close,&[&geo,&card,&generation])?!=1{return Err(Error::Conflict)}
   tx.execute(&self.award,&[&room,&geo,&card,&generation])?;
+  if tx.execute(&self.summary,&[&room,&geo,&card,&generation])?!=1{return Err(Error::Conflict)}
   if tx.execute(&self.stats,&[&room])?!=1{return Err(Error::Conflict)}
   tx.execute(&self.projection,&[&geo,&"",&title,&count])?;
   tx.execute(&self.deadline,&[&room,&(now+i64::from(v.get::<_,i32>(12))*1_000_000)])?;
