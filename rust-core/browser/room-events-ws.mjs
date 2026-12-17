@@ -68,6 +68,16 @@ try{
     assert.deepEqual(p.events,[{seq:committed.head,source:'ordinary',kind:'state_changed'}]);
   }
   await browserTest.committed();
+  const browserBurst=await command('browser_burst');
+  assert.equal(browserBurst.head,committed.head+64);
+  for(const s of [host,player,screen]){
+    const p1=await page(s),p2=await page(s);
+    assert.equal(p1.events.length,32);assert.equal(p2.events.length,32);
+    assert.equal(p1.more,true);assert.equal(p2.more,false);assert.equal(p2.next,browserBurst.head);
+  }
+  const reads=await browserTest.burst();
+  console.log(JSON.stringify({command:'browser_budget_pass',events:64,reads}));
+  await nextLine();
   await browserTest.disconnect();
   player.ws.close();
   const later=await command('commit');
@@ -76,7 +86,7 @@ try{
   console.log(JSON.stringify({command:'browser_pass'}));
   await nextLine();
   assert.equal((await page(screen)).next,later.head);
-  const replay=open(member,committed.head);
+  const replay=open(member,browserBurst.head);
   assert.equal((await page(replay)).next,later.head);
   // Concurrent connections all recover from the same retained cursor.
   const burst=Array.from({length:12},()=>open(member,later.head));
