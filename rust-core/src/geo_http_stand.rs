@@ -47,6 +47,8 @@ enum Call {
     RoulettePick {room:String,card:i32,slot:i32},
     NoiseRead {code:String},
     RoomEvents {room:String,after:i64},
+    ProjectorTicket {room:String},
+    ProjectorEvents {room:String,ticket:[u8;32],after:i64},
     NoiseClaim {attempt:String,instance:String},
     NoiseSubmit {attempt:String,slot:i32,quiet:i32,observed:i32,instance:Option<String>},
     SecretRead {code:String,arcade:bool},
@@ -276,6 +278,9 @@ fn dispatch(
             tag: None,
         });
     }
+    if let Call::ProjectorEvents {ref room,ref ticket,after}=call{
+        return Ok(Reply{value:api.projector_events_rpc(room,ticket,after)?,replayed:None,tag:None});
+    }
     let who = identity.ok_or(Problem::Token)?;
     if jwt::clock().is_none_or(|t| t >= who.exp) {
         return Err(Problem::Token);
@@ -283,6 +288,8 @@ fn dispatch(
     let ok = match call {
         Call::NoiseRead{..}=>unreachable!("handled before auth"),
         Call::RoomEvents{room,after}=>return Ok(Reply{value:api.room_events_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,after)?,replayed:None,tag:None}),
+        Call::ProjectorTicket{room}=>return Ok(Reply{value:api.projector_ticket_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room)?,replayed:None,tag:None}),
+        Call::ProjectorEvents{..}=>unreachable!("handled before member authentication"),
         Call::NoiseClaim{attempt,instance}=>return Ok(Reply{value:api.noise_claim_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&attempt,&instance)?,replayed:None,tag:None}),
         Call::NoiseSubmit{attempt,slot,quiet,observed,instance}=>return Ok(Reply{value:api.noise_submit_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&attempt,slot,quiet,observed,instance.as_deref())?,replayed:None,tag:None}),
         Call::RoulettePick{room,card,slot}=>return Ok(Reply{value:api.roulette_pick_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,card,slot)?,replayed:None,tag:None}),
