@@ -215,3 +215,21 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.secret_awards(
  FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.secret_runs(room,card),
  FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
 );
+
+ALTER TABLE qwiz_round_stand.secret_config ADD COLUMN IF NOT EXISTS bonus_vote_seconds int NOT NULL DEFAULT 60 CHECK(bonus_vote_seconds BETWEEN 2 AND 2147480000);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.secret_ballots(
+ room uuid NOT NULL, card int NOT NULL, player bigint NOT NULL,
+ phase text NOT NULL CHECK(phase IN ('strategy','option')),
+ choice text NOT NULL CHECK((phase='strategy' AND choice IN ('support','sabotage')) OR
+ (phase='option' AND choice IN ('headstart','teamwork','momentum','time_fog','blind_zone','resource_intercept'))),
+ PRIMARY KEY(room,card,player,phase),
+ FOREIGN KEY(room,card,player) REFERENCES qwiz_round_stand.secret_members(room,card,player)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.secret_boost_decisions(
+ room uuid NOT NULL,card int NOT NULL,choice text,target_team bigint,target_round int,
+ applied bool NOT NULL DEFAULT false,
+ PRIMARY KEY(room,card), FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.secret_runs(room,card),
+ FOREIGN KEY(room,target_team) REFERENCES qwiz_round_stand.teams(room,id),
+ CHECK((choice IS NULL AND target_team IS NULL AND target_round IS NULL) OR
+ (choice IS NOT NULL AND target_team IS NOT NULL AND target_round IS NOT NULL))
+);
