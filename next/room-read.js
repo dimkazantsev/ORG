@@ -111,10 +111,85 @@
   return p.next===cursor+p.events.length&&p.more===(p.next<p.head)
    &&p.events.every((e,i)=>e?.seq===cursor+i+1&&e.kind==='state_changed'&&['ordinary','geography'].includes(e.source));
  }
+ // Offer only to the actual same-origin audience window. The popup keeps
+ // opener=null; credentials are returned exclusively over a transferred port.
+ function projectorHost({target,code,room,issue,current}){
+  if(!endpoint(root.QwizRustRealtime)||!root.MessageChannel||!target||!uuid.test(room||''))return ()=>{};
+  const origin=root.location.origin;
+  let closed=false,port=null,busy=false,last=0,serial=0,timer;
+  const active=()=>!closed&&!target.closed&&current();
+  function release(){serial++;port?.close();port=null;busy=false;}
+  function stop(){if(closed)return;closed=true;clearInterval(timer);root.removeEventListener('message',connect);release();}
+  function connect(e){
+   if(!active()||e.origin!==origin||e.source!==target||e.data?.type!=='qwiz-projector-connect'||e.data.code!==code||e.ports.length!==1)return;
+   release();const p=port=e.ports[0],epoch=serial;
+   p.onmessage=async ev=>{
+    if(!active()||port!==p||epoch!==serial||ev.data?.type!=='ticket'||!safe(ev.data.id))return;
+    const id=ev.data.id;
+    if(busy||Date.now()-last<1000){p.postMessage({id,error:true});return;}
+    busy=true;last=Date.now();
+    try{
+     const value=await issue(room);
+     if(!active()||port!==p||epoch!==serial)return;
+     if(value?.room!==room||!/^[0-9a-f]{64}$/.test(value.ticket||'')||!safe(value.expires_at)||value.expires_at<=Date.now()/1000)throw Error('invalid ticket');
+     p.postMessage({id,room,ticket:value.ticket,expires_at:value.expires_at});
+    }catch{if(active()&&port===p&&epoch===serial)p.postMessage({id,error:true});}
+    finally{if(port===p&&epoch===serial)busy=false;}
+   };
+   p.start();
+   p.postMessage({type:'ready'});
+  }
+  function offer(){
+   if(!active()){stop();return;}
+   try{target.postMessage({type:'qwiz-projector-offer',code},origin)}catch{stop()}
+  }
+  root.addEventListener('message',connect);
+  timer=setInterval(offer,1500);offer();
+  return stop;
+ }
+ function projectorReceiver(code){
+  const origin=root.location.origin;
+  let port=null,ready=false,closed=false,pending=null,sequence=0;
+  const clear=()=>{port?.close();port=null;ready=false;};
+  function fail(){
+   const p=pending;pending=null;clear();
+   if(p){clearTimeout(p.timer);p.reject(Error('projector ticket unavailable'))}
+  }
+  function send(){
+   if(!ready||!pending||pending.sent)return;
+   pending.sent=true;port.postMessage({type:'ticket',id:pending.id});
+  }
+  function offer(e){
+   if(closed||port||e.origin!==origin||!e.source||e.source===root||e.data?.type!=='qwiz-projector-offer'||e.data.code!==code)return;
+   const ch=new root.MessageChannel();const p=port=ch.port1;
+   p.onmessage=ev=>{
+    if(port!==p)return;
+    if(ev.data?.type==='ready'){ready=true;send();return;}
+    if(!pending||ev.data?.id!==pending.id)return;
+    if(ev.data.error){fail();return;}
+    const request=pending;pending=null;clearTimeout(request.timer);request.resolve(ev.data);
+   };
+   p.start();
+   try{e.source.postMessage({type:'qwiz-projector-connect',code},origin,[ch.port2]);}catch{fail();}
+  }
+  root.addEventListener('message',offer);
+  return {
+   credential(){
+    if(closed)return Promise.reject(Error('projector channel closed'));
+    if(pending)return pending.promise;
+    let resolve,reject;
+    const promise=new Promise((a,b)=>{resolve=a;reject=b});
+    pending={id:++sequence,promise,resolve,reject,sent:false,timer:setTimeout(fail,4000)};
+    send();return promise;
+   },
+   close(){closed=true;root.removeEventListener('message',offer);fail();}
+  };
+ }
  function channel(client,code,roomId,role){
   const config=root.QwizRustRealtime,url=endpoint(config);
   if(!url||!['player','host','projector'].includes(role)
-   ||(role==='projector'?typeof config.projectorCredential!=='function':!uuid.test(roomId||'')))return client.channel('org-next-'+code,options());
+   ||(role!=='projector'&&!uuid.test(roomId||'')))return client.channel('org-next-'+code,options());
+  const receiver=role==='projector'&&typeof config.projectorCredential!=='function'?projectorReceiver(code):null;
   const handlers=[];
   let status=()=>{},legacy=null,socket=null,closed=false,started=false,generation=0;
   let retry=null,opening=null,attempts=0,cursor=0,room=null;
@@ -154,7 +229,7 @@
    try{
     let identity;
     if(role==='projector'){
-     const p=await config.projectorCredential({code,role});
+     const p=await (receiver?receiver.credential():config.projectorCredential({code,role}));
      if(!uuid.test(p?.room||'')||!/^[0-9a-f]{64}$/.test(p?.ticket||''))throw Error('projector credential unavailable');
      identity={room:p.room,auth:{kind:'projector',ticket:p.ticket}};
     }else{
@@ -193,11 +268,11 @@
    on(type,filter,callback){handlers.push({type,filter,callback});return handle},
    subscribe(callback){status=typeof callback==='function'?callback:()=>{};if(!started&&!closed){started=true;Promise.resolve().then(start)}return handle},
    send(message){return legacy?legacy.send(message):Promise.resolve('ok')},
-   close(){if(closed)return Promise.resolve();closed=true;++generation;clear();dropSocket();dropLegacy();return Promise.resolve()}
+   close(){if(closed)return Promise.resolve();closed=true;++generation;clear();dropSocket();dropLegacy();receiver?.close();return Promise.resolve()}
   };
   native.add(handle);
   return handle;
  }
  function remove(client,handle){return native.has(handle)?handle.close():client?.removeChannel?.(handle)}
- root.QwizRoomEvents={channel,remove};
+ root.QwizRoomEvents={channel,remove,projectorHost};
 })(globalThis);
