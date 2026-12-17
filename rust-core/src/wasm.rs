@@ -100,3 +100,45 @@ pub extern "C" fn qwiz_capture_diagnostic(index:usize)->u32{
 pub extern "C" fn qwiz_capture_invalidate(now:f64){
     CAPTURE.with(|c|{if let Some(c)=c.borrow_mut().as_mut(){c.invalidate(now)}});
 }
+
+
+// A public schedule is independent of capture and has no server authority.
+// The team identifiers remain in JS; Rust receives only their unique count.
+use crate::{Mode,Phase,Schedule};
+thread_local! {
+    static CLOCK: RefCell<Option<Schedule>> = const { RefCell::new(None) };
+}
+#[no_mangle]
+pub extern "C" fn qwiz_noise_clock_init(start:f64,mode:u32,teams:usize,seconds:f64,settle:f64)->u32{
+    let ids=["0","1","2","3","4","5","6","7","8","9","10","11","12","13","14"];
+    let candidate=if teams<=ids.len()&&mode<=1&&start.is_finite()&&start.fract()==0.0&&start.abs()<9_007_199_250_000_000.0{
+        crate::timeline(start,if mode==0{Mode::Devices}else{Mode::Hall},&ids[..teams],seconds,settle)
+    }else{None};
+    if let Some(s)=candidate.as_ref(){
+        FRAME.with(|f|{
+            let mut f=f.borrow_mut();
+            f[..6].copy_from_slice(&[s.permission,s.calibration,s.measurement,s.settle,s.results,s.done]);
+            for slot in &s.slots{
+                let i=6+slot.index*3;
+                f[i..i+3].copy_from_slice(&[slot.start,slot.end,f64::from(slot.expected)]);
+            }
+        });
+    }
+    let ok=candidate.is_some();
+    CLOCK.with(|c|*c.borrow_mut()=candidate);
+    u32::from(ok)
+}
+// Low four bits: phase. Remaining bits: 0 for no slot, index+1 otherwise.
+// End timestamp is returned in the first f64 of the shared frame buffer.
+#[no_mangle]
+pub extern "C" fn qwiz_noise_clock_phase(now:f64)->u32{
+    CLOCK.with(|c|{
+        let c=c.borrow();
+        let Some(s)=c.as_ref()else{return u32::MAX};
+        let (p,end,slot)=crate::phase_at(s,now);
+        FRAME.with(|f|f.borrow_mut()[0]=end);
+        let p=match p{Phase::Waiting=>0,Phase::Rules=>1,Phase::Permission=>2,Phase::Calibration=>3,
+            Phase::Change=>4,Phase::Measure=>5,Phase::Settle=>6,Phase::Results=>7,Phase::Done=>8};
+        p|((slot.map_or(0,|i|i+1) as u32)<<4)
+    })
+}

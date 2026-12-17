@@ -175,7 +175,7 @@ globalThis.QwizNoiseRound=(()=>{
   }finally{clearTimeout(timer);}
  }
  function serverNow(v){return v.preview?Date.parse(v.snapshot.now):Date.now()+v.offset;}
- function phase(v){return QwizNoiseScore.phaseAt(v.schedule,serverNow(v));}
+ function phase(v){return v.clock?v.clock.phaseAt(serverNow(v)):QwizNoiseScore.phaseAt(v.schedule,serverNow(v));}
  function resetMeter(v){
   v.levels=[];v.lastSignalAt=0;for(const bar of v.bars){bar.style.setProperty('--level',.035);bar.classList.remove('is-loud');}
   text(v.threshold,'—');text(v.live,'Ожидаем сигнал микрофона');
@@ -221,12 +221,13 @@ globalThis.QwizNoiseRound=(()=>{
     if(Number.isFinite(offset)&&(fresh||Date.now()+v.offset<(v.schedule?.calibration??Infinity)&&rtt<v.bestRtt)){v.offset=offset;v.bestRtt=rtt;}
     if(!v.snapshot||v.snapshot.attempt!==data.attempt||v.snapshot.start!==data.start){
      if(v.snapshot){v.scene=null;v.mic?.destroy();v.mic=null;v.micState='off';v.sent.clear();v.pending.clear();v.nextSend.clear();v.firstSend.clear();v.boundary=null;v.claimed=false;v.note='';v.lastPhase=null;v.ranking=undefined;resetMeter(v);}
-     v.schedule=QwizNoiseScore.timeline(Date.parse(data.start),data.mode,data.teams.map(t=>t.id),data.seconds,data.settle_ms);
-     // Trusted opt-in only. The compiled module is shared with the worklet,
-     // but every capture owns an independent WASM instance and measurement.
+     // Trusted opt-in only. Clock and capture have independent instances,
+     // and the same compiled module is shared with the audio worklet.
      const config=globalThis.QwizRustClient;
-     v.capture=QwizNoiseCapture.create(v.schedule,QwizNoiseScore,
-      !v.preview&&config?.enabled===true?config.noiseModule:null);
+     const module=!v.preview&&config?.enabled===true?config.noiseModule:null;
+     v.clock=QwizNoiseScore.createClock(Date.parse(data.start),data.mode,data.teams.map(t=>t.id),data.seconds,data.settle_ms,module);
+     v.schedule=v.clock.schedule;
+     v.capture=QwizNoiseCapture.create(v.schedule,QwizNoiseScore,module);
     }
     v.snapshot=data;v.missing=false;v.lastGood=Date.now();v.failures=0;
     if(data.paused||data.cancelled){v.capture.invalidate(serverNow(v));v.mic?.stop();}

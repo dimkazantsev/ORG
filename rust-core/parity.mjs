@@ -141,3 +141,55 @@ for(let trial=0;trial<120;trial++){
  assert.equal(fresh.diagnostic(0),'Не удалось определить тихий фон');
 }
 console.log(JSON.stringify({clientNoiseCapture:'passed',captureCases,frames,wasmBytes:bytes.length}));
+
+
+// Exercise the actual existing score adapter, including 15-team/120s limits,
+// every phase boundary, independent clocks, legacy fallback and bridge cost.
+const score=new Function(source('noise-score.js')+';return globalThis.QwizNoiseScore')();
+let clockCases=0,phaseCases=0;
+for(const mode of ['hall','devices'])for(const count of [0,1,3,15])for(const seconds of [4.5,5,17.5,120,121,NaN,-Infinity])for(const settle of [undefined,2000,5000,9999]){
+ const ids=Array.from({length:count},(_,i)=>'team-'+i);
+ if(count)ids.push(ids[0]);
+ const start=1700000000000+clockCases*10000000;
+ const reference=score.timeline(start,mode,ids,seconds,settle);
+ const clock=score.createClock(start,mode,ids,seconds,settle,module);
+ assert.equal(clock.rustModule,module);
+ assert.deepEqual(clock.schedule,reference);
+ const boundaries=[start,reference.permission,reference.calibration,reference.measurement,reference.settle,reference.results,reference.done,...reference.slots.flatMap(s=>[s.start,s.end])];
+ for(const at of boundaries)for(const delta of [-1,0,1]){
+  assert.deepEqual(clock.phaseAt(at+delta),score.phaseAt(reference,at+delta));phaseCases++;
+ }
+ for(const at of [-Infinity,Infinity,NaN]){assert.deepEqual(clock.phaseAt(at),score.phaseAt(reference,at));phaseCases++;}
+ clockCases++;
+}
+const ids=Array.from({length:15},(_,i)=>'team-'+i);
+const a=score.createClock(1700000000000,'hall',ids,120,5000,module),b=score.createClock(1700000000100,'devices',ids,5,2000,module);
+assert.notDeepEqual(a.schedule,b.schedule);
+assert.deepEqual(a.phaseAt(a.schedule.done-1),score.phaseAt(a.schedule,a.schedule.done-1));
+assert.deepEqual(b.phaseAt(b.schedule.measurement),score.phaseAt(b.schedule,b.schedule.measurement));
+assert.equal(score.createClock(0,'hall',[...ids,'extra'],5,2000,module).rustModule,undefined);
+assert.equal(score.createClock(0,'hall',ids,5,2000,{}).rustModule,undefined);
+assert.throws(()=>score.createClock(NaN,'hall',ids,5,2000,module),TypeError);
+const maxSchedule=score.timeline(1700000000000,'hall',ids,120,5000);
+const maxLegacy=create(maxSchedule),maxNative=create(maxSchedule,n,module);
+assert.equal(maxNative.rustModule,module);
+for(let i=0;i<15;i++){const at=maxSchedule.calibration+(i+1)*200;for(const c of [maxLegacy,maxNative])c.add({power:.0001,peak:.04},at);}
+for(const slot of maxSchedule.slots){
+ for(let i=0;i<slot.expected;i++){
+  const at=slot.start+(i+1)*200;
+  for(const c of [maxLegacy,maxNative])c.add({power:i%5?.0001:.0004,peak:.04},at);
+ }
+ assert.deepEqual(plain(maxNative.snapshot(slot.index)),plain(maxLegacy.snapshot(slot.index)));
+ assert.deepEqual(plain(maxNative.snapshot(slot.index)),{quiet:480,observed:600});
+}
+function phaseBench(native){
+ let checksum=0;
+ const fn=native?now=>a.phaseAt(now):now=>score.phaseAt(a.schedule,now);
+ const t=performance.now();
+ for(let i=0;i<100000;i++){const p=fn(a.schedule.start+(i*101)%1900000);checksum+=p.end;}
+ return {ms:performance.now()-t,checksum};
+}
+phaseBench(false);phaseBench(true);
+const phaseRuns=[];
+for(let i=0;i<5;i++){const x=phaseBench(i%2===0),y=phaseBench(i%2!==0);assert.equal(x.checksum,y.checksum);phaseRuns.push(i%2===0?{wasm:x.ms,js:y.ms}:{js:x.ms,wasm:y.ms});}
+console.log(JSON.stringify({noiseClock:'passed',clockCases,phaseCases,maxCaptureSlots:15,maxCaptureFrames:9000,wasmBytes:bytes.length,phaseRuns,jsMedianMs:median(phaseRuns.map(x=>x.js)),wasmMedianMs:median(phaseRuns.map(x=>x.wasm))}));
