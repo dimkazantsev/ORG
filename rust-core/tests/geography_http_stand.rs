@@ -3027,6 +3027,8 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
             }
         }
         if unified{tx.execute("INSERT INTO qwiz_round_stand.geography_timeline(room,card,geo_room,duration_seconds,task_count) VALUES($1::text::uuid,2,$2,60,2)",&[&r,&stamp]).unwrap();}
+        if unified{tx.execute("UPDATE qwiz_round_stand.ordinary_cards SET stats_seconds=8 WHERE room=$1::text::uuid AND card=2",&[&r]).unwrap();}
+        if multiple{tx.execute("UPDATE qwiz_round_stand.ordinary_cards SET stats_seconds=10 WHERE room=$1::text::uuid AND card=3",&[&r]).unwrap();}
         if finish_geo||multiple||race_geo{
             // Frozen first-round history accounts for the existing 20 team points.
             tx.execute("INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds,closed_us) VALUES($1::text::uuid,0,'first-visit',0,30,30000000)",&[&r]).unwrap();
@@ -3143,6 +3145,9 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert_eq!(next().0,200);
                 assert_eq!(ordinary(3)["activity"]["type"],"card_intro");
                 assert_eq!(ordinary(3)["activity"]["settings"]["queued_settings"]["arcade_mode"],"russia_map");
+                assert_eq!(ordinary(3)["duration"],10);
+                let ordinary_projector=||rpc_wire(addr,"qwiz_party_projection_read",None,&[],json!({"p_code":code}));
+                let p=ordinary_projector();assert_eq!(p.0,200);assert_eq!(p.2["duration"],10);
                 assert_eq!(geo(1).2,json!({"active":false}));
                 assert_eq!(projector().2,json!({"active":false}));
                 let control=|action:&str,revision:Value|rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[3]),&[],json!({"p_room":room,"p_action":action,"p_revision":revision}));
@@ -3210,6 +3215,8 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 db.execute("INSERT INTO qwiz_geo_stand.saved_geo_decks VALUES($1,2,12,$2)",&[&stamp,&saved]).unwrap();
                 assert_eq!(next().0,200);
                 assert_eq!(ordinary(3)["activity"]["settings"]["arcade_mode"],"russia_map");
+                for i in [1,3]{assert_eq!(ordinary(i)["duration"],60);}
+                let p=ordinary_projector();assert_eq!(p.0,200);assert_eq!(p.2["duration"],60);
                 assert_eq!(geo(0).2,json!({"active":false,"eligible":false}));
                 assert_eq!(geo(2).2,json!({"active":false,"eligible":false}));
                 assert_eq!(geo(1).2["active"],true);
@@ -3382,6 +3389,11 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert_eq!(ordinary(3)["round_results"]["players"].as_array().unwrap().len(),1);
                 assert_eq!(ordinary(3)["round_results"]["players"][0]["score"],if manual_geo{10}else{20});
                 assert_eq!(ordinary(3)["round_results"]["players"][0]["answers"],if manual_geo{1}else{2});
+                assert_eq!(ordinary(3)["duration"],8);
+                let p=ordinary_projector();assert_eq!(p.0,200);assert_eq!(p.2["duration"],8);
+                assert!(p.2["round_results"].get("players").is_none());
+                assert!(p.2["round_results"].get("player_unit").is_none());
+                assert_eq!(p.2["round_results"]["teams"],ordinary(3)["round_results"]["teams"]);
                 assert_eq!(control("pause",ordinary(3)["control_revision"].clone()).0,200);
                 assert_eq!(ordinary(3)["paused"],true);
                 if noise==Some("geography_finish_stats"){
@@ -3399,6 +3411,8 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                     assert_eq!(geo(0).2,json!({"active":false}));
                     assert_eq!(next().0,200);
                     assert_eq!(ordinary(3)["activity"]["settings"]["geo_count"],1);
+                    assert_eq!(ordinary(3)["duration"],45);
+                    assert_eq!(ordinary_projector().2["duration"],45);
                     assert_eq!(projector().2["players"],3);
                     for i in 0..3{assert_eq!(geo(i).2["active"],true);assert_eq!(geo(i).2["total"],1);assert_eq!(geo(i).2["question_seconds"],20);}
                     assert_ne!(read_etag(&geo(1).1),first_tag.as_str());
@@ -3423,6 +3437,9 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                         clock.step(Duration::from_millis(50)).unwrap();
                     }
                     assert_eq!(ordinary(3)["round_results"]["players"].as_array().unwrap().len(),3);
+                    assert_eq!(ordinary(3)["duration"],10);
+                    assert_eq!(ordinary_projector().2["duration"],10);
+                    println!("linked geography wire: intro 10s, play 60/45s, stats 8/10s, aggregate-only projection");
                     assert_eq!(ordinary(3)["round_results"]["players"][0]["score"],10);
                     assert_eq!(db.query_one("SELECT ARRAY(SELECT geo_generation FROM qwiz_round_stand.geography_timeline WHERE room=$1::text::uuid ORDER BY card)",&[&room]).unwrap().get::<_,Vec<i64>>(0),vec![11,12]);
                     assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.geography_timeline_members WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),6);
