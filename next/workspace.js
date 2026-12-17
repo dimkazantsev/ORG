@@ -1684,7 +1684,7 @@ async function launch(forceNew=false){if(launchRequestBusy)return;launchRequestB
  const created=forceNew?await rpc('qwiz_prepare_room_mode',{...args,p_force_new:true}):await rpc('qwiz_prepare_room',args);
  if(!created?.code)throw Error('Сервер не подтвердил создание комнаты. Повторите попытку.');
  msg('launchMessage','Комната '+created.code+(created.reused?' уже подготовлена — открываем существующую, без дубликата.':' создана.')+' Вопросов: '+created.total_questions+'. Пригласите участников и затем начните игру.');
- await loadRooms(true);await selectRoom(created.code);if(audienceWindow&&!audienceWindow.closed){const url=new URL('./presenter.html',location.href);url.searchParams.set('room',created.code);if(state.room?.cinema_control_key)url.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);audienceWindow.location.href=url.toString()}}
+ await loadRooms(true);await selectRoom(created.code);if(audienceWindow&&!audienceWindow.closed){const url=new URL('./presenter.html',location.href);url.searchParams.set('room',created.code);if(state.room?.cinema_control_key)url.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);audienceWindow.location.href=url.toString();bindAudienceRealtime()}}
  catch(e){msg('launchMessage',e.message,true)}finally{launchRequestBusy=false;disable('launchButton',false);disable('restartLaunchButton',false)}}
 let roomEventTimer=null;
 function refreshHostDeadline(s){
@@ -1725,6 +1725,7 @@ function clearHostRoomLink(code){
  history.replaceState(history.state,'',url);
 }
 function showRoomDirectory({deliberate=false}={}){
+ stopAudienceRealtime?.();stopAudienceRealtime=null;
  if(deliberate)clearHostRoomLink(state.roomCode);
  state.roomDirectory=deliberate;state.roomOpen=null;
  if($('hostRanksDialog').open)$('hostRanksDialog').close();
@@ -2362,7 +2363,7 @@ async function repeatFinishedRoom(){
   await loadRooms(true);await selectRoom(created.code);
   if(audienceWindow&&!audienceWindow.closed){
    const url=new URL('./presenter.html',location.href);
-   url.searchParams.set('room',created.code);if(state.room?.cinema_control_key)url.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);audienceWindow.location.href=url.toString();
+   url.searchParams.set('room',created.code);if(state.room?.cinema_control_key)url.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);audienceWindow.location.href=url.toString();bindAudienceRealtime();
   }
   msg('liveMessage',(created.reused?'Пустая комната ': 'Новая игра ')+created.code+(created.reused?' уже была подготовлена; повторная копия не создана.':' подготовлена.')+' Подключите участников по QR-коду и нажмите «Начать».');
  }catch(error){msg('liveMessage','Не удалось повторить игру: '+error.message,true)}
@@ -2421,12 +2422,20 @@ async function control(action){
   if(state.room?.room_id===roomId){roomReadiness(state.room);renderLive(state.room)}
  }
 }
-let audienceWindow=null;
+let audienceWindow=null,stopAudienceRealtime=null;
+function bindAudienceRealtime(){
+ stopAudienceRealtime?.();stopAudienceRealtime=null;
+ const target=audienceWindow,code=state.roomCode,room=state.room?.room_id;
+ if(!target||target.closed||!code||!room||!globalThis.QwizRoomEvents)return;
+ stopAudienceRealtime=QwizRoomEvents.projectorHost({target,code,room,
+  current:()=>audienceWindow===target&&state.roomCode===code&&state.room?.room_id===room&&!!state.db,
+  issue:room=>rpc('qwiz_room_projector_ticket',{p_room:room})});
+}
 function projection(){const u=new URL('./presenter.html',location.href);if(state.roomCode)u.searchParams.set('room',state.roomCode);if(state.room?.cinema_control_key)u.hash='cinema='+encodeURIComponent(state.room.cinema_control_key);
-  try{if(audienceWindow&&!audienceWindow.closed){audienceWindow.location.href=u.toString();audienceWindow.focus();return true}
+  try{if(audienceWindow&&!audienceWindow.closed){audienceWindow.location.href=u.toString();bindAudienceRealtime();audienceWindow.focus();return true}
    audienceWindow=window.open(u.toString(),'qwiz_party_public_screen','width=1280,height=760,resizable=yes,scrollbars=yes');
    if(!audienceWindow){msg('liveMessage','Браузер заблокировал отдельный экран. Разрешите всплывающие окна для КВИЗ-ПРИЗ.',true);return false}
-   audienceWindow.opener=null;return true
+   audienceWindow.opener=null;bindAudienceRealtime();return true
   }catch(e){msg('liveMessage','Не удалось открыть экран аудитории: '+e.message,true);return false}}
 let copyRoomTimer=null,copyRoomSerial=0;
  async function copyRoom(){
@@ -2555,7 +2564,7 @@ function renderInsights(){
  $('topicChart').innerHTML=bar(d.by_topic||[],'topic','Без темы');
  $('questionChart').innerHTML=bar(d.by_question||[],'prompt','Без названия');
 }
-async function signOut(){await state.db.auth.signOut();location.replace('./')}
+async function signOut(){stopAudienceRealtime?.();stopAudienceRealtime=null;await state.db.auth.signOut();location.replace('./')}
 function wire(){
  for(const b of all('#cardPalette [data-card],#arcadePalette [data-card]')){
   // Keep the entire visible title: stripping its first word hid "Карта", "Перетягивание" and "Дуэль".
