@@ -233,3 +233,11 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.secret_boost_decisions(
  CHECK((choice IS NULL AND target_team IS NULL AND target_round IS NULL) OR
  (choice IS NOT NULL AND target_team IS NOT NULL AND target_round IS NOT NULL))
 );
+
+-- Frozen, generation-scoped native bonus projection. Legacy player-level
+-- penalties are untouched; these rows disappear on rewind with the run.
+ALTER TABLE qwiz_round_stand.ordinary_run_members ADD COLUMN IF NOT EXISTS cut_micros bigint CHECK(cut_micros BETWEEN 0 AND 120000000);
+ALTER TABLE qwiz_round_stand.ordinary_run_members ADD COLUMN IF NOT EXISTS blind_indices int[] CHECK(cardinality(blind_indices)=2);
+ALTER TABLE qwiz_round_stand.ordinary_run_members ADD COLUMN IF NOT EXISTS penalty_remaining int CHECK(penalty_remaining BETWEEN 1 AND 3);
+ALTER TABLE qwiz_round_stand.secret_boost_decisions ADD COLUMN IF NOT EXISTS first_question int CHECK(first_question>=0);
+ALTER TABLE qwiz_round_stand.secret_boost_decisions ADD COLUMN IF NOT EXISTS penalty_seed uuid;
