@@ -86,6 +86,23 @@ impl<'a> QuizPenalties<'a> {
     pub fn at(&self, question: u32, awards: &[Applied]) -> Option<Penalty> {
         let i = question as usize;
         let q = self.questions.get(i)?;
+        project(*q, question, awards, |first| {
+            self.eligible_prefix[i + 1] - self.eligible_prefix[first as usize]
+        })
+    }
+}
+
+/// A bounded database projection needs only the four most recent eligible
+/// question indices (including the current question when eligible).
+/// Four distinguishes a spent three-question award from a live one.
+pub fn at_recent(q: Question, question: u32, awards: &[Applied], recent: &[u32]) -> Option<Penalty> {
+    project(q, question, awards, |first| {
+        recent.iter().filter(|&&i| first <= i && i <= question).count()
+    })
+}
+
+fn project(q: Question, question: u32, awards: &[Applied], eligible_since: impl Fn(u32) -> usize) -> Option<Penalty> {
+        let i = question as usize;
         let (chosen, elapsed) = awards
             .iter()
             .filter_map(|a| {
@@ -97,10 +114,10 @@ impl<'a> QuizPenalties<'a> {
                     Kind::TimeFog => i - first + 1,
                     Kind::BlindZone { .. } => {
                         q.eligible_option_count?;
-                        self.eligible_prefix[i + 1] - self.eligible_prefix[first]
+                        eligible_since(a.first_question)
                     }
                 };
-                (elapsed <= 3).then_some((a, elapsed))
+                (1..=3).contains(&elapsed).then_some((a, elapsed))
             })
             .max_by_key(|(a, _)| a.card_position)?;
         let remaining = (4 - elapsed) as u8;
@@ -117,6 +134,29 @@ impl<'a> QuizPenalties<'a> {
                 remaining,
             },
         })
+}
+
+#[cfg(test)]
+mod bounded_projection {
+    use super::*;
+
+    #[test]
+    fn four_recent_indices_match_full_prefix_for_overlaps_and_expiry() {
+        let deck: Vec<_> = (0..80).map(|i| Question::from_fields(
+            Some(if i % 5 < 2 {"text"} else {"single"}), Some(4),
+            Some(31_000_000), None)).collect();
+        let full=QuizPenalties::new(&deck);
+        for question in 0..deck.len() as u32 {
+            let recent:Vec<_>=(0..=question).rev().filter(|&i|deck[i as usize].eligible_option_count.is_some()).take(4).collect();
+            for first in 0..80 {
+                let awards=[
+                    Applied{card_position:1,first_question:first,kind:Kind::BlindZone{seed:123}},
+                    Applied{card_position:2,first_question:first.saturating_add(2),kind:Kind::TimeFog},
+                    Applied{card_position:3,first_question:first.saturating_add(4),kind:Kind::BlindZone{seed:456}},
+                ];
+                assert_eq!(at_recent(deck[question as usize],question,&awards,&recent),full.at(question,&awards));
+            }
+        }
     }
 }
 
