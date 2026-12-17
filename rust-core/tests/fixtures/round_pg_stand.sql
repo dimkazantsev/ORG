@@ -670,8 +670,9 @@ BEGIN
  WHERE (b.room,b.card)=(p_room,target) FOR SHARE OF b,a;
  IF NOT FOUND THEN RETURN false; END IF;
  -- Ordinary authority is already locked by caller. Geography never acquires
- -- an ordinary-room lock; reject retroactive exclusions on active map.
- PERFORM 1 FROM qwiz_geo_stand.rooms g WHERE g.id=geo AND NOT(g.accepting AND g.card>=target) FOR UPDATE;
+ -- an ordinary-room lock. Only a strictly future card may receive a penalty:
+ -- accepting=false alone cannot distinguish an unopened card from a finished one.
+ PERFORM 1 FROM qwiz_geo_stand.rooms g WHERE g.id=geo AND g.card<target FOR UPDATE;
  IF NOT FOUND THEN RETURN false; END IF;
  SELECT count(*) INTO n FROM qwiz_round_stand.roulette_members m WHERE (m.room,m.card,m.skip_card)=(p_room,p_source,target);
  INSERT INTO qwiz_geo_stand.card_exclusions(room,card,player,source_room,source_card)
