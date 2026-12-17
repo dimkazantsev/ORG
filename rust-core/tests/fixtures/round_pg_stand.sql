@@ -271,7 +271,7 @@ BEGIN
  IF EXISTS(
   SELECT FROM qwiz_round_stand.clock_rooms c
   JOIN qwiz_round_stand.ordinary_runs v ON v.room=c.room
-  JOIN qwiz_round_stand.ordinary_run_members m USING(room,question_index)
+  JOIN qwiz_round_stand.ordinary_run_members m ON (m.room,m.question_index)=(v.room,v.question_index)
   WHERE v.room=NEW.room AND v.question_index=NEW.question_index
    AND v.generation=NEW.generation AND v.closed_us IS NULL AND m.cut_micros>0
  ) THEN
