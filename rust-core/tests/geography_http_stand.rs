@@ -3111,6 +3111,12 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert_eq!(ordinary(3)["activity"]["settings"]["queued_settings"]["arcade_mode"],"russia_map");
                 assert_eq!(geo(1).2,json!({"active":false}));
                 assert_eq!(projector().2,json!({"active":false}));
+                let control=|action:&str,revision:Value|rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[3]),&[],json!({"p_room":room,"p_action":action,"p_revision":revision}));
+                assert_eq!(control("pause",ordinary(3)["control_revision"].clone()).0,200);
+                assert_eq!(ordinary(3)["paused"],true);
+                assert_eq!(geo(1).2,json!({"active":false}));
+                assert_eq!(control("resume",ordinary(3)["control_revision"].clone()).0,200);
+                assert_eq!(ordinary(3)["paused"],false);
                 // Missing saved deck prevents activation atomically.
                 let saved:Value=db.query_one("DELETE FROM qwiz_geo_stand.saved_geo_decks WHERE room=$1 AND card=2 AND player=12 RETURNING tasks",&[&stamp]).unwrap().get(0);
                 assert_eq!(next().0,409);
@@ -3132,6 +3138,34 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 let mut l=config().connect(postgres::NoTls).unwrap();let mut w=config().connect(postgres::NoTls).unwrap();
                 let mut clock=Worker::attach(&mut l,&mut w).unwrap();
                 let first_tag=read_etag(&geo(1).1).to_owned();
+                let before:i64=db.query_one("SELECT updated_us FROM qwiz_geo_stand.runs WHERE room=$1 AND card=2 AND player=12",&[&stamp]).unwrap().get(0);
+                let revision=ordinary(3)["control_revision"].clone();
+                assert_eq!(control("pause",revision.clone()).0,200);
+                assert_eq!(control("resume",revision).0,409);
+                let frozen=geo(1);
+                assert_eq!(frozen.2["paused"],true);
+                assert_eq!(projector().2["paused"],true);
+                let freeze=db.query_one("SELECT t.paused_at_us,g.pause_remaining_ms,d.pause_remaining_us,r.deadline_us FROM qwiz_round_stand.geography_timeline t JOIN qwiz_geo_stand.rooms g ON g.id=t.geo_room JOIN qwiz_round_stand.rooms r ON r.id=t.room JOIN qwiz_round_stand.display d ON d.room=t.room WHERE t.room=$1::text::uuid AND t.card=2",&[&room]).unwrap();
+                let pause_at:i64=freeze.get(0);
+                let left:i64=freeze.get(2);
+                assert_eq!(freeze.get::<_,i64>(1)*1000,left);
+                assert!(freeze.get::<_,Option<i64>>(3).is_none());
+                std::thread::sleep(Duration::from_millis(1100));
+                assert_eq!(geo(1).2["remaining"],frozen.2["remaining"]);
+                let p=rpc_wire(addr,"qwiz_geo_play",Some(&tokens[1]),&[("If-Match",&first_tag),("Idempotency-Key","00000000000000000000000000000701")],json!({"p_room":room,"p_answer":"r_a"}));
+                assert_eq!(p.0,200,"{}",p.2);
+                assert_eq!(p.2["paused"],true);
+                assert_eq!(p.2["last_award"],0);
+                assert_eq!(p.2["index"],0);
+                assert_eq!(control("resume",ordinary(3)["control_revision"].clone()).0,200);
+                let resumed=db.query_one("SELECT g.deadline_us,r.deadline_us,n.updated_us,t.paused_at_us,g.paused,r.paused FROM qwiz_round_stand.geography_timeline t JOIN qwiz_geo_stand.rooms g ON g.id=t.geo_room JOIN qwiz_round_stand.rooms r ON r.id=t.room JOIN qwiz_geo_stand.runs n ON (n.room,n.card,n.generation)=(g.id,g.card,g.generation) WHERE t.room=$1::text::uuid AND t.card=2 AND n.player=12",&[&room]).unwrap();
+                let end:i64=resumed.get(0);
+                assert_eq!(end,resumed.get::<_,i64>(1));
+                assert_eq!(resumed.get::<_,i64>(2)-before,end-left.max(1000)-pause_at);
+                assert!(resumed.get::<_,Option<i64>>(3).is_none());
+                assert!(!resumed.get::<_,bool>(4)&&!resumed.get::<_,bool>(5));
+                assert_eq!(geo(1).2["paused"],false);
+                println!("linked geography pause: frozen player clock, stale revision, denied award and exact resumed deadline passed");
                 for n in 0..2{
                     let snap=geo(1);
                     let id=format!("{:032x}",700+n);
@@ -3151,6 +3185,10 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert_eq!(ordinary(3)["activity"]["type"],"round_stats");
                 assert_eq!(ordinary(3)["round_results"]["players"].as_array().unwrap().len(),1);
                 assert_eq!(ordinary(3)["round_results"]["players"][0]["score"],20);
+                assert_eq!(control("pause",ordinary(3)["control_revision"].clone()).0,200);
+                assert_eq!(ordinary(3)["paused"],true);
+                assert_eq!(control("resume",ordinary(3)["control_revision"].clone()).0,200);
+                assert_eq!(ordinary(3)["paused"],false);
                 assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),vec![40,30]);
                 if multiple {
                     assert_eq!(next().0,200);
