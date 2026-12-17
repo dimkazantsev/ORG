@@ -1723,10 +1723,13 @@ async fn mixed_passive_cards_and_early_finish_are_serialized() {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires initialized disposable PostgreSQL"]
 async fn secret_code_lifecycle_settlement_is_atomic_and_bonus_is_not_skipped() {
-    secret_lifecycle(false).await;
-    secret_lifecycle(true).await;
+    secret_lifecycle(None).await;
+    secret_lifecycle(Some("headstart")).await;
+    secret_lifecycle(Some("time_fog")).await;
+    secret_lifecycle(Some("blind_zone")).await;
 }
-async fn secret_lifecycle(eligible_bonus:bool) {
+async fn secret_lifecycle(bonus:Option<&'static str>) {
+    let eligible_bonus=bonus.is_some();
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
     let room=run_sid(stamp,1100);
     let code=format!("{:08X}",stamp & 0xffff_ffff);
@@ -1735,7 +1738,7 @@ async fn secret_lifecycle(eligible_bonus:bool) {
     tokio::task::spawn_blocking(move||{
         let mut db=config().connect(postgres::NoTls).unwrap();
         let q0=json!({"kind":"single","prompt":"First card","options":["A","B"],"correct":1,"round_index":0});
-        let q1=json!({"kind":"single","prompt":"Second card","options":["C","D"],"correct":0,"round_index":2});
+        let q1=json!({"kind":"single","prompt":"Second card","options":["C","D","E"],"correct":0,"duration":31,"round_index":2});
         let mut tx=db.transaction().unwrap();
         for (sub,sid) in &ids {tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();}
         tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[0].0]).unwrap();
@@ -1856,25 +1859,27 @@ async fn secret_lifecycle(eligible_bonus:bool) {
             assert_eq!(public["winner_team"],initial["winner_team"]);
             assert_eq!(vote(2,"support").0,403);
             assert_eq!(vote(1,"headstart").0,400);
-            assert_eq!(vote(1,"support").2["stage"],"strategy");
+            let selected=bonus.unwrap();
+            let strategy=if selected=="headstart"{"support"}else{"sabotage"};
+            assert_eq!(vote(1,strategy).2["stage"],"strategy");
             let option=arcade(Some(1)).2["vote"].clone();
             assert_eq!(option["stage"],"option");
-            assert_eq!(option["strategy"],"support");
+            assert_eq!(option["strategy"],strategy);
             assert_eq!(option["counts"],json!({}));
             assert!(option["my_choice"].is_null());
             assert_eq!(option["vote_ends_at"],option["full_vote_ends_at"]);
-            assert_eq!(vote(1,"time_fog").0,400);
-            assert_eq!(vote(1,"headstart").2["stage"],"option");
+            assert_eq!(vote(1,if selected=="headstart"{"time_fog"}else{"headstart"}).0,400);
+            assert_eq!(vote(1,selected).2["stage"],"option");
             let completed=arcade(Some(1)).2["vote"].clone();
-            assert_eq!(completed["my_choice"],"headstart");
-            assert_eq!(completed["counts"],json!({"headstart":1}));
+            assert_eq!(completed["my_choice"],selected);
+            assert_eq!(completed["counts"][selected],1);
             assert_eq!(completed["can_vote"],false);
             let public=arcade(None).2["vote"].clone();
             assert_eq!(public["counts"],completed["counts"]);
             assert!(public["my_choice"].is_null());
-            assert_ne!(vote(1,"headstart").0,200);
+            assert_ne!(vote(1,selected).0,200);
             assert_eq!(next().0,200); // resolve completed vote; persist unique decision
-            assert_eq!(db.query_one("SELECT choice FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,String>(0),"headstart");
+            assert_eq!(db.query_one("SELECT choice FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,String>(0),selected);
             assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
             rev=revision();
         }
@@ -1890,14 +1895,48 @@ async fn secret_lifecycle(eligible_bonus:bool) {
         assert_ne!(submit(Some(1),correct.clone()).0,200);
         assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
         assert_eq!(next().0,200);
-        if eligible_bonus {assert_eq!(scores(&mut db),(vec![52,50],vec![1000,5],3,2));}
+        if bonus==Some("headstart") {assert_eq!(scores(&mut db),(vec![52,50],vec![1000,5],3,2));}
         let generation=read(1).2["question_generation"].as_str().unwrap().to_owned();
-        assert_eq!(answer(1,&generation,1,0).0,200);
-        assert_eq!(answer(2,&generation,1,0).0,200);
+        let mut rival_score=60;
+        if matches!(bonus,Some("time_fog"|"blind_zone")){
+            let target=read(2).2;
+            assert_eq!(target["penalty"]["kind"],bonus.unwrap());
+            assert_eq!(target["penalty"]["remaining"],3);
+            assert!(read(1).2.get("penalty").is_none());
+            assert!(read(0).2.get("penalty").is_none());
+            assert!(public().2.get("penalty").is_none());
+            let receipt=db.query_one("SELECT applied,first_question,penalty_seed IS NOT NULL FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap();
+            assert!(receipt.get::<_,bool>(0));
+            assert_eq!(receipt.get::<_,i32>(1),1);
+            assert!(receipt.get::<_,bool>(2));
+            if bonus==Some("time_fog"){
+                assert_eq!(target["penalty"]["cut_seconds"],7.75);
+                assert_eq!(target["duration"],23.25);
+                assert_eq!(read(1).2["duration"],31);
+                db.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+7000000 WHERE id=$1::text::uuid",&[&room]).unwrap();
+                assert_eq!(answer(2,&generation,1,0).2["error"],"time_fog_expired");
+                assert_eq!(answer(1,&generation,1,0).0,200);
+                assert_eq!(read(0).2["phase"],"result");
+                rival_score=50;
+            }else{
+                let allowed=target["penalty"]["allowed_indices"].as_array().unwrap();
+                assert_eq!(allowed.len(),2);
+                assert_eq!(read(2).2["penalty"],target["penalty"]);
+                let forbidden=(0..3).find(|i|!allowed.contains(&json!(i))).unwrap();
+                assert_eq!(answer(2,&generation,1,forbidden).0,400);
+                let chosen=allowed[0].as_i64().unwrap() as i32;
+                assert_eq!(answer(2,&generation,1,chosen).0,200);
+                assert_eq!(answer(1,&generation,1,0).0,200);
+                rival_score=if chosen==0{60}else{50};
+            }
+        }else{
+            assert_eq!(answer(1,&generation,1,0).0,200);
+            assert_eq!(answer(2,&generation,1,0).0,200);
+        }
         assert_eq!(next().0,200); // stats
         assert_eq!(next().0,200); // finale
         assert_eq!(read(0).2["phase"],"finished");
-        assert_eq!(scores(&mut db),(vec![if eligible_bonus{62}else{50},60],vec![1000,5],3,2));
+        assert_eq!(scores(&mut db),(vec![if bonus==Some("headstart"){62}else{50},rival_score],vec![1000,5],3,2));
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
 }
