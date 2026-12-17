@@ -35,6 +35,29 @@ pub struct Committed {
     pub replayed: bool,
     pub response: Value,
 }
+#[cfg(feature = "http-stand")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum ArcadeKind { Secret, Blitz, Captain, Roulette }
+#[cfg(feature = "http-stand")]
+impl ArcadeKind {
+    fn parse(kind:&str)->Option<Self>{
+        match kind{"secret"=>Some(Self::Secret),"blitz"=>Some(Self::Blitz),"captain"=>Some(Self::Captain),"roulette"=>Some(Self::Roulette),_=>None}
+    }
+}
+// Worker-local bounded hints contain no private data or snapshots.
+// Each selected reader independently checks live room, card and authorization.
+#[cfg(feature = "http-stand")]
+#[derive(Default)]
+struct ArcadeHints(std::collections::HashMap<String,ArcadeKind>);
+#[cfg(feature = "http-stand")]
+impl ArcadeHints {
+    fn get(&self,code:&str)->Option<ArcadeKind>{self.0.get(code).copied()}
+    fn remember(&mut self,code:&str,kind:ArcadeKind){
+        if self.0.len()>=64&&!self.0.contains_key(code){self.0.clear();}
+        self.0.insert(code.to_owned(),kind);
+    }
+    fn forget(&mut self,code:&str){self.0.remove(code);}
+}
 pub struct Adapter<'a> {
     db: &'a mut Client,
     authorize: Statement,
@@ -61,6 +84,8 @@ pub struct Adapter<'a> {
     noise: Option<crate::noise_pg_stand::Rpc>,
     #[cfg(feature = "http-stand")]
     arcade_kind: Option<Statement>,
+    #[cfg(feature = "http-stand")]
+    arcade_hints: ArcadeHints,
     write: Statement,
     write_finish: Statement,
     close_stage: Statement,
@@ -461,6 +486,8 @@ impl<'a> Adapter<'a> {
             noise,
             #[cfg(feature = "http-stand")]
             arcade_kind,
+            #[cfg(feature = "http-stand")]
+            arcade_hints: ArcadeHints::default(),
         })
     }
 
@@ -542,28 +569,51 @@ impl<'a> Adapter<'a> {
     }
 
     #[cfg(feature = "http-stand")]
+    fn arcade_read_kind(&mut self,kind:ArcadeKind,code:&str,viewer:Option<&crate::ordinary_view::Viewer<'_>>)->Result<Option<Value>,Error>{
+        match kind{
+            ArcadeKind::Blitz=>self.blitz.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer),
+            ArcadeKind::Captain=>self.captain.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer),
+            ArcadeKind::Roulette=>self.roulette.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer),
+            ArcadeKind::Secret=>{
+                let identity=viewer.map(|v|crate::ordinary_view::Viewer{sid:v.sid,sub:v.sub,expiry:v.expiry});
+                let value=self.secret.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,identity,true)?;
+                Ok((value["mode"]=="sequence_memory").then_some(value))
+            }
+        }
+    }
+    #[cfg(feature = "http-stand")]
+    fn arcade_add_bonus(&mut self,code:&str,viewer:Option<&crate::ordinary_view::Viewer<'_>>,mut value:Value)->Result<Value,Error>{
+        if value["bonus_pending"]==true{
+            value["vote"]=self.bonus.as_ref().ok_or(Error::LegacyDeck)?.view(self.db,code,viewer)?;
+        }
+        Ok(value)
+    }
+    #[cfg(feature = "http-stand")]
     pub(super) fn secret_read_rpc(&mut self,code:&str,viewer:Option<crate::ordinary_view::Viewer<'_>>,arcade:bool)->Result<Value,Error>{
-        // One narrow dispatch lookup instead of probing every game.
-        // Each selected reader independently rechecks authorization and generation.
         if arcade {
+            if let Some(kind)=self.arcade_hints.get(code){
+                if let Some(value)=self.arcade_read_kind(kind,code,viewer.as_ref())?{
+                    return self.arcade_add_bonus(code,viewer.as_ref(),value)
+                }
+                self.arcade_hints.forget(code);
+            }
             if let Some(select)=self.arcade_kind.as_ref(){
-                let kind=self.db.query_opt(select,&[&code])?.map(|r|r.get::<_,String>(0));
-                let selected=match kind.as_deref(){
-                    Some("blitz")=>self.blitz.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer.as_ref())?,
-                    Some("captain")=>self.captain.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer.as_ref())?,
-                    Some("roulette")=>self.roulette.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer.as_ref())?,
-                    _=>None,
-                };
-                if let Some(mut result)=selected{
-                    if result["bonus_pending"]==true{result["vote"]=self.bonus.as_ref().ok_or(Error::LegacyDeck)?.view(self.db,code,viewer.as_ref())?;}
-                    return Ok(result)
+                let kind=self.db.query_opt(select,&[&code])?.and_then(|r|ArcadeKind::parse(r.get::<_,&str>(0)));
+                if let Some(kind)=kind{
+                    if let Some(value)=self.arcade_read_kind(kind,code,viewer.as_ref())?{
+                        self.arcade_hints.remember(code,kind);
+                        return self.arcade_add_bonus(code,viewer.as_ref(),value)
+                    }
                 }
             }
         }
+        // Preserve inactive/intro response and denial. Never cache absence.
         let identity=viewer.as_ref().map(|v|crate::ordinary_view::Viewer{sid:v.sid,sub:v.sub,expiry:v.expiry});
-        let mut result=self.secret.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer,arcade)?;
-        if arcade && result["bonus_pending"]==true {result["vote"]=self.bonus.as_ref().ok_or(Error::LegacyDeck)?.view(self.db,code,identity.as_ref())?;}
-        Ok(result)
+        let result=self.secret.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer,arcade)?;
+        if arcade{
+            if result["mode"]=="sequence_memory"{self.arcade_hints.remember(code,ArcadeKind::Secret);}
+            self.arcade_add_bonus(code,identity.as_ref(),result)
+        }else{Ok(result)}
     }
     #[cfg(feature = "http-stand")]
     pub(super) fn noise_read_rpc(&mut self,code:&str,viewer:Option<crate::ordinary_view::Viewer<'_>>)->Result<Value,Error>{
@@ -1003,4 +1053,20 @@ fn public_question(deck: &RestoredDeck<'_>, index: Option<usize>) -> Result<Opti
         .map(|s| serde_json::from_str::<Value>(&s))
         .transpose()
         .map_err(|_| Error::LegacyDeck)
+}
+
+#[cfg(all(test,feature="http-stand"))]
+mod arcade_hint_tests{
+ use super::*;
+ #[test]
+ fn bounded_hints_and_explicit_invalidation(){
+  let mut h=ArcadeHints::default();
+  h.remember("ROOM",ArcadeKind::Blitz);assert_eq!(h.get("ROOM"),Some(ArcadeKind::Blitz));
+  h.forget("ROOM");assert_eq!(h.get("ROOM"),None);
+  for i in 0..64{h.remember(&format!("room-{i}"),ArcadeKind::Captain);}
+  h.remember("new",ArcadeKind::Roulette);
+  assert_eq!(h.0.len(),1);assert_eq!(h.get("new"),Some(ArcadeKind::Roulette));
+  assert_eq!(ArcadeKind::parse("secret"),Some(ArcadeKind::Secret));
+  assert_eq!(ArcadeKind::parse("noise"),None);
+ }
 }

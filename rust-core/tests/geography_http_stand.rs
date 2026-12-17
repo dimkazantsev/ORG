@@ -2876,7 +2876,8 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
     }).await.unwrap();
     let k=key();let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
     let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
-    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    // One worker makes reuse of the routing hint deterministic.
+    let api=bind(cache,config(),0,if native.is_some(){1}else{4}).await.unwrap();let addr=api.address().unwrap();
     let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
     tokio::task::spawn_blocking(move||{
         let pick=|i:Option<usize>,card:i32,slot:i32|rpc_wire(addr,"qwiz_roulette_pick",i.map(|j|tokens[j].as_str()),&[],json!({"p_room":room,"p_card":card,"p_slot":slot}));
@@ -2959,6 +2960,17 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert_eq!(next().0,200);
                 let mode=if kind=="secret"{"sequence_memory"}else{kind};
                 assert_eq!(ordinary(3)["activity"]["settings"]["arcade_mode"],mode);
+                let first=read(Some(1));assert_eq!(first.0,200);assert_eq!(first.2["mode"],mode);
+                assert_eq!(read(None).0,403);
+                let skipped=read(Some(0));assert_eq!(skipped.0,200);assert_eq!(skipped.2["mode"],mode);
+                if kind=="captain"{assert_eq!(skipped.2["extra"]["tiles"],json!([]));}
+                let mut samples=Vec::new();
+                for _ in 0..60{
+                    let at=Instant::now();let got=read(Some(1));samples.push(at.elapsed().as_micros());
+                    assert_eq!(got.0,200);assert_eq!(got.2["mode"],mode);
+                }
+                samples.sort_unstable();
+                println!("ARCADE_WARM_READ mode={kind} empty={empty_roster} samples=60 p50_us={} p95_us={}",samples[29],samples[56]);
                 let member_sql=format!("SELECT player FROM qwiz_round_stand.{kind}_members WHERE room=$1::text::uuid ORDER BY player");
                 let members:Vec<i64>=db.query(&member_sql,&[&room]).unwrap().iter().map(|r|r.get(0)).collect();
                 assert_eq!(members,if empty_roster{vec![]}else{vec![2]});
@@ -2997,6 +3009,7 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert_eq!(next().0,200);
                 assert_eq!(ordinary(0)["phase"],"countdown");
                 assert_eq!(ordinary(0)["roulette_skip"],false);
+                assert!(read(Some(1)).2["mode"].is_null()); // no stale arcade frame
                 assert_eq!(next().0,200);
                 assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.ordinary_run_members WHERE room=$1::text::uuid AND question_index=1",&[&room]).unwrap().get::<_,i64>(0),3);
                 assert_eq!(rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[3]),&[],json!({"p_room":room,"p_action":"finish","p_revision":ordinary(3)["control_revision"]})).0,200);
