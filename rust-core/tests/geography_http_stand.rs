@@ -1360,6 +1360,50 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
         assert_eq!(page["next"],latest-224);assert_eq!(page["more"],true);
         assert_eq!(events(Some(0),latest+1).2["reset"],true);
         assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.room_events WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),256);
+        {
+            use std::{io::{BufRead,BufReader},process::{Command,Stdio}};
+            let issued=issue(Some(3));assert_eq!(issued.0,200);
+            let mut child=Command::new("node")
+                .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/room-events-ws.mjs"))
+                .env_remove(URL).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+            let mut input=child.stdin.take().unwrap();
+            let fixture=json!({"ws":format!("ws://{addr}/stand/room-events/ws"),"room":room,"other":run_sid(stamp,9999),
+                "head":latest,"member":tokens[0],"host":tokens[3],"ticket":issued.2["ticket"]});
+            writeln!(input,"{fixture}").unwrap();input.flush().unwrap();
+            let mut output=BufReader::new(child.stdout.take().unwrap()).lines();
+            let result=(||->Result<(),String>{
+                for line in &mut output{
+                    let request:Value=serde_json::from_str(&line.map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+                    let command=request["command"].as_str().ok_or("invalid command")?;
+                    if command=="done"{return Ok(())}
+                    match command{
+                        "rollback"=>{
+                            let mut tx=db.transaction().unwrap();
+                            tx.execute("UPDATE qwiz_round_stand.teams SET score=score+1 WHERE room=$1::text::uuid",&[&room]).unwrap();
+                            tx.rollback().unwrap();
+                        },
+                        "commit"=>{db.execute("UPDATE qwiz_round_stand.teams SET score=score+1 WHERE room=$1::text::uuid",&[&room]).unwrap();},
+                        "revoke"=>{
+                            let mut tx=db.transaction().unwrap();
+                            tx.execute("DELETE FROM qwiz_round_stand.access WHERE room=$1::text::uuid AND user_id=$2",&[&room,&roles[0].0]).unwrap();
+                            tx.execute("UPDATE qwiz_round_stand.display SET show_projector=false WHERE room=$1::text::uuid",&[&room]).unwrap();
+                            tx.execute("UPDATE qwiz_round_stand.teams SET score=score+1 WHERE room=$1::text::uuid",&[&room]).unwrap();
+                            tx.commit().unwrap();
+                        },
+                        "overflow"=>{db.query("SELECT qwiz_round_stand.emit_room_event($1::text::uuid,'ordinary') FROM generate_series(1,260)",&[&room]).unwrap();},
+                        _=>return Err("unexpected command".into()),
+                    }
+                    let head:i64=db.query_one("SELECT head FROM qwiz_round_stand.event_heads WHERE room=$1::text::uuid",&[&room]).unwrap().get(0);
+                    writeln!(input,"{}",json!({"head":head,"ok":true})).map_err(|e|e.to_string())?;
+                    input.flush().map_err(|e|e.to_string())?;
+                }
+                Err("client ended before done".into())
+            })();
+            drop(input);
+            if result.is_err(){let _=child.kill();}
+            let status=child.wait().unwrap();assert!(status.success());result.unwrap();
+            println!("room WebSocket: real authentication, rollback silence, committed fanout, 12 concurrent reconnects, revocation, cursor reset and read-only passed");
+        }
         db.execute("DELETE FROM qwiz_round_stand.clock_next WHERE room=$1::text::uuid",&[&room]).unwrap();
         db.execute("DELETE FROM qwiz_round_stand.clock_rooms WHERE room=$1::text::uuid",&[&room]).unwrap();
 
