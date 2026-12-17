@@ -241,3 +241,45 @@ ALTER TABLE qwiz_round_stand.ordinary_run_members ADD COLUMN IF NOT EXISTS blind
 ALTER TABLE qwiz_round_stand.ordinary_run_members ADD COLUMN IF NOT EXISTS penalty_remaining int CHECK(penalty_remaining BETWEEN 1 AND 3);
 ALTER TABLE qwiz_round_stand.secret_boost_decisions ADD COLUMN IF NOT EXISTS first_question int CHECK(first_question>=0);
 ALTER TABLE qwiz_round_stand.secret_boost_decisions ADD COLUMN IF NOT EXISTS penalty_seed uuid;
+
+-- Native fog changes only the worker's wake time, not the shared room
+-- deadline seen by the host/projector. This pure read is also rechecked
+-- after acquiring the room lock. Unadmitted legacy rooms keep old behavior.
+CREATE OR REPLACE FUNCTION qwiz_round_stand.native_wake_us(
+ p_room uuid,p_index int,p_generation text,p_deadline bigint,p_phase text
+) RETURNS bigint LANGUAGE sql STABLE SET search_path='' AS $fixture$
+ SELECT CASE WHEN p_phase='question' AND EXISTS(
+  SELECT FROM qwiz_round_stand.ordinary_runs v
+  JOIN qwiz_round_stand.ordinary_run_members m USING(room,question_index)
+  WHERE v.room=p_room AND v.question_index=p_index AND v.generation=p_generation
+   AND v.closed_us IS NULL AND m.cut_micros>0
+ ) THEN coalesce((
+  SELECT max(p_deadline-coalesce(m.cut_micros,p.cut_seconds::bigint*1000000))
+  FROM qwiz_round_stand.ordinary_run_members m
+  JOIN qwiz_round_stand.players p ON (p.room,p.id)=(m.room,m.player)
+  WHERE m.room=p_room AND m.question_index=p_index AND p.eligible
+   AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE
+    (a.room,a.player,a.question_index,a.generation)=(m.room,m.player,m.question_index,p_generation))
+ ),p_deadline) ELSE p_deadline END
+$fixture$;
+
+-- After an accepted answer, a previously later unanswered deadline may
+-- disappear. Wake only native fog rooms; NOTIFY is delivered on commit.
+CREATE OR REPLACE FUNCTION qwiz_round_stand.wake_native_fog_answer() RETURNS trigger
+LANGUAGE plpgsql SET search_path='' AS $fixture$
+BEGIN
+ IF EXISTS(
+  SELECT FROM qwiz_round_stand.clock_rooms c
+  JOIN qwiz_round_stand.ordinary_runs v ON v.room=c.room
+  JOIN qwiz_round_stand.ordinary_run_members m USING(room,question_index)
+  WHERE v.room=NEW.room AND v.question_index=NEW.question_index
+   AND v.generation=NEW.generation AND v.closed_us IS NULL AND m.cut_micros>0
+ ) THEN
+  PERFORM pg_catalog.pg_notify('qwiz_ordinary_clock_v1',NEW.room::text);
+ END IF;
+ RETURN NULL;
+END
+$fixture$;
+DROP TRIGGER IF EXISTS wake_native_fog_answer ON qwiz_round_stand.answers;
+CREATE TRIGGER wake_native_fog_answer AFTER INSERT ON qwiz_round_stand.answers
+FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.wake_native_fog_answer();
