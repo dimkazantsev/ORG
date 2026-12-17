@@ -214,3 +214,20 @@ test('native private verdict lookup is bound to player and room, never legacy',a
  }
  assert.equal(x.counts().legacy,0);
 });
+
+test('native stand join is code scoped, role limited and never replays to legacy',async()=>{
+ const x=setup({fetcher:async()=>ok({code,player_id:room,team_id:room})});
+ const join={p_code:code,p_name:'Test Player',p_group:'Group'};
+ const first=x.api.rpc('org_next_join',join);
+ await Promise.all([first,first]);
+ assert.deepEqual((await x.api.rpc('qwiz_join_team',{...join,p_team:room,p_inviter:null})).data,{code,player_id:room,team_id:room});
+ for(const args of [{...join,p_code:'AAAAAAAA'},{...join,p_name:'a'},{...join,p_name:'я'.repeat(101)},{...join,p_group:null},{...join,p_room:room}]){
+  assert.equal((await x.api.rpc('org_next_join',args)).error.code,'unsupported_native_rpc');
+ }
+ assert.equal((await x.api.rpc('qwiz_join_team',{...join,p_team:room,p_inviter:'other'})).error.code,'unsupported_native_rpc');
+ assert.equal(x.counts().auth,2);
+ for(const role of ['host','projector']){
+  const y=setup({role});assert.equal((await y.api.rpc('org_next_join',join)).error.code,'unsupported_native_rpc');assert.equal(y.calls.length,0);
+ }
+ assert.equal(x.counts().legacy,0);
+});

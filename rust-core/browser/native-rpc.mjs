@@ -6,7 +6,7 @@ const readMethods=Object.freeze({
  projector:new Set(['qwiz_party_projection_read','qwiz_geo_projection','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot'])
 });
 const writeMethods=Object.freeze({
- player:new Set(['qwiz_submit_answer','qwiz_secret_code_submit','qwiz_consensus_vote','qwiz_arcade_play','qwiz_roulette_pick','qwiz_vote_boost','qwiz_geo_play']),
+ player:new Set(['qwiz_submit_answer','qwiz_secret_code_submit','qwiz_consensus_vote','qwiz_arcade_play','qwiz_roulette_pick','qwiz_vote_boost','qwiz_geo_play','org_next_join','qwiz_join_team']),
  host:new Set(['qwiz_party_control_checked','qwiz_room_projector_ticket']),
  projector:new Set()
 });
@@ -89,6 +89,12 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
  const controllers=new Set(),noise=noiseAttemptBinding(role),geo=geographyContext(room,newGeoId);
  function eligible(method,args){
   if(!args||typeof args!=='object'||Array.isArray(args))return false;
+  if(method==='org_next_join'||method==='qwiz_join_team'){
+   const keys=method==='org_next_join'?['p_code','p_name','p_group']:['p_code','p_name','p_group','p_team','p_inviter'];
+   return role==='player'&&exact(args,keys)&&args.p_code===code&&typeof args.p_name==='string'&&
+    [...args.p_name.trim()].length>=2&&[...args.p_name.trim()].length<=100&&typeof args.p_group==='string'&&
+    (method==='org_next_join'||typeof args.p_team==='string'&&uuid.test(args.p_team)&&(args.p_inviter===null||typeof args.p_inviter==='string'&&uuid.test(args.p_inviter)));
+  }
   if(method==='qwiz_my_question_result')return role==='player'&&args.p_room===room&&exact(args,['p_room','p_index'])&&Number.isInteger(args.p_index)&&args.p_index>=0&&args.p_index<=2147483647;
   if(method==='qwiz_geo_read')return role==='player'&&args.p_room===room&&exact(args,['p_room']);
   if(method==='qwiz_geo_play')return role==='player'&&args.p_room===room&&exact(args,['p_room','p_answer'])&&

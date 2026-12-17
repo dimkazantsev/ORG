@@ -17,6 +17,12 @@ struct Read {
 struct VerdictRead {p_room:String,p_index:i32}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct JoinRoom {
+    p_code:String,p_name:String,#[serde(default)] p_group:String,
+    #[serde(default)] p_team:Option<String>,#[serde(default)] p_inviter:Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Play {
     p_room: String,
     p_answer: Option<String>,
@@ -123,6 +129,15 @@ pub(super) async fn handle(
         if p.p_code.len()!=8||!p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')){return failure(Problem::Input)}
         let call=if method=="qwiz_noise_snapshot"{Call::NoiseRead{code:p.p_code}}else{Call::SecretRead{code:p.p_code,arcade:method=="qwiz_party_arcade_read"}};
         return queue(&g,call,identity).await;
+    }
+    if matches!(method.as_str(),"org_next_join"|"qwiz_join_team"){
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:JoinRoom=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        let code=p.p_code.trim().to_ascii_uppercase();
+        if code.len()!=8||!code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F'))
+          ||p.p_team.as_ref().is_some_and(|v|!jwt::uuid(v))||p.p_inviter.as_ref().is_some_and(|v|!jwt::uuid(v))
+          ||method=="org_next_join"&&(p.p_team.is_some()||p.p_inviter.is_some()){return failure(Problem::Input)}
+        return queue(&g,Call::OrdinaryJoin{code,name:p.p_name,group:p.p_group,team:p.p_team,inviter:p.p_inviter},Some(identity)).await;
     }
     if method=="qwiz_my_question_result"{
         let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};

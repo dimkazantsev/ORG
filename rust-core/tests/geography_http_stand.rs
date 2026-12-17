@@ -1552,6 +1552,86 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires initialized disposable PostgreSQL"]
+async fn ordinary_lobby_admission_is_scoped_balanced_and_idempotent() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,950);
+    let code=format!("{:08X}",stamp & 0xffff_ffff);
+    let roles:Vec<_>=(0..7u32).map(|i|(run_sid(stamp,960+i),run_sid(stamp,970+i))).collect();
+    let teams=[run_sid(stamp,980),run_sid(stamp,981)];
+    let (r,c,ids,team_ids)=(room.clone(),code.clone(),roles.clone(),teams.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut tx=db.transaction().unwrap();
+        for (sub,sid) in &ids {
+            tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();
+        }
+        tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[0].0]).unwrap();
+        let q=json!({"kind":"single","prompt":"Hidden until start","options":["A","B"],"correct":1});
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,question) VALUES($1::text::uuid,'lobby','admission-fixture',-1,$2)",&[&r,&q]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Lobby fixture',1,$3,true)",&[&r,&c,&ids[0].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.lobby_admission VALUES($1::text::uuid)",&[&r]).unwrap();
+        for i in [1usize,2,3,6]{
+            tx.execute("INSERT INTO qwiz_round_stand.lobby_guests VALUES($1::text::uuid,$2)",&[&r,&ids[i].0]).unwrap();
+        }
+        for (i,t) in team_ids.iter().enumerate(){
+            let slot=i as i64+1;
+            tx.execute("INSERT INTO qwiz_round_stand.teams(room,id,score) VALUES($1::text::uuid,$2,0)",&[&r,&slot]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.team_display VALUES($1::text::uuid,$2,$3::text::uuid,$4,$5)",&[&r,&slot,t,&(slot as i32),&format!("Team {slot}")]).unwrap();
+        }
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    tokio::task::spawn_blocking(move||{
+        let args=json!({"p_code":code,"p_name":"  Test Player  ","p_group":" Group "});
+        let join=|i:usize|rpc_wire(addr,"org_next_join",Some(&tokens[i]),&[],args.clone());
+        let read=|i:usize|rpc_wire(addr,"qwiz_party_state_read",Some(&tokens[i]),&[],json!({"p_code":code}));
+        let invite=|i:usize,team:&str,inviter:&str|rpc_wire(addr,"qwiz_join_team",Some(&tokens[i]),&[],json!({"p_code":code,"p_name":"Invited Player","p_group":"","p_team":team,"p_inviter":inviter}));
+        assert_eq!(rpc_wire(addr,"org_next_join",None,&[],args.clone()).0,401);
+        assert_eq!(join(0).0,403);assert_eq!(join(4).0,403);assert_eq!(read(1).0,403);
+        let (one,two)=std::thread::scope(|scope|{
+            let a=scope.spawn(||join(1));let b=scope.spawn(||join(1));(a.join().unwrap(),b.join().unwrap())
+        });
+        assert_eq!(one.0,200);assert_eq!(two.0,200);assert_eq!(one.2,two.2);
+        let first=one.2;let first_team=first["team_id"].as_str().unwrap();let player=first["player_id"].as_str().unwrap();
+        let other_team=teams.iter().find(|t|t.as_str()!=first_team).unwrap();
+        assert_eq!(invite(2,other_team,player).0,403);
+        let invited=invite(2,first_team,player);assert_eq!(invited.0,200);assert_eq!(invited.2["team_id"],first_team);
+        let third=join(3);assert_eq!(third.0,200);assert_eq!(third.2["team_id"],other_team.as_str());
+        assert_eq!(invite(1,other_team,third.2["player_id"].as_str().unwrap()).0,403);
+        let own=read(1);assert_eq!(own.0,200);assert_eq!(own.2["phase"],"lobby");
+        assert_eq!(own.2["me"]["id"],player);assert!(own.2["question"].is_null());assert_eq!(own.2["players"],json!([]));
+        assert_eq!(own.2["_transition"]["action"],"none");
+        let host=read(0);assert_eq!(host.0,200);assert_eq!(host.2["players"].as_array().unwrap().len(),3);
+        assert_eq!(host.2["players"][0]["name"],"Test Player");assert_eq!(host.2["players"][0]["group"],"Group");
+        let screen=rpc_wire(addr,"qwiz_party_projection_read",None,&[],json!({"p_code":code}));
+        assert_eq!(screen.0,200);assert_eq!(screen.2["player_count"],3);assert!(screen.2["question"].is_null());
+        for field in ["me","players","answer","room_id","question_generation"]{assert!(screen.2.get(field).is_none());}
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        // This linked device is provisioned by the fixture, not by the unported identity API.
+        db.execute("INSERT INTO qwiz_round_stand.access(room,user_id,player) SELECT room,$2,player FROM qwiz_round_stand.access WHERE room=$1::text::uuid AND user_id=$3",&[&room,&roles[5].0,&roles[1].0]).unwrap();
+        assert_eq!(join(5).2,first);assert_eq!(read(5).2["me"],own.2["me"]);
+        db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1",&[&roles[5].1]).unwrap();
+        assert_eq!(join(5).0,403);assert_eq!(join(1).2,first);
+        db.execute("UPDATE qwiz_round_stand.rooms SET phase='question',question_index=0 WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(join(1).2,first);assert_eq!(join(6).0,409);
+        db.execute("UPDATE qwiz_round_stand.rooms SET phase='lobby',question_index=-1 WHERE id=$1::text::uuid",&[&room]).unwrap();
+        db.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) SELECT $1::text::uuid,i,1,true FROM generate_series(4,80) i",&[&room]).unwrap();
+        assert_eq!(join(6).0,409);assert_eq!(join(1).2,first);
+        let row=db.query_one("SELECT (SELECT count(*) FROM qwiz_round_stand.players WHERE room=$1::text::uuid),(SELECT count(*) FROM qwiz_round_stand.access WHERE room=$1::text::uuid)",&[&room]).unwrap();
+        assert_eq!(row.get::<_,i64>(0),80);assert_eq!(row.get::<_,i64>(1),4);
+        db.execute("UPDATE qwiz_round_stand.rooms SET phase='finished' WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(join(1).0,409);
+        println!("nativeLobbyAdmission: scoped joins, concurrent reconnect, invitations, linked identity, role projections and capacity passed");
+    }).await.unwrap();
+    stop.send(()).unwrap();server.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
 async fn ordinary_browser_native_rpc_recovers_lost_mutations_without_replay() {
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
     let room=run_sid(stamp,700);

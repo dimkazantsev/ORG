@@ -165,6 +165,17 @@ ALTER TABLE qwiz_round_stand.answers ADD COLUMN IF NOT EXISTS answered_us bigint
 ALTER TABLE qwiz_round_stand.ordinary_round_results ADD COLUMN IF NOT EXISTS public_metrics jsonb;
 ALTER TABLE qwiz_round_stand.player_display ADD COLUMN IF NOT EXISTS joined_us bigint NOT NULL DEFAULT 0;
 
+-- Stand-only subset: preconfirmed random teams, preprovisioned guest subjects.
+-- No student account registration, captain election or late new admission.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.lobby_admission(
+ room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rooms(id)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.lobby_guests(
+ room uuid NOT NULL REFERENCES qwiz_round_stand.lobby_admission(room),
+ user_id text NOT NULL, PRIMARY KEY(room,user_id)
+);
+ALTER TABLE qwiz_round_stand.player_display ADD COLUMN IF NOT EXISTS group_name text NOT NULL DEFAULT '';
+
 -- Active non-question card cursor; card changes are included in the room
 -- generation/revision. No new browser RPC is introduced.
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_activity(

@@ -81,7 +81,7 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        coalesce(team_rows.value,'[]'::jsonb),
        CASE WHEN r.host AND NOT $5 THEN
           (SELECT coalesce(jsonb_agg(jsonb_build_object('id',pd.public_id,'name',pd.nickname,
-             'nickname',pd.nickname,'team_id',td.public_id) ORDER BY p.id),'[]'::jsonb)
+             'nickname',pd.nickname,'team_id',td.public_id) || CASE WHEN r.phase='lobby' THEN jsonb_build_object('group',pd.group_name) ELSE '{}'::jsonb END ORDER BY p.id),'[]'::jsonb)
            FROM qwiz_round_stand.players p
            JOIN qwiz_round_stand.player_display pd ON (pd.room,pd.id)=(p.room,p.id)
            JOIN qwiz_round_stand.team_display td ON (td.room,td.id)=(p.room,p.team)
@@ -143,7 +143,8 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        (EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.secret_runs s USING(room,card) WHERE a.room=r.id AND s.stage='settled')
        OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.blitz_runs b USING(room,card) WHERE a.room=r.id AND b.awarded_us IS NOT NULL)
        OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.captain_runs cp USING(room,card) WHERE a.room=r.id AND cp.awarded_us IS NOT NULL)),r.penalty_remaining,r.roulette_skip,
-       EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.roulette_runs b USING(room,card) WHERE a.room=r.id AND a.kind='roulette' AND b.settled_us IS NOT NULL)
+       EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.roulette_runs b USING(room,card) WHERE a.room=r.id AND a.kind='roulette' AND b.settled_us IS NOT NULL),
+       EXISTS(SELECT FROM qwiz_round_stand.lobby_admission l WHERE l.room=r.id)
 FROM scope r CROSS JOIN team_rows
 "#;
 
@@ -160,6 +161,70 @@ impl View {
         } else {
             Ok(None)
         }
+    }
+
+    // The room lock serializes capacity, assignment and reconnects. A
+    // provisioned device already in access keeps its existing player ID.
+    // New principals must be explicitly admitted to this synthetic subset.
+    pub(crate) fn join(&self,db:&mut Client,viewer:Viewer<'_>,code:&str,name:&str,group:&str,
+        team:Option<&str>,inviter:Option<&str>)->Result<Value,Error>{
+        let name=name.trim();
+        if !(2..=100).contains(&name.chars().count())||name.contains('\0')||group.contains('\0')||inviter.is_some()&&team.is_none(){
+            return Err(Error::Invalid)
+        }
+        let group:String=group.trim().chars().take(50).collect();
+        let expiry=i64::try_from(viewer.expiry).map_err(|_|Error::Denied)?;
+        let mut tx=db.transaction()?;
+        let room=tx.query_opt("SELECT r.id::text,r.phase,r.question_index,r.paused,r.deadline_us,d.owner_id
+          FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room
+          JOIN qwiz_round_stand.lobby_admission l ON l.room=r.id
+          WHERE d.code=$1 FOR UPDATE OF r FOR SHARE OF d,l",&[&code])?.ok_or(Error::Denied)?;
+        let id:String=room.get(0);
+        let phase:String=room.get(1);
+        let owner:String=room.get(5);
+        if tx.query_opt("SELECT id FROM qwiz_geo_stand.auth_sessions WHERE id=$1 AND user_id=$2
+          AND (not_after IS NULL OR not_after>clock_timestamp()) AND clock_timestamp()<to_timestamp($3::bigint::double precision)
+          FOR SHARE",&[&viewer.sid,&viewer.sub,&expiry])?.is_none(){return Err(Error::Denied)}
+        if phase=="finished"{return Err(Error::Closed)}
+        let requested=if let Some(team)=team{
+            let t=tx.query_opt("SELECT id FROM qwiz_round_stand.team_display WHERE room=$1::text::uuid AND public_id=$2::text::uuid",
+                &[&id,&team])?.ok_or(Error::Denied)?.get::<_,i64>(0);
+            if let Some(inviter)=inviter{
+                if tx.query_opt("SELECT p.id FROM qwiz_round_stand.player_display d
+                 JOIN qwiz_round_stand.players p ON (p.room,p.id)=(d.room,d.id)
+                 WHERE d.room=$1::text::uuid AND d.public_id=$2::text::uuid AND p.team=$3",
+                 &[&id,&inviter,&t])?.is_none(){return Err(Error::Denied)}
+            }
+            Some(t)
+        }else{None};
+        if let Some(p)=tx.query_opt("SELECT d.public_id::text,t.public_id::text,p.team
+            FROM qwiz_round_stand.access a JOIN qwiz_round_stand.players p ON (p.room,p.id)=(a.room,a.player)
+            JOIN qwiz_round_stand.player_display d ON (d.room,d.id)=(p.room,p.id)
+            JOIN qwiz_round_stand.team_display t ON (t.room,t.id)=(p.room,p.team)
+            WHERE a.room=$1::text::uuid AND a.user_id=$2",&[&id,&viewer.sub])?{
+            if requested.is_some_and(|t|t!=p.get::<_,i64>(2)){return Err(Error::Denied)}
+            let result=json!({"code":code,"player_id":p.get::<_,String>(0),"team_id":p.get::<_,String>(1)});
+            tx.commit()?;return Ok(result)
+        }
+        if phase!="lobby"||room.get::<_,i32>(2)>=0||room.get::<_,bool>(3)||room.get::<_,Option<i64>>(4).is_some(){return Err(Error::Legacy)}
+        if owner==viewer.sub||tx.query_opt("SELECT user_id FROM qwiz_round_stand.lobby_guests WHERE room=$1::text::uuid AND user_id=$2 FOR SHARE",
+            &[&id,&viewer.sub])?.is_none(){return Err(Error::Denied)}
+        let counts=tx.query_one("SELECT count(*),coalesce(max(id),0) FROM qwiz_round_stand.players WHERE room=$1::text::uuid",&[&id])?;
+        if counts.get::<_,i64>(0)>=80{return Err(Error::Closed)}
+        let player=counts.get::<_,i64>(1).checked_add(1).ok_or(Error::Invalid)?;
+        let chosen=tx.query_opt("SELECT d.id,d.public_id::text FROM qwiz_round_stand.team_display d
+            LEFT JOIN qwiz_round_stand.players p ON (p.room,p.team)=(d.room,d.id)
+            WHERE d.room=$1::text::uuid AND ($2::bigint IS NULL OR d.id=$2)
+            GROUP BY d.id,d.public_id ORDER BY count(p.id),random() LIMIT 1",&[&id,&requested])?.ok_or(Error::Legacy)?;
+        let team_id:i64=chosen.get(0);
+        let team_public:String=chosen.get(1);
+        tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,$2,$3,true)",&[&id,&player,&team_id])?;
+        let public:String=tx.query_one("INSERT INTO qwiz_round_stand.player_display(room,id,public_id,nickname,joined_us,group_name)
+            VALUES($1::text::uuid,$2,gen_random_uuid(),$3,(extract(epoch FROM clock_timestamp())*1000000)::bigint,$4)
+            RETURNING public_id::text",&[&id,&player,&name,&group])?.get(0);
+        tx.execute("INSERT INTO qwiz_round_stand.access(room,user_id,player) VALUES($1::text::uuid,$2,$3)",&[&id,&viewer.sub,&player])?;
+        tx.commit()?;
+        Ok(json!({"code":code,"player_id":public,"team_id":team_public}))
     }
 
     pub(crate) fn verdict(&self,db:&mut Client,room:&str,index:i32,viewer:Viewer<'_>)->Result<Value,Error>{
@@ -196,6 +261,30 @@ impl View {
         let host: bool = row.get(12);
         let cinema: Option<i64> = row.get(13);
         let memory: Option<i64> = row.get(14);
+        if phase=="lobby" {
+            if !row.get::<_,bool>(38)||paused||deadline.is_some()||row.get::<_,i32>(4)>=0{return Err(Error::Legacy)}
+            let raw:Value=row.get(21);
+            let teams=raw.as_array().ok_or(Error::Legacy)?.iter().map(|t|{
+                if projector {json!({"id":t["id"],"name":t["name"],"position":t["position"],"members":t["players"],"answered":0,"correct":null,"score":null})}
+                else {json!({"id":t["id"],"name":t["name"],"position":t["position"],"players":t["players"],"score":t["score"]})}
+            }).collect::<Vec<_>>();
+            let common=json!({"code":row.get::<_,&str>(1),"title":row.get::<_,&str>(2),"phase":"lobby","index":row.get::<_,i32>(4),
+                "total":row.get::<_,i32>(5),"server_now":row.get::<_,Value>(10),"ends_at":null,"duration":0,"question":null,
+                "activity":null,"round_results":null,"paused":false,"teams":teams,"_transition":{"action":"none"}});
+            let mut frame=common.as_object().cloned().ok_or(Error::Invalid)?;
+            if projector{
+                frame.insert("player_count".into(),json!(row.get::<_,i64>(23)));
+                frame.insert("question_stats".into(),json!([]));
+            }else{
+                let me:Option<Value>=row.get(20);
+                if !host&&me.is_none(){return Err(Error::Denied)}
+                let private=json!({"room_id":row.get::<_,&str>(0),"host":host,"me":me,"players":row.get::<_,Value>(22),
+                   "answers_count":0,"has_answer":false,"eligible":false,"answer":null,
+                   "public_stats":{"teams":[],"players":[],"question_stats":[]}});
+                frame.extend(private.as_object().cloned().ok_or(Error::Invalid)?);
+            }
+            return Ok(Value::Object(frame))
+        }
         let kind = q["kind"].as_str().unwrap_or("single");
         if !supported(kind)
             || !matches!(phase, "question" | "result" | "countdown" | "intermission" | "finished")

@@ -689,6 +689,10 @@ impl<'a> Adapter<'a> {
         self.secret.as_ref().ok_or(Error::LegacyDeck)?.submit(self.db,who,room,answer)
     }
     #[cfg(feature = "http-stand")]
+    pub(super) fn ordinary_join_rpc(&mut self,viewer:crate::ordinary_view::Viewer<'_>,code:&str,name:&str,group:&str,team:Option<&str>,inviter:Option<&str>)->Result<Value,crate::ordinary_pg_stand::Error>{
+        self.ordinary_view.as_ref().ok_or(crate::ordinary_pg_stand::Error::Legacy)?.join(self.db,viewer,code,name,group,team,inviter)
+    }
+    #[cfg(feature = "http-stand")]
     pub(super) fn ordinary_verdict_rpc(&mut self,room:&str,index:i32,viewer:crate::ordinary_view::Viewer<'_>)->Result<Value,crate::ordinary_pg_stand::Error>{
         self.ordinary_view.as_ref().ok_or(crate::ordinary_pg_stand::Error::Legacy)?.verdict(self.db,room,index,viewer)
     }
