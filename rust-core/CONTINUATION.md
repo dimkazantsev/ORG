@@ -1,3 +1,20 @@
+# Current checkpoint: bounded native penalty projection and score award coverage
+
+Resumed actual PR #276 head b5cd00f69b9da7946d3e21a1516d7e0187461351. PR QA 49985975970 succeeded, both contract and disposable-http jobs, including one-shot fog expiration. Push run 49985969504 was later cancelled. Previous code not rewritten.
+
+## Implemented (new CI pending)
+- 8bd2870c / 34efe7c8 / 6d40dc61: native penalty projection now loads only the current question JSON and at most four eligible question indices, using an indexed predicate in the disposable stand. Expired Time Fog rows filtered at source; no history read for Time Fog-only award. Rust shares the same projection function between full-prefix oracle and bounded recent-index calculation. New deterministic test covers 6,400 combinations with overlaps, future/spent awards and ineligible questions. No new browser calls. Eliminated transfer of all preceding question JSON and prefix allocation; SQL round trips unchanged. Relies on admitted complete basic deck (historical deck gap validation no longer performed at each opening); SQL eligibility predicate must match native kind/options rules. Actual query plan/p95 not measured.
+- bb283414: extend existing HTTP/PostgreSQL scenario to Teamwork (+3 with one member), Momentum (+6 on 40), Resource Intercept (5 transferred from 50), check applied receipt and stale host control. Extend fog case to pause, resume, worker restart and competing worker, with exactly one phase event.
+- e2be03c: expired vote with support majority but no option ballot; assert null decision, no bonus score and ordinary continuation.
+- Push QA 49986804046 pending on e2be03c. Check final head, not cancelled intermediate run. No local test execution. Compare from b5cd00f shows only four rust-core code/fixture/test files plus checkpoint. No HTML/CSS/JS or media changes, no physical-device visual check. Production unchanged.
+
+## Resume here
+1. Verify final head native and HTTP/PG CI; fix exact failures only. Confirm new bounded projection, all six bonus choices, expiry and fog restart/race. Add tie and no-target cases, eligibility changes, SQL/Rust predicate parity test and rollback for immediate score awards.
+2. Measure actual SQL plan, p50/p95 and deadline planner cost on disposable staging; check per-player timing metrics against legacy behavior. Do not repeat bounded projection. Add multi-card identity and remaining minigames (start with Blitz Consensus), Secret Code pause/Finish, import, lobby/media and authenticated WebSocket.
+3. Complete client parity without redesign, physical-device visual checks, sustained 100-player staging load, verified Rust host and actual publication. Keep live game untouched until release gates pass.
+
+---
+
 # Current checkpoint: verified timed bonus scope and native expiration wake
 
 Resumed actual head eee224cd9e617fad8fbd22cf74fbad3a8685a3bf. Previous push QA 49985048638 and PR QA 49985054129 both succeeded (contract and disposable-http). No newer implementation in PR #276 at resume. No rewriting prior native bonus projection.
