@@ -2915,6 +2915,11 @@ async fn ordinary_geography_host_next_while_paused_settles_last_task_once(){
 }
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires initialized disposable PostgreSQL"]
+async fn ordinary_geography_all_excluded_waits_for_deadline(){
+    roulette_prepared(false,false,false,Some("geography_all_empty")).await;
+}
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
 async fn ordinary_geography_host_finish_preserves_only_earned_scores(){
     for mode in ["geography_finish_intro","geography_finish_play","geography_finish_stats"]{
         roulette_prepared(false,false,false,Some(mode)).await;
@@ -2925,7 +2930,8 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
     let multiple=noise==Some("geography_multi");
     let manual_geo=noise==Some("geography_manual");
     let finish_geo=noise.is_some_and(|m|m.starts_with("geography_finish_"));
-    let unified=multiple||manual_geo||finish_geo||noise==Some("geography_auto");
+    let all_excluded=noise==Some("geography_all_empty");
+    let unified=multiple||manual_geo||finish_geo||all_excluded||noise==Some("geography_auto");
     let geography=unified||noise==Some("geography");
     let empty_roster=noise.is_some_and(|m|m=="empty"||m.ends_with("_empty"));
     let native=noise.and_then(|m|match m.split('_').next(){Some(k @ ("secret"|"blitz"|"captain"))=>Some(k),_=>None});
@@ -3071,7 +3077,7 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
             return;
         }
         if geography{
-            assert_eq!(pick(Some(1),1,1).0,200);
+            assert_eq!(pick(Some(1),1,if all_excluded{2}else{1}).0,200);
             // The missing public identity makes settlement fail atomically.
             assert_eq!(pick(Some(2),1,5).0,409);
             let row=db.query_one("SELECT settled_us IS NULL,(SELECT count(slot) FROM qwiz_round_stand.roulette_members WHERE room=b.room),(SELECT count(*) FROM qwiz_geo_stand.card_exclusions WHERE room=$2) FROM qwiz_round_stand.roulette_runs b WHERE room=$1::text::uuid",&[&room,&stamp]).unwrap();
@@ -3118,7 +3124,7 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
         db.execute("UPDATE qwiz_round_stand.display SET show_projector=false WHERE room=$1::text::uuid",&[&room]).unwrap();assert_eq!(read(None).0,403);
         if geography{
             let skips:Vec<i64>=db.query_one("SELECT ARRAY(SELECT player FROM qwiz_geo_stand.card_exclusions WHERE room=$1 AND card=2 ORDER BY player)",&[&stamp]).unwrap().get(0);
-            assert_eq!(skips,vec![11,13]);
+            assert_eq!(skips,if all_excluded{vec![11,12,13]}else{vec![11,13]});
             assert!(db.query_one("SELECT bool_and(eligible) FROM qwiz_geo_stand.memberships WHERE room=$1",&[&stamp]).unwrap().get::<_,bool>(0));
             let geo=|i:usize|rpc_wire(addr,"qwiz_geo_read",Some(&tokens[i]),&[],json!({"p_room":room}));
             let projector=||rpc_wire(addr,"qwiz_geo_projection",None,&[],json!({"p_code":code}));
@@ -3161,6 +3167,33 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 }
                 assert_eq!(control("resume",ordinary(3)["control_revision"].clone()).0,200);
                 assert_eq!(ordinary(3)["paused"],false);
+                if all_excluded{
+                    assert_eq!(next().0,200);
+                    for i in 0..3{assert_eq!(geo(i).2,json!({"active":false,"eligible":false}));}
+                    assert_eq!(projector().2["players"],0);
+                    let mut l=config().connect(postgres::NoTls).unwrap();let mut w=config().connect(postgres::NoTls).unwrap();
+                    let mut clock=Worker::attach(&mut l,&mut w).unwrap();
+                    for _ in 0..5{clock.step(Duration::from_millis(20)).unwrap();}
+                    assert_eq!(db.query_one("SELECT stage FROM qwiz_round_stand.geography_timeline WHERE room=$1::text::uuid AND card=2",&[&room]).unwrap().get::<_,String>(0),"playing");
+                    assert_eq!(db.query_one("SELECT count(*) FROM qwiz_geo_stand.runs WHERE room=$1",&[&stamp]).unwrap().get::<_,i64>(0),0);
+                    let mut t=db.transaction().unwrap();
+                    let end:i64=t.query_one("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint-1",&[]).unwrap().get(0);
+                    t.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid",&[&room,&end]).unwrap();
+                    t.execute("UPDATE qwiz_geo_stand.rooms SET deadline_us=$2 WHERE id=$1",&[&stamp,&end]).unwrap();
+                    t.commit().unwrap();
+                    let started=Instant::now();
+                    loop{
+                        if db.query_one("SELECT stage FROM qwiz_round_stand.geography_timeline WHERE room=$1::text::uuid AND card=2",&[&room]).unwrap().get::<_,String>(0)=="stats"{break}
+                        assert!(started.elapsed()<Duration::from_secs(3));
+                        clock.step(Duration::from_millis(50)).unwrap();
+                    }
+                    assert_eq!(ordinary(3)["round_results"]["players"],json!([]));
+                    assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),vec![20,30]);
+                    assert_eq!(next().0,200);assert_eq!(ordinary(0)["phase"],"countdown");
+                    assert_eq!(ordinary(0)["roulette_skip"],false);
+                    println!("linked geography all excluded: no premature completion, zero awards, timeout and return passed");
+                    return
+                }
                 // Missing saved deck prevents activation atomically.
                 let saved:Value=db.query_one("DELETE FROM qwiz_geo_stand.saved_geo_decks WHERE room=$1 AND card=2 AND player=12 RETURNING tasks",&[&stamp]).unwrap().get(0);
                 assert_eq!(next().0,409);
@@ -3182,6 +3215,28 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 let mut l=config().connect(postgres::NoTls).unwrap();let mut w=config().connect(postgres::NoTls).unwrap();
                 let mut clock=Worker::attach(&mut l,&mut w).unwrap();
                 let first_tag=read_etag(&geo(1).1).to_owned();
+                if noise==Some("geography_auto"){
+                    let mut revoker=config().connect(postgres::NoTls).unwrap();
+                    let mut revoked=revoker.transaction().unwrap();
+                    let pid:i32=revoked.query_one("SELECT pg_backend_pid()",&[]).unwrap().get(0);
+                    revoked.execute("DELETE FROM qwiz_round_stand.access WHERE room=$1::text::uuid AND user_id=$2",&[&room,&roles[1].0]).unwrap();
+                    let (blocked,status)=std::thread::scope(|s|{
+                        let pending=s.spawn(||rpc_wire(addr,"qwiz_geo_play",Some(&tokens[1]),&[("If-Match",&first_tag),("Idempotency-Key","00000000000000000000000000000995")],json!({"p_room":room,"p_answer":"r_a"})).0);
+                        let started=Instant::now();
+                        let mut blocked=false;
+                        while started.elapsed()<Duration::from_secs(2){
+                            if db.query_one("SELECT EXISTS(SELECT FROM pg_stat_activity a WHERE $1=ANY(pg_blocking_pids(a.pid)))",&[&pid]).unwrap().get::<_,bool>(0){blocked=true;break}
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        revoked.commit().unwrap();
+                        (blocked,pending.join().unwrap())
+                    });
+                    assert!(blocked,"answer did not lock canonical access row");
+                    assert_eq!(status,403);
+                    assert_eq!(db.query_one("SELECT count(*) FROM qwiz_geo_stand.receipts WHERE room=$1",&[&stamp]).unwrap().get::<_,i64>(0),0);
+                    db.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,2)",&[&room,&roles[1].0]).unwrap();
+                    println!("linked geography revoke race: waiting answer denied after revocation, no receipt");
+                }
                 let before:i64=db.query_one("SELECT updated_us FROM qwiz_geo_stand.runs WHERE room=$1 AND card=2 AND player=12",&[&stamp]).unwrap().get(0);
                 let revision=ordinary(3)["control_revision"].clone();
                 assert_eq!(control("pause",revision.clone()).0,200);
