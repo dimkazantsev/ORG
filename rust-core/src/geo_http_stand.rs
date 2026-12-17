@@ -45,6 +45,9 @@ enum Call {
     BlitzVote {room:String,choice:i32,phase:String},
     CaptainFlip {room:String,tile:u8},
     RoulettePick {room:String,card:i32,slot:i32},
+    NoiseRead {code:String},
+    NoiseClaim {attempt:String,instance:String},
+    NoiseSubmit {attempt:String,slot:i32,quiet:i32,observed:i32,instance:Option<String>},
     SecretRead {code:String,arcade:bool},
     SecretSubmit {room:String,answer:Vec<String>},
     Legacy {
@@ -246,6 +249,10 @@ fn dispatch(
     identity: Option<&jwt::Verified>,
     call: Call,
 ) -> Result<Reply, Problem> {
+    if let Call::NoiseRead {ref code}=call {
+        if identity.is_some_and(|who|jwt::clock().is_none_or(|t|t>=who.exp)){return Err(Problem::Token)}
+        return Ok(Reply{value:api.noise_read_rpc(code,identity.map(|who|crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp}))?,replayed:None,tag:None});
+    }
     if let Call::SecretRead {ref code,arcade}=call {
         if identity.is_some_and(|who|jwt::clock().is_none_or(|t|t>=who.exp)){return Err(Problem::Token)}
         return Ok(Reply{value:api.secret_read_rpc(code,identity.map(|who|crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp}),arcade)?,replayed:None,tag:None});
@@ -273,6 +280,9 @@ fn dispatch(
         return Err(Problem::Token);
     }
     let ok = match call {
+        Call::NoiseRead{..}=>unreachable!("handled before auth"),
+        Call::NoiseClaim{attempt,instance}=>return Ok(Reply{value:api.noise_claim_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&attempt,&instance)?,replayed:None,tag:None}),
+        Call::NoiseSubmit{attempt,slot,quiet,observed,instance}=>return Ok(Reply{value:api.noise_submit_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&attempt,slot,quiet,observed,instance.as_deref())?,replayed:None,tag:None}),
         Call::RoulettePick{room,card,slot}=>return Ok(Reply{value:api.roulette_pick_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,card,slot)?,replayed:None,tag:None}),
         Call::CaptainFlip{room,tile}=>return Ok(Reply{value:api.captain_flip_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,tile)?,replayed:None,tag:None}),
         Call::BlitzVote{room,choice,phase}=>return Ok(Reply{value:api.blitz_vote_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,choice,&phase)?,replayed:None,tag:None}),

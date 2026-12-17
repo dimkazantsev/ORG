@@ -8,7 +8,7 @@ impl Lifecycle{
    run:db.prepare("SELECT b.started_us,b.betting_ends_us,b.result_ends_us,b.blocked_slots,b.settled_us FROM qwiz_round_stand.roulette_runs b JOIN qwiz_round_stand.rooms r ON (r.id,r.generation)=(b.room,b.generation) WHERE b.room=$1::text::uuid AND b.card=$2 FOR UPDATE OF b")?,
    mark:db.prepare("UPDATE qwiz_round_stand.roulette_runs SET betting_ends_us=$3,result_ends_us=$4,settled_us=$5 WHERE room=$1::text::uuid AND card=$2 AND settled_us IS NULL")?,
    outcomes:db.prepare(r#"
-    WITH next_card AS(SELECT min(card) card FROM qwiz_round_stand.ordinary_cards WHERE room=$1::text::uuid AND card>$2 AND kind IN ('round','secret','blitz','captain','roulette'))
+    WITH next_card AS(SELECT min(card) card FROM qwiz_round_stand.ordinary_cards WHERE room=$1::text::uuid AND card>$2 AND kind IN ('round','secret','blitz','captain','roulette','noise'))
     UPDATE qwiz_round_stand.roulette_members m SET outcome=CASE WHEN slot IS NULL THEN 'no_pick' WHEN slot=ANY($3::int[]) THEN 'eliminated' ELSE 'survived' END,
      skip_card=CASE WHEN slot=ANY($3::int[]) THEN (SELECT card FROM next_card) END
     WHERE m.room=$1::text::uuid AND m.card=$2 AND m.outcome IS NULL

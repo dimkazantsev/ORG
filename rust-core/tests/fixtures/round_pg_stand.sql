@@ -123,7 +123,7 @@ CREATE INDEX IF NOT EXISTS rewind_answers_range ON qwiz_round_stand.answers(room
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  room uuid NOT NULL REFERENCES qwiz_round_stand.rewind_rooms(room),
  card int NOT NULL CHECK(card BETWEEN 0 AND 100000),
- kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats','secret','blitz','captain','roulette')),
+ kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats','secret','blitz','captain','roulette','noise')),
  title text NOT NULL, icon text NOT NULL DEFAULT 'round',
  first_index int, last_index int,
  stats_seconds int NOT NULL DEFAULT 7 CHECK(stats_seconds BETWEEN 5 AND 10),
@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  sound text NOT NULL DEFAULT 'fanfare',
  PRIMARY KEY(room,card),
  CHECK((kind='round' AND first_index IS NOT NULL AND last_index IS NOT NULL AND first_index>=0 AND last_index>=first_index)
- OR (kind IN ('finale','break','intro','team_stats','player_stats','secret','blitz','captain','roulette') AND first_index IS NULL AND last_index IS NULL))
+ OR (kind IN ('finale','break','intro','team_stats','player_stats','secret','blitz','captain','roulette','noise') AND first_index IS NULL AND last_index IS NULL))
 );
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_round_results(
  room uuid NOT NULL,card int NOT NULL,payload jsonb NOT NULL,
@@ -169,7 +169,7 @@ ALTER TABLE qwiz_round_stand.player_display ADD COLUMN IF NOT EXISTS joined_us b
 -- generation/revision. No new browser RPC is introduced.
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_activity(
  room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rewind_rooms(room),
- card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats','secret','blitz','captain','roulette')),
+ card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats','secret','blitz','captain','roulette','noise')),
  FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
 );
 
@@ -586,3 +586,24 @@ BEGIN
 END
 $fixture$;
 ALTER TABLE qwiz_round_stand.roulette_runs ADD COLUMN IF NOT EXISTS round_results jsonb;
+
+-- Prepared Noise visit: source instance and roster are server-owned.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.noise_attempts(
+ id uuid PRIMARY KEY,room uuid NOT NULL UNIQUE,card int NOT NULL,generation text NOT NULL,
+ mode text NOT NULL CHECK(mode IN ('hall','devices')),seconds int NOT NULL CHECK(seconds BETWEEN 5 AND 120),
+ started_us bigint NOT NULL,cancelled bool NOT NULL DEFAULT false,hall_source uuid,
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.noise_teams(
+ attempt uuid NOT NULL REFERENCES qwiz_round_stand.noise_attempts(id),slot int NOT NULL CHECK(slot>=0),
+ team bigint NOT NULL,PRIMARY KEY(attempt,slot),UNIQUE(attempt,team)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.noise_members(
+ attempt uuid NOT NULL,player bigint NOT NULL,team bigint NOT NULL,PRIMARY KEY(attempt,player),
+ FOREIGN KEY(attempt,team) REFERENCES qwiz_round_stand.noise_teams(attempt,team)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.noise_results(
+ attempt uuid NOT NULL,subject bigint NOT NULL,team bigint NOT NULL,
+ quiet int NOT NULL CHECK(quiet BETWEEN 0 AND 600),observed int NOT NULL CHECK(observed BETWEEN quiet AND 600),
+ PRIMARY KEY(attempt,subject),FOREIGN KEY(attempt,team) REFERENCES qwiz_round_stand.noise_teams(attempt,team)
+);

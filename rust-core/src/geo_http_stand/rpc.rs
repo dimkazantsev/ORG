@@ -46,6 +46,12 @@ struct CaptainFlip {p_room:String,p_action:String,p_tile:Option<u8>}
 struct RoulettePick {p_room:String,p_card:i32,p_slot:i32}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct NoiseClaim {p_attempt:String,p_instance:String}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoiseSubmit {p_attempt:String,p_slot:i32,p_quiet:i32,p_observed:i32,p_instance:Option<String>}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SecretSubmit {
     p_room:String,
     p_answer:Vec<String>,
@@ -103,13 +109,26 @@ pub(super) async fn handle(
     if parts.uri.query().is_some() {
         return failure(Problem::Input);
     }
-    if matches!(method.as_str(),"qwiz_secret_code_state"|"qwiz_party_arcade_read"){
+    if matches!(method.as_str(),"qwiz_secret_code_state"|"qwiz_party_arcade_read"|"qwiz_noise_snapshot"){
         let identity=if parts.headers.contains_key(header::AUTHORIZATION){
             match authenticate(&g,&parts.headers){Ok(who)=>Some(who),Err(e)=>return failure(e)}
         }else{None};
         let p:Projection=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
         if p.p_code.len()!=8||!p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')){return failure(Problem::Input)}
-        return queue(&g,Call::SecretRead{code:p.p_code,arcade:method=="qwiz_party_arcade_read"},identity).await;
+        let call=if method=="qwiz_noise_snapshot"{Call::NoiseRead{code:p.p_code}}else{Call::SecretRead{code:p.p_code,arcade:method=="qwiz_party_arcade_read"}};
+        return queue(&g,call,identity).await;
+    }
+    if method=="qwiz_noise_claim"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:NoiseClaim=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_attempt)||!jwt::uuid(&p.p_instance){return failure(Problem::Input)}
+        return queue(&g,Call::NoiseClaim{attempt:p.p_attempt,instance:p.p_instance},Some(identity)).await;
+    }
+    if method=="qwiz_noise_submit"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:NoiseSubmit=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_attempt)||p.p_instance.as_ref().is_some_and(|id|!jwt::uuid(id)){return failure(Problem::Input)}
+        return queue(&g,Call::NoiseSubmit{attempt:p.p_attempt,slot:p.p_slot,quiet:p.p_quiet,observed:p.p_observed,instance:p.p_instance},Some(identity)).await;
     }
     if method=="qwiz_roulette_pick"{
         let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};

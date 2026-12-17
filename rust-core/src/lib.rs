@@ -223,3 +223,8 @@ mod captain_lifecycle;
 mod roulette_lifecycle;
 #[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
 mod roulette_pg_stand;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod noise_authority;
+#[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
+mod noise_pg_stand;

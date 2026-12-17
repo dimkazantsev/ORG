@@ -46,7 +46,7 @@ SELECT EXISTS(
  WHERE w.room=$1::text::uuid AND w.external_effects_absent AND q.question=$3
  AND $2>=0 AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=w.room AND c.kind='round' AND q.question->'round_index'=to_jsonb(c.card) AND $2 BETWEEN c.first_index AND c.last_index)
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=w.room AND a.question_index>$2)
- AND NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=w.room AND a.kind IN ('secret','blitz','captain','roulette'))
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=w.room AND a.kind IN ('secret','blitz','captain','roulette','noise'))
  AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=w.room AND c.kind='finale')
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=w.room
   AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
@@ -226,6 +226,7 @@ impl Boundary {
    (c,false)
   }};
   let card:i32=c.get(0);let total:i32=c.get(4);
+  if passive && c.get::<_,&str>(10)=="noise" {return Ok(Step::Parked)}
   if passive && c.get::<_,&str>(10)=="roulette" {
    if let Some(step)=self.roulette.advance(tx,room,card,now,manual_next)?{return Ok(step)}
   }

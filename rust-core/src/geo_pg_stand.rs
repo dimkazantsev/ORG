@@ -57,6 +57,10 @@ pub struct Adapter<'a> {
     captain: Option<crate::captain_pg_stand::Rpc>,
     #[cfg(feature = "http-stand")]
     roulette: Option<crate::roulette_pg_stand::Rpc>,
+    #[cfg(feature = "http-stand")]
+    noise: Option<crate::noise_pg_stand::Rpc>,
+    #[cfg(feature = "http-stand")]
+    arcade_kind: Option<Statement>,
     write: Statement,
     write_finish: Statement,
     close_stage: Statement,
@@ -414,6 +418,10 @@ impl<'a> Adapter<'a> {
         let captain = crate::captain_pg_stand::Rpc::attach(db)?;
         #[cfg(feature = "http-stand")]
         let roulette = crate::roulette_pg_stand::Rpc::attach(db)?;
+        #[cfg(feature = "http-stand")]
+        let noise = crate::noise_pg_stand::Rpc::attach(db)?;
+        #[cfg(feature = "http-stand")]
+        let arcade_kind=if secret.is_some(){Some(db.prepare("SELECT a.kind FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id WHERE d.code=$1 AND r.phase='intermission'")?)}else{None};
         let write = db.prepare(WRITE)?;
         let write_finish = db.prepare(&format!(
             "{}{FINISH_WRITE_TAIL}",
@@ -449,6 +457,10 @@ impl<'a> Adapter<'a> {
             captain,
             #[cfg(feature = "http-stand")]
             roulette,
+            #[cfg(feature = "http-stand")]
+            noise,
+            #[cfg(feature = "http-stand")]
+            arcade_kind,
         })
     }
 
@@ -531,31 +543,39 @@ impl<'a> Adapter<'a> {
 
     #[cfg(feature = "http-stand")]
     pub(super) fn secret_read_rpc(&mut self,code:&str,viewer:Option<crate::ordinary_view::Viewer<'_>>,arcade:bool)->Result<Value,Error>{
+        // One narrow dispatch lookup instead of probing every game.
+        // Each selected reader independently rechecks authorization and generation.
         if arcade {
-            if let Some(blitz)=self.blitz.as_ref(){
-                if let Some(mut result)=blitz.read(self.db,code,viewer.as_ref())?{
+            if let Some(select)=self.arcade_kind.as_ref(){
+                let kind=self.db.query_opt(select,&[&code])?.map(|r|r.get::<_,String>(0));
+                let selected=match kind.as_deref(){
+                    Some("blitz")=>self.blitz.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer.as_ref())?,
+                    Some("captain")=>self.captain.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer.as_ref())?,
+                    Some("roulette")=>self.roulette.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer.as_ref())?,
+                    _=>None,
+                };
+                if let Some(mut result)=selected{
                     if result["bonus_pending"]==true{result["vote"]=self.bonus.as_ref().ok_or(Error::LegacyDeck)?.view(self.db,code,viewer.as_ref())?;}
                     return Ok(result)
                 }
-            }
-        }
-        if arcade {
-            if let Some(captain)=self.captain.as_ref(){
-                if let Some(mut result)=captain.read(self.db,code,viewer.as_ref())?{
-                    if result["bonus_pending"]==true{result["vote"]=self.bonus.as_ref().ok_or(Error::LegacyDeck)?.view(self.db,code,viewer.as_ref())?;}
-                    return Ok(result)
-                }
-            }
-        }
-        if arcade {
-            if let Some(roulette)=self.roulette.as_ref(){
-                if let Some(result)=roulette.read(self.db,code,viewer.as_ref())?{return Ok(result)}
             }
         }
         let identity=viewer.as_ref().map(|v|crate::ordinary_view::Viewer{sid:v.sid,sub:v.sub,expiry:v.expiry});
         let mut result=self.secret.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer,arcade)?;
         if arcade && result["bonus_pending"]==true {result["vote"]=self.bonus.as_ref().ok_or(Error::LegacyDeck)?.view(self.db,code,identity.as_ref())?;}
         Ok(result)
+    }
+    #[cfg(feature = "http-stand")]
+    pub(super) fn noise_read_rpc(&mut self,code:&str,viewer:Option<crate::ordinary_view::Viewer<'_>>)->Result<Value,Error>{
+        self.noise.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer.as_ref())
+    }
+    #[cfg(feature = "http-stand")]
+    pub(super) fn noise_claim_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,attempt:&str,instance:&str)->Result<Value,Error>{
+        self.noise.as_ref().ok_or(Error::LegacyDeck)?.claim(self.db,who,attempt,instance)
+    }
+    #[cfg(feature = "http-stand")]
+    pub(super) fn noise_submit_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,attempt:&str,slot:i32,quiet:i32,observed:i32,instance:Option<&str>)->Result<Value,Error>{
+        self.noise.as_ref().ok_or(Error::LegacyDeck)?.submit(self.db,who,attempt,slot,quiet,observed,instance)
     }
     #[cfg(feature = "http-stand")]
     pub(super) fn roulette_pick_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,room:&str,card:i32,slot:i32)->Result<Value,Error>{
