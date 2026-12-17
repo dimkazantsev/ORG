@@ -55,6 +55,8 @@ pub struct Adapter<'a> {
     blitz: Option<crate::blitz_pg_stand::Rpc>,
     #[cfg(feature = "http-stand")]
     captain: Option<crate::captain_pg_stand::Rpc>,
+    #[cfg(feature = "http-stand")]
+    roulette: Option<crate::roulette_pg_stand::Rpc>,
     write: Statement,
     write_finish: Statement,
     close_stage: Statement,
@@ -410,6 +412,8 @@ impl<'a> Adapter<'a> {
         let blitz = crate::blitz_pg_stand::Rpc::attach(db)?;
         #[cfg(feature = "http-stand")]
         let captain = crate::captain_pg_stand::Rpc::attach(db)?;
+        #[cfg(feature = "http-stand")]
+        let roulette = crate::roulette_pg_stand::Rpc::attach(db)?;
         let write = db.prepare(WRITE)?;
         let write_finish = db.prepare(&format!(
             "{}{FINISH_WRITE_TAIL}",
@@ -443,6 +447,8 @@ impl<'a> Adapter<'a> {
             blitz,
             #[cfg(feature = "http-stand")]
             captain,
+            #[cfg(feature = "http-stand")]
+            roulette,
         })
     }
 
@@ -541,10 +547,19 @@ impl<'a> Adapter<'a> {
                 }
             }
         }
+        if arcade {
+            if let Some(roulette)=self.roulette.as_ref(){
+                if let Some(result)=roulette.read(self.db,code,viewer.as_ref())?{return Ok(result)}
+            }
+        }
         let identity=viewer.as_ref().map(|v|crate::ordinary_view::Viewer{sid:v.sid,sub:v.sub,expiry:v.expiry});
         let mut result=self.secret.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer,arcade)?;
         if arcade && result["bonus_pending"]==true {result["vote"]=self.bonus.as_ref().ok_or(Error::LegacyDeck)?.view(self.db,code,identity.as_ref())?;}
         Ok(result)
+    }
+    #[cfg(feature = "http-stand")]
+    pub(super) fn roulette_pick_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,room:&str,card:i32,slot:i32)->Result<Value,Error>{
+        self.roulette.as_ref().ok_or(Error::LegacyDeck)?.pick(self.db,who,room,card,slot)
     }
     #[cfg(feature = "http-stand")]
     pub(super) fn captain_flip_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,room:&str,tile:u8)->Result<Value,Error>{

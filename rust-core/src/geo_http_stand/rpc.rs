@@ -43,6 +43,9 @@ struct BlitzVote {p_room:String,p_choice:i32,p_phase:String}
 struct CaptainFlip {p_room:String,p_action:String,p_tile:Option<u8>}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RoulettePick {p_room:String,p_card:i32,p_slot:i32}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SecretSubmit {
     p_room:String,
     p_answer:Vec<String>,
@@ -107,6 +110,12 @@ pub(super) async fn handle(
         let p:Projection=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
         if p.p_code.len()!=8||!p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')){return failure(Problem::Input)}
         return queue(&g,Call::SecretRead{code:p.p_code,arcade:method=="qwiz_party_arcade_read"},identity).await;
+    }
+    if method=="qwiz_roulette_pick"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:RoulettePick=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room)||p.p_card<0||!(1..=8).contains(&p.p_slot){return failure(Problem::Input)}
+        return queue(&g,Call::RoulettePick{room:p.p_room,card:p.p_card,slot:p.p_slot},Some(identity)).await;
     }
     if method=="qwiz_arcade_play"{
         let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};

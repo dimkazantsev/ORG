@@ -44,6 +44,7 @@ enum Call {
     BonusVote {room:String,choice:String},
     BlitzVote {room:String,choice:i32,phase:String},
     CaptainFlip {room:String,tile:u8},
+    RoulettePick {room:String,card:i32,slot:i32},
     SecretRead {code:String,arcade:bool},
     SecretSubmit {room:String,answer:Vec<String>},
     Legacy {
@@ -272,6 +273,7 @@ fn dispatch(
         return Err(Problem::Token);
     }
     let ok = match call {
+        Call::RoulettePick{room,card,slot}=>return Ok(Reply{value:api.roulette_pick_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,card,slot)?,replayed:None,tag:None}),
         Call::CaptainFlip{room,tile}=>return Ok(Reply{value:api.captain_flip_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,tile)?,replayed:None,tag:None}),
         Call::BlitzVote{room,choice,phase}=>return Ok(Reply{value:api.blitz_vote_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,choice,&phase)?,replayed:None,tag:None}),
         Call::BonusVote{room,choice}=>return Ok(Reply{value:api.bonus_vote_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,&choice)?,replayed:None,tag:None}),

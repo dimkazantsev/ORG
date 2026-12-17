@@ -46,7 +46,7 @@ SELECT EXISTS(
  WHERE w.room=$1::text::uuid AND w.external_effects_absent AND q.question=$3
  AND $2>=0 AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=w.room AND c.kind='round' AND q.question->'round_index'=to_jsonb(c.card) AND $2 BETWEEN c.first_index AND c.last_index)
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=w.room AND a.question_index>$2)
- AND NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=w.room AND a.kind IN ('secret','blitz','captain'))
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=w.room AND a.kind IN ('secret','blitz','captain','roulette'))
  AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=w.room AND c.kind='finale')
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=w.room
   AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
@@ -158,6 +158,7 @@ pub(crate) struct Boundary {
  secret:crate::secret_pg_stand::Lifecycle,
  blitz:crate::blitz_lifecycle::Lifecycle,
  captain:crate::captain_lifecycle::Lifecycle,
+ roulette:crate::roulette_lifecycle::Lifecycle,
  finish_allowed:Statement,close_run:Statement,clear_activity:Statement,set_activity:Statement,activate:Statement,
  round_save:Statement,final_save:Statement,stats:Statement,countdown:Statement,finish:Statement,
 }
@@ -168,6 +169,7 @@ impl Boundary {
    secret:crate::secret_pg_stand::Lifecycle::attach(db)?,
    blitz:crate::blitz_lifecycle::Lifecycle::attach(db)?,
    captain:crate::captain_lifecycle::Lifecycle::attach(db)?,
+   roulette:crate::roulette_lifecycle::Lifecycle::attach(db)?,
    finish_allowed:db.prepare(FINISH_ALLOWED)?,
    close_run:db.prepare("UPDATE qwiz_round_stand.ordinary_runs v SET closed_us=greatest(v.started_us,least($3,coalesce(r.deadline_us,$3))) FROM qwiz_round_stand.rooms r WHERE r.id=v.room AND v.room=$1::text::uuid AND v.question_index=$2 AND v.closed_us IS NULL")?,
    clear_activity:db.prepare("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid")?,
@@ -224,6 +226,9 @@ impl Boundary {
    (c,false)
   }};
   let card:i32=c.get(0);let total:i32=c.get(4);
+  if passive && c.get::<_,&str>(10)=="roulette" {
+   return self.roulette.advance(tx,room,card,now)
+  }
   if passive && c.get::<_,&str>(10)=="captain" {
    if let Some(step)=self.captain.advance(tx,room,card,now,manual_next)?{return Ok(step)}
   }

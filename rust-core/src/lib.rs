@@ -218,3 +218,8 @@ mod captain_pg_stand;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
 mod captain_lifecycle;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
+mod roulette_lifecycle;
+#[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
+mod roulette_pg_stand;

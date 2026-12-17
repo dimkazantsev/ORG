@@ -18,7 +18,7 @@ SELECT l.phase,l.generation,l.question_index,l.paused,l.deadline_us,l.question,l
  l.cinema_wait_us,l.flag_unlock_us,
  md5(jsonb_build_array(l.id,l.phase,l.generation,l.question_index,l.deadline_us,l.paused,l.pause_remaining_us,l.control_epoch)::text),
  (extract(epoch FROM w.at)*1000000)::bigint,
- EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=l.id AND a.kind IN ('secret','blitz','captain'))
+ EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=l.id AND a.kind IN ('secret','blitz','captain','roulette'))
 FROM locked l CROSS JOIN wall w
 WHERE (l.not_after IS NULL OR l.not_after>w.at) AND w.at<to_timestamp($3::bigint::double precision)
 "#;

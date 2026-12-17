@@ -123,7 +123,7 @@ CREATE INDEX IF NOT EXISTS rewind_answers_range ON qwiz_round_stand.answers(room
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  room uuid NOT NULL REFERENCES qwiz_round_stand.rewind_rooms(room),
  card int NOT NULL CHECK(card BETWEEN 0 AND 100000),
- kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats','secret','blitz','captain')),
+ kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats','secret','blitz','captain','roulette')),
  title text NOT NULL, icon text NOT NULL DEFAULT 'round',
  first_index int, last_index int,
  stats_seconds int NOT NULL DEFAULT 7 CHECK(stats_seconds BETWEEN 5 AND 10),
@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  sound text NOT NULL DEFAULT 'fanfare',
  PRIMARY KEY(room,card),
  CHECK((kind='round' AND first_index IS NOT NULL AND last_index IS NOT NULL AND first_index>=0 AND last_index>=first_index)
- OR (kind IN ('finale','break','intro','team_stats','player_stats','secret','blitz','captain') AND first_index IS NULL AND last_index IS NULL))
+ OR (kind IN ('finale','break','intro','team_stats','player_stats','secret','blitz','captain','roulette') AND first_index IS NULL AND last_index IS NULL))
 );
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_round_results(
  room uuid NOT NULL,card int NOT NULL,payload jsonb NOT NULL,
@@ -169,7 +169,7 @@ ALTER TABLE qwiz_round_stand.player_display ADD COLUMN IF NOT EXISTS joined_us b
 -- generation/revision. No new browser RPC is introduced.
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_activity(
  room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rewind_rooms(room),
- card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats','secret','blitz','captain')),
+ card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats','secret','blitz','captain','roulette')),
  FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
 );
 
@@ -537,3 +537,28 @@ CREATE OR REPLACE VIEW qwiz_round_stand.bonus_members AS
 
 -- Persist the settled Captain statistics, not a mutable lobby projection.
 ALTER TABLE qwiz_round_stand.captain_runs ADD COLUMN IF NOT EXISTS round_results jsonb;
+
+-- Explicit roulette kind keeps historical consensus cards distinct from
+-- the legacy wire alias 'blitz'. Prepared test visits only for now.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.roulette_runs(
+ room uuid PRIMARY KEY,card int NOT NULL,generation text NOT NULL,
+ started_us bigint NOT NULL,betting_ends_us bigint NOT NULL,result_ends_us bigint NOT NULL,
+ blocked_slots int[] NOT NULL CHECK(cardinality(blocked_slots) BETWEEN 1 AND 7
+ AND array_position(blocked_slots,NULL) IS NULL AND blocked_slots <@ ARRAY[1,2,3,4,5,6,7,8]),
+ settled_us bigint,cancelled bool NOT NULL DEFAULT false,
+ UNIQUE(room,card),FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card),
+ CHECK(betting_ends_us>=started_us+10000000 AND result_ends_us>=betting_ends_us)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.roulette_members(
+ room uuid NOT NULL,card int NOT NULL,player bigint NOT NULL,team bigint NOT NULL,
+ slot int CHECK(slot BETWEEN 1 AND 8),picked_us bigint,
+ outcome text CHECK(outcome IN ('no_pick','survived','eliminated')),skip_card int,
+ PRIMARY KEY(room,card,player),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.roulette_runs(room,card),
+ FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id),
+ FOREIGN KEY(room,skip_card) REFERENCES qwiz_round_stand.ordinary_cards(room,card),
+ CHECK((slot IS NULL)=(picked_us IS NULL)),
+ CHECK(skip_card IS NULL OR (outcome='eliminated' AND skip_card>card))
+);
+CREATE INDEX IF NOT EXISTS roulette_pending_members ON qwiz_round_stand.roulette_members(room,card) WHERE slot IS NULL;
