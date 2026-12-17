@@ -200,3 +200,6 @@ mod ordinary_rewind;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
 mod ordinary_results;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
+mod secret_pg_stand;
