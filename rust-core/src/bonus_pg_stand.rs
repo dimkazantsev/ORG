@@ -82,7 +82,7 @@ WITH locked AS MATERIALIZED (
  u.not_after,EXISTS(SELECT FROM qwiz_round_stand.teams t WHERE t.room=r.id AND t.id<>s.winner) rival
  FROM qwiz_round_stand.rooms r JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id AND a.kind='secret'
  JOIN qwiz_round_stand.secret_runs s ON (s.room,s.card)=(a.room,a.card) AND s.bonus_pending
- JOIN qwiz_round_stand.secret_config c USING(room,card)
+ JOIN qwiz_round_stand.secret_config c ON (c.room,c.card)=(s.room,s.card)
  JOIN qwiz_round_stand.access x ON x.room=r.id AND x.user_id=$2
  JOIN qwiz_round_stand.secret_members m ON (m.room,m.card,m.player)=(s.room,s.card,x.player) AND m.team=s.winner
  JOIN qwiz_geo_stand.auth_sessions u ON u.id=$1 AND u.user_id=$2
@@ -101,7 +101,7 @@ SELECT r.id::text,s.card,s.awarded_us,c.bonus_vote_seconds,s.ranking,
 FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room
 JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id AND a.kind='secret'
 JOIN qwiz_round_stand.secret_runs s ON (s.room,s.card)=(a.room,a.card) AND s.bonus_pending
-JOIN qwiz_round_stand.secret_config c USING(room,card)
+JOIN qwiz_round_stand.secret_config c ON (c.room,c.card)=(s.room,s.card)
 JOIN qwiz_round_stand.team_display t ON (t.room,t.id)=(s.room,s.winner)
 LEFT JOIN qwiz_geo_stand.auth_sessions u ON u.id=$2 AND u.user_id=$3 AND (u.not_after IS NULL OR u.not_after>clock_timestamp()) AND clock_timestamp()<to_timestamp($4::bigint::double precision)
 LEFT JOIN qwiz_round_stand.access x ON x.room=r.id AND x.user_id=u.user_id
@@ -146,5 +146,38 @@ WHERE d.code=$1 AND r.phase='intermission' AND s.stage='settled'
    "strategy":t.strategy().map(strategy_name),"target_name":rank.get(1).and_then(|v|v["name"].as_str()),
    "can_vote":player.is_some()&&(stage==VoteStage::Strategy||t.strategy().is_some())&&!t.complete(elapsed,window),
    "open":true,"auto_vote_seconds":seconds,"vote_ends_at":time.get::<_,Value>(0),"full_vote_ends_at":time.get::<_,Value>(1)}))
+ }
+}
+
+pub(crate) struct Apply{pending:Statement,teams:Statement,score:Statement,mark:Statement}
+impl Apply{
+ pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{Ok(Self{
+  pending:db.prepare("SELECT d.card,d.choice,d.target_team,s.winner FROM qwiz_round_stand.secret_boost_decisions d JOIN qwiz_round_stand.secret_runs s USING(room,card) WHERE d.room=$1::text::uuid AND d.target_round=$2 AND NOT d.applied ORDER BY d.card FOR UPDATE OF d")?,
+  teams:db.prepare("SELECT t.id,t.score,(SELECT count(*) FROM qwiz_round_stand.players p WHERE p.room=t.room AND p.team=t.id) FROM qwiz_round_stand.teams t WHERE t.room=$1::text::uuid AND t.id=ANY($2::bigint[]) ORDER BY t.id FOR UPDATE OF t")?,
+  score:db.prepare("UPDATE qwiz_round_stand.teams SET score=$3 WHERE room=$1::text::uuid AND id=$2")?,
+  mark:db.prepare("UPDATE qwiz_round_stand.secret_boost_decisions SET applied=true WHERE room=$1::text::uuid AND card=$2 AND NOT applied")?,
+ })}
+ pub(crate) fn on_open(&self,tx:&mut Transaction<'_>,room:&str,index:i32,q:&Value)->Result<bool,Error>{
+  use crate::effects::{self,Effect,Entry,Team};
+  let Some(round)=q["round_index"].as_i64().and_then(|n|i32::try_from(n).ok())else{return Ok(true)};
+  let rows=tx.query(&self.pending,&[&room,&round])?;
+  // Never silently consume unsupported timed penalties.
+  if rows.iter().any(|r|matches!(r.get::<_,&str>(1),"time_fog"|"blind_zone")){return Ok(false)}
+  for row in rows{
+   let card:i32=row.get(0);let raw:&str=row.get(1);let target:i64=row.get(2);let winner:i64=row.get(3);
+   let effect=choice(raw).and_then(Effect::from_choice).ok_or(Error::LegacyDeck)?;
+   let mut ids=vec![target,winner];ids.sort_unstable();ids.dedup();
+   let teams=tx.query(&self.teams,&[&room,&ids])?;
+   let get=|id:i64|->Result<Team,Error>{
+    let r=teams.iter().find(|r|r.get::<_,i64>(0)==id).ok_or(Error::Conflict)?;
+    Ok(Team{id:u128::try_from(id).map_err(|_|Error::InvalidInput)?,score:r.get(1),members:u32::try_from(r.get::<_,i64>(2)).map_err(|_|Error::InvalidInput)?})
+   };
+   let result=effects::plan(Entry{was_question:false,is_question:true,previous_question:0,question:u32::try_from(index).map_err(|_|Error::InvalidInput)?,current_round:round},round,false,effect,get(target)?,Some(get(winner)?))
+    .map_err(|_|Error::InvalidInput)?.ok_or(Error::Conflict)?;
+   if let Some(score)=result.target_score{tx.execute(&self.score,&[&room,&target,&score])?;}
+   if let Some(score)=result.winner_score{tx.execute(&self.score,&[&room,&winner,&score])?;}
+   if tx.execute(&self.mark,&[&room,&card])?!=1{return Err(Error::Conflict)}
+  }
+  Ok(true)
  }
 }
