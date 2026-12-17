@@ -734,3 +734,59 @@ END
 $events$;
 CREATE OR REPLACE TRIGGER geography_event_trigger AFTER INSERT OR UPDATE OF generation,phase,paused,deadline_us
 ON qwiz_geo_stand.runtime_rooms FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.geography_event_trigger();
+
+
+-- Explicit prepared geography card owned by the ordinary clock. The
+-- geography answer engine owns only the current visit, not the timeline.
+-- Disposable stand only; no production migration or automatic import.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.geography_timeline(
+ room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rewind_rooms(room),
+ card int NOT NULL,
+ geo_room bigint NOT NULL UNIQUE REFERENCES qwiz_geo_stand.rooms(id),
+ duration_seconds int NOT NULL CHECK(duration_seconds BETWEEN 5 AND 7200),
+ task_count int NOT NULL CHECK(task_count BETWEEN 1 AND 89),
+ stage text NOT NULL DEFAULT 'prepared' CHECK(stage IN ('prepared','intro','playing','stats')),
+ ordinary_generation text,
+ geo_generation bigint,
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card),
+ CHECK((stage='prepared' AND ordinary_generation IS NULL AND geo_generation IS NULL)
+    OR (stage='intro' AND ordinary_generation IS NOT NULL AND geo_generation IS NULL)
+    OR (stage IN ('playing','stats') AND ordinary_generation IS NOT NULL AND geo_generation>0))
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.geography_timeline_members(
+ room uuid NOT NULL REFERENCES qwiz_round_stand.geography_timeline(room),
+ player bigint NOT NULL, team bigint NOT NULL, geo_player bigint NOT NULL,
+ PRIMARY KEY(room,player), UNIQUE(room,geo_player),
+ FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
+);
+
+-- Do not lock the ordinary room from the geography answer transaction.
+-- A committed marker only wakes the existing ordinary timer. Its fresh
+-- deadline check and the handoff hold the ordinary lock before geo locks.
+CREATE OR REPLACE FUNCTION qwiz_round_stand.wake_linked_geography() RETURNS trigger
+LANGUAGE plpgsql SET search_path='' AS $fixture$
+DECLARE u uuid;
+BEGIN
+ IF NEW.advanced_us IS NULL THEN RETURN NULL; END IF;
+ SELECT t.room INTO u FROM qwiz_round_stand.geography_timeline t
+ WHERE (t.geo_room,t.card,t.geo_generation)=(NEW.room,NEW.card,NEW.generation)
+   AND t.stage='playing';
+ IF u IS NOT NULL THEN
+  PERFORM pg_catalog.pg_notify('qwiz_ordinary_clock_v1',u::text);
+ END IF;
+ RETURN NULL;
+END
+$fixture$;
+CREATE OR REPLACE TRIGGER wake_linked_geography AFTER INSERT OR UPDATE OF advanced_us
+ON qwiz_geo_stand.finish_gate FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.wake_linked_geography();
+CREATE OR REPLACE FUNCTION qwiz_round_stand.timeline_wake_us(
+ p_room uuid,p_index int,p_generation text,p_deadline bigint,p_phase text
+) RETURNS bigint LANGUAGE sql STABLE SET search_path='' AS $fixture$
+ SELECT CASE WHEN p_phase='intermission' THEN coalesce((
+  SELECT least(p_deadline,f.advanced_us) FROM qwiz_round_stand.geography_timeline t
+  JOIN qwiz_geo_stand.finish_gate f ON (f.room,f.card,f.generation)=(t.geo_room,t.card,t.geo_generation)
+  WHERE t.room=p_room AND t.ordinary_generation=p_generation AND t.stage='playing'
+    AND f.advanced_us IS NOT NULL
+ ),p_deadline) ELSE qwiz_round_stand.native_wake_us(p_room,p_index,p_generation,p_deadline,p_phase) END
+$fixture$;
