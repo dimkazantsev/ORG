@@ -2898,9 +2898,15 @@ async fn roulette_exclusion_other_native_games(){
 async fn roulette_geography_bridge_is_atomic_and_scoped(){
     roulette_prepared(false,false,false,Some("geography")).await;
 }
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn ordinary_geography_roundtrip_uses_one_timeline(){
+    roulette_prepared(false,false,false,Some("geography_auto")).await;
+}
 async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<&'static str>){
     use qwiz_core::ordinary_clock::{Step,Worker};
-    let geography=noise==Some("geography");
+    let unified=noise==Some("geography_auto");
+    let geography=unified||noise==Some("geography");
     let empty_roster=noise.is_some_and(|m|m=="empty"||m.ends_with("_empty"));
     let native=noise.and_then(|m|match m.split('_').next(){Some(k @ ("secret"|"blitz"|"captain"))=>Some(k),_=>None});
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
@@ -2974,9 +2980,14 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 tx.execute("INSERT INTO qwiz_geo_stand.memberships(room,subject,player,team) VALUES($1,$2,$2,$3)",&[&geo,&player,&team]).unwrap();
                 tx.execute("INSERT INTO qwiz_geo_stand.player_access VALUES($1,$2,$3,'owner')",&[&geo,&ids[(i-1) as usize].0,&player]).unwrap();
                 if i!=3{tx.execute("INSERT INTO qwiz_geo_stand.import_player_alias SELECT $1,$2,public_id FROM qwiz_round_stand.player_display WHERE room=$3::text::uuid AND id=$4",&[&geo,&player,&r,&i]).unwrap();}
-                tx.execute("INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,updated_us,generation) VALUES($1,2,$2,$3,(extract(epoch FROM clock_timestamp())*1000000)::bigint,11),($1,3,$2,$3,(extract(epoch FROM clock_timestamp())*1000000)::bigint,12)",&[&geo,&player,&deck]).unwrap();
+                if unified {
+                    tx.execute("INSERT INTO qwiz_geo_stand.saved_geo_decks VALUES($1,2,$2,$3)",&[&geo,&player,&deck]).unwrap();
+                }else{
+                    tx.execute("INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,updated_us,generation) VALUES($1,2,$2,$3,(extract(epoch FROM clock_timestamp())*1000000)::bigint,11),($1,3,$2,$3,(extract(epoch FROM clock_timestamp())*1000000)::bigint,12)",&[&geo,&player,&deck]).unwrap();
+                }
             }
         }
+        if unified{tx.execute("INSERT INTO qwiz_round_stand.geography_timeline(room,card,geo_room,duration_seconds,task_count) VALUES($1::text::uuid,2,$2,60,2)",&[&r,&stamp]).unwrap();}
         // The elected captain is player 1, who will lose roulette.
         if native==Some("captain"){tx.execute("INSERT INTO qwiz_round_stand.captain_selection VALUES($1::text::uuid,1,1)",&[&r]).unwrap();}
         if native==Some("blitz"){tx.execute("INSERT INTO qwiz_round_stand.blitz_captains VALUES($1::text::uuid,1,1)",&[&r]).unwrap();}
@@ -3079,7 +3090,65 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
             assert!(db.query_one("SELECT bool_and(eligible) FROM qwiz_geo_stand.memberships WHERE room=$1",&[&stamp]).unwrap().get::<_,bool>(0));
             let geo=|i:usize|rpc_wire(addr,"qwiz_geo_read",Some(&tokens[i]),&[],json!({"p_room":room}));
             let projector=||rpc_wire(addr,"qwiz_geo_projection",None,&[],json!({"p_code":code}));
-            // Prepared explicit handoff only: unified native timeline not yet connected.
+            if unified{
+                db.execute("UPDATE qwiz_round_stand.display SET show_projector=true WHERE room=$1::text::uuid",&[&room]).unwrap();
+                // Ordinary host starts the next card; no synthetic updates to
+                // map phase, card, generation, scores or ordinary return.
+                assert_eq!(next().0,200);
+                assert_eq!(ordinary(3)["activity"]["type"],"card_intro");
+                assert_eq!(ordinary(3)["activity"]["settings"]["queued_settings"]["arcade_mode"],"russia_map");
+                assert_eq!(geo(1).2,json!({"active":false}));
+                // Missing saved deck prevents activation atomically.
+                let saved:Value=db.query_one("DELETE FROM qwiz_geo_stand.saved_geo_decks WHERE room=$1 AND card=2 AND player=12 RETURNING tasks",&[&stamp]).unwrap().get(0);
+                assert_eq!(next().0,409);
+                assert_eq!(ordinary(3)["activity"]["type"],"card_intro");
+                assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.geography_timeline_members WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),0);
+                db.execute("INSERT INTO qwiz_geo_stand.saved_geo_decks VALUES($1,2,12,$2)",&[&stamp,&saved]).unwrap();
+                assert_eq!(next().0,200);
+                assert_eq!(ordinary(3)["activity"]["settings"]["arcade_mode"],"russia_map");
+                assert_eq!(geo(0).2,json!({"active":false,"eligible":false}));
+                assert_eq!(geo(2).2,json!({"active":false,"eligible":false}));
+                assert_eq!(geo(1).2["active"],true);
+                assert_eq!(projector().2["players"],1);
+                db.execute("UPDATE qwiz_round_stand.display SET show_projector=false WHERE room=$1::text::uuid",&[&room]).unwrap();
+                assert_eq!(projector().2,json!({"active":false}));
+                db.execute("UPDATE qwiz_round_stand.display SET show_projector=true WHERE room=$1::text::uuid",&[&room]).unwrap();
+                db.execute("DELETE FROM qwiz_round_stand.access WHERE room=$1::text::uuid AND user_id=$2",&[&room,&roles[1].0]).unwrap();
+                assert_eq!(geo(1).0,403);
+                db.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,2)",&[&room,&roles[1].0]).unwrap();
+                let mut l=config().connect(postgres::NoTls).unwrap();let mut w=config().connect(postgres::NoTls).unwrap();
+                let mut clock=Worker::attach(&mut l,&mut w).unwrap();
+                for n in 0..2{
+                    let snap=geo(1);
+                    let id=format!("{:032x}",700+n);
+                    let answer=rpc_wire(addr,"qwiz_geo_play",Some(&tokens[1]),&[("If-Match",read_etag(&snap.1)),("Idempotency-Key",&id)],json!({"p_room":room,"p_answer":"r_a"}));
+                    assert_eq!(answer.0,200,"{}",answer.2);
+                    assert_eq!(answer.2["last_award"],10);
+                }
+                let started=Instant::now();
+                loop{
+                    let stage:String=db.query_one("SELECT stage FROM qwiz_round_stand.geography_timeline WHERE room=$1::text::uuid",&[&room]).unwrap().get(0);
+                    if stage=="stats"{break}
+                    assert!(started.elapsed()<Duration::from_secs(3),"linked completion did not wake ordinary clock");
+                    clock.step(Duration::from_millis(50)).unwrap();
+                }
+                assert_eq!(geo(1).2,json!({"active":false}));
+                assert_eq!(projector().2,json!({"active":false}));
+                assert_eq!(ordinary(3)["activity"]["type"],"round_stats");
+                assert_eq!(ordinary(3)["round_results"]["players"].as_array().unwrap().len(),1);
+                assert_eq!(ordinary(3)["round_results"]["players"][0]["score"],20);
+                assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),vec![40,30]);
+                assert_eq!(next().0,200);
+                assert_eq!(ordinary(0)["phase"],"countdown");
+                assert_eq!(ordinary(0)["roulette_skip"],false);
+                assert_eq!(ordinary(2)["roulette_skip"],false);
+                assert_eq!(next().0,200);
+                assert_eq!(ordinary(0)["phase"],"question");
+                assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),vec![40,30]);
+                println!("ordinary geography roundtrip: roulette exclusions, missing deck rollback, scope, early timer settlement and return passed");
+                return
+            }
+            // Prepared explicit handoff only: independent geography authority fixture.
             db.execute("UPDATE qwiz_geo_stand.rooms SET card=2,generation=11,accepting=true,deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000 WHERE id=$1",&[&stamp]).unwrap();
             assert_eq!(geo(0).2,json!({"active":false,"eligible":false}));
             assert_eq!(geo(2).2,json!({"active":false,"eligible":false}));
