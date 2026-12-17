@@ -2903,9 +2903,15 @@ async fn roulette_geography_bridge_is_atomic_and_scoped(){
 async fn ordinary_geography_roundtrip_uses_one_timeline(){
     roulette_prepared(false,false,false,Some("geography_auto")).await;
 }
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn ordinary_geography_multiple_visits_keep_scores_and_generations_separate(){
+    roulette_prepared(false,false,false,Some("geography_multi")).await;
+}
 async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<&'static str>){
     use qwiz_core::ordinary_clock::{Step,Worker};
-    let unified=noise==Some("geography_auto");
+    let multiple=noise==Some("geography_multi");
+    let unified=multiple||noise==Some("geography_auto");
     let geography=unified||noise==Some("geography");
     let empty_roster=noise.is_some_and(|m|m=="empty"||m.ends_with("_empty"));
     let native=noise.and_then(|m|match m.split('_').next(){Some(k @ ("secret"|"blitz"|"captain"))=>Some(k),_=>None});
@@ -2937,7 +2943,11 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 _=>{tx.execute("INSERT INTO qwiz_round_stand.noise_config VALUES($1::text::uuid,2,$2,5)",&[&r,&if mode=="hall"||mode=="empty"{"hall"}else{"devices"}]).unwrap();}
             }
         }
-        let questions=if noise.is_some(){vec![(1_i32,3_i32)]}else{vec![(1_i32,2_i32),(2,3)]};
+        if multiple{
+            tx.execute("DELETE FROM qwiz_round_stand.ordinary_cards WHERE room=$1::text::uuid AND card IN (3,4)",&[&r]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title,first_index,last_index) VALUES($1::text::uuid,3,'geography','Second map',NULL,NULL),($1::text::uuid,4,'round','Return',1,1),($1::text::uuid,5,'finale','Final',NULL,NULL)",&[&r]).unwrap();
+        }
+        let questions=if multiple{vec![(1_i32,4_i32)]}else if noise.is_some(){vec![(1_i32,3_i32)]}else{vec![(1_i32,2_i32),(2,3)]};
         for (index,card) in questions{
             let q=json!({"kind":"single","prompt":"After roulette","options":["A","B"],"correct":0,"round_index":card});
             tx.execute("INSERT INTO qwiz_round_stand.rewind_questions VALUES($1::text::uuid,$2,$3)",&[&r,&index,&q]).unwrap();
@@ -2982,12 +2992,14 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 if i!=3{tx.execute("INSERT INTO qwiz_geo_stand.import_player_alias SELECT $1,$2,public_id FROM qwiz_round_stand.player_display WHERE room=$3::text::uuid AND id=$4",&[&geo,&player,&r,&i]).unwrap();}
                 if unified {
                     tx.execute("INSERT INTO qwiz_geo_stand.saved_geo_decks VALUES($1,2,$2,$3)",&[&geo,&player,&deck]).unwrap();
+                    if multiple{tx.execute("INSERT INTO qwiz_geo_stand.saved_geo_decks VALUES($1,3,$2,$3)",&[&geo,&player,&json!([deck[0].clone()])]).unwrap();}
                 }else{
                     tx.execute("INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,updated_us,generation) VALUES($1,2,$2,$3,(extract(epoch FROM clock_timestamp())*1000000)::bigint,11),($1,3,$2,$3,(extract(epoch FROM clock_timestamp())*1000000)::bigint,12)",&[&geo,&player,&deck]).unwrap();
                 }
             }
         }
         if unified{tx.execute("INSERT INTO qwiz_round_stand.geography_timeline(room,card,geo_room,duration_seconds,task_count) VALUES($1::text::uuid,2,$2,60,2)",&[&r,&stamp]).unwrap();}
+        if multiple{tx.execute("INSERT INTO qwiz_round_stand.geography_timeline(room,card,geo_room,duration_seconds,task_count,question_seconds,answer_seconds) VALUES($1::text::uuid,3,$2,45,1,20,5)",&[&r,&stamp]).unwrap();}
         // The elected captain is player 1, who will lose roulette.
         if native==Some("captain"){tx.execute("INSERT INTO qwiz_round_stand.captain_selection VALUES($1::text::uuid,1,1)",&[&r]).unwrap();}
         if native==Some("blitz"){tx.execute("INSERT INTO qwiz_round_stand.blitz_captains VALUES($1::text::uuid,1,1)",&[&r]).unwrap();}
@@ -3119,6 +3131,7 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 db.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,2)",&[&room,&roles[1].0]).unwrap();
                 let mut l=config().connect(postgres::NoTls).unwrap();let mut w=config().connect(postgres::NoTls).unwrap();
                 let mut clock=Worker::attach(&mut l,&mut w).unwrap();
+                let first_tag=read_etag(&geo(1).1).to_owned();
                 for n in 0..2{
                     let snap=geo(1);
                     let id=format!("{:032x}",700+n);
@@ -3128,7 +3141,7 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 }
                 let started=Instant::now();
                 loop{
-                    let stage:String=db.query_one("SELECT stage FROM qwiz_round_stand.geography_timeline WHERE room=$1::text::uuid",&[&room]).unwrap().get(0);
+                    let stage:String=db.query_one("SELECT stage FROM qwiz_round_stand.geography_timeline WHERE room=$1::text::uuid AND card=2",&[&room]).unwrap().get(0);
                     if stage=="stats"{break}
                     assert!(started.elapsed()<Duration::from_secs(3),"linked completion did not wake ordinary clock");
                     clock.step(Duration::from_millis(50)).unwrap();
@@ -3139,13 +3152,49 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert_eq!(ordinary(3)["round_results"]["players"].as_array().unwrap().len(),1);
                 assert_eq!(ordinary(3)["round_results"]["players"][0]["score"],20);
                 assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),vec![40,30]);
+                if multiple {
+                    assert_eq!(next().0,200);
+                    assert_eq!(ordinary(3)["activity"]["type"],"card_intro");
+                    assert_eq!(ordinary(3)["activity"]["settings"]["queued_settings"]["seconds"],20);
+                    assert_eq!(geo(0).2,json!({"active":false}));
+                    assert_eq!(next().0,200);
+                    assert_eq!(ordinary(3)["activity"]["settings"]["geo_count"],1);
+                    assert_eq!(projector().2["players"],3);
+                    for i in 0..3{assert_eq!(geo(i).2["active"],true);assert_eq!(geo(i).2["total"],1);assert_eq!(geo(i).2["question_seconds"],20);}
+                    assert_ne!(read_etag(&geo(1).1),first_tag.as_str());
+                    let stale=rpc_wire(addr,"qwiz_geo_play",Some(&tokens[1]),&[("If-Match",&first_tag),("Idempotency-Key","00000000000000000000000000000999")],json!({"p_room":room,"p_answer":"r_a"}));
+                    assert!(matches!(stale.0,403|409|412),"{}",stale.2);
+                    let snap=geo(2);
+                    let answer=rpc_wire(addr,"qwiz_geo_play",Some(&tokens[2]),&[("If-Match",read_etag(&snap.1)),("Idempotency-Key","00000000000000000000000000000998")],json!({"p_room":room,"p_answer":"r_a"}));
+                    assert_eq!(answer.0,200,"{}",answer.2);
+                    assert_eq!(answer.2["last_award"],10);
+                    // Only move the test wall-clock deadline; actual timeout
+                    // and settlement belong to the ordinary server worker.
+                    let mut t=db.transaction().unwrap();
+                    let end:i64=t.query_one("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint-1",&[]).unwrap().get(0);
+                    t.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid",&[&room,&end]).unwrap();
+                    t.execute("UPDATE qwiz_geo_stand.rooms SET deadline_us=$2 WHERE id=$1",&[&stamp,&end]).unwrap();
+                    t.commit().unwrap();
+                    let started=Instant::now();
+                    loop{
+                        let stage:String=db.query_one("SELECT stage FROM qwiz_round_stand.geography_timeline WHERE room=$1::text::uuid AND card=3",&[&room]).unwrap().get(0);
+                        if stage=="stats"{break}
+                        assert!(started.elapsed()<Duration::from_secs(3),"second map did not settle on timeout");
+                        clock.step(Duration::from_millis(50)).unwrap();
+                    }
+                    assert_eq!(ordinary(3)["round_results"]["players"].as_array().unwrap().len(),3);
+                    assert_eq!(ordinary(3)["round_results"]["players"][0]["score"],10);
+                    assert_eq!(db.query_one("SELECT ARRAY(SELECT geo_generation FROM qwiz_round_stand.geography_timeline WHERE room=$1::text::uuid ORDER BY card)",&[&room]).unwrap().get::<_,Vec<i64>>(0),vec![11,12]);
+                    assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.geography_timeline_members WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),6);
+                    println!("multiple geography visits: independent settings, restored roster, stale fence and timeout passed");
+                }
                 assert_eq!(next().0,200);
                 assert_eq!(ordinary(0)["phase"],"countdown");
                 assert_eq!(ordinary(0)["roulette_skip"],false);
                 assert_eq!(ordinary(2)["roulette_skip"],false);
                 assert_eq!(next().0,200);
                 assert_eq!(ordinary(0)["phase"],"question");
-                assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),vec![40,30]);
+                assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),if multiple{vec![40,40]}else{vec![40,30]});
                 println!("ordinary geography roundtrip: roulette exclusions, missing deck rollback, scope, early timer settlement and return passed");
                 return
             }
