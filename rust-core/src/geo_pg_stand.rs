@@ -444,7 +444,7 @@ impl<'a> Adapter<'a> {
             let uuid=if linked{uuid.replace("FOR SHARE OF s,a,m,g,z",&format!("{scope} FOR SHARE OF s,a,m,g,z"))}else{uuid};
             let read=read_for_uuid();
             let read=if linked{read.replace("AND clock_timestamp()<to_timestamp($4::bigint::double precision)",&format!("{scope} AND clock_timestamp()<to_timestamp($4::bigint::double precision)"))}else{read};
-            let visibility=if linked{" AND NOT EXISTS(SELECT FROM qwiz_round_stand.geography_timeline l WHERE l.geo_room=g.id AND NOT EXISTS(SELECT FROM qwiz_round_stand.display d WHERE d.room=l.room AND d.show_projector))"}else{""};
+            let visibility=if linked{" AND NOT EXISTS(SELECT FROM qwiz_round_stand.geography_timeline l WHERE l.geo_room=g.id AND (l.stage<>'playing' OR NOT EXISTS(SELECT FROM qwiz_round_stand.display d WHERE d.room=l.room AND d.show_projector)))"}else{""};
             (db.prepare(&auth)?,db.prepare(PEEK_VERIFIED)?,db.prepare(&uuid)?,db.prepare(&read)?,
              db.prepare(&format!("{PROJECT} AND g.generation>0 AND EXISTS (SELECT FROM qwiz_geo_stand.room_alias z WHERE z.room=g.id){visibility}"))?)
         };
