@@ -1,6 +1,7 @@
 //! Loopback HTTP boundary for the experimental geography adapter.
 mod jwt;
 mod rpc;
+mod realtime;
 use crate::geo_pg_stand::{Adapter, Error as DbError, QuestionContext, RpcPlay, Submission};
 use crate::ordinary_pg_stand::{Error as RoundError, Submission as RoundSubmission};
 use axum::{
@@ -8,7 +9,7 @@ use axum::{
     extract::{Request, State},
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get,post},
     Json, Router,
 };
 pub use jwt::{AuthError, JwtVerifier, KeyCache};
@@ -98,6 +99,7 @@ struct Job {
 struct Gate {
     verifier: Arc<KeyCache>,
     queue: mpsc::SyncSender<Job>,
+    realtime:realtime::Hub,
 }
 #[derive(Clone, Copy)]
 enum Problem {
@@ -446,7 +448,7 @@ async fn body_json<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&bytes).map_err(|_| Problem::Input)
 }
 
-async fn queue(g: &Gate, call: Call, identity: Option<jwt::Verified>) -> Response {
+async fn enqueue(g: &Gate, call: Call, identity: Option<jwt::Verified>) -> Result<Reply,Problem> {
     let (done, rx) = oneshot::channel();
     if g.queue
         .try_send(Job {
@@ -457,10 +459,13 @@ async fn queue(g: &Gate, call: Call, identity: Option<jwt::Verified>) -> Respons
         })
         .is_err()
     {
-        return failure(Problem::Busy);
+        return Err(Problem::Busy);
     }
-    match rx.await {
-        Ok(Ok(ok)) => {
+    rx.await.map_err(|_|Problem::Database)?
+}
+async fn queue(g: &Gate, call: Call, identity: Option<jwt::Verified>) -> Response {
+    match enqueue(g,call,identity).await {
+        Ok(ok) => {
             let mut r = response(StatusCode::OK, ok.value);
             if let Some(replayed) = ok.replayed {
                 r.headers_mut().insert(
@@ -473,8 +478,7 @@ async fn queue(g: &Gate, call: Call, identity: Option<jwt::Verified>) -> Respons
             }
             r
         }
-        Ok(Err(e)) => failure(e),
-        Err(_) => failure(Problem::Database),
+        Err(e) => failure(e),
     }
 }
 
@@ -507,14 +511,16 @@ async fn answer(State(g): State<Gate>, r: Request) -> Response {
 pub struct Bound {
     listener: TcpListener,
     router: Router,
+    stop:tokio::sync::watch::Sender<bool>,
 }
 impl Bound {
     pub fn address(&self) -> io::Result<SocketAddr> {
         self.listener.local_addr()
     }
     pub async fn serve(self, stop: impl Future<Output = ()> + Send + 'static) -> io::Result<()> {
+        let signal=self.stop;
         axum::serve(self.listener, self.router)
-            .with_graceful_shutdown(stop)
+            .with_graceful_shutdown(async move{stop.await;let _=signal.send(true);})
             .await
     }
 }
@@ -540,10 +546,13 @@ pub async fn bind_with_queue(
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .await
         .map_err(|_| StartError::Listener)?;
-    let queue = start_workers(cfg, workers, queue_slots)?;
+    let queue = start_workers(cfg.clone(), workers, queue_slots)?;
+    let (stop,signal)=tokio::sync::watch::channel(false);
+    let realtime=realtime::start(cfg,signal)?;
     let router = Router::new()
         .route("/stand/geography/answer", post(answer))
         .route("/rest/v1/rpc/{method}", post(rpc::handle))
-        .with_state(Gate { verifier, queue });
-    Ok(Bound { listener, router })
+        .route("/stand/room-events/ws",get(realtime::upgrade))
+        .with_state(Gate { verifier, queue, realtime });
+    Ok(Bound { listener, router, stop })
 }
