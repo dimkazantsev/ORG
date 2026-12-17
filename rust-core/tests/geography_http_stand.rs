@@ -1556,7 +1556,7 @@ async fn ordinary_lobby_admission_is_scoped_balanced_and_idempotent() {
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
     let room=run_sid(stamp,950);
     let code=format!("{:08X}",stamp & 0xffff_ffff);
-    let roles:Vec<_>=(0..7u32).map(|i|(run_sid(stamp,960+i),run_sid(stamp,970+i))).collect();
+    let roles:Vec<_>=(0..8u32).map(|i|(run_sid(stamp,960+i),run_sid(stamp,970+i))).collect();
     let teams=[run_sid(stamp,980),run_sid(stamp,981)];
     let (r,c,ids,team_ids)=(room.clone(),code.clone(),roles.clone(),teams.clone());
     tokio::task::spawn_blocking(move||{
@@ -1570,7 +1570,7 @@ async fn ordinary_lobby_admission_is_scoped_balanced_and_idempotent() {
         tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,question) VALUES($1::text::uuid,'lobby','admission-fixture',-1,$2)",&[&r,&q]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Lobby fixture',1,$3,true)",&[&r,&c,&ids[0].0]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.lobby_admission VALUES($1::text::uuid)",&[&r]).unwrap();
-        for i in [1usize,2,3,6]{
+        for i in [1usize,2,3,6,7]{
             tx.execute("INSERT INTO qwiz_round_stand.lobby_guests VALUES($1::text::uuid,$2)",&[&r,&ids[i].0]).unwrap();
         }
         for (i,t) in team_ids.iter().enumerate(){
@@ -1611,6 +1611,22 @@ async fn ordinary_lobby_admission_is_scoped_balanced_and_idempotent() {
         assert_eq!(screen.0,200);assert_eq!(screen.2["player_count"],3);assert!(screen.2["question"].is_null());
         for field in ["me","players","answer","room_id","question_generation"]{assert!(screen.2.get(field).is_none());}
         let mut db=config().connect(postgres::NoTls).unwrap();
+        // Execute actual browser joinRoom / QwizTeams.joinRequest with a fresh guest
+        // and a preexisting invited player against the same disposable authority.
+        let fixture=json!({"rust":format!("http://{addr}"),"room":room,"code":code,
+            "guest":tokens[7],"invited":tokens[2],"invitedId":invited.2["player_id"],
+            "team":first_team,"otherTeam":other_team,"inviter":player});
+        let output=std::process::Command::new("node")
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/lobby-native-rpc-e2e.mjs"))
+            .env_remove(URL).env("QWIZ_BROWSER_FIXTURE",fixture.to_string())
+            .output().unwrap();
+        assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+        println!("{}",String::from_utf8_lossy(&output.stdout));
+        let browser_guest=read(7);assert_eq!(browser_guest.0,200);
+        assert_eq!(browser_guest.2["me"]["team_id"],other_team.as_str());
+        assert_eq!(read(0).2["players"].as_array().unwrap().len(),4);
+        let browser_count=db.query_one("SELECT count(*) FROM qwiz_round_stand.access WHERE room=$1::text::uuid AND user_id=$2",&[&room,&roles[7].0]).unwrap();
+        assert_eq!(browser_count.get::<_,i64>(0),1);
         // This linked device is provisioned by the fixture, not by the unported identity API.
         db.execute("INSERT INTO qwiz_round_stand.access(room,user_id,player) SELECT room,$2,player FROM qwiz_round_stand.access WHERE room=$1::text::uuid AND user_id=$3",&[&room,&roles[5].0,&roles[1].0]).unwrap();
         assert_eq!(join(5).2,first);assert_eq!(read(5).2["me"],own.2["me"]);
@@ -1619,10 +1635,10 @@ async fn ordinary_lobby_admission_is_scoped_balanced_and_idempotent() {
         db.execute("UPDATE qwiz_round_stand.rooms SET phase='question',question_index=0 WHERE id=$1::text::uuid",&[&room]).unwrap();
         assert_eq!(join(1).2,first);assert_eq!(join(6).0,409);
         db.execute("UPDATE qwiz_round_stand.rooms SET phase='lobby',question_index=-1 WHERE id=$1::text::uuid",&[&room]).unwrap();
-        db.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) SELECT $1::text::uuid,i,1,true FROM generate_series(4,80) i",&[&room]).unwrap();
+        db.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) SELECT $1::text::uuid,i,1,true FROM generate_series(5,80) i",&[&room]).unwrap();
         assert_eq!(join(6).0,409);assert_eq!(join(1).2,first);
         let row=db.query_one("SELECT (SELECT count(*) FROM qwiz_round_stand.players WHERE room=$1::text::uuid),(SELECT count(*) FROM qwiz_round_stand.access WHERE room=$1::text::uuid)",&[&room]).unwrap();
-        assert_eq!(row.get::<_,i64>(0),80);assert_eq!(row.get::<_,i64>(1),4);
+        assert_eq!(row.get::<_,i64>(0),80);assert_eq!(row.get::<_,i64>(1),5);
         db.execute("UPDATE qwiz_round_stand.rooms SET phase='finished' WHERE id=$1::text::uuid",&[&room]).unwrap();
         assert_eq!(join(1).0,409);
         println!("nativeLobbyAdmission: scoped joins, concurrent reconnect, invitations, linked identity, role projections and capacity passed");
