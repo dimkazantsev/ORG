@@ -35,8 +35,14 @@ const server=createServer(async(req,res)=>{
   const device=Object.keys(f.devices).find(k=>req.headers.authorization==='Bearer '+f.devices[k]);
   if(!device){badRequests++;return res.writeHead(403).end();}
   const reply=await fetch(new URL(path,upstream),{method:'POST',headers:{'content-type':'application/json',authorization:req.headers.authorization},body,redirect:'error',signal:AbortSignal.timeout(8000)});
-  seen.push({device,action,status:reply.status});
   const bytes=Buffer.from(await reply.arrayBuffer());
+  let parsed;try{parsed=JSON.parse(bytes.toString('utf8'))}catch{parsed=null;}
+  const trace={device,action,status:reply.status};
+  if(typeof parsed?.ok==='boolean')trace.ok=parsed.ok;
+  if(typeof parsed?.registered==='boolean')trace.registered=parsed.registered;
+  if(typeof parsed?.error==='string'&&/^[a-z_]{1,64}$/.test(parsed.error))trace.error=parsed.error;
+  // Do not log bodies, password hashes, JWTs, login values or pairing tokens.
+  seen.push(trace);
   res.writeHead(reply.status,{'content-type':'application/json','cache-control':'no-store'}).end(bytes);
  }catch{badRequests++;if(!res.headersSent)res.writeHead(502);res.end();}
 });
@@ -85,10 +91,41 @@ try{
   });
   const page=await context.newPage();page.setDefaultTimeout(15000);
   page.on('pageerror',()=>errors.push(device));
+  await page.addInitScript(()=>{
+   window.__profileSubmits={};
+   document.addEventListener('submit',e=>{
+    if(e.target instanceof HTMLFormElement){
+     const key=e.target.id;
+     window.__profileSubmits[key]=(window.__profileSubmits[key]||0)+1;
+    }
+   },true);
+  });
   await page.goto(pageUrl+suffix,{waitUntil:'domcontentloaded'});
   return page;
  }
- async function panel(page,id){await page.waitForFunction(id=>!document.getElementById(id).hidden,id);}
+ async function snapshot(page){
+  return page.evaluate(()=>{
+   const known=new Set(['invalid_session','invalid_request','forbidden','stand_unavailable','stand_busy','stand_timeout','unsupported_native_rpc','legacy_path_required','invalid_stand_configuration','Пароли не совпадают.','Логин уже занят','Профиль уже привязан','Регистрация не выполнена','Проверьте логин и пароль','На устройстве уже привязан другой профиль','QR-код истек или использован','Код недействителен']);
+   const msg=id=>{const el=document.getElementById(id),v=el?.textContent||'';return {error:el?.classList.contains('error')||false,kind:known.has(v)?v:v?'other_message':'empty'};};
+   const form=document.getElementById('studentRegister');
+   return {auth:msg('authMessage'),profile:msg('profileMessage'),submits:window.__profileSubmits,
+     trace:window.__profileTrace,validity:form?[...form.querySelectorAll('input')].map(e=>({id:e.id,valid:e.validity.valid,missing:e.validity.valueMissing,pattern:e.validity.patternMismatch,short:e.validity.tooShort})):[],
+     selected:document.querySelector('#registerAvatars .avatar-pick.selected')?.dataset.avatar||null,
+     dashboard:!document.getElementById('dashboard').hidden};
+  });
+ }
+ async function panel(page,id){
+  try{await page.waitForFunction(id=>!document.getElementById(id).hidden,id);}
+  catch{throw Error('profile panel '+id+' not reached '+JSON.stringify({state:await snapshot(page),rpc:seen,proxyErrors:badRequests,pageErrors:errors}));}
+ }
+ async function submit(page,formId){
+  const before=await page.evaluate(id=>window.__profileSubmits[id]||0,formId);
+  const validity=await page.evaluate(id=>document.getElementById(id).checkValidity(),formId);
+  assert.ok(validity,'invalid form '+formId+' '+JSON.stringify(await snapshot(page)));
+  await page.locator('#'+formId+' button[type=submit]').click();
+  try{await page.waitForFunction(({id,before})=>(window.__profileSubmits[id]||0)===before+1,{id:formId,before},{timeout:2000});}
+  catch{throw Error('submit event missing '+formId+' '+JSON.stringify({state:await snapshot(page),rpc:seen}));}
+ }
  async function text(page,id,expected){await page.waitForFunction(({id,expected})=>document.getElementById(id).textContent===expected,{id,expected});}
  async function error(page,id){await page.waitForFunction(id=>document.getElementById(id).classList.contains('error')&&document.getElementById(id).textContent.length>0,id);}
  async function layout(page){
@@ -104,6 +141,8 @@ try{
  }
  const desktop=await open('owner',{width:1280,height:900},{host:true,fresh:true});
  await panel(desktop,'authPanel');
+ assert.deepEqual(seen.filter(x=>x.device==='owner'),[{device:'owner',action:'me',status:200,registered:false}],'initial native identity read must succeed');
+ assert.equal(await desktop.locator('#authMessage').textContent(),'');
  assert.deepEqual(await desktop.evaluate(()=>window.__profileTrace),{clients:['default','isolated'],anonymous:1,hostCalls:0,legacy:0});
  await desktop.locator('#authRegisterTab').click();
  await desktop.locator('#registerFullName').fill('Browser Student');
@@ -111,12 +150,23 @@ try{
  await desktop.locator('#registerLogin').fill(f.login);
  await desktop.locator('#registerPassword').fill('fixture-browser-old-123');
  await desktop.locator('#registerPasswordConfirm').fill('fixture-browser-bad-123');
- await desktop.locator('#studentRegister button[type=submit]').click();
- await error(desktop,'authMessage');assert.equal(seen.filter(x=>x.action==='register').length,0);
+ await submit(desktop,'studentRegister');
+ await text(desktop,'authMessage','Пароли не совпадают.');
+ assert.equal(seen.filter(x=>x.action==='register').length,0);
  await desktop.locator('#registerPasswordConfirm').fill('fixture-browser-old-123');
  await desktop.locator('#registerAvatars details summary').click();
  await desktop.locator('#registerAvatars [data-avatar=zebra]').click();
- await desktop.locator('#studentRegister button[type=submit]').click();
+ assert.equal(await desktop.locator('#registerAvatars .avatar-pick.selected').getAttribute('data-avatar'),'zebra');
+ await submit(desktop,'studentRegister');
+ // A failure here must expose the actual RPC outcome, rather than only a
+ // dashboard timeout. Distinguish invalid form, lost transport and rejection.
+ try{
+  await desktop.waitForFunction(()=>!document.getElementById('dashboard').hidden||
+    (document.getElementById('authMessage').classList.contains('error')&&!!document.getElementById('authMessage').textContent),null,{timeout:12000});
+ }catch{throw Error('registration did not settle '+JSON.stringify({state:await snapshot(desktop),rpc:seen,proxyErrors:badRequests}));}
+ assert.ok(await desktop.evaluate(()=>!document.getElementById('dashboard').hidden),
+   'registration rejected '+JSON.stringify({state:await snapshot(desktop),rpc:seen,proxyErrors:badRequests}));
+ assert.deepEqual(seen.filter(x=>x.device==='owner'&&x.action==='register'),[{device:'owner',action:'register',status:200,ok:true,registered:true}]);
  await panel(desktop,'dashboard');await text(desktop,'myLogin','@'+f.login);
  assert.equal(await desktop.locator('#registerPassword').inputValue(),'');
  assert.equal(await desktop.locator('#registerPasswordConfirm').inputValue(),'');
