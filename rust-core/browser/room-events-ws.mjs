@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {createInterface} from 'node:readline';
 import {createRequire} from 'node:module';
+import {browserRoomEvents} from './room-realtime-client.mjs';
 const RawSocket=createRequire(import.meta.url)(process.env.QWIZ_WS_MODULE||'ws');
 const lines=createInterface({input:process.stdin,crlfDelay:Infinity})[Symbol.asyncIterator]();
 const nextLine=async()=>JSON.parse((await lines.next()).value);
@@ -26,6 +27,7 @@ const member={kind:'member',token:fixture.member};
 const projector={kind:'projector',ticket:fixture.ticket};
 const page=async s=>{const m=await s.next();assert(m.page,'expected page, got close '+m.close);return m.page};
 const command=async name=>{console.log(JSON.stringify({command:name}));return await nextLine()};
+let browserTest;
 try{
   let invalid=open({kind:'member',token:'invalid'},0);
   assert.equal((await invalid.next()).close,1008);
@@ -37,14 +39,21 @@ try{
   for(const s of [host,player,screen]){
     const p=await page(s);assert.equal(p.head,fixture.head);assert.equal(p.next,fixture.head);assert.deepEqual(p.events,[]);
   }
+  browserTest=await browserRoomEvents(fixture);
   const rolled=await command('rollback');assert.equal(rolled.head,fixture.head);
   const committed=await command('commit');assert.equal(committed.head,fixture.head+1);
   for(const s of [host,player,screen]){
     const p=await page(s);assert.equal(p.next,committed.head);
     assert.deepEqual(p.events,[{seq:committed.head,source:'ordinary',kind:'state_changed'}]);
   }
+  await browserTest.committed();
+  await browserTest.disconnect();
   player.ws.close();
   const later=await command('commit');
+  await browserTest.recovered();
+  await browserTest.close();browserTest=null;
+  console.log(JSON.stringify({command:'browser_pass'}));
+  await nextLine();
   assert.equal((await page(screen)).next,later.head);
   const replay=open(member,committed.head);
   assert.equal((await page(replay)).next,later.head);
@@ -154,6 +163,7 @@ try{
   assert.equal((await closing).close,1001);
   console.log(JSON.stringify({command:'done'}));
 }finally{
+  await browserTest?.close();
   for(const ws of sockets)ws.close();
   process.stdin.destroy();
 }
