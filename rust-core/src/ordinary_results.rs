@@ -329,7 +329,7 @@ impl Boundary {
 }
 
 
-// Explicit, single prepared geography visit. The ordinary room lock owns
+// Explicit, card-scoped prepared geography visits. The ordinary room lock owns
 // every stage transition. Geography answers never acquire that lock.
 struct GeographyLifecycle {
  admit:Statement,enter:Statement,visit:Statement,roster:Statement,
@@ -351,8 +351,8 @@ impl GeographyLifecycle {
    enter:db.prepare(r#"UPDATE qwiz_round_stand.geography_timeline t SET stage='intro',ordinary_generation=r.generation
     FROM qwiz_round_stand.rooms r WHERE (t.room,t.card)=($1::text::uuid,$2) AND t.stage='prepared' AND r.id=t.room"#)?,
    visit:db.prepare(r#"SELECT t.stage,t.geo_room,t.duration_seconds,t.task_count,t.geo_generation,g.generation,g.card,
-    g.accepting,g.paused,g.deadline_us,g.modes,c.title,c.stats_seconds,
-    EXISTS(SELECT FROM qwiz_geo_stand.runtime_rooms a WHERE a.id=g.id)
+    g.accepting,g.paused,g.deadline_us,t.modes,c.title,c.stats_seconds,
+    EXISTS(SELECT FROM qwiz_geo_stand.runtime_rooms a WHERE a.id=g.id),t.question_seconds,t.answer_seconds
     FROM qwiz_round_stand.geography_timeline t
     JOIN qwiz_round_stand.rooms r ON (r.id,r.generation)=(t.room,t.ordinary_generation)
     JOIN qwiz_round_stand.ordinary_cards c ON (c.room,c.card)=(t.room,t.card)
@@ -369,20 +369,20 @@ impl GeographyLifecycle {
     JOIN qwiz_geo_stand.memberships m ON (m.room,m.player)=(a.room,a.player)
     LEFT JOIN qwiz_geo_stand.saved_geo_decks s ON (s.room,s.card,s.player)=(a.room,$2,a.player)
     WHERE p.room=$1::text::uuid ORDER BY p.id FOR SHARE OF p,d,a,m"#)?,
-   members:db.prepare(r#"INSERT INTO qwiz_round_stand.geography_timeline_members(room,player,team,geo_player)
-    SELECT $1::text::uuid,x.player,x.team,x.geo_player FROM unnest($2::bigint[],$3::bigint[],$4::bigint[]) x(player,team,geo_player)"#)?,
+   members:db.prepare(r#"INSERT INTO qwiz_round_stand.geography_timeline_members(room,card,player,team,geo_player)
+    SELECT $1::text::uuid,$2,x.player,x.team,x.geo_player FROM unnest($3::bigint[],$4::bigint[],$5::bigint[]) x(player,team,geo_player)"#)?,
    decks:db.prepare(r#"INSERT INTO qwiz_geo_stand.runs(room,card,generation,player,deck,updated_us)
     SELECT $1,$2,$3,x.player,x.deck::jsonb,$6 FROM unnest($4::bigint[],$5::text[]) x(player,deck)"#)?,
    open:db.prepare(r#"UPDATE qwiz_geo_stand.rooms SET card=$2,generation=$3,accepting=true,paused=false,
-    deadline_us=$4,pause_remaining_ms=NULL WHERE id=$1 AND NOT accepting AND card<$2"#)?,
+    deadline_us=$4,pause_remaining_ms=NULL,question_seconds=$5,answer_seconds=$6,modes=$7 WHERE id=$1 AND NOT accepting AND card<$2"#)?,
    projection:db.prepare("UPDATE qwiz_geo_stand.projection_meta SET phase='intermission',mode=$2,title=$3,configured_count=$4 WHERE room=$1")?,
-   playing:db.prepare("UPDATE qwiz_round_stand.geography_timeline SET stage='playing',geo_generation=$2 WHERE room=$1::text::uuid AND stage='intro'")?,
+   playing:db.prepare("UPDATE qwiz_round_stand.geography_timeline SET stage='playing',geo_generation=$3 WHERE (room,card)=($1::text::uuid,$2) AND stage='intro'")?,
    completion:db.prepare("SELECT EXISTS(SELECT FROM qwiz_geo_stand.finish_gate WHERE (room,card,generation)=($1,$2,$3) AND advanced_us IS NOT NULL)")?,
    close:db.prepare("UPDATE qwiz_geo_stand.rooms SET accepting=false,deadline_us=0,pause_remaining_ms=NULL WHERE (id,card,generation)=($1,$2,$3) AND accepting AND NOT paused")?,
    award:db.prepare(r#"WITH totals AS (
     SELECT m.team,sum(r.score)::bigint score FROM qwiz_round_stand.geography_timeline_members m
     JOIN qwiz_geo_stand.runs r ON (r.room,r.card,r.generation,r.player)=($2,$3,$4,m.geo_player)
-    WHERE m.room=$1::text::uuid GROUP BY m.team
+    WHERE (m.room,m.card)=($1::text::uuid,$3) GROUP BY m.team
    ) UPDATE qwiz_round_stand.teams t SET score=(t.score+v.score)::int FROM totals v WHERE t.room=$1::text::uuid AND t.id=v.team"#)?,
    summary:db.prepare(r#"WITH people AS (
     SELECT pd.public_id id,pd.nickname,td.public_id team_id,td.name team_name,m.team,
@@ -391,7 +391,7 @@ impl GeographyLifecycle {
     JOIN qwiz_geo_stand.runs r ON (r.room,r.card,r.generation,r.player)=($2,$3,$4,m.geo_player)
     JOIN qwiz_round_stand.player_display pd ON (pd.room,pd.id)=(m.room,m.player)
     JOIN qwiz_round_stand.team_display td ON (td.room,td.id)=(m.room,m.team)
-    WHERE m.room=$1::text::uuid
+    WHERE (m.room,m.card)=($1::text::uuid,$3)
    ), groups AS (
     SELECT d.public_id id,d.name,d.position,t.score total_score,
       coalesce(sum(p.score),0) score,coalesce(sum(p.answers),0) answers,coalesce(sum(p.correct),0) correct
@@ -403,7 +403,7 @@ impl GeographyLifecycle {
      'player_unit','баллы за вопросы','metric_unit',NULL,'reward',NULL,
      'teams',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'score',score,'total_score',total_score,'metric',NULL,'answers',answers,'correct',correct) ORDER BY score DESC,position) FROM groups),'[]'::jsonb),
      'players',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'nickname',nickname,'team_id',team_id,'team_name',team_name,'score',score,'metric',NULL,'answers',answers,'correct',correct) ORDER BY score DESC,nickname,id) FROM people),'[]'::jsonb))"#)?,
-   stats:db.prepare("UPDATE qwiz_round_stand.geography_timeline SET stage='stats' WHERE room=$1::text::uuid AND stage='playing'")?,
+   stats:db.prepare("UPDATE qwiz_round_stand.geography_timeline SET stage='stats' WHERE (room,card)=($1::text::uuid,$2) AND stage='playing'")?,
    deadline:db.prepare("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid")?,
    skip:db.prepare(r#"UPDATE qwiz_geo_stand.runs n SET current_index=current_index+1,updated_us=$4
     WHERE (n.room,n.card,n.generation)=($1,$2,$3) AND n.current_index<jsonb_array_length(n.deck)
@@ -450,9 +450,9 @@ impl GeographyLifecycle {
     }
    }
    let end=now.checked_add(i64::from(v.get::<_,i32>(2))*1_000_000).ok_or(Error::InvalidInput)?;
-   if tx.execute(&self.members,&[&room,&players,&teams,&geo_players])?!=n as u64{return Err(Error::Conflict)}
+   if tx.execute(&self.members,&[&room,&card,&players,&teams,&geo_players])?!=n as u64{return Err(Error::Conflict)}
    if tx.execute(&self.decks,&[&geo,&card,&generation,&run_players,&decks,&now])?!=run_players.len() as u64{return Err(Error::Conflict)}
-   if tx.execute(&self.open,&[&geo,&card,&generation,&end])?!=1||tx.execute(&self.playing,&[&room,&generation])?!=1{return Err(Error::Conflict)}
+   if tx.execute(&self.open,&[&geo,&card,&generation,&end,&v.get::<_,i32>(14),&v.get::<_,i32>(15),&modes])?!=1||tx.execute(&self.playing,&[&room,&card,&generation])?!=1{return Err(Error::Conflict)}
    if tx.execute(&self.projection,&[&geo,&"russia_map",&title,&count])?!=1{return Err(Error::Conflict)}
    tx.execute(&self.deadline,&[&room,&end])?;
    return Ok(Some(Step::Activity))
@@ -470,7 +470,7 @@ impl GeographyLifecycle {
   if tx.execute(&self.close,&[&geo,&card,&generation])?!=1{return Err(Error::Conflict)}
   tx.execute(&self.award,&[&room,&geo,&card,&generation])?;
   if tx.execute(&self.summary,&[&room,&geo,&card,&generation])?!=1{return Err(Error::Conflict)}
-  if tx.execute(&self.stats,&[&room])?!=1{return Err(Error::Conflict)}
+  if tx.execute(&self.stats,&[&room,&card])?!=1{return Err(Error::Conflict)}
   tx.execute(&self.projection,&[&geo,&"",&title,&count])?;
   tx.execute(&self.deadline,&[&room,&(now+i64::from(v.get::<_,i32>(12))*1_000_000)])?;
   Ok(Some(Step::RoundStats))
