@@ -533,6 +533,11 @@ impl<'a> Adapter<'a> {
                 }
             }
         }
+        if arcade {
+            if let Some(captain)=self.captain.as_ref(){
+                if let Some(result)=captain.read(self.db,code,viewer.as_ref())?{return Ok(result)}
+            }
+        }
         let identity=viewer.as_ref().map(|v|crate::ordinary_view::Viewer{sid:v.sid,sub:v.sub,expiry:v.expiry});
         let mut result=self.secret.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer,arcade)?;
         if arcade && result["bonus_pending"]==true {result["vote"]=self.bonus.as_ref().ok_or(Error::LegacyDeck)?.view(self.db,code,identity.as_ref())?;}

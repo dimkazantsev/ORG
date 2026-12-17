@@ -2536,19 +2536,26 @@ async fn captain_flip_persists_private_board_and_rejects_stale_or_foreign_reques
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
     let room=run_sid(stamp,1800);
     let roles:Vec<_>=(1..=4u32).map(|i|(run_sid(stamp,1800+i),run_sid(stamp,1900+i))).collect();
-    let (r,ids)=(room.clone(),roles.clone());
+    let code=format!("{:08X}",stamp & 0xffff_ffff);
+    let (r,ids,c)=(room.clone(),roles.clone(),code.clone());
     tokio::task::spawn_blocking(move||{
         let mut db=config().connect(postgres::NoTls).unwrap();
         let mut tx=db.transaction().unwrap();
         for(sub,sid)in &ids{tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();}
         tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question) VALUES($1::text::uuid,'intermission','captain-visit',0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,'{}')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Captain read',1,$3,true)",&[&r,&c,&ids[3].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[3].0]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title) VALUES($1::text::uuid,1,'captain','Prepared Duel')",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_activity VALUES($1::text::uuid,1,'captain')",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.teams VALUES($1::text::uuid,1,20),($1::text::uuid,2,30)",&[&r]).unwrap();
+        for team in 1..=2_i64{
+            tx.execute("INSERT INTO qwiz_round_stand.team_display VALUES($1::text::uuid,$2,gen_random_uuid(),$2::bigint::int,$3)",&[&r,&team,&format!("Team {team}")]).unwrap();
+        }
         tx.execute("INSERT INTO qwiz_round_stand.captain_runs(room,card,generation,started_us,duration_seconds) VALUES($1::text::uuid,1,'captain-visit',(extract(epoch FROM clock_timestamp())*1000000)::bigint,60)",&[&r]).unwrap();
         for i in 1..=3_i64{
             let team=if i<3{1_i64}else{2_i64};
             tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,$2,$3,true)",&[&r,&i,&team]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.player_display(room,id,public_id,nickname) VALUES($1::text::uuid,$2,gen_random_uuid(),$3)",&[&r,&i,&format!("Player {i}")]).unwrap();
             tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,$3)",&[&r,&ids[(i-1) as usize].0,&i]).unwrap();
         }
         tx.execute("INSERT INTO qwiz_round_stand.captain_boards(room,card,team,player,deck) VALUES($1::text::uuid,1,1,1,ARRAY[0,1,0,1,2,2,3,3,4,4,5,5]),($1::text::uuid,1,2,3,ARRAY[5,5,4,4,3,3,2,2,1,1,0,0])",&[&r]).unwrap();
@@ -2562,12 +2569,24 @@ async fn captain_flip_persists_private_board_and_rejects_stale_or_foreign_reques
     tokio::task::spawn_blocking(move||{
         let flip=|i:Option<usize>,tile:i32|rpc_wire(addr,"qwiz_arcade_play",i.map(|j|tokens[j].as_str()),&[],json!({"p_room":room,"p_action":"flip","p_tile":tile}));
         let mut db=config().connect(postgres::NoTls).unwrap();
+        let read=|i:Option<usize>|rpc_wire(addr,"qwiz_party_arcade_read",i.map(|j|tokens[j].as_str()),&[],json!({"p_code":code}));
+        let state=read(Some(0));assert_eq!(state.0,200);
+        assert_eq!(state.2["extra"]["kind"],"memory");assert_eq!(state.2["extra"]["captain"],true);
+        assert!(state.2["extra"]["completed_ms"].is_null());
+        let tiles=state.2["extra"]["tiles"].as_array().unwrap();assert_eq!(tiles.len(),12);
+        assert!(tiles.iter().all(|t|t["icon"].is_null()&&t["open"]==false));
+        for observer in [None,Some(1),Some(3)]{
+            let s=read(observer);assert_eq!(s.0,200);
+            assert_eq!(s.2["extra"]["captain"],false);assert_eq!(s.2["extra"]["tiles"],json!([]));
+        }
         assert_eq!(flip(None,0).0,401);
         assert_eq!(flip(Some(1),0).0,403);
         assert_eq!(flip(Some(3),0).0,403);
         assert_eq!(flip(Some(0),12).0,400);
         assert_eq!(flip(Some(0),0).2,json!({"ok":true,"first":0,"icon":"🚀"}));
         assert_eq!(flip(Some(2),0).2,json!({"ok":true,"first":0,"icon":"🎯"}));
+        assert_eq!(read(Some(0)).2["extra"]["tiles"][0]["icon"],"🚀");
+        assert_eq!(read(Some(2)).2["extra"]["tiles"][0]["icon"],"🎯");
         assert_eq!(flip(Some(0),0).2,json!({"ok":false,"already_open":true}));
         assert_eq!(flip(Some(0),1).2,json!({"ok":true,"match":false,"first_icon":"🚀","icon":"🌈","hide_ms":640}));
         // Re-read the persisted lock and extend it for a deterministic wait
@@ -2576,8 +2595,15 @@ async fn captain_flip_persists_private_board_and_rejects_stale_or_foreign_reques
         assert_eq!(saved.get::<_,Option<i32>>(0),Some(0));assert_eq!(saved.get::<_,Option<i32>>(1),Some(1));
         assert_eq!(saved.get::<_,i32>(2),0);assert_eq!(saved.get::<_,i32>(3),1);assert!(saved.get::<_,bool>(4));
         db.execute("UPDATE qwiz_round_stand.captain_boards SET hide_until_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+1000000 WHERE room=$1::text::uuid AND team=1",&[&room]).unwrap();
+        let open=read(Some(0)).2;
+        assert_eq!(open["extra"]["tiles"][1]["icon"],"🌈");
+        assert_eq!(open["extra"]["tiles"][1]["open"],true);
         let waiting=flip(Some(0),2).2;assert_eq!(waiting["wait"],true);assert!((1..=700).contains(&waiting["retry_ms"].as_i64().unwrap()));
         db.execute("UPDATE qwiz_round_stand.captain_boards SET hide_until_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1 WHERE room=$1::text::uuid AND team=1",&[&room]).unwrap();
+        let hidden=read(Some(0)).2;
+        assert!(hidden["extra"]["tiles"][0]["icon"].is_null());
+        assert!(hidden["extra"]["tiles"][1]["icon"].is_null());
+        assert_eq!(hidden["extra"]["moves"],1);
         assert_eq!(flip(Some(0),2).2,json!({"ok":true,"first":2,"icon":"🚀"}));
         assert_eq!(flip(Some(0),0).2,json!({"ok":true,"match":true,"pairs":1,"completed":false,"first_icon":"🚀","icon":"🚀"}));
         db.execute("UPDATE qwiz_round_stand.rooms SET paused=true WHERE id=$1::text::uuid",&[&room]).unwrap();
@@ -2601,6 +2627,13 @@ async fn captain_flip_persists_private_board_and_rejects_stale_or_foreign_reques
             assert_eq!(flip(Some(0),b).0,200);
         }
         assert_eq!(flip(Some(0),11).2,json!({"ok":true,"completed":true}));
+        let completed=read(Some(0)).2;assert_eq!(completed["extra"]["pairs"],6);
+        assert!(completed["extra"]["completed_ms"].is_number());
+        assert!(completed["extra"]["tiles"].as_array().unwrap().iter().all(|t|t["matched"]==true&&t["icon"].is_string()));
+        let spectator=read(Some(1)).2;assert_eq!(spectator["extra"]["tiles"],json!([]));
+        assert_eq!(spectator["extra"]["players"][0]["pairs"],6);
+        db.execute("UPDATE qwiz_round_stand.display SET show_projector=false WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(read(None).0,403);
         let final_row=db.query_one("SELECT matched,moves,completed_us IS NOT NULL FROM qwiz_round_stand.captain_boards WHERE room=$1::text::uuid AND team=1",&[&room]).unwrap();
         assert_eq!(final_row.get::<_,i32>(0),4095);assert_eq!(final_row.get::<_,i32>(1),7);assert!(final_row.get::<_,bool>(2));
         assert_eq!(db.query_one("SELECT matched=0 AND first_tile=0 AND moves=0 FROM qwiz_round_stand.captain_boards WHERE room=$1::text::uuid AND team=2",&[&room]).unwrap().get::<_,bool>(0),true);
