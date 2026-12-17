@@ -41,7 +41,7 @@ jobs:
         with:
           node-version: '22'
       - name: Existing game contracts
-        run: node --test next/noise-score.test.mjs next/noise-mic.test.mjs
+        run: node --test next/noise-score.test.mjs next/noise-mic.test.mjs rust-core/browser/native-rpc.test.mjs rust-core/browser/geo-transport.test.mjs
       - name: Compare Rust WASM with the existing game and measure bridge overhead
         run: node rust-core/parity.mjs
       - name: Install pinned Chromium test tooling

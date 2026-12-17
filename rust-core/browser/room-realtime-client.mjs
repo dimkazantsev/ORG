@@ -18,14 +18,20 @@ export async function browserRoomEvents(fixture){
  }
  const upstream=new URL(fixture.ws);upstream.protocol='http:';
  const reads={host:0,player:0,projector:0};
+ const nativeSource=await readFile(new URL('./native-rpc.mjs',import.meta.url),'utf8');
  const server=createServer(async(req,res)=>{
   try{
-   const role=req.url?.match(/^\/snapshot\/(host|player|projector)$/)?.[1];
-   if(req.method==='POST'&&role){
-    const url=new URL('/rest/v1/rpc/'+(role==='projector'?'qwiz_party_projection_read':'qwiz_party_state_read'),upstream);
+   if(req.url==='/native-rpc.mjs')return res.writeHead(200,{'content-type':'text/javascript; charset=utf-8'}).end(nativeSource);
+   const method=req.url?.match(/^\/rest\/v1\/rpc\/(qwiz_party_state_read|qwiz_party_projection_read)$/)?.[1];
+   if(req.method==='POST'&&method){
+    const auth=req.headers.authorization;
+    const role=method==='qwiz_party_projection_read'&&!auth?'projector':auth==='Bearer '+fixture.host?'host':auth==='Bearer '+fixture.member?'player':null;
+    if(!role)return res.writeHead(401).end();
+    const url=new URL('/rest/v1/rpc/'+method,upstream);
     const headers={'content-type':'application/json'};
-    if(role!=='projector')headers.authorization='Bearer '+(role==='host'?fixture.host:fixture.member);
-    const reply=await fetch(url,{method:'POST',headers,body:JSON.stringify({p_code:fixture.code})});
+    if(auth)headers.authorization=auth;
+    let body='';for await(const chunk of req){body+=chunk;if(body.length>2048)throw Error('body limit');}
+    const reply=await fetch(url,{method:'POST',headers,body});
     reads[role]++;
     res.writeHead(reply.status,{'content-type':'application/json','cache-control':'no-store'}).end(await reply.text());return;
    }
@@ -39,7 +45,8 @@ export async function browserRoomEvents(fixture){
   const page=await browser.newPage();
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.addScriptTag({path:fileURLToPath(new URL('../../next/room-read.js',import.meta.url))});
-  await page.evaluate(({f,schedulers})=>{
+  await page.evaluate(async({f,schedulers})=>{
+   const {nativeRpc}=await import('/native-rpc.mjs');
    const Original=window.WebSocket;
    const sockets=[];
    window.WebSocket=class extends Original{constructor(...args){super(...args);sockets.push(this)}};
@@ -69,12 +76,13 @@ export async function browserRoomEvents(fixture){
     const client=clientFor(role==='host'?f.host:f.member,counters);
     // Invoke the actual existing role scheduler, but count its snapshot
     // requests rather than mounting the unrelated full UI.
+    const transport=nativeRpc({enabled:true,disposable:true,origin:location.origin,role,room:f.room,code:f.code,
+     client:{auth:{getSession:async()=>({data:{session:{access_token:role==='host'?f.host:f.member}}})}}});
     const read=async()=>{
      counters.reads++;
      try{
-      const r=await fetch('/snapshot/'+role,{method:'POST'});
-      const state=await r.json();
-      if(!r.ok||state.code!==f.code)throw Error('snapshot failed');
+      const {data:state,error}=await transport.rpc(role==='projector'?'qwiz_party_projection_read':'qwiz_party_state_read',{p_code:f.code});
+      if(error||state.code!==f.code)throw Error('snapshot failed');
       counters.completed++;
      }catch{counters.errors++;}
     };
@@ -88,7 +96,7 @@ export async function browserRoomEvents(fixture){
     const channel=QwizRoomEvents.channel(client,'TEST',role==='projector'?null:f.room,role)
      .on('broadcast',{event:'phase'},()=>{counters.signals++;schedule()})
      .subscribe(s=>{if(s==='SUBSCRIBED'){counters.subscriptions++;schedule()}});
-    roles[role]={client,channel,counters};
+    roles[role]={client,channel,counters,transport};
    }
    window.testRoomEvents={roles,sockets};
   },{f:fixture,schedulers});
@@ -131,7 +139,7 @@ export async function browserRoomEvents(fixture){
     assert.equal(stats.player.signals,4);
    },
    async close(){
-    try{await page.evaluate(()=>Promise.all(Object.values(testRoomEvents.roles).map(r=>QwizRoomEvents.remove(r.client,r.channel))))}finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
+    try{await page.evaluate(()=>Promise.all(Object.values(testRoomEvents.roles).map(r=>{r.transport.close();return QwizRoomEvents.remove(r.client,r.channel)})))}finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
    }
   };
  }catch(error){await browser?.close();await new Promise(resolve=>server.close(resolve));throw error}

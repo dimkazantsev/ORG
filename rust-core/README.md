@@ -146,3 +146,9 @@ The guarded native stand records a durable room/card completion marker after the
 ## Thirteenth slice: opening a forward-only successor
 
 The disposable PostgreSQL fixture can pre-seed a next geography card and its runs. The Rust adapter attempts the handoff after the last accepted answer commits; a trusted server event can invoke the same guarded handler at the deadline. This does not start a scheduler, change the browser, or expose another endpoint. Run the native fixture and reopen test as described above.
+
+## Explicit native RPC browser transport (disposable stand only)
+
+The adapter in `browser/native-rpc.mjs` binds a role and room to the loopback stand. It is not a production asset. Disabled mode returns the existing client unchanged. Enabled mode rejects unsupported methods instead of falling back to another authority. It obtains the member session for each request, omits member credentials for projector reads, uses an abortable single-start builder, refuses redirects and ignores late replies after invalidation. The existing server still validates the JWT and authorization. Ordinary writes require the existing generation guard; geography writes still need their separate ETag and idempotency contract, and are deliberately excluded. No automatic retries of mutations.
+
+Run `node --test rust-core/browser/native-rpc.test.mjs` for the transport contract. The existing disposable HTTP browser room-event test uses the same adapter for actual role-separated snapshot reads. The fixture uses same-origin loopback forwarding, not a deployed service. Full player/host workflow integration and the remaining RPC coverage are separate gates.
