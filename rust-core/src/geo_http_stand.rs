@@ -552,7 +552,9 @@ pub async fn bind_with_queue(
         .map_err(|_| StartError::Listener)?;
     let queue = start_workers(cfg.clone(), workers, queue_slots)?;
     // Separate bounded read admission: socket fanout cannot occupy mutation slots.
-    let event_queue=start_workers(cfg.clone(),2,4)?;
+    let mut event_cfg=cfg.clone();
+    event_cfg.application_name(&format!("qwiz-room-read-{}",listener.local_addr().map_err(|_|StartError::Listener)?.port()));
+    let event_queue=start_workers(event_cfg,2,4)?;
     let (stop,signal)=tokio::sync::watch::channel(false);
     let realtime=realtime::start(cfg,signal,listener.local_addr().map_err(|_|StartError::Listener)?.port())?;
     let router = Router::new()
