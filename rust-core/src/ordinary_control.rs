@@ -18,7 +18,7 @@ SELECT l.phase,l.generation,l.question_index,l.paused,l.deadline_us,l.question,l
  l.cinema_wait_us,l.flag_unlock_us,
  md5(jsonb_build_array(l.id,l.phase,l.generation,l.question_index,l.deadline_us,l.paused,l.pause_remaining_us,l.control_epoch)::text),
  (extract(epoch FROM w.at)*1000000)::bigint,
- EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=l.id AND a.kind IN ('secret','blitz','captain','roulette','noise')),
+ EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=l.id AND a.kind IN ('secret','blitz','captain','roulette','noise','geography')),
  (SELECT t.stage FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.geography_timeline t USING(room,card) WHERE a.room=l.id AND a.kind='geography' AND t.ordinary_generation=l.generation)
 FROM locked l CROSS JOIN wall w
 WHERE (l.not_after IS NULL OR l.not_after>w.at) AND w.at<to_timestamp($3::bigint::double precision)
@@ -74,7 +74,7 @@ impl Control {
             ||if paused{remaining.is_none()||deadline.is_some()}else{deadline.is_none()||remaining.is_some()}{
             return Err(Error::LegacyDeck)
         }
-        if row.get::<_,bool>(11) && action!="next" {return Err(Error::LegacyDeck)}
+        if row.get::<_,bool>(11) && geo_stage.is_none() && action!="next" {return Err(Error::LegacyDeck)}
         if geo_stage.is_some()&&!matches!(action,"pause"|"resume"|"next"){return Err(Error::LegacyDeck)}
         // The ordinary lock precedes the geo lock. A fresh wall clock after
         // waiting for in-flight answers prevents their time from being lost.
