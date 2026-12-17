@@ -9,7 +9,26 @@ pub(crate) struct Viewer<'a> {
     pub sub: &'a str,
     pub expiry: u64,
 }
-pub(crate) struct View(Statement);
+pub(crate) struct View(Statement, Statement);
+
+// Private verdict lookup. One indexed answer lookup in the same MVCC
+// statement as membership, session expiry and the disclosure boundary.
+// Never grade again or reveal the answer key. Rewinds delete later receipts.
+const VERDICT: &str = r#"
+WITH wall AS MATERIALIZED(SELECT clock_timestamp() AS at)
+SELECT r.phase,r.question_index,d.total,a.correct
+FROM qwiz_round_stand.rooms r
+JOIN qwiz_round_stand.display d ON d.room=r.id
+JOIN qwiz_round_stand.access x ON x.room=r.id AND x.user_id=$3
+JOIN qwiz_round_stand.players p ON (p.room,p.id)=(x.room,x.player)
+JOIN qwiz_geo_stand.auth_sessions s ON s.id=$2 AND s.user_id=x.user_id
+CROSS JOIN wall w
+LEFT JOIN qwiz_round_stand.answers a ON
+ (a.room,a.player,a.question_index)=(r.id,p.id,$5)
+ AND (r.phase='finished' OR a.generation=r.generation)
+WHERE r.id=$1::text::uuid AND (s.not_after IS NULL OR s.not_after>w.at)
+ AND w.at<to_timestamp($4::bigint::double precision)
+"#;
 
 const SNAPSHOT: &str = r#"
 WITH wall AS MATERIALIZED (SELECT clock_timestamp() AS at),
@@ -137,10 +156,23 @@ impl View {
             )?
             .get(0);
         if available {
-            Ok(Some(Self(db.prepare(SNAPSHOT)?)))
+            Ok(Some(Self(db.prepare(SNAPSHOT)?,db.prepare(VERDICT)?)))
         } else {
             Ok(None)
         }
+    }
+
+    pub(crate) fn verdict(&self,db:&mut Client,room:&str,index:i32,viewer:Viewer<'_>)->Result<Value,Error>{
+        if index<0{return Err(Error::Invalid)}
+        let expiry=i64::try_from(viewer.expiry).map_err(|_|Error::Denied)?;
+        let row=db.query_opt(&self.1,&[&room,&viewer.sid,&viewer.sub,&expiry,&index])?.ok_or(Error::Denied)?;
+        let phase:&str=row.get(0);
+        let current:i32=row.get(1);
+        let total:i32=row.get(2);
+        if index>=total{return Err(Error::Invalid)}
+        if !matches!(phase,"result"|"finished")||phase=="result"&&index!=current{return Err(Error::Closed)}
+        let correct:Option<bool>=row.get(3);
+        Ok(json!({"answered":correct.is_some(),"correct":correct.unwrap_or(false)}))
     }
 
     pub(crate) fn read(

@@ -202,3 +202,15 @@ test('native geography lost or aborted write requires fresh read, never automati
   await x.api.rpc('qwiz_geo_read',geoRead);assert.equal(reads,2);assert.equal(writes,1);assert.equal(x.counts().legacy,0);
  }
 });
+
+test('native private verdict lookup is bound to player and room, never legacy',async()=>{
+ const x=setup({fetcher:async()=>ok({answered:true,correct:true})});
+ const valid={p_room:room,p_index:0};
+ assert.deepEqual((await x.api.rpc('qwiz_my_question_result',valid)).data,{answered:true,correct:true});
+ for(const args of [{...valid,p_room:'other'},{...valid,p_index:-1},{...valid,p_index:0.5},{...valid,p_index:2147483648},{...valid,p_player:'other'}])
+  assert.equal((await x.api.rpc('qwiz_my_question_result',args)).error.code,'unsupported_native_rpc');
+ for(const role of ['host','projector']){
+  const y=setup({role});assert.equal((await y.api.rpc('qwiz_my_question_result',valid)).error.code,'unsupported_native_rpc');assert.equal(y.calls.length,0);
+ }
+ assert.equal(x.counts().legacy,0);
+});

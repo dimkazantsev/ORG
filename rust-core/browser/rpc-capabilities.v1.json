@@ -111,7 +111,7 @@
     "qwiz_host_slide_deck": "uncovered",
     "qwiz_join_team": "uncovered",
     "qwiz_lobby_action": "uncovered",
-    "qwiz_my_question_result": "uncovered",
+    "qwiz_my_question_result": "native_stand",
     "qwiz_noise_claim": "native_stand",
     "qwiz_noise_snapshot": "native_stand",
     "qwiz_noise_submit": "native_stand",

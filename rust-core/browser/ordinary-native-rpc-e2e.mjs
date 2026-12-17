@@ -24,12 +24,13 @@ const playerCode=[
  extract(app,'function matchesAnswerQuestion(','function lockClaimControls('),
  extract(app,'async function completeAnswerClaim(','async function submitAnswer(')
 ].join('\n');
+const verdictCode=extract(app,'async function requestAssemblyVerdict(','function assemblyVerdictKey(');
 const hostCode=[
  extract(workspace,'async function boundedRoomRpc(','async function readLiveRoom('),
  extract(workspace,'const pendingRoomControls=new Set();','let audienceWindow=null')
 ].join('\n');
 const nativeSource=await readFile(new URL('./native-rpc.mjs',import.meta.url),'utf8');
-const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked']);
+const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','qwiz_my_question_result']);
 const seen=[],drops=new Set();
 const server=createServer(async(req,res)=>{
  try{
@@ -60,8 +61,9 @@ try{
  const external=[];
  await context.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
  const page=await context.newPage();await page.goto(base+'/page');
- const result=await page.evaluate(async({f,playerCode,hostCode})=>{
+ const result=await page.evaluate(async({f,playerCode,hostCode,verdictCode})=>{
   const {nativeRpc}=await import('/native-rpc.mjs');
+  const requestVerdict=new Function(verdictCode+'\nreturn requestAssemblyVerdict;')();
   const check=(v,message)=>{if(!v)throw Error(message);};
   let legacy=0,locks=0,reconciles=0,accepted=0;
   const make=(role,token)=>nativeRpc({enabled:true,disposable:true,origin:location.origin,role,room:f.room,code:f.code,
@@ -93,6 +95,12 @@ try{
       reconciles++;playerFns.dataState(await snapshot(player),ctx.answerClaim);
     },()=>locks++,()=>{throw Error('confirmed response reopened');},()=>{},()=>{},()=>{},()=>{},()=>null,a=>a);
    check(playerFns.questionGeneration(ctx.room)===f.generation,'fixture generation is not browser-compatible');
+   const verdictArgs={p_room:f.room,p_index:0};
+   const verdict=api=>api.rpc('qwiz_my_question_result',verdictArgs);
+   check((await verdict(player)).error?.code==='round_closed','early verdict leaked');
+   check((await verdict(outsider)).error?.code==='forbidden','outsider verdict leaked');
+   check((await verdict(host)).error?.code==='unsupported_native_rpc','host transport verdict allowed');
+   check((await verdict(screen)).error?.code==='unsupported_native_rpc','projector verdict allowed');
    const claim={room:f.room,code:f.code,index:ctx.room.index,generation:playerFns.questionGeneration(ctx.room),member:ctx.room.me.id,
     boundCode:ctx.roomCode,user:ctx.playerRoomUser,client:player,controller:new AbortController(),checking:false};
    ctx.answerClaim=claim;
@@ -105,14 +113,21 @@ try{
    check(!projected.error&&!('me' in projected.data)&&!('question_generation' in projected.data),'projector private data');
    await hostFns.control('reveal');check(state.room.phase==='result','host reveal failed');
    check((await snapshot(player)).phase==='result','player result not visible');
+   // Execute the exact production read function against the live transport.
+   const own=await requestVerdict(player,await snapshot(player));
+   const absent=await requestVerdict(other,await snapshot(other));
+   check(own.answered===true&&own.correct===true&&Object.keys(own).length===2,'own verdict mismatch');
+   check(absent.answered===false&&absent.correct===false&&Object.keys(absent).length===2,'unanswered verdict mismatch');
+   check((await player.rpc('qwiz_my_question_result',{...verdictArgs,p_index:1})).error?.code==='round_closed','wrong index leaked');
+   check((await verdict(outsider)).error?.code==='forbidden','outsider result leaked');
    return {legacy,locks,reconciles,accepted,phase:state.room.phase};
   }finally{for(const api of clients)api.close();}
- },{f:fixture,playerCode,hostCode});
+ },{f:fixture,playerCode,hostCode,verdictCode});
  assert.deepEqual(result,{legacy:0,locks:1,reconciles:1,accepted:0,phase:'result'});
  assert.equal(external.length,0);
  assert.deepEqual([...drops].sort(),['answer','resume']);
  assert.deepEqual(seen.filter(x=>x.method==='qwiz_submit_answer'),[{method:'qwiz_submit_answer',role:'player',action:null,status:200}]);
  assert.deepEqual(seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.role==='host').map(x=>[x.action,x.status]),[['pause',200],['resume',200],['reveal',200]]);
  assert.equal(seen.filter(x=>x.method==='qwiz_party_state_read'&&x.role==='outsider'&&x.status===403).length,1);
- console.log(JSON.stringify({nativeOrdinaryBrowser:'passed',dropped:2,answerWrites:1,hostWrites:3,legacyReplays:0,reconciles:1}));
+ console.log(JSON.stringify({nativeOrdinaryBrowser:'passed',dropped:2,answerWrites:1,hostWrites:3,legacyReplays:0,reconciles:1,privateVerdict:'passed'}));
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

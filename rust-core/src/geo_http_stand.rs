@@ -76,6 +76,7 @@ enum Call {
         room: String,
         payload: serde_json::Value,
     },
+    OrdinaryVerdict {room:String,index:i32},
     OrdinaryView {
         code: String,
         projector: bool,
@@ -361,6 +362,10 @@ fn dispatch(
                 tag: read.context.map(|c| rpc::tag(&room, c)),
             });
         }
+        Call::OrdinaryVerdict {room,index} => return Ok(Reply{
+            value:api.ordinary_verdict_rpc(&room,index,crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp})?,
+            replayed:None,tag:None
+        }),
         Call::OrdinaryView {
             code,
             projector: false,

@@ -1,7 +1,7 @@
 // Explicit disposable-stand transport. Never install on a live Supabase client.
 // A room binds to one authority; unsupported methods fail closed, never replay.
 const readMethods=Object.freeze({
- player:new Set(['qwiz_party_state_read','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot','qwiz_geo_read']),
+ player:new Set(['qwiz_party_state_read','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot','qwiz_geo_read','qwiz_my_question_result']),
  host:new Set(['qwiz_party_state_read','qwiz_party_state','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot']),
  projector:new Set(['qwiz_party_projection_read','qwiz_geo_projection','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot'])
 });
@@ -89,6 +89,7 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
  const controllers=new Set(),noise=noiseAttemptBinding(role),geo=geographyContext(room,newGeoId);
  function eligible(method,args){
   if(!args||typeof args!=='object'||Array.isArray(args))return false;
+  if(method==='qwiz_my_question_result')return role==='player'&&args.p_room===room&&exact(args,['p_room','p_index'])&&Number.isInteger(args.p_index)&&args.p_index>=0&&args.p_index<=2147483647;
   if(method==='qwiz_geo_read')return role==='player'&&args.p_room===room&&exact(args,['p_room']);
   if(method==='qwiz_geo_play')return role==='player'&&args.p_room===room&&exact(args,['p_room','p_answer'])&&
    (args.p_answer===null||typeof args.p_answer==='string'&&args.p_answer.length>0&&new TextEncoder().encode(args.p_answer).length<=800);

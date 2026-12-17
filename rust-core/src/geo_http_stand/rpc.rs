@@ -14,6 +14,9 @@ struct Read {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct VerdictRead {p_room:String,p_index:i32}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Play {
     p_room: String,
     p_answer: Option<String>,
@@ -120,6 +123,12 @@ pub(super) async fn handle(
         if p.p_code.len()!=8||!p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')){return failure(Problem::Input)}
         let call=if method=="qwiz_noise_snapshot"{Call::NoiseRead{code:p.p_code}}else{Call::SecretRead{code:p.p_code,arcade:method=="qwiz_party_arcade_read"}};
         return queue(&g,call,identity).await;
+    }
+    if method=="qwiz_my_question_result"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:VerdictRead=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room)||p.p_index<0{return failure(Problem::Input)}
+        return queue(&g,Call::OrdinaryVerdict{room:p.p_room,index:p.p_index},Some(identity)).await;
     }
     if method=="qwiz_room_projector_ticket"{
         let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
