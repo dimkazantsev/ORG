@@ -96,7 +96,7 @@ pub struct Adapter<'a> {
 
 const AUTH_LOCK: &str = r#"
 WITH scope AS MATERIALIZED (
-SELECT m.player,m.team,m.eligible AND NOT qwiz_geo_stand.card_skipped(g.id,g.card,m.player) AS eligible,g.id AS room,g.card,g.accepting,g.paused,
+SELECT m.player,m.team,m.eligible,qwiz_geo_stand.card_skipped(g.id,g.card,m.player) AS card_excluded,g.id AS room,g.card,g.accepting,g.paused,
        g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,g.pause_remaining_ms,g.generation
 FROM qwiz_geo_stand.sessions s
 JOIN qwiz_geo_stand.memberships m ON m.subject=s.subject AND m.room=$2
@@ -105,11 +105,11 @@ WHERE s.digest=sha256($1::bytea) AND s.expires_at>clock_timestamp()
 FOR SHARE OF s,m,g
 )
 SELECT y.player,y.team,y.accepting,y.paused,y.deadline_us,y.question_seconds,y.answer_seconds,y.modes,
-       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms,y.card,y.generation,y.room
+       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible AND NOT y.card_excluded,y.pause_remaining_ms,y.card,y.generation,y.room,y.card_excluded
 FROM scope y
 LEFT JOIN LATERAL (
    SELECT * FROM qwiz_geo_stand.runs x
-   WHERE (x.room,x.card,x.player)=(y.room,y.card,y.player) AND y.card=$3 AND x.generation=$4 AND y.generation=$4 AND y.eligible AND y.accepting
+   WHERE (x.room,x.card,x.player)=(y.room,y.card,y.player) AND y.card=$3 AND x.generation=$4 AND y.generation=$4 AND y.eligible AND NOT y.card_excluded AND y.accepting
    FOR UPDATE OF x
 ) r ON true
 LEFT JOIN qwiz_geo_stand.catalog c ON
@@ -119,7 +119,7 @@ LEFT JOIN qwiz_geo_stand.catalog c ON
 #[cfg(feature = "http-stand")]
 const AUTH_VERIFIED: &str = r#"
 WITH scope AS MATERIALIZED (
-SELECT m.player,m.team,m.eligible AND NOT qwiz_geo_stand.card_skipped(g.id,g.card,m.player) AS eligible,g.id AS room,g.card,g.accepting,g.paused,
+SELECT m.player,m.team,m.eligible,qwiz_geo_stand.card_skipped(g.id,g.card,m.player) AS card_excluded,g.id AS room,g.card,g.accepting,g.paused,
        g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,g.pause_remaining_ms,g.generation
 FROM qwiz_geo_stand.auth_sessions s
 JOIN qwiz_geo_stand.player_access a ON a.user_id=s.user_id AND a.room=$3
@@ -129,11 +129,11 @@ WHERE s.id=$1 AND s.user_id=$2 AND (s.not_after IS NULL OR s.not_after>clock_tim
 FOR SHARE OF s,a,m,g
 )
 SELECT y.player,y.team,y.accepting,y.paused,y.deadline_us,y.question_seconds,y.answer_seconds,y.modes,
-       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible,y.pause_remaining_ms,y.card,y.generation,y.room
+       r.deck::text,r.current_index,r.score,r.correct,r.updated_us,c.name,y.eligible AND NOT y.card_excluded,y.pause_remaining_ms,y.card,y.generation,y.room,y.card_excluded
 FROM scope y
 LEFT JOIN LATERAL (
    SELECT * FROM qwiz_geo_stand.runs x
-   WHERE (x.room,x.card,x.player)=(y.room,y.card,y.player) AND y.card=$4 AND x.generation=$5 AND y.generation=$5 AND y.eligible AND y.accepting
+   WHERE (x.room,x.card,x.player)=(y.room,y.card,y.player) AND y.card=$4 AND x.generation=$5 AND y.generation=$5 AND y.eligible AND NOT y.card_excluded AND y.accepting
    FOR UPDATE OF x
 ) r ON true
 LEFT JOIN qwiz_geo_stand.catalog c ON
@@ -880,6 +880,11 @@ impl<'a> Adapter<'a> {
         .ok_or(Error::Denied)?;
         let accepting: bool = row.get(2);
         let eligible: bool = row.get(14);
+        // A card-scoped penalty denies mutations, unlike legacy global
+        // ineligibility (which retains its inactive response contract).
+        if row.get::<_, bool>(19) {
+            return Err(Error::Denied);
+        }
         // The legacy inactive response is kept at generation zero. For
         // versioned visits an eligible member can still replay the exact receipt.
         if (generation == 0 && !accepting) || !eligible {
