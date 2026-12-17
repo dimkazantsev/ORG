@@ -161,3 +161,53 @@ test('Same Chromium realm capture benchmark separates initialization and native 
  },wasmPath);
  console.log(JSON.stringify({rustNoiseBrowserBenchmark:result}));
 });
+
+test('Trusted lazy WASM bootstrap verifies digest, shares requests and fails closed',async({page})=>{
+ const bytes=await readFile(new URL('./target/wasm32-unknown-unknown/release/qwiz_core.wasm',import.meta.url));
+ const digest=await import('node:crypto').then(({createHash})=>createHash('sha256').update(bytes).digest('hex'));
+ let requests=0,mode='valid';
+ await page.route('**/next/rust-loader.html',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8">'}));
+ await page.route('**/next/qwiz_core.wasm',async r=>{
+  requests++;
+  if(mode==='oversized')return r.fulfill({contentType:'application/wasm',body:Buffer.alloc(256*1024+1)});
+  if(mode==='timeout'){await new Promise(resolve=>setTimeout(resolve,2100));return r.fulfill({contentType:'application/wasm',body:bytes}).catch(()=>{});}
+  if(mode==='redirect')return r.fulfill({status:302,headers:{location:origin+'/next/forbidden.wasm'}});
+  return r.fulfill({contentType:'application/wasm',body:bytes});
+ });
+ let redirects=0;
+ await page.route('**/next/forbidden.wasm',r=>{redirects++;return r.abort();});
+ await page.goto(origin+'/next/rust-loader.html');
+ await page.addScriptTag({url:origin+'/next/noise-round.js'});
+ const set=async (config)=>page.evaluate(async c=>{
+  window.QwizRustClient=c;
+  return await QwizNoiseRound.prepareRust() instanceof WebAssembly.Module;
+ },config);
+ expect(await set({enabled:false,noiseSha256:digest})).toBe(false);
+ expect(await set({enabled:true,noiseSha256:'bad',noiseUrl:'https://invalid.example'})).toBe(false);
+ expect(requests).toBe(0);
+ const result=await page.evaluate(async digest=>{
+  window.QwizRustClient={enabled:true,noiseSha256:digest,noiseUrl:'https://invalid.example'};
+  const a=QwizNoiseRound.prepareRust(),b=QwizNoiseRound.prepareRust();
+  const [x,y]=await Promise.all([a,b]);
+  return {samePromise:a===b,sameModule:x===y,native:x instanceof WebAssembly.Module};
+ },digest);
+ expect(result).toEqual({samePromise:true,sameModule:true,native:true});
+ expect(await set({enabled:true,noiseSha256:digest})).toBe(true);
+ expect(requests).toBe(1);
+ const wrong='0'.repeat(64);
+ expect(await set({enabled:true,noiseSha256:wrong})).toBe(false);
+ expect(await set({enabled:true,noiseSha256:wrong})).toBe(false);
+ expect(requests).toBe(2);
+ mode='oversized';
+ expect(await set({enabled:true,noiseSha256:'1'.repeat(64)})).toBe(false);
+ mode='redirect';
+ expect(await set({enabled:true,noiseSha256:'2'.repeat(64)})).toBe(false);
+ expect(redirects).toBe(0);
+ mode='timeout';
+ const start=Date.now();
+ expect(await set({enabled:true,noiseSha256:'3'.repeat(64)})).toBe(false);
+ expect(Date.now()-start).toBeLessThan(3000);
+ expect(await set({enabled:true,noiseSha256:'3'.repeat(64)})).toBe(false);
+ expect(requests).toBe(5);
+ console.log(JSON.stringify({rustLazyBootstrap:'passed',requests,redirects}));
+});

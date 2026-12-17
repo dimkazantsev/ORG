@@ -2,6 +2,69 @@
 /* Shared room scene: the clock and results are server-owned; microphone readings stay local. */
 globalThis.QwizNoiseRound=(()=>{
  const views=new Map();
+ // Optional, trusted deployment configuration only. Never accept a module
+ // URL or digest from a room snapshot, URL query, or participant.
+ const scriptSrc=globalThis.document?.currentScript?.src;
+ const maxWasmBytes=256*1024,wasmTimeout=1800;
+ let wasmLoad=null;
+ function rustConfig(){
+  const c=globalThis.QwizRustClient;
+  if(c?.enabled!==true||typeof WebAssembly!=='object')return null;
+  if(c.noiseModule instanceof WebAssembly.Module)return {module:c.noiseModule};
+  if(typeof c.noiseSha256!=='string'||!/^[a-f0-9]{64}$/.test(c.noiseSha256))return null;
+  return {digest:c.noiseSha256};
+ }
+ function readyRust(){
+  const c=rustConfig();
+  return c?.module||(c?.digest&&wasmLoad?.digest===c.digest?wasmLoad.module:null)||null;
+ }
+ function prepareRust(){
+  const config=rustConfig();
+  if(!config)return Promise.resolve(null);
+  if(config.module)return Promise.resolve(config.module);
+  const digest=config.digest;
+  if(wasmLoad?.digest===digest)return wasmLoad.promise;
+  // No repeated retries during gameplay, even on network or digest failure.
+  const entry={digest,module:null,promise:null};wasmLoad=entry;
+  const controller=new AbortController();
+  let timer,expired=false;
+  const deadline=new Promise(resolve=>{timer=setTimeout(()=>{expired=true;controller.abort();resolve(null);},wasmTimeout);});
+  async function load(){
+   if(!scriptSrc||!globalThis.crypto?.subtle||!globalThis.location)return null;
+   const url=new URL('./qwiz_core.wasm',scriptSrc);
+   if(url.origin!==location.origin||!['https:','http:'].includes(url.protocol))return null;
+   const response=await fetch(url.href,{signal:controller.signal,redirect:'error',credentials:'omit',cache:'force-cache'});
+   if(!response.ok||response.redirected||!response.body||expired)return null;
+   const advertised=Number(response.headers.get('content-length'));
+   if(advertised>maxWasmBytes){controller.abort();return null;}
+   const reader=response.body.getReader(),chunks=[];
+   let length=0;
+   try{
+    while(true){
+     const {done,value}=await reader.read();
+     if(done)break;
+     length+=value.byteLength;
+     if(expired||length>maxWasmBytes){controller.abort();return null;}
+     chunks.push(value);
+    }
+   }finally{reader.releaseLock();}
+   if(expired||length===0)return null;
+   const bytes=new Uint8Array(length);
+   let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+   if(expired||hash!==digest)return null;
+   const module=await WebAssembly.compile(bytes);
+   if(expired)return null;
+   const exports=new Set(WebAssembly.Module.exports(module).map(x=>x.name));
+   if(!['memory','qwiz_frame_ptr','qwiz_noise_clock_init','qwiz_noise_clock_phase','qwiz_capture_init','qwiz_capture_add','qwiz_capture_base','qwiz_capture_snapshot','qwiz_capture_diagnostic','qwiz_capture_invalidate','qwiz_block_ptr','qwiz_meter_reset','qwiz_meter_push','qwiz_meter_power','qwiz_meter_peak'].every(k=>exports.has(k)))return null;
+   return module;
+  }
+  entry.promise=Promise.race([load().catch(()=>null),deadline]).then(module=>{
+   if(wasmLoad!==entry||rustConfig()?.digest!==digest)return null;
+   entry.module=module;return module;
+  }).finally(()=>clearTimeout(timer));
+  return entry.promise;
+ }
  const isNoise=s=>s?.phase==='intermission'&&s.activity?.settings?.arcade_mode==='noise';
  const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
  const captions={waiting:'СИНХРОНИЗАЦИЯ',rules:'ПРАВИЛА',permission:'ПОДГОТОВКА',calibration:'КАЛИБРОВКА',measure:'ИДЁТ ЗАМЕР',change:'СМЕНА КОМАНД',settle:'ПРОВЕРКА РЕЗУЛЬТАТОВ',results:'ИТОГИ',done:'ЭТАП ЗАВЕРШЁН'};
@@ -160,6 +223,7 @@ globalThis.QwizNoiseRound=(()=>{
   v={role,el,root,marker,preview:!!s.activity.settings.noise_preview,code:s.code,teamId:s.me?.team_id,
    scene:'live',levels:[],micState:'off',sent:new Set(),pending:new Map(),nextSend:new Map(),firstSend:new Map(),closed:false,offset:0,failures:0,lastGood:0,source:crypto.randomUUID(),client,pauseHint:!!s.paused};
   views.set(role,v);bind(v);
+  if(!v.preview)void prepareRust();
   v.visibility=()=>{if(!document.hidden)wake(v);};document.addEventListener('visibilitychange',v.visibility);
   v.ticker=setInterval(()=>paint(v),250);void poll(v);return true;
  }
@@ -223,8 +287,9 @@ globalThis.QwizNoiseRound=(()=>{
      if(v.snapshot){v.scene=null;v.mic?.destroy();v.mic=null;v.micState='off';v.sent.clear();v.pending.clear();v.nextSend.clear();v.firstSend.clear();v.boundary=null;v.claimed=false;v.note='';v.lastPhase=null;v.ranking=undefined;resetMeter(v);}
      // Trusted opt-in only. Clock and capture have independent instances,
      // and the same compiled module is shared with the audio worklet.
-     const config=globalThis.QwizRustClient;
-     const module=!v.preview&&config?.enabled===true?config.noiseModule:null;
+     // Freeze the selected implementation for this attempt. A late download
+     // is available only to the next attempt, never during calibration.
+     const module=v.preview?null:readyRust();
      v.phaseClock=QwizNoiseScore.createClock(Date.parse(data.start),data.mode,data.teams.map(t=>t.id),data.seconds,data.settle_ms,module);
      v.schedule=v.phaseClock.schedule;
      v.capture=QwizNoiseCapture.create(v.schedule,QwizNoiseScore,module);
@@ -315,5 +380,5 @@ globalThis.QwizNoiseRound=(()=>{
   }
   hidden(v.ranks,!ending||paused);if(ending&&!paused&&v.ranks)renderRanks(v,d);
  }
- return Object.freeze({isNoise,mount,stop,markup,presentation,rankRows,canConsent,meterMode,signalLevel,pollDelay,healthy});
+ return Object.freeze({isNoise,mount,stop,markup,presentation,rankRows,canConsent,meterMode,signalLevel,pollDelay,healthy,prepareRust});
 })();
