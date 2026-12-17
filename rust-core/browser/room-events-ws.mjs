@@ -18,7 +18,7 @@ function open(auth,after,room=fixture.room){
   ws.addEventListener('close',e=>{sockets.delete(ws);push({close:e.code})});
   ws.addEventListener('error',()=>{});
   ws.addEventListener('open',()=>ws.send(JSON.stringify({room,after,auth})));
-  return {ws,next:()=>deadline(queue.length?Promise.resolve(queue.shift()):new Promise(resolve=>waiters.push(resolve)))};
+  return {ws,next:(ms=8000)=>deadline(queue.length?Promise.resolve(queue.shift()):new Promise(resolve=>waiters.push(resolve)),ms)};
 }
 const member={kind:'member',token:fixture.member};
 const projector={kind:'projector',ticket:fixture.ticket};
@@ -54,6 +54,46 @@ try{
   assert.equal((await page(screen)).next,fanout.head);
   assert.equal((await page(replay)).next,fanout.head);
   burst.forEach(s=>s.ws.close());
+  // Transport saturation with 100 connections (same authorized identity).
+  // Distinct-player sustained mixed workload remains a separate release gate.
+  const hundred=Array.from({length:100},()=>open(member,fanout.head));
+  const joinStart=performance.now();
+  await Promise.all(hundred.map(async s=>assert.equal((await page(s)).next,fanout.head)));
+  const joinMs=performance.now()-joinStart;
+  const sendStart=performance.now();
+  const samples=hundred.map(async s=>({p:await page(s),ms:performance.now()-sendStart}));
+  const loaded=await command('load_commit');
+  assert.equal(loaded.status,200);
+  const delivered=await Promise.all(samples);
+  for(const {p} of delivered){
+    assert.equal(p.next,loaded.head);
+    assert.deepEqual(p.events,[{seq:loaded.head,source:'ordinary',kind:'state_changed'}]);
+  }
+  const timings=delivered.map(x=>x.ms).sort((a,b)=>a-b);
+  console.log(JSON.stringify({command:'metrics',join_ms:joinMs,p50_ms:timings[49],p95_ms:timings[94],max_ms:timings[99],http_ms:loaded.http_ms,count:100}));
+  await nextLine();
+  for(const s of hundred)s.ws.close();
+  await Promise.all(hundred.map(async s=>assert(Number.isInteger((await s.next()).close))));
+  assert.equal((await page(screen)).next,loaded.head);
+  assert.equal((await page(replay)).next,loaded.head);
+  const recovered=await command('listener_recover');
+  assert.equal(recovered.head,loaded.head+1);
+  assert.equal((await page(screen)).next,recovered.head);
+  assert.equal((await page(replay)).next,recovered.head);
+  const reconnectStart=performance.now();
+  const reopened=Array.from({length:100},()=>open(member,loaded.head));
+  await Promise.all(reopened.map(async s=>{
+    const p=await page(s);assert.equal(p.next,recovered.head);assert.equal(p.events.length,1);
+  }));
+  console.log(JSON.stringify({command:'reconnect_metrics',count:100,ms:performance.now()-reconnectStart}));
+  await nextLine();
+  reopened.forEach(s=>s.ws.close());
+  await Promise.all(reopened.map(async s=>assert(Number.isInteger((await s.next()).close))));
+  const idle=open({kind:'member',token:fixture.idle},recovered.head);
+  await page(idle);
+  const expired=await command('idle_expire');
+  assert.equal(expired.head,recovered.head);
+  assert.equal((await idle.next(22000)).close,1008);
   const revoked=await command('revoke');
   assert.equal(revoked.ok,true);
   assert.equal((await screen.next()).close,1008);
