@@ -1157,6 +1157,7 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
     tokio::task::spawn_blocking(move||{
         let private=|i:usize|rpc_wire(addr,"qwiz_party_state_read",Some(tokens[i].as_str()),&[],json!({"p_code":code.to_ascii_lowercase()}));
         let public=||rpc_wire(addr,"qwiz_party_projection_read",None,&[],json!({"p_code":code}));
+        let verdict=|token:Option<&str>,index:i32|rpc_wire(addr,"qwiz_my_question_result",token,&[],json!({"p_room":room,"p_index":index}));
         let answer_args=json!({"p_room":room,"p_payload":{"index":1,"expected_question_generation":"visit-a","expected_question_index":0}});
         let body=answer_args.to_string();
         assert_eq!(rpc_wire(addr,"qwiz_party_state_read",None,&[],json!({"p_code":code})).0,401);
@@ -1216,9 +1217,25 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
         assert_eq!(result["teams"][0]["score"],10);
         assert_eq!(result["teams"][1]["score"],60);
         assert!(result.get("players").is_none());
+        assert_eq!(verdict(None,0).0,401);
+        for i in [3,4,5]{assert_eq!(verdict(Some(&tokens[i]),0).0,403);}
+        for i in [0,1,2]{let v=verdict(Some(&tokens[i]),0);assert_eq!(v.0,200);assert_eq!(v.2,json!({"answered":true,"correct":true}));}
+        assert_eq!(verdict(Some(&tokens[0]),-1).0,400);
+        assert_eq!(verdict(Some(&tokens[0]),3).0,400);
+        assert_eq!(verdict(Some(&tokens[0]),1).0,409);
+        db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1",&[&roles[2].1]).unwrap();
+        assert_eq!(verdict(Some(&tokens[2]),0).0,403);
+        assert_eq!(verdict(Some(&tokens[0]),0).2,json!({"answered":true,"correct":true}));
+        db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()+interval '5 minutes' WHERE id=$1",&[&roles[2].1]).unwrap();
         let receipts:i64=db.query_one("SELECT count(*) FROM qwiz_round_stand.answers WHERE room=$1::text::uuid",&[&room]).unwrap().get(0);
         assert_eq!(receipts,2);
         db.execute("UPDATE qwiz_round_stand.rooms SET phase='question',generation='visit-b' WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(verdict(Some(&tokens[0]),0).0,409);
+        // Synthetic generation change retains the old receipt only to test
+        // the disclosure fence, independently of the real rewind path.
+        db.execute("UPDATE qwiz_round_stand.rooms SET phase='result' WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(verdict(Some(&tokens[0]),0).2,json!({"answered":false,"correct":false}));
+        db.execute("UPDATE qwiz_round_stand.rooms SET phase='question' WHERE id=$1::text::uuid",&[&room]).unwrap();
         assert_eq!(private(0).2["question_generation"],"visit-b");
         assert_eq!(private(0).2["has_answer"],false);
         assert_eq!(private(0).2["answers_count"],0);
@@ -1726,6 +1743,8 @@ async fn ordinary_back_atomically_reverses_scores_and_rotates_generation() {
             let row=db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=r.id ORDER BY id),ARRAY(SELECT credits FROM qwiz_round_stand.rewind_wallets WHERE room=r.id ORDER BY team),(SELECT count(*) FROM qwiz_round_stand.answers WHERE room=r.id),(SELECT count(*) FROM qwiz_round_stand.rewind_achievements WHERE room=r.id) FROM qwiz_round_stand.rooms r WHERE r.id=$1::text::uuid",&[&room]).unwrap();
             (row.get::<_,Vec<i32>>(0),row.get::<_,Vec<i32>>(1),row.get::<_,i64>(2),row.get::<_,i64>(3))
         };
+        let verdict=|index:i32|rpc_wire(addr,"qwiz_my_question_result",Some(&tokens[1]),&[],json!({"p_room":room,"p_index":index}));
+        assert_eq!(verdict(2).2,json!({"answered":true,"correct":true}));
         let rev=revision();
         assert_eq!(control(1,"back",&rev).0,403);
         assert_eq!(control(0,"back",&rev).0,409); // spent knowledge credit
@@ -1744,6 +1763,8 @@ async fn ordinary_back_atomically_reverses_scores_and_rotates_generation() {
         let snap=read(1);
         assert_eq!(snap.0,200);
         assert_eq!(snap.2["phase"],"countdown");
+        assert_eq!(verdict(1).0,409);
+        assert_eq!(verdict(2).0,409);
         assert_eq!(snap.2["index"],1);
         assert_eq!(snap.2["paused"],false);
         assert!(snap.2["question"].get("prompt").is_none());
@@ -1771,6 +1792,8 @@ async fn ordinary_back_atomically_reverses_scores_and_rotates_generation() {
         assert_eq!(answer(1,generation,1).0,200);
         assert_eq!(answer(1,generation,1).0,409);
         assert_eq!(answer(2,generation,1).0,200);
+        assert_eq!(verdict(1).2,json!({"answered":true,"correct":true}));
+        assert_eq!(verdict(2).0,409);
         assert_eq!(totals(&mut db),(vec![90,50],vec![7,2],4,1));
         assert_eq!(control(0,"next",&revision()).2["phase"],"question");
         let next=read(1).2;
@@ -1892,6 +1915,10 @@ async fn ordinary_round_statistics_and_finale_are_atomic_and_role_filtered() {
         advance(&mut db,&mut worker,Step::Finished);
         let final_state=read(0).2;
         assert_eq!(final_state["phase"],"finished");
+        for (i,index,correct) in [(1usize,0,true),(2,0,false),(1,1,true),(2,1,true)]{
+            let v=rpc_wire(addr,"qwiz_my_question_result",Some(&tokens[i]),&[],json!({"p_room":room,"p_index":index}));
+            assert_eq!(v.0,200);assert_eq!(v.2,json!({"answered":true,"correct":correct}));
+        }
         assert!(final_state["ends_at"].is_null());
         assert_eq!(final_state["activity"]["title"],"Final screen");
         assert_eq!(final_state["public_stats"]["teams"][0]["name"],"Beta");
