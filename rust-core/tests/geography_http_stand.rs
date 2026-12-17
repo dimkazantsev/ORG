@@ -2288,6 +2288,12 @@ async fn blitz_votes_and_captain_decisions_are_generation_scoped_and_serialized(
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires initialized disposable PostgreSQL"]
 async fn blitz_timeline_starts_once_and_freezes_configured_captain() {
+    blitz_timeline(None).await;
+    blitz_timeline(Some("headstart")).await;
+    blitz_timeline(Some("time_fog")).await;
+}
+async fn blitz_timeline(effect:Option<&'static str>) {
+    let bonus=effect.is_some();
     use qwiz_core::ordinary_clock::{Step,Worker};
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
     let room=run_sid(stamp,1600);let code=format!("{:08X}",stamp & 0xffff_ffff);
@@ -2300,13 +2306,19 @@ async fn blitz_timeline_starts_once_and_freezes_configured_captain() {
         for(sub,sid)in &ids{tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();}
         tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[3].0]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question) VALUES($1::text::uuid,'result','ordinary-visit',0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+8000000,$2)",&[&r,&q]).unwrap();
-        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Blitz timeline',1,$3,true)",&[&r,&c,&ids[3].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Blitz timeline',$4,$3,true)",&[&r,&c,&ids[3].0,&if bonus{2_i32}else{1}]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.rewind_rooms VALUES($1::text::uuid,true)",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.rewind_questions VALUES($1::text::uuid,0,$2)",&[&r,&q]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title,first_index,last_index) VALUES($1::text::uuid,0,'round','Ordinary',0,0),($1::text::uuid,1,'blitz','Blitz',NULL,NULL),($1::text::uuid,2,'finale','Final',NULL,NULL)",&[&r]).unwrap();
+        if bonus{
+            tx.execute("DELETE FROM qwiz_round_stand.ordinary_cards WHERE room=$1::text::uuid AND card=2",&[&r]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title,first_index,last_index) VALUES($1::text::uuid,2,'round','Next round',1,1),($1::text::uuid,3,'finale','Final',NULL,NULL)",&[&r]).unwrap();
+            let q1=json!({"kind":"single","prompt":"Next ordinary","options":["A","B","C"],"correct":0,"duration":31,"round_index":2});
+            tx.execute("INSERT INTO qwiz_round_stand.rewind_questions VALUES($1::text::uuid,1,$2)",&[&r,&q1]).unwrap();
+        }
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds,closed_us) VALUES($1::text::uuid,0,'ordinary-visit',0,30,30000000)",&[&r]).unwrap();
-        tx.execute("INSERT INTO qwiz_round_stand.blitz_config(room,card,duration_seconds,prompt,options,option_order,correct,rating_points,adaptive,bonus_min_points) VALUES($1::text::uuid,1,60,'Prepared',ARRAY['A','B','C','D'],ARRAY[1,0,3,2],0,7,true,11)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.blitz_config(room,card,duration_seconds,prompt,options,option_order,correct,rating_points,adaptive,bonus_min_points) VALUES($1::text::uuid,1,60,'Prepared',ARRAY['A','B','C','D'],ARRAY[1,0,3,2],0,7,true,$2)",&[&r,&if bonus{1_i32}else{11}]).unwrap();
         for team in 1..=2_i64{
             tx.execute("INSERT INTO qwiz_round_stand.teams VALUES($1::text::uuid,$2,0)",&[&r,&team]).unwrap();
             tx.execute("INSERT INTO qwiz_round_stand.team_display VALUES($1::text::uuid,$2,gen_random_uuid(),$2::bigint::int,$3)",&[&r,&team,&format!("Team {team}")]).unwrap();
@@ -2370,12 +2382,54 @@ async fn blitz_timeline_starts_once_and_freezes_configured_captain() {
         let mut clock=Worker::attach(&mut l,&mut w).unwrap();
         let start=Instant::now();loop{assert!(start.elapsed()<Duration::from_secs(3));if clock.step(Duration::from_millis(50)).unwrap()==Step::Activity{break}}
         let after=db.query_one("SELECT winner,bonus_pending,ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=b.room ORDER BY id),ARRAY(SELECT credits FROM qwiz_round_stand.rewind_wallets WHERE room=b.room ORDER BY team),(SELECT count(*) FROM qwiz_round_stand.blitz_results WHERE room=b.room) FROM qwiz_round_stand.blitz_runs b WHERE b.room=$1::text::uuid",&[&room]).unwrap();
-        assert_eq!(after.get::<_,i64>(0),2);assert!(!after.get::<_,bool>(1));
+        assert_eq!(after.get::<_,i64>(0),2);assert_eq!(after.get::<_,bool>(1),bonus);
         assert_eq!(after.get::<_,Vec<i32>>(2),vec![7,7]);assert_eq!(after.get::<_,Vec<i32>>(3),vec![33,37]);assert_eq!(after.get::<_,i64>(4),2);
         let view=rpc_wire(addr,"qwiz_party_arcade_read",Some(&tokens[1]),&[],json!({"p_code":code})).2;
         assert_eq!(view["question"]["correct"],1);assert_eq!(view["consensus"]["stage"],"completed");
         assert_eq!(view["teams"][0]["points"],10.0);assert_eq!(view["teams"][0]["id"],view["winner_team"]);
         assert_eq!(view["mine"]["credits"],33);
+        if let Some(effect)=effect{
+            let arcade=|i:Option<usize>|rpc_wire(addr,"qwiz_party_arcade_read",i.map(|j|tokens[j].as_str()),&[],json!({"p_code":code})).2;
+            let boost=|i:usize,choice:&str|rpc_wire(addr,"qwiz_vote_boost",Some(&tokens[i]),&[],json!({"p_room":room,"p_choice":choice}));
+            assert_eq!(arcade(Some(2))["vote"]["stage"],"strategy");
+            assert_eq!(arcade(Some(2))["vote"]["auto_vote_seconds"],60);
+            assert_eq!(arcade(Some(2))["vote"]["can_vote"],true);
+            assert_eq!(arcade(Some(1))["vote"]["can_vote"],false);
+            assert_eq!(arcade(None)["vote"]["can_vote"],false);
+            assert_eq!(boost(1,"support").0,403);
+            assert_ne!(next().0,200); // automatic/shared vote cannot be skipped in this stand
+            let strategy=if effect=="headstart"{"support"}else{"sabotage"};
+            assert_eq!(boost(2,strategy).0,200);
+            assert_eq!(arcade(Some(2))["vote"]["stage"],"option");
+            assert_eq!(boost(2,effect).0,200);
+            assert_ne!(boost(2,effect).0,200);
+            let started=Instant::now();
+            loop{assert!(started.elapsed()<Duration::from_secs(3));if clock.step(Duration::from_millis(50)).unwrap()==Step::Activity{break}}
+            let receipt=db.query_one("SELECT choice,target_team,target_round,applied FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid AND card=1",&[&room]).unwrap();
+            assert_eq!(receipt.get::<_,String>(0),effect);
+            let target=if effect=="headstart"{2_i64}else{1_i64};
+            assert_eq!(receipt.get::<_,i64>(1),target);
+            assert_eq!(receipt.get::<_,i32>(2),2);
+            assert!(!receipt.get::<_,bool>(3));
+            assert_eq!(arcade(Some(2))["bonus_pending"],false);
+            assert_eq!(next().0,200);
+            assert_eq!(read()["phase"],"countdown");
+            assert_eq!(next().0,200);
+            assert_eq!(read()["phase"],"question");
+            let row=db.query_one("SELECT applied,first_question FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid AND card=1",&[&room]).unwrap();
+            assert!(row.get::<_,bool>(0));
+            let scores:Vec<i32>=db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get(0);
+            if effect=="headstart"{assert_eq!(scores,vec![7,19]);}
+            else{
+                assert_eq!(scores,vec![7,7]);assert_eq!(row.get::<_,Option<i32>>(1),Some(1));
+                let cuts:Vec<Option<i64>>=db.query_one("SELECT ARRAY(SELECT cut_micros FROM qwiz_round_stand.ordinary_run_members WHERE room=$1::text::uuid AND question_index=1 ORDER BY player)",&[&room]).unwrap().get(0);
+                assert_eq!(cuts,vec![Some(7750000),Some(7750000),None]);
+            }
+            assert_ne!(boost(2,effect).0,200);
+            // Finish this fixture without replaying the settled mini-game.
+            assert_eq!(rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[3]),&[],json!({"p_room":room,"p_action":"finish","p_revision":read()["control_revision"]})).0,200);
+            return;
+        }
         let revision=read()["control_revision"].clone();
         assert_eq!(next().0,200); // finale, no pending bonus for this synthetic threshold
         assert_eq!(read()["phase"],"finished");
