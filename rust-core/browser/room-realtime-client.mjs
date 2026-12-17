@@ -5,7 +5,33 @@ import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 const {chromium}=createRequire(import.meta.url)(process.env.QWIZ_PLAYWRIGHT_MODULE||'playwright');
 export async function browserRoomEvents(fixture){
- const server=createServer((_req,res)=>res.writeHead(200,{'content-type':'text/html'}).end('<!doctype html><meta charset="utf-8"><main></main>'));
+ const {readFile}=await import('node:fs/promises');
+ const schedulers={};
+ for(const [role,file,first,last] of [
+  ['player','app.js','function scheduleRefresh(','async function refreshRoom('],
+  ['host','workspace.js','function scheduleRoomRefresh(','function subscribeRoom('],
+  ['projector','presenter.js','function scheduleProjectionRefresh(','function scheduleProjectionPoll(']
+ ]){
+  const text=await readFile(new URL('../../next/'+file,import.meta.url),'utf8');
+  const a=text.indexOf(first),b=text.indexOf(last,a);
+  assert(a>=0&&b>a);schedulers[role]=text.slice(a,b);
+ }
+ const upstream=new URL(fixture.ws);upstream.protocol='http:';
+ const reads={host:0,player:0,projector:0};
+ const server=createServer(async(req,res)=>{
+  try{
+   const role=req.url?.match(/^\/snapshot\/(host|player|projector)$/)?.[1];
+   if(req.method==='POST'&&role){
+    const url=new URL('/rest/v1/rpc/'+(role==='projector'?'qwiz_party_projection_read':'qwiz_party_state_read'),upstream);
+    const headers={'content-type':'application/json'};
+    if(role!=='projector')headers.authorization='Bearer '+(role==='host'?fixture.host:fixture.member);
+    const reply=await fetch(url,{method:'POST',headers,body:JSON.stringify({p_code:fixture.code})});
+    reads[role]++;
+    res.writeHead(reply.status,{'content-type':'application/json','cache-control':'no-store'}).end(await reply.text());return;
+   }
+   res.writeHead(200,{'content-type':'text/html'}).end('<!doctype html><meta charset="utf-8"><main></main>');
+  }catch{if(!res.headersSent)res.writeHead(502);res.end()}
+ });
  server.listen(0,'127.0.0.1');await once(server,'listening');
  let browser;
  try{
@@ -13,7 +39,7 @@ export async function browserRoomEvents(fixture){
   const page=await browser.newPage();
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.addScriptTag({path:fileURLToPath(new URL('../../next/room-read.js',import.meta.url))});
-  await page.evaluate(f=>{
+  await page.evaluate(({f,schedulers})=>{
    const Original=window.WebSocket;
    const sockets=[];
    window.WebSocket=class extends Original{constructor(...args){super(...args);sockets.push(this)}};
@@ -39,17 +65,37 @@ export async function browserRoomEvents(fixture){
    QwizRoomEvents.remove(disabled,handle);
    window.QwizRustRealtime={enabled:true,nativeRpc:true,endpoint:f.ws,projectorCredential:async()=>({room:f.room,ticket:f.ticket})};
    for(const role of ['host','player','projector']){
-    const counters={legacy:0,auth:0,removed:0,sends:0,signals:0,subscriptions:0};
+    const counters={legacy:0,auth:0,removed:0,sends:0,signals:0,subscriptions:0,reads:0,completed:0,errors:0};
     const client=clientFor(role==='host'?f.host:f.member,counters);
+    // Invoke the actual existing role scheduler, but count its snapshot
+    // requests rather than mounting the unrelated full UI.
+    const read=async()=>{
+     counters.reads++;
+     try{
+      const r=await fetch('/snapshot/'+role,{method:'POST'});
+      const state=await r.json();
+      if(!r.ok||state.code!==f.code)throw Error('snapshot failed');
+      counters.completed++;
+     }catch{counters.errors++;}
+    };
+    const prelude={
+     player:'const ctx={roomCode:code,connectionEpoch:0};const refreshRoom=read;',
+     host:'const state={roomCode:code,connectionEpoch:0};let roomEventTimer=null;const refreshLive=read;',
+     projector:'const ctx={};let room=code,presenterEventTimer=null;const refresh=read;'
+    }[role];
+    const name={player:'scheduleRefresh',host:'scheduleRoomRefresh',projector:'scheduleProjectionRefresh'}[role];
+    const schedule=new Function('read','code',prelude+schedulers[role]+';return '+name)(read,f.code);
     const channel=QwizRoomEvents.channel(client,'TEST',role==='projector'?null:f.room,role)
-     .on('broadcast',{event:'phase'},()=>counters.signals++)
-     .subscribe(s=>{if(s==='SUBSCRIBED')counters.subscriptions++});
+     .on('broadcast',{event:'phase'},()=>{counters.signals++;schedule()})
+     .subscribe(s=>{if(s==='SUBSCRIBED'){counters.subscriptions++;schedule()}});
     roles[role]={client,channel,counters};
    }
    window.testRoomEvents={roles,sockets};
-  },fixture);
+  },{f:fixture,schedulers});
   await page.waitForFunction(()=>Object.values(testRoomEvents.roles).every(r=>r.counters.signals===1&&r.counters.subscriptions===1),null,{timeout:10000});
   assert(await page.evaluate(()=>Object.values(testRoomEvents.roles).every(r=>r.counters.legacy===0)));
+  await page.waitForFunction(()=>Object.values(testRoomEvents.roles).every(r=>r.counters.completed===1),null,{timeout:10000});
+  assert.deepEqual(reads,{host:1,player:1,projector:1});
   // The server transport is read-only; best-effort UI broadcast does not
   // create a second subscription or send a gameplay command.
   await page.evaluate(()=>testRoomEvents.roles.player.channel.send({type:'broadcast',event:'phase'}));
@@ -60,6 +106,15 @@ export async function browserRoomEvents(fixture){
    async committed(){
     await waitSignals(2);
     assert(await page.evaluate(()=>Object.values(testRoomEvents.roles).every(r=>r.counters.signals===2&&r.counters.legacy===0&&r.counters.sends===0)));
+    await page.waitForFunction(()=>Object.values(testRoomEvents.roles).every(r=>r.counters.completed===2),null,{timeout:10000});
+    assert.deepEqual(reads,{host:2,player:2,projector:2});
+   },
+   async burst(){
+    await waitSignals(3);
+    await page.waitForFunction(()=>Object.values(testRoomEvents.roles).every(r=>r.counters.completed===3),null,{timeout:10000});
+    assert.deepEqual(reads,{host:3,player:3,projector:3});
+    assert(await page.evaluate(()=>Object.values(testRoomEvents.roles).every(r=>r.counters.errors===0&&r.counters.signals===3)));
+    return {host:reads.host-2,player:reads.player-2,projector:reads.projector-2};
    },
    async disconnect(){
     // Member auth frames are sent in creation order; locate player by
@@ -68,12 +123,12 @@ export async function browserRoomEvents(fixture){
     await page.waitForFunction(()=>testRoomEvents.roles.player.counters.legacy===1,null,{timeout:5000});
    },
    async recovered(){
-    await waitSignals(3);
+    await waitSignals(4);
     await page.waitForFunction(()=>testRoomEvents.roles.player.counters.removed===1&&testRoomEvents.roles.player.counters.subscriptions>=3,null,{timeout:10000});
     const stats=await page.evaluate(()=>Object.fromEntries(Object.entries(testRoomEvents.roles).map(([k,v])=>[k,v.counters])));
     assert.equal(stats.host.legacy,0);assert.equal(stats.projector.legacy,0);
     assert.equal(stats.player.legacy,1);assert.equal(stats.player.removed,1);assert.equal(stats.player.auth,2);
-    assert.equal(stats.player.signals,3);
+    assert.equal(stats.player.signals,4);
    },
    async close(){
     try{await page.evaluate(()=>Promise.all(Object.values(testRoomEvents.roles).map(r=>QwizRoomEvents.remove(r.client,r.channel))))}finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
