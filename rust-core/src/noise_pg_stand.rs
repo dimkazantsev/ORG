@@ -13,7 +13,7 @@ WITH locked AS MATERIALIZED(
  WHERE a.id=$4::text::uuid AND r.phase='intermission'
  FOR UPDATE OF r,a FOR SHARE OF x,d,s
 ), wall AS MATERIALIZED(SELECT clock_timestamp() at FROM locked)
-SELECT l.room::text,l.mode,l.seconds,l.started_us,l.cancelled,l.hall_source::text,l.paused,l.host,
+SELECT l.room::text,l.mode,l.seconds,l.started_us,(l.cancelled OR l.settled_us IS NOT NULL),l.hall_source::text,l.paused,l.host,
  (extract(epoch FROM w.at)*1000000)::bigint,(SELECT count(*)::int FROM qwiz_round_stand.noise_teams t WHERE t.attempt=l.id)
 FROM locked l CROSS JOIN wall w
 WHERE (l.not_after IS NULL OR l.not_after>w.at) AND w.at<to_timestamp($3::bigint::double precision)
@@ -33,17 +33,11 @@ scope AS MATERIALIZED(
  WHERE d.code=$1 AND r.phase='intermission'
  AND (($5::bool AND d.show_projector) OR (NOT $5 AND s.id IS NOT NULL AND (z.player IS NOT NULL OR (s.user_id=d.owner_id AND h.user_id IS NOT NULL))))
 ), roster AS(
- SELECT d.public_id::text id,d.name,t.slot,count(m.player) members,
- (SELECT count(*) FROM qwiz_round_stand.noise_results z WHERE (z.attempt,z.team)=(t.attempt,t.team)) valid,
- (SELECT coalesce(sum(z.quiet),0)::bigint FROM qwiz_round_stand.noise_results z WHERE (z.attempt,z.team)=(t.attempt,t.team)) quiet_sum
- FROM scope s JOIN qwiz_round_stand.noise_teams t ON t.attempt=s.id
- JOIN qwiz_round_stand.team_display d ON (d.room,d.id)=(s.room,t.team)
- LEFT JOIN qwiz_round_stand.noise_members m ON (m.attempt,m.team)=(t.attempt,t.team)
- GROUP BY d.public_id,d.name,t.slot,t.attempt,t.team
+ SELECT t.* FROM scope s CROSS JOIN LATERAL qwiz_round_stand.noise_totals(s.id) t
 )
 SELECT s.id::text,s.mode,s.seconds,s.started_us,s.now_us,s.paused,s.cancelled,to_jsonb(s.at),
  to_jsonb(to_timestamp(s.started_us::double precision/1000000)),
- coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'members',members,'valid',valid,'quiet_sum',quiet_sum) ORDER BY slot) FROM roster),'[]'::jsonb)
+ coalesce((SELECT jsonb_agg(to_jsonb(roster) ORDER BY slot) FROM roster),'[]'::jsonb),s.rating
 FROM scope s
 "#;
 pub(crate) struct Rpc{lock:Statement,claim:Statement,device:Statement,hall:Statement,submit:Statement,replay:Statement,read:Statement}
@@ -91,16 +85,9 @@ impl Rpc{
   let mode:&str=r.get(1);let hall=mode=="hall";let seconds:i32=r.get(2);let cancelled:bool=r.get(6);
   let w=Window::new(r.get(3),seconds,if hall{i32::try_from(roster.len()).map_err(|_|Error::LegacyDeck)?}else{1}).ok_or(Error::LegacyDeck)?;
   let teams:Vec<_>=roster.iter().map(|t|json!({"id":t["id"],"name":t["name"]})).collect();
-  let rating=if r.get::<_,i64>(4)>=w.results().ok_or(Error::LegacyDeck)?{
-   let mut rows=Vec::with_capacity(roster.len());
-   for t in &roster{
-    let total=if hall{1}else{t["members"].as_i64().ok_or(Error::LegacyDeck)?};
-    let valid=t["valid"].as_i64().ok_or(Error::LegacyDeck)?;let sum=t["quiet_sum"].as_i64().ok_or(Error::LegacyDeck)?;
-    let points=w.points_tenths(total,valid,sum,cancelled);
-    rows.push((points,json!({"id":t["id"],"name":t["name"],"score":points.map(|p|p as f64/10.0),"valid":valid,"total":total})));
-   }
-   rows.sort_by_key(|(p,_)|std::cmp::Reverse(*p));
-   Some(rows.into_iter().map(|(_,v)|v).collect::<Vec<_>>())
+  let stored:Option<Value>=r.get(10);
+  let rating=if stored.is_some(){stored}else if r.get::<_,i64>(4)>w.results().ok_or(Error::LegacyDeck)?{
+   Some(crate::noise_authority::rating(w,hall,cancelled,&roster).ok_or(Error::LegacyDeck)?)
   }else{None};
   Ok(json!({"attempt":r.get::<_,&str>(0),"start":r.get::<_,Value>(8),"now":r.get::<_,Value>(7),"mode":mode,"seconds":seconds,"settle_ms":5000,"paused":r.get::<_,bool>(5),"cancelled":cancelled,"rating":rating,"teams":teams}))
  }

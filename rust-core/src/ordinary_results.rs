@@ -159,6 +159,7 @@ pub(crate) struct Boundary {
  blitz:crate::blitz_lifecycle::Lifecycle,
  captain:crate::captain_lifecycle::Lifecycle,
  roulette:crate::roulette_lifecycle::Lifecycle,
+ noise:crate::noise_lifecycle::Lifecycle,
  finish_allowed:Statement,close_run:Statement,clear_activity:Statement,set_activity:Statement,activate:Statement,
  round_save:Statement,final_save:Statement,stats:Statement,countdown:Statement,finish:Statement,
 }
@@ -170,6 +171,7 @@ impl Boundary {
    blitz:crate::blitz_lifecycle::Lifecycle::attach(db)?,
    captain:crate::captain_lifecycle::Lifecycle::attach(db)?,
    roulette:crate::roulette_lifecycle::Lifecycle::attach(db)?,
+   noise:crate::noise_lifecycle::Lifecycle::attach(db)?,
    finish_allowed:db.prepare(FINISH_ALLOWED)?,
    close_run:db.prepare("UPDATE qwiz_round_stand.ordinary_runs v SET closed_us=greatest(v.started_us,least($3,coalesce(r.deadline_us,$3))) FROM qwiz_round_stand.rooms r WHERE r.id=v.room AND v.room=$1::text::uuid AND v.question_index=$2 AND v.closed_us IS NULL")?,
    clear_activity:db.prepare("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid")?,
@@ -226,7 +228,9 @@ impl Boundary {
    (c,false)
   }};
   let card:i32=c.get(0);let total:i32=c.get(4);
-  if passive && c.get::<_,&str>(10)=="noise" {return Ok(Step::Parked)}
+  if passive && c.get::<_,&str>(10)=="noise" {
+   if let Some(step)=self.noise.advance(tx,room,card,now,manual_next)?{return Ok(step)}
+  }
   if passive && c.get::<_,&str>(10)=="roulette" {
    if let Some(step)=self.roulette.advance(tx,room,card,now,manual_next)?{return Ok(step)}
   }
@@ -249,7 +253,7 @@ impl Boundary {
    let q:Value=row.get(0);
    if !basic(&q)||q["round_index"].as_i64()!=Some(i64::from(next_card)){return Ok(Step::Parked)}
    Some((i,q))
-  }else if (next_kind=="finale"&&index.checked_add(1)==Some(total))||passive_seconds(next_kind).is_some()||matches!(next_kind,"secret"|"blitz"|"captain"|"roulette"){None}
+  }else if (next_kind=="finale"&&index.checked_add(1)==Some(total))||passive_seconds(next_kind).is_some()||matches!(next_kind,"secret"|"blitz"|"captain"|"roulette"|"noise"){None}
   else{return Ok(Step::Parked)};
   if !passive && (phase=="intermission") != c.get::<_,bool>(9){return Ok(Step::Parked)}
   if phase=="result"{
@@ -260,6 +264,12 @@ impl Boundary {
    tx.execute(&self.round_save,&[&room,&card,&payload,&metrics])?;
    tx.execute(&self.stats,&[&room,&(now+i64::from(duration)*1_000_000)])?;
    return Ok(Step::RoundStats)
+  }
+  if next_kind=="noise" {
+   tx.execute(&self.set_activity,&[&room,&next_card,&next_kind])?;
+   tx.execute(&self.activate,&[&room,&now])?;
+   self.noise.enter(tx,room,next_card,now)?;
+   return Ok(Step::Activity)
   }
   if next_kind=="roulette" {
    tx.execute(&self.set_activity,&[&room,&next_card,&next_kind])?;

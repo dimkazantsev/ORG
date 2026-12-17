@@ -30,6 +30,20 @@ impl Window {
         n.checked_add(d/2)?.checked_div(d)
     }
 }
+/// Shared result projection for the read path and durable finalization.
+/// The input must be in frozen slot order. Equal scores keep that order.
+pub(crate) fn rating(w:Window,hall:bool,cancelled:bool,roster:&[serde_json::Value])->Option<serde_json::Value>{
+ use serde_json::json;
+ let mut rows=Vec::with_capacity(roster.len());
+ for t in roster{
+  let total=if hall{1}else{t["members"].as_i64()?};
+  let valid=t["valid"].as_i64()?;let sum=t["quiet_sum"].as_i64()?;
+  let points=w.points_tenths(total,valid,sum,cancelled);
+  rows.push((points,json!({"id":t["id"],"name":t["name"],"score":points.map(|p|p as f64/10.0),"valid":valid,"total":total})));
+ }
+ rows.sort_by_key(|(p,_)|std::cmp::Reverse(*p));
+ Some(json!(rows.into_iter().map(|(_,v)|v).collect::<Vec<_>>()))
+}
 #[cfg(test)]
 mod tests{
  use super::*;

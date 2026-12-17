@@ -607,3 +607,30 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.noise_results(
  quiet int NOT NULL CHECK(quiet BETWEEN 0 AND 600),observed int NOT NULL CHECK(observed BETWEEN quiet AND 600),
  PRIMARY KEY(attempt,subject),FOREIGN KEY(attempt,team) REFERENCES qwiz_round_stand.noise_teams(attempt,team)
 );
+
+-- Automatic native Noise timeline, isolated disposable schema.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.noise_config(
+ room uuid PRIMARY KEY,card int NOT NULL,mode text NOT NULL DEFAULT 'hall' CHECK(mode IN ('hall','devices')),
+ seconds int NOT NULL DEFAULT 20 CHECK(seconds BETWEEN 5 AND 120),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
+ALTER TABLE qwiz_round_stand.noise_attempts ADD COLUMN IF NOT EXISTS settled_us bigint;
+ALTER TABLE qwiz_round_stand.noise_attempts ADD COLUMN IF NOT EXISTS rating jsonb;
+CREATE INDEX IF NOT EXISTS noise_results_team ON qwiz_round_stand.noise_results(attempt,team) INCLUDE(quiet);
+CREATE INDEX IF NOT EXISTS noise_members_team ON qwiz_round_stand.noise_members(attempt,team);
+-- Shared batched aggregate. No correlated rescan per team; one row per
+-- frozen team in its initial order. Raw counts never leave private server.
+CREATE OR REPLACE FUNCTION qwiz_round_stand.noise_totals(p_attempt uuid)
+RETURNS TABLE(id text,name text,slot int,members bigint,valid bigint,quiet_sum bigint)
+LANGUAGE sql STABLE SET search_path='' AS $fixture$
+ WITH members AS (
+  SELECT m.team,count(*) n FROM qwiz_round_stand.noise_members m WHERE m.attempt=p_attempt GROUP BY m.team
+ ), results AS (
+  SELECT z.team,count(*) n,sum(z.quiet)::bigint quiet FROM qwiz_round_stand.noise_results z WHERE z.attempt=p_attempt GROUP BY z.team
+ )
+ SELECT d.public_id::text,d.name,t.slot,coalesce(m.n,0),coalesce(z.n,0),coalesce(z.quiet,0)
+ FROM qwiz_round_stand.noise_attempts a JOIN qwiz_round_stand.noise_teams t ON t.attempt=a.id
+ JOIN qwiz_round_stand.team_display d ON (d.room,d.id)=(a.room,t.team)
+ LEFT JOIN members m ON m.team=t.team LEFT JOIN results z ON z.team=t.team
+ WHERE a.id=p_attempt ORDER BY t.slot
+$fixture$;
