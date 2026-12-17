@@ -1,3 +1,23 @@
+# Current checkpoint: verified Noise timeline and roulette exclusion, 100-client benchmark
+
+Resumed actual PR #276 head 253f0b87bcb08c56dd43ba6f20701ddea36c2c6a. Dot context search found no newer independently verifiable checkpoint. GitHub branch is authoritative.
+
+## Verified
+- PR QA 50008915698 on 253f0b8 completed both jobs successfully. Job 154153344563 confirms 23 HTTP/PG tests, 1 standalone clock test; prepared Noise hall/device authority and Roulette automatic launch, next ordinary card exclusion and return/cancel all passed. Do not repeat these implementations.
+- 7d4ed3f8eca8cfb22e07f913e05cc1ccdce5c8dc: automatic Noise native timeline. Prepared mode/seconds config; fresh attempt generation, frozen ordered teams/members, roulette card-only exclusion, exact Window::done deadline, independent shared rating calculation and persisted outcome under room lock, manual Next cancellation before results, no global rating points (legacy Noise ranking only). Activity snapshot retains existing noise mode/settings. Batched totals groups members and results once, two covering/scoped indexes, shared result helper used for reads and settlement. Read remains side-effect free. Empty roster allowed. Normal pause/resume host parity still absent, other mini-game modes unchanged.
+- c277ce2c621250f6c7c5d5cd8b1e6fb757786330: actual HTTP/PG roulette-to-Noise test includes hall, devices, host cancellation and all three players excluded (empty hall), verifies frozen roster, excluded write rejection, valid score, deadline worker auto-advance, saved rating, return to ordinary card with all players. Push QA 50009796354 both jobs succeeded. Job 154156427029: 24 HTTP/PG passed, 1 standalone clock passed, all new tests passed. Timer comparison same run on 100-member synthetic roster: old p50 2445us/p95 2517us; new p50 1371us/p95 1422us. Not a whole-game load test. No more changes needed to tested launch/finish path.
+## Implemented, verification pending unless logs below confirm
+- adbe197d6fb5a6da1894d376313c79625f5bd3f8: add real TCP/PG 100 independent authenticated clients on 10 teams, 3 synchronized read bursts plus 1 synchronized submit burst, 8 DB workers and existing 80-job bound, explicit 503 retries counted (12 max, 25ms wait), p50/p95/max measured per client including retries, verify 100 unique result rows and all team scores 80.0. Alternating old correlated aggregate vs new batched function, same prepared input, 10 warmups and 100 measured samples each, exact normalized row parity. This is scoped Noise workload, not sustained 100-client whole-game validation. Push QA 50010325235 jobs [{"id":154158091065,"name":"disposable-http","status":"in_progress","conclusion":null},{"id":154158091522,"name":"contract","status":"completed","conclusion":"success"}].
+Latest HTTP/PG result not confirmed at checkpoint.
+- Eight implementation/test files changed from resume, only rust-core source, test schema and test code. Three requested studios read/applied; no frontend design files or live DB touched. No screenshots or physical-device validation. Draft PR #276 unmerged; production publication not complete.
+
+## Resume here
+1. Verify final head CI and logs NOISE_100_CLIENT_BURST / NOISE_AGG_COMPARE. If failed, diagnose exact assertion; if aggregate is slower, inspect EXPLAIN and avoid aggregation before rating window. Report retries and p50/p95, no extrapolation to whole game. Keep already verified Noise automatic lifecycle and roulette return.
+2. Complete roulette exclusion tests on Secret, Blitz, Captain and geography, all-excluded rosters. Blitz/Captain currently reject zero-member launch; explicitly handle empty eligible roster without assigning awards and preserve configured captain fallback for a skipped captain. Geography is separate DB model; do not claim it enforces roulette until integration. Host pause/resume Noise cancellation semantics and remaining per-player result stats; verify production wire parity.
+3. Finish dispatch optimization with same-run measurements, remaining modes, multi-card identities, import/lobby/media, client/WebSocket, sustained whole-game 100-client staging, physical-device visual checks, Rust host and actual publication. Do not merge incomplete disposable stand into live game.
+
+---
+
 # Current checkpoint: roulette automatic launch/card eligibility and prepared Noise authority
 
 Resumed PR #276 head 642a5387e4addc58a576e5a4bd5ae5121392d9fc. Dot context lookup found no independently verifiable newer checkpoint; actual GitHub branch is authoritative.
