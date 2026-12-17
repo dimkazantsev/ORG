@@ -96,17 +96,45 @@ FROM locked l CROSS JOIN wall w WHERE (l.not_after IS NULL OR l.not_after>w.at) 
   save:db.prepare("INSERT INTO qwiz_round_stand.secret_ballots VALUES($1::text::uuid,$2,$3,$4,$5) ON CONFLICT(room,card,player,phase) DO UPDATE SET choice=excluded.choice")?,
   expire:db.prepare("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid")?,
   view:db.prepare(r#"
-SELECT r.id::text,s.card,s.awarded_us,c.bonus_vote_seconds,s.ranking,
- t.public_id::text,m.player,(extract(epoch FROM clock_timestamp())*1000000)::bigint
-FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room
-JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id AND a.kind='secret'
-JOIN qwiz_round_stand.secret_runs s ON (s.room,s.card)=(a.room,a.card) AND s.bonus_pending
-JOIN qwiz_round_stand.secret_config c ON (c.room,c.card)=(s.room,s.card)
-JOIN qwiz_round_stand.team_display t ON (t.room,t.id)=(s.room,s.winner)
-LEFT JOIN qwiz_geo_stand.auth_sessions u ON u.id=$2 AND u.user_id=$3 AND (u.not_after IS NULL OR u.not_after>clock_timestamp()) AND clock_timestamp()<to_timestamp($4::bigint::double precision)
-LEFT JOIN qwiz_round_stand.access x ON x.room=r.id AND x.user_id=u.user_id
-LEFT JOIN qwiz_round_stand.secret_members m ON (m.room,m.card,m.player)=(s.room,s.card,x.player) AND m.team=s.winner
-WHERE d.code=$1 AND r.phase='intermission' AND s.stage='settled'
+WITH wall AS MATERIALIZED (SELECT clock_timestamp() at),
+scope AS MATERIALIZED (
+ SELECT r.id,s.card,s.awarded_us AS start_us,c.bonus_vote_seconds AS seconds,s.ranking,
+ t.public_id::text AS winner_team,m.player AS viewer_player,s.winner,
+ (extract(epoch FROM w.at)*1000000)::bigint AS now_us
+ FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room
+ JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id AND a.kind='secret'
+ JOIN qwiz_round_stand.secret_runs s ON (s.room,s.card)=(a.room,a.card) AND s.bonus_pending
+ JOIN qwiz_round_stand.secret_config c ON (c.room,c.card)=(s.room,s.card)
+ JOIN qwiz_round_stand.team_display t ON (t.room,t.id)=(s.room,s.winner)
+ CROSS JOIN wall w
+ LEFT JOIN qwiz_geo_stand.auth_sessions u ON u.id=$2 AND u.user_id=$3 AND (u.not_after IS NULL OR u.not_after>w.at) AND w.at<to_timestamp($4::bigint::double precision)
+ LEFT JOIN qwiz_geo_stand.host_admins h ON h.user_id=u.user_id
+ LEFT JOIN qwiz_round_stand.access x ON x.room=r.id AND x.user_id=u.user_id
+ LEFT JOIN qwiz_round_stand.secret_members m ON (m.room,m.card,m.player)=(s.room,s.card,x.player) AND m.team=s.winner
+ WHERE d.code=$1 AND r.phase='intermission' AND s.stage='settled'
+ AND (($5::bool AND d.show_projector) OR (NOT $5 AND u.id IS NOT NULL
+ AND (x.player IS NOT NULL OR (u.user_id=d.owner_id AND h.user_id IS NOT NULL))))
+), electorate AS MATERIALIZED (
+ SELECT m.room,m.card,m.player FROM scope s JOIN qwiz_round_stand.secret_members m
+ ON (m.room,m.card,m.team)=(s.id,s.card,s.winner)
+), ballots AS MATERIALIZED (
+ SELECT b.player,b.phase,b.choice FROM qwiz_round_stand.secret_ballots b JOIN electorate e USING(room,card,player)
+), counts AS (
+ SELECT choice,count(*) n FROM ballots GROUP BY choice
+), totals AS (
+ SELECT (SELECT count(*) FROM electorate) members,
+ coalesce(sum(n) FILTER(WHERE choice='support'),0)::bigint AS support,
+ coalesce(sum(n) FILTER(WHERE choice='sabotage'),0)::bigint AS sabotage,
+ coalesce(sum(n) FILTER(WHERE choice NOT IN ('support','sabotage')),0)::bigint AS options,
+ coalesce(jsonb_object_agg(choice,n),'{}'::jsonb) AS choices FROM counts
+)
+SELECT s.start_us,s.seconds,s.ranking,s.winner_team,s.viewer_player,s.now_us,
+ t.members,t.support,t.sabotage,t.options,t.choices,
+ (SELECT choice FROM ballots WHERE player=s.viewer_player AND phase='strategy'),
+ (SELECT choice FROM ballots WHERE player=s.viewer_player AND phase='option'),
+ to_jsonb(to_timestamp((s.start_us+((s.seconds::bigint*46+99)/100)*1000000)::double precision/1000000)),
+ to_jsonb(to_timestamp((s.start_us+s.seconds::bigint*1000000)::double precision/1000000))
+FROM scope s CROSS JOIN totals t
 "#)?,
  })}
  pub(crate) fn vote(&self,db:&mut Client,who:crate::ordinary_view::Viewer<'_>,room:&str,raw:&str)->Result<Value,Error>{
@@ -131,21 +159,25 @@ WHERE d.code=$1 AND r.phase='intermission' AND s.stage='settled'
   if tally(&mut tx,&self.tally,room,card)?.complete(elapsed,window){tx.execute(&self.expire,&[&room,&now])?;}
   tx.commit()?;Ok(json!({"ok":true,"stage":stage_name(stage),"choice":raw}))
  }
- // Called only after the existing arcade read has verified room access.
+ // The snapshot independently verifies room access, so a revoked session
+ // cannot expose a ballot between the arcade read and this query.
  pub(crate) fn view(&self,db:&mut Client,code:&str,viewer:Option<&crate::ordinary_view::Viewer<'_>>)->Result<Value,Error>{
   let sid=viewer.map(|v|v.sid);let sub=viewer.map(|v|v.sub);let expiry=viewer.and_then(|v|i64::try_from(v.expiry).ok());
-  let Some(r)=db.query_opt(&self.view,&[&code,&sid,&sub,&expiry])?else{return Ok(Value::Null)};
-  let room:&str=r.get(0);let card:i32=r.get(1);let start:i64=r.get(2);let seconds:i32=r.get(3);let window=i64::from(seconds)*1_000_000;let elapsed=r.get::<_,i64>(7)-start;
+  let public=viewer.is_none();
+  let Some(r)=db.query_opt(&self.view,&[&code,&sid,&sub,&expiry,&public])?else{return Ok(Value::Null)};
+  let start:i64=r.get(0);let seconds:i32=r.get(1);let window=i64::from(seconds)*1_000_000;let elapsed=r.get::<_,i64>(5)-start;
   if elapsed<0||elapsed>=window{return Ok(Value::Null)}
-  let t=tally(db,&self.tally,room,card)?;let stage=t.stage(elapsed,window);let player:Option<i64>=r.get(6);
-  let picked:Option<String>=db.query_opt("SELECT choice FROM qwiz_round_stand.secret_ballots WHERE room=$1::text::uuid AND card=$2 AND player=$3 AND phase=$4",&[&room,&card,&player,&stage_name(stage)])?.map(|r|r.get(0));
+  let t=Tally{members:r.get(6),support:r.get(7),sabotage:r.get(8),options:r.get(9),counts:r.get(10)};
+  let stage=t.stage(elapsed,window);let player:Option<i64>=r.get(4);
+  let picked:Option<String>=r.get(if stage==VoteStage::Strategy{11}else{12});
   let counts:serde_json::Map<String,Value>=t.counts.as_object().into_iter().flatten().filter(|(k,_)|(stage==VoteStage::Strategy)==matches!(k.as_str(),"support"|"sabotage")).map(|(k,v)|(k.clone(),v.clone())).collect();
-  let rank:Value=r.get(4);
-  let time=db.query_one("SELECT to_jsonb(to_timestamp($1::bigint::double precision/1000000)),to_jsonb(to_timestamp($2::bigint::double precision/1000000))",&[&(start+if stage==VoteStage::Strategy{first(window)}else{window}),&(start+window)])?;
-  Ok(json!({"winner_team":r.get::<_,&str>(5),"team_members":t.members,"counts":counts,"my_choice":picked,"stage":stage_name(stage),
+  let rank:Value=r.get(2);
+  let full_end:Value=r.get(14);
+  let stage_end:Value=if stage==VoteStage::Strategy{r.get(13)}else{full_end.clone()};
+  Ok(json!({"winner_team":r.get::<_,&str>(3),"team_members":t.members,"counts":counts,"my_choice":picked,"stage":stage_name(stage),
    "strategy":t.strategy().map(strategy_name),"target_name":rank.get(1).and_then(|v|v["name"].as_str()),
    "can_vote":player.is_some()&&(stage==VoteStage::Strategy||t.strategy().is_some())&&!t.complete(elapsed,window),
-   "open":true,"auto_vote_seconds":seconds,"vote_ends_at":time.get::<_,Value>(0),"full_vote_ends_at":time.get::<_,Value>(1)}))
+   "open":true,"auto_vote_seconds":seconds,"vote_ends_at":stage_end,"full_vote_ends_at":full_end}))
  }
 }
 
