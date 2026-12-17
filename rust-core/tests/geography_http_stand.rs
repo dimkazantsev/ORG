@@ -532,10 +532,53 @@ async fn uuid_rpc_fences_visits_and_preserves_player_and_projector_contracts() {
         assert_eq!(play(&good,tag,"00000000000000000000000000000410",json!("r_a")).0,403);
         assert_eq!(projector().2["players"],0);
         assert!(db.query_one("SELECT bool_and(eligible) FROM qwiz_geo_stand.memberships WHERE room=$1",&[&room]).unwrap().get::<_,bool>(0));
-        db.execute("INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,updated_us,generation) SELECT room,7,player,deck,updated_us,42 FROM qwiz_geo_stand.runs WHERE room=$1 AND card=6 AND generation=41",&[&room]).unwrap();
-        db.execute("UPDATE qwiz_geo_stand.rooms SET card=7,generation=42 WHERE id=$1",&[&room]).unwrap();
+
+        // A fully excluded roster waits for the authoritative deadline. No
+        // player can create a receipt or award points to force completion.
+        db.execute("UPDATE qwiz_geo_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000 WHERE id=$1",&[&room]).unwrap();
+        db.execute("UPDATE qwiz_geo_stand.runtime_rooms a SET generation=41,phase=$2,deadline_us=r.deadline_us FROM qwiz_geo_stand.rooms r WHERE a.id=$1 AND r.id=a.id",&[&room,&phase]).unwrap();
+        {
+            use qwiz_core::geo_phase_pg::{Driver,Trigger};
+            let mut driver=Driver::attach(&mut db).unwrap();
+            assert!(driver.advance(room,41,Trigger::GeographyComplete).unwrap().is_none());
+            assert!(driver.advance(room,41,Trigger::Deadline).unwrap().is_none());
+        }
+        db.execute("UPDATE qwiz_geo_stand.rooms SET deadline_us=1 WHERE id=$1",&[&room]).unwrap();
+        db.execute("UPDATE qwiz_geo_stand.runtime_rooms SET deadline_us=1 WHERE id=$1",&[&room]).unwrap();
+        {
+            use qwiz_core::geo_phase_pg::{Driver,Trigger};
+            let mut driver=Driver::attach(&mut db).unwrap();
+            assert_eq!(driver.advance(room,41,Trigger::Deadline).unwrap().unwrap().generation,42);
+            assert!(driver.advance(room,41,Trigger::Deadline).unwrap().is_none());
+        }
+        let ended=db.query_one("SELECT a.phase#>>'{Intermission,kind}',r.accepting,e.reason,(SELECT count(*) FROM qwiz_geo_stand.receipts p WHERE p.room=r.id AND p.generation=41) FROM qwiz_geo_stand.rooms r JOIN qwiz_geo_stand.runtime_rooms a ON a.id=r.id JOIN qwiz_geo_stand.runtime_phase_events e ON (e.room,e.generation)=(a.id,a.generation) WHERE r.id=$1",&[&room]).unwrap();
+        assert_eq!((ended.get::<_,String>(0),ended.get::<_,bool>(1),ended.get::<_,String>(2),ended.get::<_,i64>(3)),("round_stats".into(),false,"deadline".into(),0));
+
+        // The previous penalty expires on the next card. Another excluded
+        // member has an unfinished deck, which must not block early finish.
+        db.execute("INSERT INTO qwiz_geo_stand.memberships(room,subject,player,team) VALUES($1,$1::bigint+1,2,1)",&[&room]).unwrap();
+        db.execute("INSERT INTO qwiz_geo_stand.card_exclusions(room,card,player,source_room,source_card) VALUES($1,7,2,$2::text::uuid,6)",&[&room,&uuid]).unwrap();
+        db.execute("INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,updated_us,generation) SELECT room,7,p,deck,(extract(epoch FROM clock_timestamp())*1000000)::bigint,43 FROM qwiz_geo_stand.runs CROSS JOIN generate_series(1,2) p WHERE room=$1 AND card=6 AND generation=41",&[&room]).unwrap();
+        let mut next_timeline=timeline.clone();
+        next_timeline.as_array_mut().unwrap().push(timeline[6].clone());
+        let mut next_phase=phase.clone();
+        next_phase["Intermission"]["card"]=json!(7);
+        db.execute("UPDATE qwiz_geo_stand.rooms SET card=7,generation=43,accepting=true,deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000 WHERE id=$1",&[&room]).unwrap();
+        db.execute("UPDATE qwiz_geo_stand.runtime_rooms a SET generation=43,phase=$2,timeline=$3,deadline_us=r.deadline_us FROM qwiz_geo_stand.rooms r WHERE a.id=$1 AND r.id=a.id",&[&room,&next_phase,&next_timeline]).unwrap();
+        db.execute("UPDATE qwiz_geo_stand.projection_meta SET phase='intermission',mode='russia_map' WHERE room=$1",&[&room]).unwrap();
         assert_eq!(read(Some(&good)).2["active"],true);
         assert_eq!(projector().2["players"],1);
+        for n in 0..2{
+            let frame=read(Some(&good));
+            let id=format!("{:032x}",500+n);
+            let result=play(&good,read_etag(&frame.1),&id,json!("r_a"));
+            assert_eq!(result.0,200);
+            assert_eq!(result.2["last_award"],10);
+            if n==0 { assert_eq!(read(Some(&good)).2["active"],true); }
+        }
+        let finished=db.query_one("SELECT a.phase#>>'{Intermission,kind}',r.accepting,e.reason,(SELECT current_index FROM qwiz_geo_stand.runs WHERE room=r.id AND card=7 AND generation=43 AND player=2) FROM qwiz_geo_stand.rooms r JOIN qwiz_geo_stand.runtime_rooms a ON a.id=r.id JOIN qwiz_geo_stand.runtime_phase_events e ON (e.room,e.generation)=(a.id,a.generation) WHERE r.id=$1",&[&room]).unwrap();
+        assert_eq!((finished.get::<_,String>(0),finished.get::<_,bool>(1),finished.get::<_,String>(2),finished.get::<_,i32>(3)),("round_stats".into(),false,"complete".into(),0));
+        assert_eq!(read(Some(&good)).2,json!({"active":false}));
 
     }).await.unwrap();
     stop.send(()).unwrap();
