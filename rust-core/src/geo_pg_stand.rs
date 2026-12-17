@@ -49,6 +49,8 @@ pub struct Adapter<'a> {
     ordinary_control: Option<crate::ordinary_control::Control>,
     #[cfg(feature = "http-stand")]
     secret: Option<crate::secret_pg_stand::Rpc>,
+    #[cfg(feature = "http-stand")]
+    bonus: Option<crate::bonus_pg_stand::Rpc>,
     write: Statement,
     write_finish: Statement,
     close_stage: Statement,
@@ -398,6 +400,8 @@ impl<'a> Adapter<'a> {
         let ordinary_control = crate::ordinary_control::Control::attach(db)?;
         #[cfg(feature = "http-stand")]
         let secret = crate::secret_pg_stand::Rpc::attach(db)?;
+        #[cfg(feature = "http-stand")]
+        let bonus = if secret.is_some(){Some(crate::bonus_pg_stand::Rpc::attach(db)?)}else{None};
         let write = db.prepare(WRITE)?;
         let write_finish = db.prepare(&format!(
             "{}{FINISH_WRITE_TAIL}",
@@ -425,6 +429,8 @@ impl<'a> Adapter<'a> {
             ordinary_control,
             #[cfg(feature = "http-stand")]
             secret,
+            #[cfg(feature = "http-stand")]
+            bonus,
         })
     }
 
@@ -507,8 +513,13 @@ impl<'a> Adapter<'a> {
 
     #[cfg(feature = "http-stand")]
     pub(super) fn secret_read_rpc(&mut self,code:&str,viewer:Option<crate::ordinary_view::Viewer<'_>>,arcade:bool)->Result<Value,Error>{
-        self.secret.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer,arcade)
+        let identity=viewer.as_ref().map(|v|crate::ordinary_view::Viewer{sid:v.sid,sub:v.sub,expiry:v.expiry});
+        let mut result=self.secret.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer,arcade)?;
+        if arcade && result["bonus_pending"]==true {result["vote"]=self.bonus.as_ref().ok_or(Error::LegacyDeck)?.view(self.db,code,identity.as_ref())?;}
+        Ok(result)
     }
+    #[cfg(feature = "http-stand")]
+    pub(super) fn bonus_vote_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,room:&str,choice:&str)->Result<Value,Error>{self.bonus.as_ref().ok_or(Error::LegacyDeck)?.vote(self.db,who,room,choice)}
     #[cfg(feature = "http-stand")]
     pub(super) fn secret_submit_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,room:&str,answer:&[String])->Result<Value,Error>{
         self.secret.as_ref().ok_or(Error::LegacyDeck)?.submit(self.db,who,room,answer)
