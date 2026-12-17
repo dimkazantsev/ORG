@@ -1,3 +1,22 @@
+# Current checkpoint: native timed penalties on disposable ordinary timeline
+
+Resumed actual head 5fe8a437ed15a8c83cd42e85b17b443d093258c7. Previous QWIZ Rust migration QA push 49983872565 and PR 49983879962 completed successfully; both contract and disposable-http jobs passed. Do not repeat bonus vote snapshot work.
+
+## Implemented in this slice (new CI pending)
+- 80efc798: fixture adds per-question frozen member cut_micros, blind_indices and penalty_remaining, plus persisted first_question and private seed on decision receipt.
+- 9660fbde / 5ca67289: answer validation, early reveal on a subsequent accepted answer, and player snapshot read the same frozen per-run projection. Whole-second legacy JSON retained; fractional cut and duration sent numerically. Host/projector do not receive player penalties. Legacy player-level penalties remain supported and guarded.
+- e9582a9a / 3b6b9dd4 / ef3a52e7: ordinary question opening projects existing native penalty::QuizPenalties under the room lock, persists first question and seed once, uses same seed on subsequent questions and same-round rewind; removes the earlier timed-penalty parking guard. The run members are deleted by existing rewind cascade and recreated. This is disposable stand only, not production schema.
+- 49d09fe7: extend existing real TCP/PG scenario with both sabotage choices, 31s duration and 7.75s cut, unauthorized view protection, forbidden blind choice, stable allowed pair, stored receipt, answer rejection after private deadline, subsequent accepted answer revealing early and finale. Tests written but new run not yet verified. Previous native penalty oracle already checks three-question scope; new full multi-question/reconnect/rewind PG test still required.
+- Verified diff against last head: seven files, all rust-core; no frontend or asset changes. No screenshot comparison, benchmark or 100-player test. No production database writes or merge.
+- New CI at test commit: push 49984904572 and PR 49984910503 pending when checked. Verify final checkpoint head, not a canceled intermediate run. No measured latency claim.
+
+## Resume here
+1. Verify final head CI, inspect exact failure if any and fix. Add a real PostgreSQL multi-question sabotage scenario through three eligible questions, an ineligible question for Blind Zone, expiry, same-round rewind, stable seed, pause/resume and transaction rollback. Check against legacy SQL/JS field and duration semantics; do not rewrite completed projection.
+2. Implement one-shot early-reveal wakeup when the final unanswered penalized member expires without any further submission; current answer-triggered completion works but standalone clock still uses shared deadline. Review per-player timing metrics and optimize deck prefix scan (currently loads prefix on each opening when timed award exists) before load test.
+3. Test remaining score awards Teamwork, Momentum and Resource Intercept, tied/expired vote and no-target cases. Continue other minigames, multi-card identity, Secret Code pause/Finish, import, lobby/media and authenticated WebSocket. Whole-game parity, physical-device/UI comparison, 100-player load, native hosting and publication remain open.
+
+---
+
 # Current checkpoint: authorized single-query bonus snapshot
 
 Resumed actual PR #276 head e23ae0033d2955146aaa3c40180689c8fa7a2b8c. No rewrite of the durable ballot or score-effect path.
