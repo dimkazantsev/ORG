@@ -425,11 +425,29 @@ fn read_projection(db: &mut Client, statement: &Statement, code: &str) -> Result
 impl<'a> Adapter<'a> {
     pub fn attach(db: &'a mut Client) -> Result<Self, Error> {
         guard_database(db)?;
-        let authorize = db.prepare(AUTH_LOCK)?;
+        // Only the explicitly linked experimental rooms require both scopes.
+        // Independent geography fixtures retain their original contracts.
+        let linked:bool=db.query_one("SELECT to_regclass('qwiz_round_stand.geography_timeline') IS NOT NULL",&[])?.get(0);
+        let legacy_guard="AND NOT EXISTS(SELECT FROM qwiz_round_stand.geography_timeline l WHERE l.geo_room=g.id)";
+        let authorize_sql=if linked{AUTH_LOCK.replace("FOR SHARE OF s,m,g",&format!("{legacy_guard} FOR SHARE OF s,m,g"))}else{AUTH_LOCK.to_owned()};
+        let authorize = db.prepare(&authorize_sql)?;
         let receipt = db.prepare(PEEK)?;
         #[cfg(feature = "http-stand")]
-        let verified = (db.prepare(AUTH_VERIFIED)?, db.prepare(PEEK_VERIFIED)?, db.prepare(&auth_for_uuid())?, db.prepare(&read_for_uuid())?,
-            db.prepare(&format!("{PROJECT} AND g.generation>0 AND EXISTS (SELECT FROM qwiz_geo_stand.room_alias z WHERE z.room=g.id)"))?);
+        let verified = {
+            let scope=r#"AND NOT EXISTS(SELECT FROM qwiz_round_stand.geography_timeline l WHERE l.geo_room=g.id
+                AND NOT EXISTS(SELECT FROM qwiz_round_stand.access oa
+                JOIN qwiz_round_stand.player_display pd ON (pd.room,pd.id)=(oa.room,oa.player)
+                JOIN qwiz_geo_stand.import_player_alias ia ON ia.room=g.id AND ia.public_id=pd.public_id
+                WHERE oa.room=l.room AND oa.user_id=s.user_id AND ia.player=m.player))"#;
+            let auth=if linked{AUTH_VERIFIED.replace("FOR SHARE OF s,a,m,g",&format!("{legacy_guard} FOR SHARE OF s,a,m,g"))}else{AUTH_VERIFIED.to_owned()};
+            let uuid=auth_for_uuid();
+            let uuid=if linked{uuid.replace("FOR SHARE OF s,a,m,g,z",&format!("{scope} FOR SHARE OF s,a,m,g,z"))}else{uuid};
+            let read=read_for_uuid();
+            let read=if linked{read.replace("AND clock_timestamp()<to_timestamp($4::bigint::double precision)",&format!("{scope} AND clock_timestamp()<to_timestamp($4::bigint::double precision)"))}else{read};
+            let visibility=if linked{" AND NOT EXISTS(SELECT FROM qwiz_round_stand.geography_timeline l WHERE l.geo_room=g.id AND NOT EXISTS(SELECT FROM qwiz_round_stand.display d WHERE d.room=l.room AND d.show_projector))"}else{""};
+            (db.prepare(&auth)?,db.prepare(PEEK_VERIFIED)?,db.prepare(&uuid)?,db.prepare(&read)?,
+             db.prepare(&format!("{PROJECT} AND g.generation>0 AND EXISTS (SELECT FROM qwiz_geo_stand.room_alias z WHERE z.room=g.id){visibility}"))?)
+        };
         #[cfg(feature = "http-stand")]
         let ordinary = crate::ordinary_pg_stand::Ordinary::attach(db)?;
         #[cfg(feature = "http-stand")]
