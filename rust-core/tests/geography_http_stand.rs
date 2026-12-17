@@ -4630,3 +4630,51 @@ async fn student_account_room_membership_is_atomic_across_devices() {
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
 }
+
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL and Chromium"]
+async fn student_profile_full_browser_uses_native_identity_without_legacy_replay() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let roles:Vec<_>=(0..5u32).map(|i|(run_sid(stamp,1410+i),run_sid(stamp,1420+i))).collect();
+    let ids=roles.clone();
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        for (sub,sid) in &ids {
+            db.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();
+        }
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    let login=format!("b{:016x}",stamp);
+    let fixture=json!({"rust":format!("http://{addr}"),"login":login,"devices":{
+        "owner":tokens[0],"login":tokens[1],"paired":tokens[2],"replay":tokens[3],"malformed":tokens[4]}});
+    let result=tokio::task::spawn_blocking(move||{
+        let output=std::process::Command::new("node")
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/profile-native-rpc-e2e.mjs"))
+            .env_remove(URL).env("QWIZ_BROWSER_FIXTURE",fixture.to_string())
+            .output().unwrap();
+        assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+        println!("{}",String::from_utf8_lossy(&output.stdout));
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let row=db.query_one("SELECT a.full_name,a.nickname,a.avatar,
+           a.pass_hash=public.crypt('fixture-browser-new-456',a.pass_hash),
+           (SELECT count(*) FROM qwiz_round_stand.student_links l WHERE l.account_id=a.id),
+           (SELECT count(*) FROM qwiz_round_stand.student_pairings p WHERE p.account_id=a.id)
+           FROM qwiz_round_stand.student_accounts a WHERE a.login=$1",&[&login]).unwrap();
+        assert_eq!(row.get::<_,String>(0),"Updated Browser Student");
+        assert_eq!(row.get::<_,String>(1),"Updated");
+        assert_eq!(row.get::<_,String>(2),"fox");
+        assert!(row.get::<_,bool>(3));
+        assert_eq!(row.get::<_,i64>(4),3);
+        assert_eq!(row.get::<_,i64>(5),0);
+        for (i,(sub,_)) in roles.iter().enumerate(){
+            let linked=db.query_one("SELECT EXISTS(SELECT FROM qwiz_round_stand.student_links WHERE user_id=$1)",&[sub]).unwrap().get::<_,bool>(0);
+            assert_eq!(linked,i<3);
+        }
+    }).await;
+    stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
+}
