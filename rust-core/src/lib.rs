@@ -4,6 +4,43 @@ use std::collections::{HashMap, HashSet};
 
 pub const FRAME_MS: u32 = 200;
 
+// Public TopoJSON geometry; preserve the original JS arithmetic order.
+pub fn project_arc_chunk(points:&mut [f64],carry:&mut [f64;2],scale:[f64;2],translate:[f64;2]){
+    for p in points.chunks_exact_mut(2){
+        carry[0]+=p[0];carry[1]+=p[1];
+        let lon=carry[0]*scale[0]+translate[0];
+        let lat=carry[1]*scale[1]+translate[1];
+        p[0]=(lon-19.5)*6.55;p[1]=(82.0-lat)*11.6;
+    }
+}
+pub fn extend_geo_bounds(bounds:&mut [f64;4],points:&[f64]){
+    for p in points.chunks_exact(2){
+        // Coordinates were rounded by the browser's original toFixed before this call.
+        bounds[0]=bounds[0].min(p[0]);bounds[1]=bounds[1].min(p[1]);
+        bounds[2]=bounds[2].max(p[0]);bounds[3]=bounds[3].max(p[1]);
+    }
+}
+#[cfg(test)]
+mod public_geometry_tests {
+    use super::*;
+    #[test]
+    fn chunks_keep_delta_carry_and_bounds(){
+        let mut all=[1.0,2.0,3.0,-1.0,-2.0,8.0];
+        let mut split=all;
+        let scale=[0.02,0.03];let translate=[45.0,50.0];
+        let mut carry=[0.0;2];project_arc_chunk(&mut all,&mut carry,scale,translate);
+        assert_eq!(carry,[2.0,9.0]);
+        let mut carry=[0.0;2];let (a,b)=split.split_at_mut(2);
+        project_arc_chunk(a,&mut carry,scale,translate);
+        project_arc_chunk(b,&mut carry,scale,translate);
+        assert_eq!(all,split);
+        let mut bounds=[f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY];
+        extend_geo_bounds(&mut bounds,&[1.0,2.0,3.0,-1.0]);
+        extend_geo_bounds(&mut bounds,&[-2.0,8.0]);
+        assert_eq!(bounds,[-2.0,-1.0,3.0,8.0]);
+    }
+}
+
 // Display-only rank bars. Scores and ordering remain server-owned.
 // Input is the existing JS-normalized points array (Number(points) || 0).
 pub fn rank_percentages(points:&mut [f64]){

@@ -161,3 +161,27 @@ pub extern "C" fn qwiz_rank_percentages(count:usize)->u32{
     FRAME.with(|f|crate::rank_percentages(&mut f.borrow_mut()[..count]));
     1
 }
+
+ // Buffer layout: carry x/y then count pairs. Carries remain in the
+ // first two slots, permitting arbitrarily long arcs in bounded chunks.
+#[no_mangle]
+pub extern "C" fn qwiz_geo_project(count:usize,sx:f64,sy:f64,tx:f64,ty:f64)->u32{
+    if count>(FRAME_CAP-2)/2{return 0}
+    FRAME.with(|f|{
+        let mut f=f.borrow_mut();
+        let mut carry=[f[0],f[1]];
+        crate::project_arc_chunk(&mut f[2..2+count*2],&mut carry,[sx,sy],[tx,ty]);
+        f[..2].copy_from_slice(&carry);
+    });1
+}
+// Buffer layout: running bounds then count rounded coordinate pairs.
+#[no_mangle]
+pub extern "C" fn qwiz_geo_bounds(count:usize)->u32{
+    if count>(FRAME_CAP-4)/2{return 0}
+    FRAME.with(|f|{
+        let mut f=f.borrow_mut();
+        let mut bounds=[f[0],f[1],f[2],f[3]];
+        crate::extend_geo_bounds(&mut bounds,&f[4..4+count*2]);
+        f[..4].copy_from_slice(&bounds);
+    });1
+}

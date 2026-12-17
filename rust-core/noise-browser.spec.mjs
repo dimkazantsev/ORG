@@ -1,3 +1,4 @@
+import {publicGeoFixture} from './public-geo-fixture.mjs';
 import {test,expect} from '@playwright/test';
 import {readFile,writeFile,unlink} from 'node:fs/promises';
 
@@ -263,4 +264,78 @@ test('Trusted startup enables only explicitly requested public WASM kernels',asy
  expect(result.native).toEqual([0,0,10,40,100,100]);expect(result.js).toEqual(result.native);
  expect(result.large).toEqual(Array.from({length:16},(_,i)=>100*i/15));expect(result.remaining).toBe(10);
  console.log(JSON.stringify({publicStartup:'passed',requests,cases:22}));
+});
+
+test('Geography native opt-in preserves all 89 rendered SVG paths and focused viewport',async({page})=>{
+ const bytes=await readFile(new URL('./target/wasm32-unknown-unknown/release/qwiz_core.wasm',import.meta.url));
+ const digest=await import('node:crypto').then(({createHash})=>createHash('sha256').update(bytes).digest('hex'));
+ const topology=publicGeoFixture();
+ await page.route('**/next/rust-geo-fixture.html',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><main id="root"></main>'}));
+ await page.route('**/data/regions.topojson',r=>r.fulfill({contentType:'application/json',body:JSON.stringify(topology)}));
+ let requests=0;
+ await page.route('**/next/qwiz_core.wasm',r=>{requests++;return r.fulfill({contentType:'application/wasm',body:bytes});});
+ async function capture(native){
+  await page.goto(origin+'/next/rust-geo-fixture.html');
+  await page.addScriptTag({url:origin+'/next/russia-geo.js'});
+  await page.evaluate(({native,digest})=>{
+   const geo=QwizGeo;window.geoNativeCalls=0;
+   window.QwizGeo={...geo,configureGeometry(module){const ok=geo.configureGeometry(module);if(ok)geoNativeCalls++;return ok;}};
+   window.QwizRustClient={enabled:native,geoEnabled:true,noiseSha256:digest};
+  },{native,digest});
+  await page.addScriptTag({url:origin+'/next/noise-round.js'});
+  if(native)await expect.poll(()=>page.evaluate(()=>geoNativeCalls)).toBe(1);
+  await page.evaluate(()=>{
+   const client={rpc:async()=>({data:{active:true,open:true,remaining:120,index:0,total:3,score:0,correct:0,question:{mode:'identify',name:'Region 0',region:'region-0',options:[]}},error:null})};
+   QwizGeo.mountPlayer(document.querySelector('#root'),{code:'A1B2C3D4',room_id:'00000000-0000-4000-8000-000000000123',phase:'intermission',activity:{settings:{arcade_mode:'russia_map'}}},{client});
+  });
+  await expect(page.locator('#root .geo-region')).toHaveCount(89);
+  const result=await page.evaluate(async()=>({regions:await QwizGeo.loadMap(),paths:[...document.querySelectorAll('#root .geo-region')].map(n=>[n.dataset.region,n.getAttribute('d'),n.getAttribute('class')]),viewBox:document.querySelector('#root .geo-map-svg').getAttribute('viewBox'),nativeCalls:geoNativeCalls}));
+  await page.evaluate(()=>QwizGeo.stop('player'));return result;
+ }
+ const js=await capture(false),native=await capture(true);
+ expect(native.nativeCalls).toBe(1);expect(js.nativeCalls).toBe(0);expect(requests).toBe(1);
+ expect(native.regions).toEqual(js.regions);expect(native.paths).toEqual(js.paths);expect(native.viewBox).toBe(js.viewBox);
+ expect(js.viewBox).not.toBe('0 0 1120 480');
+ console.log(JSON.stringify({publicGeoBrowser:'passed',regions:native.paths.length,requests,viewBox:native.viewBox}));
+});
+
+test('Separate public feature flags and arcade fallback DOM preserve ordinary matrix',async({page})=>{
+ const bytes=await readFile(new URL('./target/wasm32-unknown-unknown/release/qwiz_core.wasm',import.meta.url));
+ const digest=await import('node:crypto').then(({createHash})=>createHash('sha256').update(bytes).digest('hex'));
+ await page.route('**/next/rust-rank-fixture.html',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><main id="root"></main>'}));
+ let requests=0;
+ await page.route('**/next/qwiz_core.wasm',r=>{requests++;return r.fulfill({contentType:'application/wasm',body:bytes});});
+ for(const flag of ['clockEnabled','rankEnabled']){
+  await page.goto(origin+'/next/rust-rank-fixture.html');
+  await page.addScriptTag({url:origin+'/next/stage.js'});
+  await page.addScriptTag({url:origin+'/next/arcade.js'});
+  await page.evaluate(({flag,digest})=>{
+   const stage=QwizStage;window.flagCalls={clock:0,rank:0};
+   window.QwizStage={...stage,configureCountdown(module){const ok=stage.configureCountdown(module);if(ok)flagCalls.clock++;return ok;},configureRankProgress(module){const ok=stage.configureRankProgress(module);if(ok)flagCalls.rank++;return ok;}};
+   window.QwizRustClient={enabled:true,[flag]:true,noiseSha256:digest};
+  },{flag,digest});
+  await page.addScriptTag({url:origin+'/next/noise-round.js'});
+  await expect.poll(()=>page.evaluate(()=>flagCalls)).toEqual(flag==='clockEnabled'?{clock:1,rank:0}:{clock:0,rank:1});
+  if(flag==='rankEnabled'){
+   await page.evaluate(()=>{
+    window.mountFinished=()=>{
+     QwizArcade.stop('screen');
+     const data={mode:'tug',running:false,card_position:1,started_at:new Date(Date.now()-5000).toISOString(),ends_at:new Date(Date.now()-1000).toISOString(),server_now:new Date().toISOString(),teams:[{id:'a',name:'A',points:3,taps:3,place:1},{id:'b',name:'B',points:1,taps:1,place:2}],extra:{},awards:[],mine:{}};
+     QwizArcade.mountProjector(document.querySelector('#root'),{code:'ABC123',activity:{settings:{arcade_mode:'tug'}}},{rpc:async()=>({data,error:null})});
+    };window.mountFinished();
+   });
+   await expect(page.locator('.team-matrix-card')).toHaveCount(2);
+   const matrix=await page.locator('[data-arcade-ranks]').innerHTML();
+   await page.evaluate(()=>{window.QwizStage={...QwizStage,teamMatrix:null};window.mountFinished();});
+   await expect(page.locator('.arcade-rank-fill')).toHaveCount(2);
+   const native=await page.locator('[data-arcade-ranks]').innerHTML();
+   await page.evaluate(()=>{QwizStage.configureRankProgress(null);window.mountFinished();});
+   await expect(page.locator('.arcade-rank-fill')).toHaveCount(2);
+   expect(await page.locator('[data-arcade-ranks]').innerHTML()).toBe(native);
+   expect(native).toContain('33.33%');expect(matrix).toContain('team-matrix-card');
+   await page.evaluate(()=>QwizArcade.stop('screen'));
+  }
+ }
+ expect(requests).toBe(2);
+ console.log(JSON.stringify({publicRankDom:'passed',requests}));
 });

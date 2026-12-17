@@ -1,3 +1,4 @@
+import {publicGeoFixture} from './public-geo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
@@ -333,3 +334,26 @@ for(let i=0;i<4;i++){rankBench(false);rankBench(true);}
 const rankRuns=[];
 for(let i=0;i<7;i++){const a=rankBench(i%2===0),b=rankBench(i%2!==0);assert.equal(a.checksum,b.checksum);rankRuns.push(i%2===0?{wasm:a.ms,js:b.ms}:{js:a.ms,wasm:b.ms});}
 console.log(JSON.stringify({publicRank:'passed',rankCases,rankRuns,jsMedianMs:median(rankRuns.map(r=>r.js)),wasmMedianMs:median(rankRuns.map(r=>r.wasm))}));
+
+ // Use the actual loader/formatter in one V8 realm, including JS/WASM
+ // copies, SVG path construction, parsed rounded bounds and box formatting.
+const geoFixture=publicGeoFixture();
+const makeGeo=new Function('window','fetch',source('russia-geo.js')+'\nreturn window.QwizGeo;');
+async function geoBuild(native){
+ const geo=makeGeo({},async()=>({ok:true,json:async()=>geoFixture}));
+ if(native)assert.equal(geo.configureGeometry(module),true);
+ const start=performance.now(),value=await geo.loadMap();
+ return {ms:performance.now()-start,value};
+}
+const geoJs=await geoBuild(false),geoWasm=await geoBuild(true);
+assert.deepEqual(geoWasm.value,geoJs.value);
+assert.equal(w.qwiz_geo_project(2048,.02,.02,45,50),0);
+assert.equal(w.qwiz_geo_bounds(2047),0);
+for(let i=0;i<4;i++){await geoBuild(false);await geoBuild(true);}
+const geoRuns=[];
+for(let i=0;i<7;i++){
+ const a=await geoBuild(i%2===0),b=await geoBuild(i%2!==0);
+ assert.deepEqual(a.value,b.value);
+ geoRuns.push(i%2===0?{wasm:a.ms,js:b.ms}:{js:a.ms,wasm:b.ms});
+}
+console.log(JSON.stringify({publicGeo:'passed',regions:geoJs.value.length,points:geoFixture.arcs.reduce((n,a)=>n+a.length,0),geoRuns,jsMedianMs:median(geoRuns.map(r=>r.js)),wasmMedianMs:median(geoRuns.map(r=>r.wasm)),bufferBytes:4096*8,wasmBytes:bytes.byteLength}));
