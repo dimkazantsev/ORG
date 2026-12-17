@@ -99,7 +99,7 @@
     "qwiz_arcade_prepare": "uncovered",
     "qwiz_arcade_tap_once": "uncovered",
     "qwiz_audience_active_room": "native_stand",
-    "qwiz_cinema_ready": "uncovered",
+    "qwiz_cinema_ready": "native_stand",
     "qwiz_clear_finished_rooms": "partial_native_stand",
     "qwiz_consensus_vote": "native_stand",
     "qwiz_geo_catalog": "uncovered",

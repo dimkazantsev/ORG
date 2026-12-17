@@ -5063,3 +5063,140 @@ async fn hotspot_exact_boundary_and_private_reveal() {
     }).await;
     stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn cinema_readiness_controls_and_timeout_are_authoritative() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,1910);let generation=run_sid(stamp,1911);let code=format!("{:08X}",stamp&0xffff_ffff);
+    let roles:Vec<_>=(0..5u32).map(|i|(run_sid(stamp,1920+i),run_sid(stamp,1930+i))).collect();
+    let (r,g,c,ids)=(room.clone(),generation.clone(),code.clone(),roles.clone());
+    let q=json!({"kind":"video","prompt":"Identify the clip","media_url":"https://rutube.ru/play/embed/0123456789abcdef0123456789abcdef?t=100",
+       "illustration_url":"https://example.invalid/still.png","options":["A","B"],"correct":0,
+       "duration":23,"answer_duration":8,"solution":{"secret":"never-visible"}});
+    let fixture=q.clone();
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut tx=db.transaction().unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question)
+         VALUES($1::text::uuid,'countdown',$2,0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,$3)",&[&r,&g,&fixture]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector)
+          VALUES($1::text::uuid,$2,'Cinema',4,$3,true)",&[&r,&c,&ids[3].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[3].0]).unwrap();
+        for (i,(sub,sid)) in ids.iter().enumerate(){
+            tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();
+            if i<2{
+                let n=i as i64+1;
+                tx.execute("INSERT INTO qwiz_round_stand.teams(room,id) VALUES($1::text::uuid,$2)",&[&r,&n]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.team_display(room,id,public_id,position,name)
+                  VALUES($1::text::uuid,$2,$3::text::uuid,$4,$5)",&[&r,&n,&run_sid(stamp,1940+i as u32),&(n as i32),&format!("Team {n}")]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,$2,$2,true)",&[&r,&n]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.player_display(room,id,public_id,nickname)
+                  VALUES($1::text::uuid,$2,$3::text::uuid,$4)",&[&r,&n,&run_sid(stamp,1950+i as u32),&format!("Player {n}")]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,$3)",&[&r,sub,&n]).unwrap();
+            }else if i==2{
+                tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,1)",&[&r,sub]).unwrap();
+            }
+        }
+        tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&r]).unwrap();
+        let mut no_frame=fixture.clone();no_frame.as_object_mut().unwrap().remove("illustration_url");
+        let g2=run_sid(stamp,1912);let g3=run_sid(stamp,1913);let g4=run_sid(stamp,1914);
+        for (prev,index,next,question) in [(&g,0,&g2,&fixture),(&g2,1,&g3,&no_frame),(&g3,2,&g4,&no_frame)]{
+            tx.execute("INSERT INTO qwiz_round_stand.clock_next VALUES($1::text::uuid,$2,$3,$4,$5)",&[&r,prev,&index,next,question]).unwrap();
+        }
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    let result=tokio::task::spawn_blocking(move||{
+        let private=|i:usize|rpc_wire(addr,"qwiz_party_state_read",Some(&tokens[i]),&[],json!({"p_code":code}));
+        let public=||rpc_wire(addr,"qwiz_party_projection_read",None,&[],json!({"p_code":code}));
+        let control=|action:&str|{
+            let h=private(3);assert_eq!(h.0,200);
+            rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[3]),&[],json!({"p_room":room,"p_action":action,"p_revision":h.2["control_revision"]}))
+        };
+        let ready=|who:Option<&str>,key:Option<&str>,index:i32,expected:&str,mode:&str|
+            rpc_wire(addr,"qwiz_cinema_ready",who,&[],json!({"p_code":code,"p_index":index,"p_expected":expected,"p_mode":mode,"p_key":key}));
+        let post=|i:usize,gen:&str,index:i32,choice:i32|rpc_wire(addr,"qwiz_submit_answer",Some(&tokens[i]),&[],json!({"p_room":room,
+          "p_payload":{"index":choice,"expected_question_generation":gen,"expected_question_index":index}}));
+        assert_eq!(control("next").0,200);
+        let h=private(3);let key=h.2["cinema_control_key"].as_str().unwrap().to_owned();
+        let initial=public();assert_eq!(initial.0,200);
+        let expected=initial.2["cinema_wait_until"].as_str().unwrap().to_owned();
+        assert_eq!(initial.2["cinema_mode"],"waiting");assert!(initial.2["ends_at"].is_null());
+        assert_eq!(initial.2["question"]["media_url"],q["media_url"]);
+        for i in [0usize,1,2]{
+            let s=private(i);assert_eq!(s.0,200);assert!(s.2["question"].get("media_url").is_none());
+            assert!(s.2.get("cinema_control_key").is_none());assert_eq!(s.2["question"]["illustration_url"],q["illustration_url"]);
+            assert!(s.2["question"].get("solution").is_none());
+        }
+        assert!(initial.2.get("cinema_control_key").is_none());
+        assert_eq!(ready(None,None,0,&expected,"video").2,false);
+        assert_eq!(ready(Some(&tokens[0]),None,0,&expected,"video").2,false);
+        assert_eq!(ready(Some(&tokens[4]),None,0,&expected,"video").2,false);
+        assert_eq!(ready(None,Some(&key),1,&expected,"video").2,false);
+        assert_eq!(post(0,&generation,0,0).0,200);
+        assert_eq!(post(2,&generation,0,0).0,409);
+        assert_eq!(public().2["phase"],"question");
+        assert!(public().2.get("answer").is_none());
+        assert_eq!(control("pause").0,200);
+        assert_eq!(ready(None,Some(&key),0,&expected,"video").2,false);
+        assert_ne!(post(1,&generation,0,1).0,200);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(control("resume").0,200);
+        let expected2=public().2["cinema_wait_until"].as_str().unwrap().to_owned();
+        assert_ne!(expected,expected2);
+        assert_eq!(ready(None,Some(&key),0,&expected,"video").2,false);
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        db.execute("UPDATE qwiz_round_stand.display SET show_projector=false WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(ready(None,Some(&key),0,&expected2,"video").2,false);
+        db.execute("UPDATE qwiz_round_stand.display SET show_projector=true WHERE room=$1::text::uuid",&[&room]).unwrap();
+        let key2=private(3).2["cinema_control_key"].as_str().unwrap().to_owned();assert_ne!(key,key2);
+        assert_eq!(ready(None,Some(&key),0,&expected2,"video").2,false);
+        let (a,b)=std::thread::scope(|s|{
+            let a=s.spawn(||ready(None,Some(&key2),0,&expected2,"video"));
+            let b=s.spawn(||ready(None,Some(&key2),0,&expected2,"video"));
+            (a.join().unwrap(),b.join().unwrap())
+        });
+        assert_eq!((a.0,b.0),(200,200));assert_ne!(a.2,b.2);assert!([a.2,b.2].contains(&json!(true)));
+        let v=public();assert_eq!(v.2["cinema_mode"],"video");assert!(!v.2["ends_at"].is_null());
+        let remaining:i64=db.query_one("SELECT deadline_us-(extract(epoch FROM clock_timestamp())*1000000)::bigint FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get(0);
+        assert!((20_000_000..=23_000_000).contains(&remaining));
+        assert_eq!(ready(None,Some(&key2),0,&expected2,"skip").2,false);
+        assert_eq!(ready(None,Some(&key2),0,&expected2,"frame").2,true);
+        let frame=public();assert_eq!(frame.2["cinema_mode"],"frame");assert_eq!(frame.2["ends_at"],v.2["ends_at"]);
+        assert_eq!(ready(None,Some(&key2),0,&expected2,"frame").2,false);
+        assert_eq!(post(1,&generation,0,1).0,200);let reveal=public();assert_eq!(reveal.2["phase"],"result");
+        assert!(reveal.2.get("cinema_wait_until").is_none());assert_eq!(reveal.2["answer"]["text"],"A");
+        assert_eq!(reveal.2["teams"][0]["score"],10);
+        assert_eq!(control("next").0,200);
+        let next=public();assert_eq!(next.2["index"],1);assert_eq!(next.2["cinema_mode"],"waiting");
+        assert_eq!(ready(None,Some(&key2),0,&expected2,"video").2,false);
+        // Missing projector readiness falls back to the stored still.
+        let mut listen=config().connect(postgres::NoTls).unwrap();let mut writer=config().connect(postgres::NoTls).unwrap();
+        let mut clock=qwiz_core::ordinary_clock::Worker::attach(&mut listen,&mut writer).unwrap();
+        let expire=|db:&mut postgres::Client|{db.execute("UPDATE qwiz_round_stand.rooms SET cinema_wait_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1 WHERE id=$1::text::uuid",&[&room]).unwrap();};
+        expire(&mut db);
+        let until=Instant::now()+Duration::from_secs(3);
+        loop{assert!(Instant::now()<until,"cinema fallback did not run");clock.step(Duration::from_millis(50)).unwrap();if public().2["cinema_mode"]=="frame"{break}}
+        // Host Next skips both the question and its result dwell.
+        assert_eq!(control("next").0,200);
+        let third=private(0);assert_eq!(third.2["index"],2);assert_eq!(third.2["cinema_mode"],"waiting");
+        let gen=third.2["question_generation"].as_str().unwrap().to_owned();let wait=third.2["cinema_wait_until"].as_str().unwrap().to_owned();
+        assert_eq!(ready(Some(&tokens[3]),None,2,&wait,"frame").2,false);
+        assert_eq!(post(0,&gen,2,0).0,200);assert_eq!(post(1,&gen,2,0).0,200);
+        assert_eq!(public().2["phase"],"question");
+        assert_eq!(ready(Some(&tokens[3]),None,2,&wait,"video").2,true);
+        assert_eq!(public().2["phase"],"result");
+        assert_eq!(control("next").0,200);assert_eq!(public().2["index"],3);
+        expire(&mut db);
+        let until=Instant::now()+Duration::from_secs(3);
+        loop{assert!(Instant::now()<until,"cinema no-still timeout did not reveal");clock.step(Duration::from_millis(50)).unwrap();if public().2["phase"]=="result"{break}}
+        assert_eq!(public().2["answer"]["text"],"A");
+        println!("nativeCinema: authorized readiness, early guesses, pause/resume, key revocation, preserved deadline, frame fallback, skip and timeout passed");
+    }).await;
+    stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
+}

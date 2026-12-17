@@ -67,7 +67,7 @@ SELECT phase,generation,question_index,paused,deadline_us,cinema_wait_us,flag_un
  pg_column_size($5::jsonb),
  (NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=scope.id)
  OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_runs v JOIN qwiz_round_stand.ordinary_run_members m USING(room,question_index)
- WHERE v.room=scope.id AND v.question_index=scope.question_index AND v.generation=scope.generation AND v.closed_us IS NULL AND m.player=scope.player))
+ WHERE v.room=scope.id AND v.question_index=scope.question_index AND v.generation=scope.generation AND v.closed_us IS NULL AND m.player=scope.player)),cinema_mode
 FROM scope CROSS JOIN clock
 WHERE (not_after IS NULL OR not_after>clock.at)
   AND clock.at<to_timestamp($4::bigint::double precision)
@@ -187,6 +187,7 @@ impl Ordinary {
             return Err(Error::TimeFog);
         }
         let q: Value = row.get(7);
+        if deadline.is_none()&&(row.get::<_,Option<&str>>(16)!=Some("waiting")||!crate::ordinary_clock::cinema_question(&q)){return Err(Error::Closed)}
         let blind = row
             .get::<_, Option<Vec<i32>>>(12)
             .map(|v| {

@@ -719,6 +719,11 @@ impl<'a> Adapter<'a> {
         self.ordinary_view.as_ref().ok_or(crate::ordinary_pg_stand::Error::Legacy)?.projector_preferences(self.db,viewer,room,enabled,volume,music,music_only)
     }
     #[cfg(feature = "http-stand")]
+    pub(super) fn cinema_ready_rpc(&mut self,code:&str,index:i32,expected:&str,mode:&str,key:Option<&str>,viewer:Option<crate::ordinary_view::Viewer<'_>>)->Result<Value,Error>{
+        if self.ordinary_view.is_none(){return Err(Error::LegacyDeck)}
+        crate::ordinary_clock::cinema_ready(self.db,code,index,expected,mode,key,viewer.map(|v|(v.sid,v.sub,v.expiry))).map(Value::Bool)
+    }
+    #[cfg(feature = "http-stand")]
     pub(super) fn ordinary_view_rpc(
         &mut self,
         code: &str,

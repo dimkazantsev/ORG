@@ -303,3 +303,20 @@ test('native host directory allows owner-scoped listing and preview only, not de
   assert.equal(y.calls.length,0);
  }
 });
+
+test('native cinema readiness is scoped to the bound projector or host; no player writes or fallback',async()=>{
+ const p=setup({role:'projector',room:null}),h=setup({role:'host'});
+ const valid={p_code:code,p_index:2,p_expected:'2026-12-17T10:00:00.123456+00:00',p_mode:'video',p_key:room};
+ await p.api.rpc('qwiz_cinema_ready',valid);
+ assert.equal(p.calls.length,1);assert.equal(p.calls[0].headers.authorization,undefined);
+ assert.deepEqual(JSON.parse(p.calls[0].body),valid);
+ await h.api.rpc('qwiz_cinema_ready',{...valid,p_key:null});
+ assert.equal(h.calls[0].headers.authorization,'Bearer first');
+ for(const args of [{...valid,p_code:'AAAAAAAA'},{...valid,p_key:null},{...valid,p_index:-1},{...valid,p_mode:'anything'},{...valid,p_expected:'not-date'},{...valid,extra:true}]){
+  assert.equal((await p.api.rpc('qwiz_cinema_ready',args)).error.code,'unsupported_native_rpc');
+ }
+ for(const config of [{role:'player'},{role:'profile',room:null,code:null},{role:'projector',room:null,code:null},{role:'host',room:null,code:null}]){
+  const x=setup(config);assert.equal((await x.api.rpc('qwiz_cinema_ready',valid)).error.code,'unsupported_native_rpc');assert.equal(x.calls.length,0);
+ }
+ assert.equal(p.calls.length,1);assert.equal(p.counts().legacy,0);
+});

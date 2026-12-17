@@ -8,21 +8,25 @@ use std::{
 };
 
 const PLAN: &str = r#"
-SELECT r.id::text,r.phase,r.generation,r.question_index,r.deadline_us,
+SELECT r.id::text,r.phase,r.generation,r.question_index,coalesce(r.deadline_us,r.cinema_wait_us),
        (extract(epoch FROM clock_timestamp())*1000000)::bigint,
-       qwiz_round_stand.timeline_wake_us(r.id,r.question_index,r.generation,r.deadline_us,r.phase)
+       CASE WHEN r.cinema_mode='waiting' THEN r.cinema_wait_us
+       ELSE qwiz_round_stand.timeline_wake_us(r.id,r.question_index,r.generation,r.deadline_us,r.phase) END
 FROM qwiz_round_stand.clock_rooms c JOIN qwiz_round_stand.rooms r ON r.id=c.room
-WHERE NOT r.paused AND r.cinema_wait_us IS NULL AND r.flag_unlock_us IS NULL
-  AND r.deadline_us IS NOT NULL AND r.phase IN ('question','result','countdown','intermission')
+WHERE NOT r.paused AND r.flag_unlock_us IS NULL
+  AND (r.deadline_us IS NOT NULL OR (r.phase='question' AND r.cinema_mode='waiting' AND r.cinema_wait_us IS NOT NULL))
+  AND (r.cinema_wait_us IS NULL OR r.cinema_mode IS NOT NULL)
+  AND r.phase IN ('question','result','countdown','intermission')
 "#;
 const LOCK: &str = r#"
 WITH locked AS MATERIALIZED (
  SELECT r.* FROM qwiz_round_stand.rooms r JOIN qwiz_round_stand.clock_rooms c ON c.room=r.id
  WHERE r.id=$1::text::uuid AND r.phase=$2 AND r.generation=$3 AND r.question_index=$4
-   AND r.deadline_us=$5 AND NOT r.paused AND r.cinema_wait_us IS NULL AND r.flag_unlock_us IS NULL
+   AND coalesce(r.deadline_us,r.cinema_wait_us)=$5 AND NOT r.paused AND r.flag_unlock_us IS NULL
+   AND (r.cinema_wait_us IS NULL OR r.cinema_mode IS NOT NULL)
  FOR UPDATE OF r SKIP LOCKED FOR SHARE OF c SKIP LOCKED
 )
-SELECT question,(extract(epoch FROM clock_timestamp())*1000000)::bigint FROM locked
+SELECT question,(extract(epoch FROM clock_timestamp())*1000000)::bigint,cinema_mode FROM locked
 "#;
 const REVEAL: &str = r#"
 WITH moved AS (
@@ -190,10 +194,104 @@ pub(crate) fn hotspot_key(q:&Value)->Option<(crate::round::Decimal,crate::round:
     Some((x,y,r))
 }
 
+// The original projector plays the clip; players receive only the still.
+// The compiler must supply a verified still if fallback is desired.
+pub(crate) fn cinema_url(v:&Value)->Option<&str>{
+    v.as_str().filter(|s|s.starts_with("https://")&&s.len()>8&&!s.chars().any(|c|c.is_whitespace()||c.is_control()))
+}
+pub(crate) fn cinema_question(q:&Value)->bool{
+    q["kind"]=="video"&&cinema_url(&q["media_url"]).is_some()&&
+      q["options"].as_array().is_some_and(|a|(2..=6).contains(&a.len())&&
+        q["correct"].as_u64().is_some_and(|i|i<a.len() as u64))
+}
+fn enter_cinema(tx:&mut postgres::Transaction<'_>,room:&str,q:&Value,now:i64)->Result<(),Error>{
+    if cinema_question(q){
+        tx.execute("UPDATE qwiz_round_stand.rooms SET cinema_mode='waiting',cinema_wait_us=$2,deadline_us=NULL WHERE id=$1::text::uuid AND phase='question'",
+          &[&room,&(now+35_000_000)])?;
+    }
+    Ok(())
+}
+// Shared media readiness and timeout transition. Caller owns the room lock.
+// The initial wait is never credited as answer time. A late frame fallback
+// changes presentation only and never extends an already running deadline.
+pub(crate) fn cinema_release(tx:&mut postgres::Transaction<'_>,room:&str,q:&Value,mode:&str,current:&str,deadline:Option<i64>,now:i64)->Result<bool,Error>{
+    if !cinema_question(q){return Ok(false)}
+    let Some(duration)=seconds(q,"duration",30,10,120)else{return Ok(false)};
+    match mode{
+        "skip" if deadline.is_none()=>{
+            let Some(s)=seconds(q,"answer_duration",8,5,30)else{return Ok(false)};
+            tx.execute(REVEAL,&[&room,&(now+s*1_000_000),&now])?;
+        }
+        "video" if current=="waiting"&&deadline.is_none()=>{
+            tx.execute("UPDATE qwiz_round_stand.rooms SET cinema_mode='video',deadline_us=$2 WHERE id=$1::text::uuid",&[&room,&(now+duration*1_000_000)])?;
+            tx.execute("UPDATE qwiz_round_stand.ordinary_runs v SET started_us=$2,duration_seconds=$3 FROM qwiz_round_stand.rooms r WHERE r.id=$1::text::uuid AND (v.room,v.question_index,v.generation)=(r.id,r.question_index,r.generation) AND v.closed_us IS NULL",&[&room,&now,&(duration as i32)])?;
+        }
+        "frame" if current!="frame"&&cinema_url(&q["illustration_url"]).is_some()=>{
+            tx.execute("UPDATE qwiz_round_stand.rooms SET cinema_mode='frame',deadline_us=coalesce(deadline_us,$2) WHERE id=$1::text::uuid",&[&room,&(now+duration*1_000_000)])?;
+            if deadline.is_none(){
+                tx.execute("UPDATE qwiz_round_stand.ordinary_runs v SET started_us=$2,duration_seconds=$3 FROM qwiz_round_stand.rooms r WHERE r.id=$1::text::uuid AND (v.room,v.question_index,v.generation)=(r.id,r.question_index,r.generation) AND v.closed_us IS NULL",&[&room,&now,&(duration as i32)])?;
+            }
+        }
+        _=>return Ok(false),
+    }
+    if mode!="skip"{
+        // A successful release must notify clients even if a running
+        // video's deadline was preserved during the switch to its still.
+        tx.query_one("SELECT qwiz_round_stand.mark_room_dirty($1::text::uuid,'ordinary')",&[&room])?;
+        if deadline.is_none(){
+            let done:bool=tx.query_one(r#"SELECT EXISTS(SELECT FROM qwiz_round_stand.answers a
+              WHERE (a.room,a.question_index,a.generation)=(r.id,r.question_index,r.generation))
+              AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p
+                WHERE p.room=r.id AND p.eligible
+                AND (NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_runs v WHERE v.room=r.id AND v.question_index=r.question_index)
+                OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_run_members m WHERE (m.room,m.question_index,m.player)=(r.id,r.question_index,p.id)))
+                AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE (a.room,a.question_index,a.generation,a.player)=(r.id,r.question_index,r.generation,p.id)))
+              FROM qwiz_round_stand.rooms r WHERE r.id=$1::text::uuid"#,&[&room])?.get(0);
+            if done{
+                let Some(s)=seconds(q,"answer_duration",8,5,30)else{return Ok(false)};
+                tx.execute(REVEAL,&[&room,&(now+s*1_000_000),&now])?;
+            }
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(feature="http-stand")]
+pub(crate) fn cinema_ready(db:&mut Client,code:&str,index:i32,expected:&str,mode:&str,key:Option<&str>,viewer:Option<(&str,&str,u64)>)->Result<bool,Error>{
+    let sid=viewer.map(|v|v.0);let sub=viewer.map(|v|v.1);
+    let expiry=viewer.and_then(|v|i64::try_from(v.2).ok());
+    let mut tx=db.transaction()?;
+    // Filter unauthorized requests before locking the room. Keep the display
+    // locked against hiding or key rotation throughout the transition.
+    let Some(r)=tx.query_opt(r#"SELECT r.id::text,r.question,r.question_index,r.phase,r.paused,r.deadline_us,
+      r.cinema_mode,r.cinema_wait_us,to_jsonb(to_timestamp(r.cinema_wait_us::double precision/1000000))#>>'{}',
+      d.owner_id,(d.show_projector AND d.cinema_key::text=$2) IS TRUE
+      FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room
+      JOIN qwiz_round_stand.clock_rooms c ON c.room=r.id
+      WHERE d.code=$1 AND ((d.show_projector AND d.cinema_key::text=$2)
+       OR EXISTS(SELECT FROM qwiz_geo_stand.auth_sessions s JOIN qwiz_geo_stand.host_admins a USING(user_id)
+         WHERE s.id=$3 AND s.user_id=$4 AND d.owner_id=s.user_id AND (s.not_after IS NULL OR s.not_after>clock_timestamp())
+           AND clock_timestamp()<to_timestamp($5::bigint::double precision)))
+      FOR UPDATE OF r FOR SHARE OF d,c"#,&[&code,&key,&sid,&sub,&expiry])? else{return Ok(false)};
+    if !r.get::<_,bool>(10){
+        let owner:&str=r.get(9);
+        if tx.query_opt("SELECT s.id FROM qwiz_geo_stand.auth_sessions s JOIN qwiz_geo_stand.host_admins a USING(user_id) WHERE s.id=$1 AND s.user_id=$2 AND s.user_id=$3 AND (s.not_after IS NULL OR s.not_after>clock_timestamp()) AND clock_timestamp()<to_timestamp($4::bigint::double precision) FOR SHARE OF s,a",&[&sid,&sub,&owner,&expiry])?.is_none(){return Ok(false)}
+    }
+    let now:i64=tx.query_one("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint",&[])?.get(0);
+    let deadline:Option<i64>=r.get(5);let wait:Option<i64>=r.get(7);
+    if r.get::<_,i32>(2)!=index||r.get::<_,&str>(3)!="question"||r.get::<_,bool>(4)
+      ||r.get::<_,Option<&str>>(8)!=Some(expected)||!deadline.or(wait).is_some_and(|t|t>now){return Ok(false)}
+    let Some(current)=r.get::<_,Option<&str>>(6)else{return Ok(false)};
+    let room:&str=r.get(0);let q:Value=r.get(1);
+    if !cinema_release(&mut tx,room,&q,mode,current,deadline,now)?{return Ok(false)}
+    tx.commit()?;Ok(true)
+}
+
 // Only basic prepared cards are driven here; media gates and bonus effects stay outside.
 pub(crate) fn basic(q: &Value) -> bool {
     q.is_object()
         && q["flag_memory"].is_null()
+        && (q["kind"]!="video"||cinema_question(q))
         && (q["kind"]!="hotspot"||hotspot_key(q).is_some())
         && (q["flag_assembly"].is_null()||assembly_view(q,q["kind"].as_str().unwrap_or("single")).is_some())
         && match q.get("kind") {
@@ -207,6 +305,7 @@ pub(crate) fn basic(q: &Value) -> bool {
                         | "portrait"
                         | "image"
                         | "audio"
+                        | "video"
                         | "map"
                         | "poll"
                         | "multi"
@@ -260,6 +359,7 @@ impl Transitions {
             if !self.boost.on_open(tx,room,index,&q)?{return Ok(Step::Parked)}
             tx.execute(&self.open_countdown, &[&room, &(now + s * 1_000_000), &now, &(s as i32)])?;
             self.boost.project(tx,room,index)?;
+            enter_cinema(tx,room,&q,now)?;
             return Ok(Step::NextQuestion);
         }
         if phase == "question" {
@@ -283,6 +383,7 @@ impl Transitions {
             &[&room, &row.get::<_, String>(0), &q, &(now + s * 1_000_000), &now, &(s as i32)],
         )?;
         self.boost.project(tx,room,index.checked_add(1).ok_or(Error::InvalidInput)?)?;
+        enter_cinema(tx,room,&q,now)?;
         Ok(Step::NextQuestion)
     }
 }
@@ -393,6 +494,15 @@ impl<'a> Worker<'a> {
         };
         let q: Value = row.get(0);
         let now: i64 = row.get(1);
+        let mode:Option<&str>=row.get(2);
+        if mode==Some("waiting"){
+            if now<t.deadline{return Ok(Step::Retry)}
+            let fallback=if cinema_url(&q["illustration_url"]).is_some(){"frame"}else{"skip"};
+            if !cinema_release(&mut tx,room,&q,fallback,"waiting",None,now)?{return Ok(Step::Parked)}
+            let phase:String=tx.query_one("SELECT phase FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room])?.get(0);
+            tx.commit()?;
+            return Ok(if phase=="result"{Step::Revealed}else{Step::NextQuestion});
+        }
         if now < t.deadline {
             // A stale early timer cannot reveal a newer generation or an
             // unexpired eligible player. Recompute in a fresh statement

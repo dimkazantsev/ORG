@@ -33,7 +33,7 @@ WHERE r.id=$1::text::uuid AND (s.not_after IS NULL OR s.not_after>w.at)
 const SNAPSHOT: &str = r#"
 WITH wall AS MATERIALIZED (SELECT clock_timestamp() AS at),
  scope AS MATERIALIZED (
-  SELECT r.*,d.code,d.title,d.total,d.pause_remaining_us,d.control_epoch,d.sound_enabled,d.volume,d.music_enabled,w.at,
+  SELECT r.*,d.code,d.title,d.total,d.pause_remaining_us,d.control_epoch,d.sound_enabled,d.volume,d.music_enabled,d.cinema_key,w.at,
      (extract(epoch FROM w.at)*1000000)::bigint AS at_us,
      coalesce(s.user_id=d.owner_id AND a_admin.user_id IS NOT NULL,false) AS host,
      a.player,p.eligible,
@@ -89,13 +89,14 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        ELSE '[]'::jsonb END,
        (SELECT coalesce(sum(c.members),0)::bigint FROM answer_counts c),
        to_jsonb(to_timestamp(
-         (CASE WHEN r.paused AND r.pause_remaining_us IS NOT NULL THEN r.at_us+r.pause_remaining_us
+         (CASE WHEN r.cinema_mode='waiting' THEN NULL
+          WHEN r.paused AND r.pause_remaining_us IS NOT NULL THEN r.at_us+r.pause_remaining_us
           WHEN NOT r.paused THEN r.deadline_us ELSE NULL END -
           CASE WHEN r.phase='question' AND NOT r.host AND NOT $5 THEN r.cut ELSE 0 END
          )::double precision/1000000)),
        r.pause_remaining_us,
        CASE WHEN r.host AND NOT $5 AND EXISTS(SELECT FROM qwiz_round_stand.clock_rooms c WHERE c.room=r.id) THEN
-         md5(jsonb_build_array(r.id,r.phase,r.generation,r.question_index,r.deadline_us,r.paused,r.pause_remaining_us,r.control_epoch)::text)
+         md5(jsonb_build_array(r.id,r.phase,r.generation,r.question_index,r.deadline_us,r.paused,r.pause_remaining_us,r.control_epoch,r.cinema_wait_us,r.cinema_mode)::text)
        END,
        (SELECT jsonb_build_object('type',CASE WHEN r.phase='intermission' THEN 'round_stats' ELSE 'round_intro' END,
            'title',CASE WHEN r.phase='intermission' THEN 'Итоги раунда' ELSE c.title END,
@@ -145,7 +146,9 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.captain_runs cp USING(room,card) WHERE a.room=r.id AND cp.awarded_us IS NOT NULL)),r.penalty_remaining,r.roulette_skip,
        EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.roulette_runs b USING(room,card) WHERE a.room=r.id AND a.kind='roulette' AND b.settled_us IS NOT NULL),
        EXISTS(SELECT FROM qwiz_round_stand.lobby_admission l WHERE l.room=r.id),
-       jsonb_build_object('sound_enabled',r.sound_enabled,'volume',r.volume,'music_enabled',r.music_enabled)
+       jsonb_build_object('sound_enabled',r.sound_enabled,'volume',r.volume,'music_enabled',r.music_enabled),
+       r.cinema_mode,to_jsonb(to_timestamp(r.cinema_wait_us::double precision/1000000)),
+       CASE WHEN r.host AND NOT $5 THEN r.cinema_key::text END
 FROM scope r CROSS JOIN team_rows
 "#;
 
@@ -381,6 +384,7 @@ impl View {
         let host: bool = row.get(12);
         let cinema: Option<i64> = row.get(13);
         let memory: Option<i64> = row.get(14);
+        let cinema_mode:Option<&str>=row.get(40);
         if phase=="lobby" {
             if !row.get::<_,bool>(38)||paused||deadline.is_some()||row.get::<_,i32>(4)>=0{return Err(Error::Legacy)}
             let raw:Value=row.get(21);
@@ -403,16 +407,19 @@ impl View {
                    "answers_count":0,"has_answer":false,"eligible":false,"answer":null,
                    "public_stats":{"teams":[],"players":[],"question_stats":[]}});
                 frame.extend(private.as_object().cloned().ok_or(Error::Invalid)?);
+                if host{frame.insert("cinema_control_key".into(),json!(row.get::<_,Option<String>>(42)));}
             }
             return Ok(Value::Object(frame))
         }
         let kind = q["kind"].as_str().unwrap_or("single");
+        let cinema_active=kind=="video"&&phase=="question"&&cinema.is_some()&&matches!(cinema_mode,Some("waiting"|"video"|"frame"));
         if !supported(kind)
+            || kind=="video"&&(!crate::ordinary_clock::cinema_question(&q)||phase=="question"&&!cinema_active)
             || kind=="hotspot"&&crate::ordinary_clock::hotspot_key(&q).is_none()
             || !matches!(phase, "question" | "result" | "countdown" | "intermission" | "finished")
             || paused && row.get::<_, Option<i64>>(25).is_none()
-            || phase != "finished" && !paused && deadline.is_none_or(|d| d <= now) && !row.get::<_,bool>(34)
-            || cinema.is_some()
+            || phase != "finished" && !paused && deadline.is_none_or(|d| d <= now) && !row.get::<_,bool>(34) && !(cinema_active&&cinema_mode==Some("waiting"))
+            || cinema.is_some()&&!cinema_active
             || memory.is_some()
             || !q["flag_memory"].is_null()
         {
@@ -446,6 +453,7 @@ impl View {
             activity=Some(json!({"type":"round_intro","title":q["topic"].as_str().unwrap_or("Раунд")}));
         }
         let mut safe_question = question_view(&q, kind);
+        if kind=="video"&&!projector&&!host { safe_question.as_object_mut().ok_or(Error::Invalid)?.remove("media_url"); }
         if !q["flag_assembly"].is_null(){
             let (palette,order)=crate::ordinary_clock::assembly_view(&q,kind).ok_or(Error::Legacy)?;
             if matches!(phase,"question"|"result"){
@@ -508,6 +516,11 @@ impl View {
           "ends_at":ends,"duration":duration,"question":safe_question,"activity":activity,"round_results":round_results,
           "paused":paused,"_transition":{"action":"none"}});
         let mut frame = common.as_object().cloned().ok_or(Error::Invalid)?;
+        if cinema_active{
+            frame.insert("cinema_mode".into(),json!(cinema_mode));
+            frame.insert("cinema_wait_until".into(),row.get::<_,Value>(41));
+        }
+        if host{frame.insert("cinema_control_key".into(),json!(row.get::<_,Option<String>>(42)));}
         if !projector && !host && row.get::<_, Option<Value>>(20).is_none() {
             return Err(Error::Legacy);
         }
@@ -572,6 +585,7 @@ fn supported(kind: &str) -> bool {
             | "portrait"
             | "image"
             | "audio"
+            | "video"
             | "map"
             | "poll"
             | "multi"

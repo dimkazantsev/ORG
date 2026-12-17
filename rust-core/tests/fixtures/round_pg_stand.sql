@@ -986,3 +986,23 @@ CREATE INDEX IF NOT EXISTS display_public_recent ON qwiz_round_stand.display(cre
 -- Imported archive visibility, not a deletion API. Retain all room data.
 ALTER TABLE qwiz_round_stand.display ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS display_owner_recent ON qwiz_round_stand.display(owner_id,created_at DESC,room DESC);
+
+-- Native cinema metadata; only disposable room snapshots opt in.
+ALTER TABLE qwiz_round_stand.rooms ADD COLUMN IF NOT EXISTS cinema_mode text CHECK(cinema_mode IN ('waiting','video','frame'));
+ALTER TABLE qwiz_round_stand.display ADD COLUMN IF NOT EXISTS cinema_key uuid NOT NULL DEFAULT gen_random_uuid();
+CREATE OR REPLACE FUNCTION qwiz_round_stand.clear_native_cinema() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $cinema$
+BEGIN
+ IF NEW.phase<>'question' OR NEW.generation IS DISTINCT FROM OLD.generation OR NEW.question_index IS DISTINCT FROM OLD.question_index THEN
+  NEW.cinema_mode:=NULL;NEW.cinema_wait_us:=NULL;
+ END IF;
+ RETURN NEW;
+END $cinema$;
+DROP TRIGGER IF EXISTS clear_native_cinema ON qwiz_round_stand.rooms;
+CREATE TRIGGER clear_native_cinema BEFORE UPDATE OF phase,generation,question_index ON qwiz_round_stand.rooms FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.clear_native_cinema();
+CREATE OR REPLACE FUNCTION qwiz_round_stand.rotate_native_cinema_key() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $cinema$
+BEGIN
+ IF OLD.show_projector IS DISTINCT FROM NEW.show_projector OR OLD.owner_id IS DISTINCT FROM NEW.owner_id THEN NEW.cinema_key:=gen_random_uuid(); END IF;
+ RETURN NEW;
+END $cinema$;
+DROP TRIGGER IF EXISTS rotate_native_cinema_key ON qwiz_round_stand.display;
+CREATE TRIGGER rotate_native_cinema_key BEFORE UPDATE OF show_projector,owner_id ON qwiz_round_stand.display FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.rotate_native_cinema_key();

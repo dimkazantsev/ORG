@@ -80,6 +80,7 @@ enum Call {
     OrdinaryVerdict {room:String,index:i32},
     StudentIdentity {action:crate::student_identity::Action},
     AudienceActiveRoom,
+    CinemaReady {code:String,index:i32,expected:String,mode:String,key:Option<String>},
     HostDirectory {archive_preview:bool},
     ProjectorPreferences {room:String,enabled:Option<bool>,volume:Option<i16>,music:Option<bool>,music_only:bool},
     OrdinaryView {
@@ -267,6 +268,10 @@ fn dispatch(
     if matches!(&call,Call::AudienceActiveRoom){
         return Ok(Reply{value:api.audience_active_room_rpc()?,replayed:None,tag:None});
     }
+    if let Call::CinemaReady{ref code,index,ref expected,ref mode,ref key}=call{
+        if identity.is_some_and(|who|jwt::clock().is_none_or(|t|t>=who.exp)){return Err(Problem::Token)}
+        return Ok(Reply{value:api.cinema_ready_rpc(code,index,expected,mode,key.as_deref(),identity.map(|who|crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp}))?,replayed:None,tag:None});
+    }
     if let Call::NoiseRead {ref code}=call {
         if identity.is_some_and(|who|jwt::clock().is_none_or(|t|t>=who.exp)){return Err(Problem::Token)}
         return Ok(Reply{value:api.noise_read_rpc(code,identity.map(|who|crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp}))?,replayed:None,tag:None});
@@ -302,6 +307,7 @@ fn dispatch(
     }
     let ok = match call {
         Call::AudienceActiveRoom=>unreachable!("handled before auth"),
+        Call::CinemaReady{..}=>unreachable!("handled before auth"),
         Call::HostDirectory{archive_preview}=>return Ok(Reply{value:api.host_directory_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},archive_preview)?,replayed:None,tag:None}),
         Call::ProjectorPreferences{room,enabled,volume,music,music_only}=>return Ok(Reply{value:api.projector_preferences_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,enabled,volume,music,music_only)?,replayed:None,tag:None}),
         Call::NoiseRead{..}=>unreachable!("handled before auth"),

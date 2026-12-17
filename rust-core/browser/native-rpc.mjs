@@ -8,8 +8,8 @@ const readMethods=Object.freeze({
 });
 const writeMethods=Object.freeze({
  player:new Set(['qwiz_submit_answer','qwiz_secret_code_submit','qwiz_consensus_vote','qwiz_arcade_play','qwiz_roulette_pick','qwiz_vote_boost','qwiz_geo_play','org_next_join','qwiz_join_team']),
- host:new Set(['qwiz_party_control_checked','qwiz_room_projector_ticket','qwiz_projector_settings','qwiz_projector_music']),
- projector:new Set(),
+ host:new Set(['qwiz_cinema_ready','qwiz_party_control_checked','qwiz_room_projector_ticket','qwiz_projector_settings','qwiz_projector_music']),
+ projector:new Set(['qwiz_cinema_ready']),
  profile:new Set(['qwiz_student_identity'])
 });
 const attemptMethods=Object.freeze({
@@ -99,6 +99,7 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
   if(method==='qwiz_clear_finished_rooms')return role==='host'&&
     (exact(args,[])||exact(args,['p_confirm'])&&(args.p_confirm===false||args.p_confirm===null));
   if(directory)return false;
+  if(method==='qwiz_cinema_ready')return (role==='projector'||role==='host')&&exact(args,['p_code','p_index','p_expected','p_mode','p_key'])&&args.p_code===code&&Number.isInteger(args.p_index)&&args.p_index>=0&&args.p_index<=2147483647&&typeof args.p_expected==='string'&&args.p_expected.length<=48&&Number.isFinite(Date.parse(args.p_expected))&&['video','frame','skip'].includes(args.p_mode)&&(role==='host'&&args.p_key===null||typeof args.p_key==='string'&&uuid.test(args.p_key));
   if(method==='qwiz_audience_active_room')return false;
   if(method==='qwiz_projector_settings'||method==='qwiz_projector_music'){
    if(role!=='host'||args.p_room!==room)return false;

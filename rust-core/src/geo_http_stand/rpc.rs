@@ -20,6 +20,9 @@ struct Empty {}
 struct ArchivePreview {p_confirm:Option<bool>}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CinemaReady {p_code:String,p_index:i32,p_expected:String,p_mode:String,p_key:Option<String>}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProjectorSettings {p_room:String,p_enabled:Option<bool>,p_volume:Option<i16>}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -149,6 +152,13 @@ pub(super) async fn handle(
             let _:Empty=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
         }
         return queue(&g,Call::HostDirectory{archive_preview},Some(identity)).await;
+    }
+    if method=="qwiz_cinema_ready"{
+        let identity=if parts.headers.contains_key(header::AUTHORIZATION){match authenticate(&g,&parts.headers){Ok(who)=>Some(who),Err(e)=>return failure(e)}}else{None};
+        let p:CinemaReady=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if p.p_code.len()!=8||!p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F'))||p.p_index<0
+           ||p.p_expected.len()>48||p.p_expected.is_empty()||!matches!(p.p_mode.as_str(),"video"|"frame"|"skip")||p.p_key.as_ref().is_some_and(|k|!jwt::uuid(k)){return failure(Problem::Input)}
+        return queue(&g,Call::CinemaReady{code:p.p_code,index:p.p_index,expected:p.p_expected,mode:p.p_mode,key:p.p_key},identity).await;
     }
     if method=="qwiz_audience_active_room"{
         let _:Empty=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};

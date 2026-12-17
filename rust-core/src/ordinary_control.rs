@@ -16,10 +16,10 @@ WITH locked AS MATERIALIZED (
 ), wall AS MATERIALIZED (SELECT clock_timestamp() AS at FROM locked)
 SELECT l.phase,l.generation,l.question_index,l.paused,l.deadline_us,l.question,l.pause_remaining_us,
  l.cinema_wait_us,l.flag_unlock_us,
- md5(jsonb_build_array(l.id,l.phase,l.generation,l.question_index,l.deadline_us,l.paused,l.pause_remaining_us,l.control_epoch)::text),
+ md5(jsonb_build_array(l.id,l.phase,l.generation,l.question_index,l.deadline_us,l.paused,l.pause_remaining_us,l.control_epoch,l.cinema_wait_us,l.cinema_mode)::text),
  (extract(epoch FROM w.at)*1000000)::bigint,
  EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=l.id AND a.kind IN ('secret','blitz','captain','roulette','noise','geography')),
- (SELECT t.stage FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.geography_timeline t USING(room,card) WHERE a.room=l.id AND a.kind='geography' AND t.ordinary_generation=l.generation)
+ (SELECT t.stage FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.geography_timeline t USING(room,card) WHERE a.room=l.id AND a.kind='geography' AND t.ordinary_generation=l.generation),l.cinema_mode
 FROM locked l CROSS JOIN wall w
 WHERE (l.not_after IS NULL OR l.not_after>w.at) AND w.at<to_timestamp($3::bigint::double precision)
 "#;
@@ -69,9 +69,14 @@ impl Control {
         let remaining:Option<i64>=row.get(6);
         let mut now:i64=row.get(10);
         let geo_stage:Option<&str>=row.get(12);
+        let cinema_wait:Option<i64>=row.get(7);
+        let cinema_mode:Option<&str>=row.get(13);
+        let cinema_active=phase=="question"&&crate::ordinary_clock::cinema_question(&q)&&cinema_wait.is_some()&&matches!(cinema_mode,Some("waiting"|"video"|"frame"));
+        let waiting=cinema_active&&cinema_mode==Some("waiting");
         if !matches!(phase.as_str(),"question"|"result"|"countdown"|"intermission")||!basic(&q)
-            ||row.get::<_,Option<i64>>(7).is_some()||row.get::<_,Option<i64>>(8).is_some()
-            ||if paused{remaining.is_none()||deadline.is_some()}else{deadline.is_none()||remaining.is_some()}{
+            ||cinema_wait.is_some()&&!cinema_active||row.get::<_,Option<i64>>(8).is_some()
+            ||phase=="question"&&q["kind"]=="video"&&!cinema_active
+            ||if paused{remaining.is_none()||deadline.is_some()}else{(!waiting&&deadline.is_none())||waiting&&deadline.is_some()||remaining.is_some()}{
             return Err(Error::LegacyDeck)
         }
         if row.get::<_,bool>(11) && geo_stage.is_none() && action!="next" {return Err(Error::LegacyDeck)}
@@ -119,20 +124,27 @@ impl Control {
             "resume" if !paused=>return Ok(reply(&phase,false)),
             "pause"=>{
                 // Match the live pause resolution: floor to milliseconds.
-                let left=deadline.ok_or(Error::LegacyDeck)?.saturating_sub(now).max(0)/1000*1000;
+                let left=if waiting{cinema_wait}else{deadline}.ok_or(Error::LegacyDeck)?.saturating_sub(now).max(0)/1000*1000;
                 tx.execute(&self.pause,&[&room])?;
                 tx.execute(&self.revision,&[&room,&Some(left)])?;
                 reply(&phase,true)
             }
             "resume"=>{
                 let end=now.checked_add(remaining.ok_or(Error::LegacyDeck)?.max(1000)).ok_or(Error::InvalidInput)?;
-                tx.execute(&self.resume,&[&room,&end])?;
+                if waiting{
+                    tx.execute("UPDATE qwiz_round_stand.rooms SET paused=false,cinema_wait_us=$2 WHERE id=$1::text::uuid",&[&room,&end])?;
+                }else{tx.execute(&self.resume,&[&room,&end])?;}
                 tx.execute(&self.revision,&[&room,&None::<i64>])?;
                 reply(&phase,false)
             }
             "reveal"|"next"=>{
                 if action=="reveal"&&(paused||phase!="question"){return Err(Error::LegacyDeck)}
-                let step=self.transitions.apply(&mut tx,room,&phase,&generation,index,q,now,action=="next")?;
+                let step=if action=="next"&&cinema_active{
+                    // Host Next skips the clip and its result dwell, as on
+                    // the original cinema path. Both transitions are atomic.
+                    if self.transitions.apply(&mut tx,room,"question",&generation,index,q.clone(),now,true)?!=Step::Revealed{return Err(Error::LegacyDeck)}
+                    self.transitions.apply(&mut tx,room,"result",&generation,index,q,now,true)?
+                }else{self.transitions.apply(&mut tx,room,&phase,&generation,index,q,now,action=="next")?};
                 let target=match step{Step::Revealed=>"result",Step::NextQuestion=>"question",Step::RoundStats|Step::Activity=>"intermission",Step::RoundIntro=>"countdown",Step::Finished=>"finished",_=>return Err(Error::LegacyDeck)};
                 if paused{
                     // Transition already installed its deadline; only remove pause.
