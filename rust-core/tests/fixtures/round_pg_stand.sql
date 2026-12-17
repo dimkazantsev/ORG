@@ -748,7 +748,7 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.geography_timeline(
  question_seconds int NOT NULL DEFAULT 30 CHECK(question_seconds BETWEEN 1 AND 7200),
  answer_seconds int NOT NULL DEFAULT 8 CHECK(answer_seconds BETWEEN 1 AND 30),
  modes text[] NOT NULL DEFAULT ARRAY['locate'] CHECK(cardinality(modes)>0),
- stage text NOT NULL DEFAULT 'prepared' CHECK(stage IN ('prepared','intro','playing','stats')),
+ stage text NOT NULL DEFAULT 'prepared' CHECK(stage IN ('prepared','intro','playing','stats','cancelled')),
  ordinary_generation text,
  geo_generation bigint,
  paused_at_us bigint,
@@ -756,7 +756,7 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.geography_timeline(
  PRIMARY KEY(room,card), UNIQUE(geo_room,card), UNIQUE(room,ordinary_generation), UNIQUE(geo_room,geo_generation),
  FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card),
  CHECK((stage='prepared' AND ordinary_generation IS NULL AND geo_generation IS NULL)
-    OR (stage='intro' AND ordinary_generation IS NOT NULL AND geo_generation IS NULL)
+    OR (stage IN ('intro','cancelled') AND ordinary_generation IS NOT NULL AND geo_generation IS NULL)
     OR (stage IN ('playing','stats') AND ordinary_generation IS NOT NULL AND geo_generation>0))
 );
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.geography_timeline_members(
