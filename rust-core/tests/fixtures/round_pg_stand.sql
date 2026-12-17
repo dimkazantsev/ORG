@@ -736,27 +736,32 @@ CREATE OR REPLACE TRIGGER geography_event_trigger AFTER INSERT OR UPDATE OF gene
 ON qwiz_geo_stand.runtime_rooms FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.geography_event_trigger();
 
 
--- Explicit prepared geography card owned by the ordinary clock. The
+-- Explicit prepared geography cards owned by the ordinary clock. The
 -- geography answer engine owns only the current visit, not the timeline.
 -- Disposable stand only; no production migration or automatic import.
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.geography_timeline(
- room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rewind_rooms(room),
+ room uuid NOT NULL REFERENCES qwiz_round_stand.rewind_rooms(room),
  card int NOT NULL,
- geo_room bigint NOT NULL UNIQUE REFERENCES qwiz_geo_stand.rooms(id),
+ geo_room bigint NOT NULL REFERENCES qwiz_geo_stand.rooms(id),
  duration_seconds int NOT NULL CHECK(duration_seconds BETWEEN 5 AND 7200),
  task_count int NOT NULL CHECK(task_count BETWEEN 1 AND 89),
+ question_seconds int NOT NULL DEFAULT 30 CHECK(question_seconds BETWEEN 1 AND 7200),
+ answer_seconds int NOT NULL DEFAULT 8 CHECK(answer_seconds BETWEEN 1 AND 30),
+ modes text[] NOT NULL DEFAULT ARRAY['locate'] CHECK(cardinality(modes)>0),
  stage text NOT NULL DEFAULT 'prepared' CHECK(stage IN ('prepared','intro','playing','stats')),
  ordinary_generation text,
  geo_generation bigint,
+ PRIMARY KEY(room,card), UNIQUE(geo_room,card), UNIQUE(room,ordinary_generation), UNIQUE(geo_room,geo_generation),
  FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card),
  CHECK((stage='prepared' AND ordinary_generation IS NULL AND geo_generation IS NULL)
     OR (stage='intro' AND ordinary_generation IS NOT NULL AND geo_generation IS NULL)
     OR (stage IN ('playing','stats') AND ordinary_generation IS NOT NULL AND geo_generation>0))
 );
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.geography_timeline_members(
- room uuid NOT NULL REFERENCES qwiz_round_stand.geography_timeline(room),
+ room uuid NOT NULL, card int NOT NULL,
  player bigint NOT NULL, team bigint NOT NULL, geo_player bigint NOT NULL,
- PRIMARY KEY(room,player), UNIQUE(room,geo_player),
+ PRIMARY KEY(room,card,player), UNIQUE(room,card,geo_player),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.geography_timeline(room,card),
  FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id),
  FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
 );
