@@ -1368,7 +1368,7 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                 .env_remove(URL).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
             let mut input=child.stdin.take().unwrap();
             let fixture=json!({"ws":format!("ws://{addr}/stand/room-events/ws"),"room":room,"other":run_sid(stamp,9999),
-                "head":latest,"member":tokens[0],"host":tokens[3],"ticket":issued.2["ticket"]});
+                "head":latest,"member":tokens[0],"host":tokens[3],"idle":tokens[2],"ticket":issued.2["ticket"]});
             writeln!(input,"{fixture}").unwrap();input.flush().unwrap();
             let mut output=BufReader::new(child.stdout.take().unwrap()).lines();
             let result=(||->Result<(),String>{
@@ -1376,7 +1376,37 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                     let request:Value=serde_json::from_str(&line.map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
                     let command=request["command"].as_str().ok_or("invalid command")?;
                     if command=="done"{return Ok(())}
+                    let mut status=200;
+                    let mut http_ms=0.0;
                     match command{
+                        "metrics"|"reconnect_metrics"=>{
+                            assert_eq!(request["count"],100);
+                            println!("room WebSocket load: {request}");
+                        },
+                        "load_commit"=>{
+                            let row=db.query_one("SELECT generation,question_index FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap();
+                            let generation:String=row.get(0);let index:i32=row.get(1);
+                            let start=Instant::now();
+                            let reply=rpc_wire(addr,"qwiz_submit_answer",Some(&tokens[1]),&[],json!({"p_room":room,"p_payload":{"index":0,"expected_question_generation":generation,"expected_question_index":index}}));
+                            http_ms=start.elapsed().as_secs_f64()*1000.0;status=reply.0;
+                            assert_eq!(status,200,"{}",reply.2);
+                        },
+                        "listener_recover"=>{
+                            let name=format!("qwiz-room-listen-{}",addr.port());
+                            let pid:i32=db.query_one("SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND application_name=$1",&[&name]).unwrap().get(0);
+                            assert!(db.query_one("SELECT pg_terminate_backend($1)",&[&pid]).unwrap().get::<_,bool>(0));
+                            db.execute("UPDATE qwiz_round_stand.teams SET score=score+1 WHERE room=$1::text::uuid",&[&room]).unwrap();
+                            let start=Instant::now();
+                            loop{
+                                if db.query_one("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND application_name=$1 AND pid<>$2)",&[&name,&pid]).unwrap().get::<_,bool>(0){break}
+                                assert!(start.elapsed()<Duration::from_secs(5),"LISTEN did not reconnect");
+                                std::thread::sleep(Duration::from_millis(20));
+                            }
+                            println!("room WebSocket LISTEN connection replaced after backend termination");
+                        },
+                        "idle_expire"=>{
+                            db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1",&[&roles[2].1]).unwrap();
+                        },
                         "rollback"=>{
                             let mut tx=db.transaction().unwrap();
                             tx.execute("UPDATE qwiz_round_stand.teams SET score=score+1 WHERE room=$1::text::uuid",&[&room]).unwrap();
@@ -1394,7 +1424,7 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                         _=>return Err("unexpected command".into()),
                     }
                     let head:i64=db.query_one("SELECT head FROM qwiz_round_stand.event_heads WHERE room=$1::text::uuid",&[&room]).unwrap().get(0);
-                    writeln!(input,"{}",json!({"head":head,"ok":true})).map_err(|e|e.to_string())?;
+                    writeln!(input,"{}",json!({"head":head,"ok":true,"status":status,"http_ms":http_ms})).map_err(|e|e.to_string())?;
                     input.flush().map_err(|e|e.to_string())?;
                 }
                 Err("client ended before done".into())
@@ -1403,6 +1433,7 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
             if result.is_err(){let _=child.kill();}
             let status=child.wait().unwrap();assert!(status.success());result.unwrap();
             println!("room WebSocket: real authentication, rollback silence, committed fanout, 12 concurrent reconnects, revocation, cursor reset and read-only passed");
+            println!("room WebSocket extended: 100 concurrent connections, HTTP answer during fanout, 100 reconnects, listener recovery and idle expiry passed");
         }
         db.execute("DELETE FROM qwiz_round_stand.clock_next WHERE room=$1::text::uuid",&[&room]).unwrap();
         db.execute("DELETE FROM qwiz_round_stand.clock_rooms WHERE room=$1::text::uuid",&[&room]).unwrap();
@@ -3369,6 +3400,9 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 println!("linked geography pause: frozen player clock, stale revision, denied award and exact resumed deadline passed");
                 let journal=|after:i64|rpc_wire(addr,"qwiz_room_events",Some(&tokens[1]),&[],json!({"p_room":room,"p_after":after}));
                 let mut cursor=journal(0).2["head"].as_i64().unwrap();
+                let host_journal=rpc_wire(addr,"qwiz_room_events",Some(&tokens[3]),&[],json!({"p_room":room,"p_after":cursor}));
+                assert_eq!(host_journal.0,200,"canonical ordinary host must see linked map journal");
+                assert_eq!(host_journal.2["events"],json!([]));
                 for n in 0..if manual_geo||race_geo||noise==Some("geography_finish_play"){1}else{2}{
                     let snap=geo(1);
                     let id=format!("{:032x}",700+n);
