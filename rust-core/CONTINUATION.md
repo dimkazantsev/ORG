@@ -1,3 +1,21 @@
+# Current checkpoint: shared Blitz bonus verified; native timer optimization
+
+Resumed actual PR #276 head 23492c6179f1756fbc1e3bfc992578202198efea, which was newer than the previous written checkpoint 4d659688. Inspected its changes and completed CI rather than repeating prior work.
+
+## Verified
+- 4d659688: PR QA 49991469071 passed both jobs, including atomic Blitz settlement, rollback and finale. Job 154096037973 confirms 19 HTTP/PG and one clock test.
+- 5de742dad4ca8dbe0a1e5747c34943e3f0955820 and 23492c6179f1756fbc1e3bfc992578202198efea were already present on resume. Shared durable bonus ballot and receipt authority for Blitz and Secret Code, common Tally/Resolve/Apply, frozen winner roster, actual bonus winner rather than ranking position for sabotage target, 60-second default, early completion. Existing integrated timeline test adds headstart and time fog, with next ordinary round receipt/effects. Push QA 49992296356 passed both jobs; job 154098771044 logs 19 HTTP/PG and one clock test, including extended Blitz scenario. No repeat of these changes. Prior wake benchmark same job: shared p50=122 us p95=139 us, effective p50=1743 us p95=1759 us. Existing shared bonus manual Next while ballot incomplete still parks; this differs from live moderator override. Remaining Blitz bonus combinations and production option/media parity not confirmed.
+
+## Implemented, verification pending
+- aaec86cde9c67b755d694172fdbbc8713fab8263: native wake computation uses a single generation-scoped roster/eligible/answered aggregate, with covering range indexes for visit membership and answer lookups. Preserve old SQL as disposable comparison oracle. Existing hundred-member benchmark now alternates shared, old and new paths (100 warm samples each) and tests legacy cut fallback, empty electorate and closed visit. New eligibility/cut-change notification trigger wakes only active native fog visits; worker refuses attachment if trigger absent/disabled. Existing real HTTP timed-effect test now checks notification and no phase change when eligible member is disabled/restored under room lock. No browser polling. All eligibility writers must hold room lock; production writers not ported yet. New measurements and CI pending at checkpoint; no claimed acceleration. No changes to HTML/CSS/JS, assets or live schema. No screenshots/device test.
+
+## Resume here
+1. Verify CI on latest head and logs for NATIVE_WAKE_COMPARE, differential results and eligibility notifications. Compare old/new measured p95 in same run; if regression, revise query with actual EXPLAIN ANALYZE. Do not repeat verified Blitz bonuses or settlement. Test autonomous reveal after final ordinary eligibility change and concurrent eligibility writer/worker. Ensure no extra query cost in non-fog rooms.
+2. Complete Blitz bonus manual Next parity (explicit host bypass only), remaining shared effects/target/tie/timeout tests; per-player round statistics, achievements, option/media parity, one-visit guard until generation-capable client. Unify arcade dispatch to remove failed Blitz lookup on other modes.
+3. Continue durable Captain Duel, Tug/Noise, Roulette and remaining mini-games; multi-card, Secret Code pause/Finish, import, lobby/media, client/WebSocket. Whole-game parity, real-device screenshots, sustained 100-client load, Rust hosting and production publication remain open. Draft PR #276 unmerged; do not claim production release.
+
+---
+
 # Current checkpoint: Blitz projection, automatic launch and atomic settlement
 
 Resumed actual PR #276 head 05c011c94ef077ffb2adef29fd7f147f0f3b3dd5, matching latest available continuation. PR QA 49988701268 passed both jobs; job 154087026397 confirms 17 HTTP/PG tests and one ordinary clock test, including the previous Blitz voting/captain scenario. No repeat of completed vote authority.
