@@ -89,6 +89,22 @@ try{
   await nextLine();
   reopened.forEach(s=>s.ws.close());
   await Promise.all(reopened.map(async s=>assert(Number.isInteger((await s.next()).close))));
+  // The host, screen and replay sockets occupy three permits. Fill the
+  // remaining 125 with authorized sockets and check rejection of the 129th.
+  const capacity=Array.from({length:125},()=>open(member,recovered.head));
+  await Promise.all(capacity.map(async s=>assert.equal((await page(s)).next,recovered.head)));
+  const excess=open(member,recovered.head);
+  assert.equal((await excess.next()).close,1006);
+  capacity[0].ws.close();
+  assert(Number.isInteger((await capacity[0].next()).close));
+  // A released permit must admit a new connection, not leak until restart.
+  const replacement=open(member,recovered.head);
+  assert.equal((await page(replacement)).next,recovered.head);
+  replacement.ws.close();
+  for(const s of capacity.slice(1))s.ws.close();
+  await Promise.all([replacement,...capacity.slice(1)].map(async s=>assert(Number.isInteger((await s.next()).close))));
+  console.log(JSON.stringify({command:'capacity_pass',count:128}));
+  await nextLine();
   const idle=open({kind:'member',token:fixture.idle},recovered.head);
   await page(idle);
   const expired=await command('idle_expire');
