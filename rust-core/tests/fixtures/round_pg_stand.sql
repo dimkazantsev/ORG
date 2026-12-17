@@ -797,3 +797,116 @@ CREATE OR REPLACE FUNCTION qwiz_round_stand.timeline_wake_us(
     AND f.advanced_us IS NOT NULL
  ),p_deadline) ELSE qwiz_round_stand.native_wake_us(p_room,p_index,p_generation,p_deadline,p_phase) END
 $fixture$;
+
+
+-- Transaction-local dirty set. Only the deferred trigger takes the journal
+-- head lock, once per room/source/transaction, after gameplay locks. Rows
+-- disappear before commit; a rollback cannot publish a dirty marker.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.event_dirty(
+ tx bigint NOT NULL,room uuid NOT NULL,source text NOT NULL CHECK(source IN ('ordinary','geography')),
+ PRIMARY KEY(tx,room,source)
+);
+CREATE OR REPLACE FUNCTION qwiz_round_stand.mark_room_dirty(p_room uuid,p_source text)
+RETURNS void LANGUAGE sql SET search_path='' AS $events$
+ INSERT INTO qwiz_round_stand.event_dirty VALUES(pg_catalog.txid_current(),p_room,p_source)
+ ON CONFLICT DO NOTHING
+$events$;
+CREATE OR REPLACE FUNCTION qwiz_round_stand.flush_room_dirty()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $events$
+BEGIN
+ DELETE FROM qwiz_round_stand.event_dirty WHERE (tx,room,source)=(NEW.tx,NEW.room,NEW.source);
+ IF FOUND THEN PERFORM qwiz_round_stand.emit_room_event(NEW.room,NEW.source); END IF;
+ RETURN NULL;
+END
+$events$;
+DROP TRIGGER IF EXISTS flush_room_dirty ON qwiz_round_stand.event_dirty;
+CREATE CONSTRAINT TRIGGER flush_room_dirty AFTER INSERT ON qwiz_round_stand.event_dirty
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.flush_room_dirty();
+
+-- Existing phase invalidations share the dirty set with answers and votes.
+CREATE OR REPLACE FUNCTION qwiz_round_stand.ordinary_event_trigger()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $events$
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF (OLD.phase,OLD.generation,OLD.question_index,OLD.paused,OLD.deadline_us) IS NOT DISTINCT FROM
+     (NEW.phase,NEW.generation,NEW.question_index,NEW.paused,NEW.deadline_us) THEN RETURN NULL; END IF;
+ END IF;
+ PERFORM qwiz_round_stand.mark_room_dirty(NEW.id,'ordinary');
+ RETURN NULL;
+END
+$events$;
+CREATE OR REPLACE FUNCTION qwiz_round_stand.geography_event_trigger()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $events$
+DECLARE u uuid;
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF (OLD.generation,OLD.phase,OLD.paused,OLD.deadline_us) IS NOT DISTINCT FROM
+     (NEW.generation,NEW.phase,NEW.paused,NEW.deadline_us) THEN RETURN NULL; END IF;
+ END IF;
+ SELECT public_id INTO u FROM qwiz_geo_stand.room_alias WHERE room=NEW.id;
+ IF u IS NOT NULL THEN PERFORM qwiz_round_stand.mark_room_dirty(u,'geography'); END IF;
+ RETURN NULL;
+END
+$events$;
+
+CREATE OR REPLACE FUNCTION qwiz_round_stand.gameplay_event_trigger()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $events$
+DECLARE u uuid;
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF OLD IS NOT DISTINCT FROM NEW THEN RETURN NULL; END IF;
+ END IF;
+ IF TG_OP='DELETE' THEN u:=OLD.room; ELSE u:=NEW.room; END IF;
+ PERFORM qwiz_round_stand.mark_room_dirty(u,'ordinary');
+ RETURN NULL;
+END
+$events$;
+DO $events$
+DECLARE t text;
+BEGIN
+ FOREACH t IN ARRAY ARRAY['answers','secret_answers','secret_ballots','blitz_votes','blitz_decisions',
+  'captain_boards','roulette_members','teams','ordinary_activity','ordinary_round_results','geography_timeline']
+ LOOP
+  EXECUTE pg_catalog.format('CREATE OR REPLACE TRIGGER gameplay_event AFTER INSERT OR UPDATE OR DELETE ON qwiz_round_stand.%I FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.gameplay_event_trigger()',t);
+ END LOOP;
+END
+$events$;
+CREATE OR REPLACE FUNCTION qwiz_round_stand.noise_event_trigger()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $events$
+DECLARE u uuid;
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF OLD IS NOT DISTINCT FROM NEW THEN RETURN NULL; END IF;
+ END IF;
+ SELECT room INTO u FROM qwiz_round_stand.noise_attempts WHERE id=NEW.attempt;
+ IF u IS NOT NULL THEN PERFORM qwiz_round_stand.mark_room_dirty(u,'ordinary'); END IF;
+ RETURN NULL;
+END
+$events$;
+CREATE OR REPLACE TRIGGER noise_event AFTER INSERT OR UPDATE ON qwiz_round_stand.noise_results
+FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.noise_event_trigger();
+
+CREATE OR REPLACE FUNCTION qwiz_round_stand.geo_gameplay_event_trigger()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $events$
+DECLARE u uuid;
+BEGIN
+ SELECT public_id INTO u FROM qwiz_geo_stand.room_alias WHERE room=NEW.room;
+ IF u IS NOT NULL THEN PERFORM qwiz_round_stand.mark_room_dirty(u,'geography'); END IF;
+ RETURN NULL;
+END
+$events$;
+CREATE OR REPLACE TRIGGER geo_gameplay_event AFTER INSERT ON qwiz_geo_stand.receipts
+FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.geo_gameplay_event_trigger();
+CREATE OR REPLACE FUNCTION qwiz_round_stand.geo_linked_room_event_trigger()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $events$
+DECLARE u uuid;
+BEGIN
+ IF (OLD.card,OLD.generation,OLD.accepting,OLD.paused,OLD.deadline_us) IS NOT DISTINCT FROM
+    (NEW.card,NEW.generation,NEW.accepting,NEW.paused,NEW.deadline_us) THEN RETURN NULL; END IF;
+ SELECT room INTO u FROM qwiz_round_stand.geography_timeline WHERE geo_room=NEW.id LIMIT 1;
+ IF u IS NOT NULL THEN PERFORM qwiz_round_stand.mark_room_dirty(u,'geography'); END IF;
+ RETURN NULL;
+END
+$events$;
+CREATE OR REPLACE TRIGGER geo_linked_room_event AFTER UPDATE OF card,generation,accepting,paused,deadline_us ON qwiz_geo_stand.rooms
+FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.geo_linked_room_event_trigger();
