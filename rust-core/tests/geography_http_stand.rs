@@ -1373,7 +1373,7 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
             writeln!(input,"{fixture}").unwrap();input.flush().unwrap();
             let mut output=BufReader::new(child.stdout.take().unwrap()).lines();
             let mut blocker=config().connect(postgres::NoTls).unwrap();
-            let mut held=None;
+            let mut held=false;
             let readers=format!("qwiz-room-read-{}",addr.port());
             let mut blocked_reads:Vec<(i32,String)>=Vec::new();
             let result=(||->Result<(),String>{
@@ -1385,9 +1385,9 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                     let mut http_ms=0.0;
                     match command{
                         "read_lock"=>{
-                            let mut tx=blocker.transaction().unwrap();
-                            tx.batch_execute("LOCK TABLE qwiz_round_stand.room_events IN ACCESS EXCLUSIVE MODE").unwrap();
-                            held=Some(tx);
+                            assert!(!held);
+                            blocker.batch_execute("BEGIN; LOCK TABLE qwiz_round_stand.room_events IN ACCESS EXCLUSIVE MODE").unwrap();
+                            held=true;
                         },
                         "read_blocked"=>{
                             let start=Instant::now();
@@ -1402,7 +1402,7 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                             // Allow EOF processing on the separate async server,
                             // then let the two already-started SQL reads finish.
                             std::thread::sleep(Duration::from_millis(300));
-                            held.take().unwrap().commit().unwrap();
+                            assert!(held);blocker.batch_execute("COMMIT").unwrap();held=false;
                             let start=Instant::now();
                             loop{
                                 let idle:i64=db.query_one("SELECT count(*) FROM pg_stat_activity WHERE application_name=$1 AND state='idle'",&[&readers]).unwrap().get(0);
@@ -1497,6 +1497,7 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                 }
                 Err("client ended before done".into())
             })();
+            if held{let _=blocker.batch_execute("ROLLBACK");}
             drop(input);
             if result.is_err(){let _=child.kill();}
             let status=child.wait().unwrap();assert!(status.success());result.unwrap();
