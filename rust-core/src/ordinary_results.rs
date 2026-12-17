@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 const CARD: &str = r#"
 SELECT c.card,c.first_index,c.last_index,c.stats_seconds,d.total,
  n.kind,n.first_index,n.lead_seconds,n.card,
- EXISTS(SELECT FROM qwiz_round_stand.ordinary_round_results rr WHERE rr.room=c.room AND rr.card=c.card)
+ EXISTS(SELECT FROM qwiz_round_stand.ordinary_round_results rr WHERE rr.room=c.room AND rr.card=c.card),c.kind
 FROM qwiz_round_stand.ordinary_cards c
 JOIN qwiz_round_stand.rewind_rooms w ON w.room=c.room AND w.external_effects_absent
 JOIN qwiz_round_stand.display d ON d.room=c.room
@@ -26,7 +26,7 @@ FOR SHARE OF c,n,w,d,q
 
 const ACTIVE: &str = r#"
 SELECT a.card,c.first_index,c.last_index,c.stats_seconds,d.total,
- n.kind,n.first_index,n.lead_seconds,n.card,true
+ n.kind,n.first_index,n.lead_seconds,n.card,true,c.kind
 FROM qwiz_round_stand.ordinary_activity a
 JOIN qwiz_round_stand.ordinary_cards c ON (c.room,c.card,c.kind)=(a.room,a.card,a.kind)
 JOIN qwiz_round_stand.ordinary_cards n ON n.room=c.room AND n.card=c.card+1
@@ -46,6 +46,7 @@ SELECT EXISTS(
  WHERE w.room=$1::text::uuid AND w.external_effects_absent AND q.question=$3
  AND $2>=0 AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=w.room AND c.kind='round' AND q.question->'round_index'=to_jsonb(c.card) AND $2 BETWEEN c.first_index AND c.last_index)
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=w.room AND a.question_index>$2)
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=w.room AND a.kind='secret')
  AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=w.room AND c.kind='finale')
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=w.room
   AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
@@ -154,6 +155,7 @@ WHERE t.room=$1::text::uuid ORDER BY td.name,td.position
 "#;
 pub(crate) struct Boundary {
  card:Statement,active:Statement,question:Statement,players:Statement,teams:Statement,metrics:Statement,
+ secret:crate::secret_pg_stand::Lifecycle,
  finish_allowed:Statement,close_run:Statement,clear_activity:Statement,set_activity:Statement,activate:Statement,
  round_save:Statement,final_save:Statement,stats:Statement,countdown:Statement,finish:Statement,
 }
@@ -161,6 +163,7 @@ impl Boundary {
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{
   Ok(Self{
    card:db.prepare(CARD)?,active:db.prepare(ACTIVE)?,question:db.prepare(QUESTION)?,
+   secret:crate::secret_pg_stand::Lifecycle::attach(db)?,
    finish_allowed:db.prepare(FINISH_ALLOWED)?,
    close_run:db.prepare("UPDATE qwiz_round_stand.ordinary_runs v SET closed_us=greatest(v.started_us,least($3,coalesce(r.deadline_us,$3))) FROM qwiz_round_stand.rooms r WHERE r.id=v.room AND v.room=$1::text::uuid AND v.question_index=$2 AND v.closed_us IS NULL")?,
    clear_activity:db.prepare("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid")?,
@@ -217,6 +220,9 @@ impl Boundary {
    (c,false)
   }};
   let card:i32=c.get(0);let total:i32=c.get(4);
+  if passive && c.get::<_,&str>(10)=="secret" {
+   if let Some(step)=self.secret.advance(tx,room,card,now)? {return Ok(step)}
+  }
   let next_kind:&str=c.get(5);
   let next_index:Option<i32>=c.get(6);
   let next_card:i32=c.get(8);
@@ -227,7 +233,7 @@ impl Boundary {
    let q:Value=row.get(0);
    if !basic(&q)||q["round_index"].as_i64()!=Some(i64::from(next_card)){return Ok(Step::Parked)}
    Some((i,q))
-  }else if (next_kind=="finale"&&index.checked_add(1)==Some(total))||passive_seconds(next_kind).is_some(){None}
+  }else if (next_kind=="finale"&&index.checked_add(1)==Some(total))||passive_seconds(next_kind).is_some()||next_kind=="secret"{None}
   else{return Ok(Step::Parked)};
   if !passive && (phase=="intermission") != c.get::<_,bool>(9){return Ok(Step::Parked)}
   if phase=="result"{
@@ -238,6 +244,12 @@ impl Boundary {
    tx.execute(&self.round_save,&[&room,&card,&payload,&metrics])?;
    tx.execute(&self.stats,&[&room,&(now+i64::from(duration)*1_000_000)])?;
    return Ok(Step::RoundStats)
+  }
+  if next_kind=="secret" {
+   if !self.secret.enter(tx,room,next_card)? {return Ok(Step::Parked)}
+   tx.execute(&self.set_activity,&[&room,&next_card,&next_kind])?;
+   tx.execute(&self.activate,&[&room,&(now+10_000_000)])?;
+   return Ok(Step::Activity)
   }
   if let Some(duration)=passive_seconds(next_kind){
    tx.execute(&self.set_activity,&[&room,&next_card,&next_kind])?;
