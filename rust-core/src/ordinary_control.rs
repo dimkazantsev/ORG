@@ -18,7 +18,8 @@ SELECT l.phase,l.generation,l.question_index,l.paused,l.deadline_us,l.question,l
  l.cinema_wait_us,l.flag_unlock_us,
  md5(jsonb_build_array(l.id,l.phase,l.generation,l.question_index,l.deadline_us,l.paused,l.pause_remaining_us,l.control_epoch)::text),
  (extract(epoch FROM w.at)*1000000)::bigint,
- EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=l.id AND a.kind IN ('secret','blitz','captain','roulette','noise','geography'))
+ EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=l.id AND a.kind IN ('secret','blitz','captain','roulette','noise')),
+ (SELECT t.stage FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.geography_timeline t USING(room,card) WHERE a.room=l.id AND a.kind='geography' AND t.ordinary_generation=l.generation)
 FROM locked l CROSS JOIN wall w
 WHERE (l.not_after IS NULL OR l.not_after>w.at) AND w.at<to_timestamp($3::bigint::double precision)
 "#;
@@ -29,6 +30,7 @@ pub(crate) struct Control {
     by_code:Statement, by_id:Statement, lock:Statement,
     pause:Statement,resume:Statement,revision:Statement,transitions:Transitions,
     rewind:crate::ordinary_rewind::Rewind,
+    geo_lock:Statement,geo_pause:Statement,geo_resume:Statement,geo_shift:Statement,geo_mark:Statement,
 }
 impl Control {
     pub(crate) fn attach(db:&mut Client)->Result<Option<Self>,Error>{
@@ -40,6 +42,15 @@ impl Control {
             lock:db.prepare(LOCK)?,pause:db.prepare(PAUSE)?,resume:db.prepare(RESUME)?,
             revision:db.prepare(REVISION)?,transitions:Transitions::attach(db)?,
             rewind:crate::ordinary_rewind::Rewind::attach(db)?,
+            geo_lock:db.prepare(r#"SELECT t.geo_room,t.card,t.geo_generation,t.paused_at_us,g.paused,g.deadline_us,g.pause_remaining_ms
+             FROM qwiz_round_stand.geography_timeline t
+             JOIN qwiz_geo_stand.rooms g ON (g.id,g.card,g.generation)=(t.geo_room,t.card,t.geo_generation)
+             WHERE t.room=$1::text::uuid AND t.ordinary_generation=$2 AND t.stage='playing' AND g.accepting
+             FOR UPDATE OF t,g"#)?,
+            geo_pause:db.prepare("UPDATE qwiz_geo_stand.rooms SET paused=true,pause_remaining_ms=$2 WHERE id=$1 AND NOT paused")?,
+            geo_resume:db.prepare("UPDATE qwiz_geo_stand.rooms SET paused=false,deadline_us=$2,pause_remaining_ms=NULL WHERE id=$1 AND paused")?,
+            geo_shift:db.prepare("UPDATE qwiz_geo_stand.runs SET updated_us=updated_us+$4 WHERE (room,card,generation)=($1,$2,$3) AND current_index<jsonb_array_length(deck)")?,
+            geo_mark:db.prepare("UPDATE qwiz_round_stand.geography_timeline SET paused_at_us=$3 WHERE (room,card)=($1::text::uuid,$2) AND stage='playing'")?,
         }))
     }
     pub(crate) fn owns(&self,db:&mut Client,selector:&str,by_id:bool)->Result<bool,Error>{
@@ -56,13 +67,41 @@ impl Control {
         let deadline:Option<i64>=row.get(4);
         let q:Value=row.get(5);
         let remaining:Option<i64>=row.get(6);
-        let now:i64=row.get(10);
+        let mut now:i64=row.get(10);
+        let geo_stage:Option<&str>=row.get(12);
         if !matches!(phase.as_str(),"question"|"result"|"countdown"|"intermission")||!basic(&q)
             ||row.get::<_,Option<i64>>(7).is_some()||row.get::<_,Option<i64>>(8).is_some()
             ||if paused{remaining.is_none()||deadline.is_some()}else{deadline.is_none()||remaining.is_some()}{
             return Err(Error::LegacyDeck)
         }
         if row.get::<_,bool>(11) && action!="next" {return Err(Error::LegacyDeck)}
+        if geo_stage.is_some()&&!matches!(action,"pause"|"resume"|"next"){return Err(Error::LegacyDeck)}
+        // The ordinary lock precedes the geo lock. A fresh wall clock after
+        // waiting for in-flight answers prevents their time from being lost.
+        if geo_stage==Some("playing")&&matches!((action,paused),("pause",false)|("resume",true)|("next",true)){
+            let g=tx.query_opt(&self.geo_lock,&[&room,&generation])?.ok_or(Error::LegacyDeck)?;
+            now=tx.query_one("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint",&[])?.get(0);
+            let geo:i64=g.get(0);let card:i32=g.get(1);let visit:i64=g.get(2);
+            let paused_at:Option<i64>=g.get(3);
+            if g.get::<_,bool>(4)!=paused{return Err(Error::Conflict)}
+            if action=="pause"{
+                let old=deadline.ok_or(Error::LegacyDeck)?;
+                if paused_at.is_some()||g.get::<_,i64>(5)!=old||g.get::<_,Option<i64>>(6).is_some(){return Err(Error::Conflict)}
+                let ms=old.saturating_sub(now).max(0)/1000;
+                if tx.execute(&self.geo_pause,&[&geo,&ms])?!=1||tx.execute(&self.geo_mark,&[&room,&card,&Some(now)])?!=1{return Err(Error::Conflict)}
+            }else{
+                let at=paused_at.ok_or(Error::Conflict)?;
+                let left=remaining.ok_or(Error::LegacyDeck)?;
+                if g.get::<_,Option<i64>>(6)!=Some(left/1000){return Err(Error::Conflict)}
+                let shift=now.saturating_sub(at).max(0);
+                let end=now.checked_add(left.max(1000)).ok_or(Error::InvalidInput)?;
+                tx.execute(&self.geo_shift,&[&geo,&card,&visit,&shift])?;
+                if tx.execute(&self.geo_resume,&[&geo,&end])?!=1||tx.execute(&self.geo_mark,&[&room,&card,&None::<i64>])?!=1{return Err(Error::Conflict)}
+                // Next can skip a question without leaving the visit. Install
+                // the resumed deadline before invoking the shared transition.
+                if action=="next"{tx.execute(&self.resume,&[&room,&end])?;}
+            }
+        }
         let reply=|phase:&str,paused:bool|json!({"phase":phase,"paused":paused});
         let result=match action{
             "finish"=>{
