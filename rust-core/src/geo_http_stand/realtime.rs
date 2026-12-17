@@ -119,33 +119,66 @@ pub(super) async fn upgrade(State(g):State<Gate>,uri:Uri,headers:HeaderMap,ws:We
 async fn close(socket:&mut WebSocket,code:u16,reason:&'static str){
     let _=timeout(SEND,socket.send(Message::Close(Some(CloseFrame{code,reason:reason.into()})))).await;
 }
-async fn refresh(g:&Gate,socket:&mut WebSocket,credential:&Credential,room:&str,cursor:&mut i64,initial:bool)->Result<(),Problem>{
+enum RefreshError{Problem(Problem),Disconnected,Stopping,ReadOnly}
+impl From<Problem> for RefreshError{fn from(p:Problem)->Self{Self::Problem(p)}}
+
+// Do not leave disconnected sockets waiting for a DB permit. Dropping this
+// future also drops the queued job's reply receiver; workers skip unstarted
+// cancelled jobs. Already-running read-only SQL remains bounded by DB timeout.
+async fn read_page(g:&Gate,socket:&mut WebSocket,credential:&Credential,room:&str,cursor:i64,
+    stop:&mut watch::Receiver<bool>,pong:&mut Instant)->Result<serde_json::Value,RefreshError>{
+    let (call,identity)=credential.call(room,cursor);
+    let read=async{
+        let _permit=g.realtime.reads.acquire().await.map_err(|_|Problem::Busy)?;
+        enqueue_on(&g.event_queue,call,identity).await.map(|reply|reply.value)
+    };
+    tokio::pin!(read);
+    loop{
+        if stopped(stop){return Err(RefreshError::Stopping)}
+        tokio::select!{
+            biased;
+            _=stop.changed()=>return Err(RefreshError::Stopping),
+            inbound=socket.recv()=>match inbound{
+                Some(Ok(Message::Pong(p))) if p.as_ref()==b"qwiz"=>*pong=Instant::now(),
+                Some(Ok(Message::Ping(_)|Message::Pong(_)))=>{},
+                Some(Ok(Message::Close(_)))|None|Some(Err(_))=>return Err(RefreshError::Disconnected),
+                _=>return Err(RefreshError::ReadOnly),
+            },
+            page=&mut read=>return page.map_err(Into::into),
+        }
+    }
+}
+async fn refresh(g:&Gate,socket:&mut WebSocket,credential:&Credential,room:&str,cursor:&mut i64,initial:bool,
+    stop:&mut watch::Receiver<bool>,pong:&mut Instant)->Result<(),RefreshError>{
     for index in 0..8{
-        let (call,identity)=credential.call(room,*cursor);
-        // Fair asynchronous admission, release before writing to the socket.
-        // A slow client must never hold a DB permit while sending a frame.
-        let page={
-            let _permit=g.realtime.reads.acquire().await.map_err(|_|Problem::Busy)?;
-            enqueue_on(&g.event_queue,call,identity).await?.value
-        };
+        // Fair async admission; the permit is released before socket writes.
+        let page=read_page(g,socket,credential,room,*cursor,stop,pong).await?;
         let next=page["next"].as_i64().filter(|v|(0..=MAX_CURSOR).contains(v)).ok_or(Problem::Database)?;
         let more=page["more"].as_bool().ok_or(Problem::Database)?;
         let reset=page["reset"].as_bool().ok_or(Problem::Database)?;
         if (initial&&index==0)||reset||next!=*cursor{
-            timeout(SEND,socket.send(Message::Text(page.to_string().into()))).await
-                .map_err(|_|Problem::Busy)?.map_err(|_|Problem::Busy)?;
+            tokio::select!{
+                _=stop.changed()=>return Err(RefreshError::Stopping),
+                sent=timeout(SEND,socket.send(Message::Text(page.to_string().into())))=>{
+                    sent.map_err(|_|Problem::Busy)?.map_err(|_|Problem::Busy)?;
+                }
+            }
         }
         *cursor=next;
         if !more{return Ok(())}
     }
     // Bounded replay; a continuously advancing or slow connection reconnects
     // from its last received cursor rather than accumulating a write queue.
-    Err(Problem::Busy)
+    Err(Problem::Busy.into())
 }
-async fn send_pages(g:&Gate,socket:&mut WebSocket,credential:&Credential,room:&str,cursor:&mut i64,initial:bool)->bool{
-    match timeout(REFRESH,refresh(g,socket,credential,room,cursor,initial)).await{
+async fn send_pages(g:&Gate,socket:&mut WebSocket,credential:&Credential,room:&str,cursor:&mut i64,initial:bool,
+    stop:&mut watch::Receiver<bool>,pong:&mut Instant)->bool{
+    match timeout(REFRESH,refresh(g,socket,credential,room,cursor,initial,stop,pong)).await{
         Ok(Ok(()))=>true,
-        Ok(Err(Problem::Denied|Problem::Token))=>{close(socket,1008,"unauthorized").await;false},
+        Ok(Err(RefreshError::Disconnected))=>false,
+        Ok(Err(RefreshError::Stopping))=>{close(socket,1001,"server stopping").await;false},
+        Ok(Err(RefreshError::ReadOnly))=>{close(socket,1008,"read only").await;false},
+        Ok(Err(RefreshError::Problem(Problem::Denied|Problem::Token)))=>{close(socket,1008,"unauthorized").await;false},
         _=>{close(socket,1013,"resync required").await;false},
     }
 }
@@ -171,10 +204,10 @@ async fn serve(g:Gate,mut socket:WebSocket){
     };
     let Some(credential)=credential else{close(&mut socket,1008,"unauthorized").await;return};
     let room=sub.room;let mut cursor=sub.after;
-    if !send_pages(&g,&mut socket,&credential,&room,&mut cursor,true).await{return}
+    let mut pong=Instant::now();
+    if !send_pages(&g,&mut socket,&credential,&room,&mut cursor,true,&mut stop,&mut pong).await{return}
     let mut heartbeat=interval_at(tokio::time::Instant::now()+HEARTBEAT,HEARTBEAT);
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut pong=Instant::now();
     loop{
         if stopped(&stop){close(&mut socket,1001,"server stopping").await;return}
         tokio::select!{
@@ -189,7 +222,7 @@ async fn serve(g:Gate,mut socket:WebSocket){
                 if pong.elapsed()>HEARTBEAT*2+Duration::from_secs(5){close(&mut socket,1001,"heartbeat timeout").await;return}
                 // Recheck access even when the room is idle; also covers a
                 // lost notification or disconnected LISTEN session.
-                if !send_pages(&g,&mut socket,&credential,&room,&mut cursor,false).await{return}
+                if !send_pages(&g,&mut socket,&credential,&room,&mut cursor,false,&mut stop,&mut pong).await{return}
                 if !matches!(timeout(SEND,socket.send(Message::Ping(Vec::from(&b"qwiz"[..]).into()))).await,Ok(Ok(()))){return}
             },
             event=hints.recv()=>{
@@ -207,7 +240,7 @@ async fn serve(g:Gate,mut socket:WebSocket){
                         _=>break,
                     }
                 }
-                if !send_pages(&g,&mut socket,&credential,&room,&mut cursor,false).await{return}
+                if !send_pages(&g,&mut socket,&credential,&room,&mut cursor,false,&mut stop,&mut pong).await{return}
             },
         }
     }
