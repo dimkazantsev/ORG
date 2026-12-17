@@ -81,3 +81,76 @@ export async function browserRoomEvents(fixture){
   };
  }catch(error){await browser?.close();await new Promise(resolve=>server.close(resolve));throw error}
 }
+
+ 
+// Real same-origin popup with the actual workspace projection function.
+// Only the unrelated legacy channel and screen rendering are stubbed.
+export async function projectorPopup(fixture){
+ const {readFile}=await import('node:fs/promises');
+ const script=await readFile(new URL('../../next/room-read.js',import.meta.url),'utf8');
+ const workspace=await readFile(new URL('../../next/workspace.js',import.meta.url),'utf8');
+ const begin=workspace.indexOf('let audienceWindow=null,stopAudienceRealtime=null;');
+ const end=workspace.indexOf('let copyRoomTimer=',begin);
+ assert(begin>=0&&end>begin);
+ const presenter=await readFile(new URL('../../next/presenter.js',import.meta.url),'utf8');
+ const start=presenter.indexOf('function subscribe(){');
+ const finish=presenter.indexOf('async function init(){',start);
+ assert(start>=0&&finish>start);
+ let issued=0;
+ const upstream=new URL(fixture.ws);upstream.protocol='http:';upstream.pathname='/rest/v1/rpc/qwiz_room_projector_ticket';
+ const server=createServer(async(req,res)=>{
+  try{
+   if(req.method==='POST'&&req.url==='/ticket'){
+    let body='';for await(const chunk of req){body+=chunk;if(body.length>2048)throw Error('body limit')}
+    const upstreamReply=await fetch(upstream,{method:'POST',headers:{authorization:'Bearer '+fixture.host,'content-type':'application/json'},body});
+    if(upstreamReply.ok)issued++;
+    res.writeHead(upstreamReply.status,{'content-type':'application/json','cache-control':'no-store'}).end(await upstreamReply.text());return;
+   }
+   if(req.url==='/room-read.js')return res.writeHead(200,{'content-type':'text/javascript'}).end(script);
+   if(req.url==='/host.js')return res.writeHead(200,{'content-type':'text/javascript'}).end(workspace.slice(begin,end));
+   if(req.url==='/presenter.js')return res.writeHead(200,{'content-type':'text/javascript'}).end(presenter.slice(start,finish));
+   const code='ABCD1234';
+   const configuration=JSON.stringify({enabled:true,nativeRpc:true,endpoint:fixture.ws});
+   if(req.url?.startsWith('/presenter.html')){
+    res.writeHead(200,{'content-type':'text/html'}).end('<!doctype html><script src="/room-read.js"></script><script>window.QwizRustRealtime='+configuration+';let room="'+code+'";let count=0,legacy=0;const ctx={client:{channel(code){legacy++;return {topic:"realtime:"+code,on(){return this},subscribe(){return this}}},removeChannel(){return Promise.resolve()}}};function scheduleProjectionRefresh(){count++}</script><script src="/presenter.js"></script><script>subscribe()</script>');return;
+   }
+   res.writeHead(200,{'content-type':'text/html'}).end('<!doctype html><script src="/room-read.js"></script><script>window.QwizRustRealtime='+configuration+';const state={roomCode:"'+code+'",room:{room_id:'+JSON.stringify(fixture.room)+'},db:{}};async function rpc(name,args){if(name!=="qwiz_room_projector_ticket")throw Error("unexpected rpc");const r=await fetch("/ticket",{method:"POST",body:JSON.stringify(args)});if(!r.ok)throw Error("ticket denied");return r.json()} function msg(){throw Error("popup failed")}</script><script src="/host.js"></script><button onclick="projection()">open</button>');
+  }catch{if(!res.headersSent)res.writeHead(502);res.end()}
+ });
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ let browser;
+ try{
+  browser=await chromium.launch({headless:true,timeout:15000});
+  const context=await browser.newContext();
+  const host=await context.newPage();
+  const base='http://127.0.0.1:'+server.address().port;
+  await host.goto(base);
+  const popupEvent=host.waitForEvent('popup');
+  await host.locator('button').click();
+  const popup=await popupEvent;
+  await popup.waitForFunction(()=>count>=2,null,{timeout:10000});
+  assert.equal(issued,1);
+  assert(await popup.evaluate(()=>opener===null&&location.hash===''&&location.search==='?room=ABCD1234'&&localStorage.length===0&&sessionStorage.length===0&&legacy===0));
+  const sibling=await context.newPage();await sibling.goto(base);
+  // An unrelated same-origin page can send a connect message to the host
+  // only through a different WindowProxy. It must not be accepted.
+  const denied=await host.evaluate(async()=>{
+   const frame=document.createElement('iframe');frame.src='about:blank';document.body.append(frame);
+   const ch=new MessageChannel();let response=false;ch.port1.onmessage=()=>response=true;
+   window.dispatchEvent(new MessageEvent('message',{origin:location.origin,source:frame.contentWindow,data:{type:'qwiz-projector-connect',code:state.roomCode},ports:[ch.port2]}));
+   await new Promise(r=>setTimeout(r,100));ch.port1.close();ch.port2.close();frame.remove();return !response;
+  });
+  assert(denied);assert.equal(issued,1);await sibling.close();
+  return {
+   async renewed(){
+    await popup.waitForFunction(()=>count>=4,null,{timeout:12000});
+    assert.equal(issued,2);
+    assert(await popup.evaluate(()=>opener===null&&localStorage.length===0&&sessionStorage.length===0));
+    await popup.reload();
+    await popup.waitForFunction(()=>count>=2,null,{timeout:12000});
+    assert.equal(issued,3);
+   },
+   async close(){try{await host.evaluate(()=>stopAudienceRealtime?.())}finally{await browser.close();await new Promise(resolve=>server.close(resolve))}}
+  };
+ }catch(e){await browser?.close();await new Promise(resolve=>server.close(resolve));throw e}
+}
