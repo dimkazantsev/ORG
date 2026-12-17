@@ -87,6 +87,10 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
           (SELECT cp.round_results FROM qwiz_round_stand.ordinary_activity a
           JOIN qwiz_round_stand.captain_runs cp USING(room,card)
           WHERE a.room=r.id AND a.kind='captain' AND cp.generation=r.generation AND cp.awarded_us IS NOT NULL),
+          (SELECT rr.payload FROM qwiz_round_stand.geography_timeline g
+           JOIN qwiz_round_stand.ordinary_activity a ON (a.room,a.card)=(g.room,g.card)
+           JOIN qwiz_round_stand.ordinary_round_results rr ON (rr.room,rr.card)=(g.room,g.card)
+           WHERE g.room=r.id AND g.ordinary_generation=r.generation AND g.stage='stats'),
           (SELECT rr.payload FROM qwiz_round_stand.ordinary_round_results rr
           WHERE rr.room=r.id AND r.question->'round_index'=to_jsonb(rr.card))),
        (SELECT jsonb_build_object('type','finale','title',c.title,'sound',c.sound)
@@ -95,7 +99,7 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        r.countdown_seconds,
        (SELECT rr.public_metrics FROM qwiz_round_stand.ordinary_round_results rr
           WHERE rr.room=r.id AND r.question->'round_index'=to_jsonb(rr.card)),
-       (SELECT jsonb_build_object('type',CASE WHEN a.kind='secret' AND s.stage='intro' THEN 'card_intro' WHEN a.kind='blitz' AND b.room IS NULL THEN 'card_intro' WHEN a.kind='captain' AND cp.room IS NULL THEN 'card_intro' WHEN a.kind='geography' AND gt.stage='intro' THEN 'card_intro' WHEN a.kind='geography' AND gt.stage='stats' THEN 'round_stats' WHEN a.kind IN ('secret','blitz','captain','roulette','noise','geography') THEN 'round' ELSE a.kind END,'title',c.title,'icon',c.icon,
+       (SELECT jsonb_build_object('type',CASE WHEN a.kind='secret' AND s.stage='intro' THEN 'card_intro' WHEN a.kind='blitz' AND b.room IS NULL THEN 'card_intro' WHEN a.kind='captain' AND cp.room IS NULL THEN 'card_intro' WHEN a.kind='geography' AND gt.stage='intro' THEN 'card_intro' WHEN a.kind='geography' AND gt.stage='stats' THEN 'round_stats' WHEN a.kind IN ('secret','blitz','captain','roulette','noise','geography') THEN 'round' ELSE a.kind END,'title',CASE WHEN a.kind='geography' AND gt.stage='stats' THEN 'Итоги раунда' ELSE c.title END,'icon',c.icon,
           'settings',CASE WHEN a.kind='secret' AND s.stage='intro' THEN jsonb_build_object('queued_kind','round','queued_settings',jsonb_build_object('arcade_mode','sequence_memory'),'queued_icon',c.icon,'lead_seconds',10) WHEN a.kind='secret' THEN jsonb_build_object('arcade_mode','sequence_memory','arcade_seconds',sc.answer_seconds,'stats_seconds',7) WHEN a.kind='blitz' AND b.room IS NULL THEN jsonb_build_object('queued_kind','round','queued_settings',jsonb_build_object('arcade_mode','blitz','arcade_seconds',bc.duration_seconds),'queued_icon',c.icon,'lead_seconds',10) WHEN a.kind='blitz' THEN jsonb_build_object('arcade_mode','blitz','arcade_seconds',b.duration_seconds,'stats_seconds',7)
           WHEN a.kind='captain' AND cp.room IS NULL THEN jsonb_build_object('queued_kind','round','queued_settings',jsonb_build_object('arcade_mode','captain','arcade_seconds',cc.duration_seconds),'queued_icon',c.icon,'lead_seconds',10)
           WHEN a.kind='captain' THEN jsonb_build_object('arcade_mode','captain','arcade_seconds',cp.duration_seconds,'stats_seconds',7)
@@ -182,7 +186,8 @@ impl View {
         let mut activity: Option<Value> = if finished { row.get(29) } else if passive.is_some() {passive.clone()} else if stats || phase == "countdown" { row.get(27) } else { None };
         let captain_results=passive.as_ref().is_some_and(|a|a["settings"]["arcade_mode"]=="captain")&&row.get::<_,bool>(34);
         let roulette_results=passive.as_ref().is_some_and(|a|a["settings"]["arcade_mode"]=="blitz")&&row.get::<_,bool>(37);
-        let mut round_results: Option<Value> = if stats || captain_results || roulette_results { row.get(28) } else { None };
+        let geography_results=passive.as_ref().is_some_and(|a|a["type"]=="round_stats");
+        let mut round_results: Option<Value> = if stats || captain_results || roulette_results || geography_results { row.get(28) } else { None };
         let final_results: Option<Value> = if finished { row.get(30) } else if stats || passive.as_ref().is_some_and(|p|matches!(p["type"].as_str(),Some("team_stats"|"player_stats"))) { row.get(32) } else { None };
         if (stats && (activity.is_none() || round_results.is_none() || final_results.is_none())) ||
             (finished && (activity.is_none() || final_results.is_none())) {
