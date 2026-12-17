@@ -1148,6 +1148,7 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
         .unwrap(),
     );
     let api = bind(cache, config(), 0, 4).await.unwrap();
+    let diagnostics=api.realtime_diagnostics();
     let addr = api.address().unwrap();
     let (stop, shutdown) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(api.serve(async {
@@ -1376,6 +1377,8 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
             let mut held=false;
             let readers=format!("qwiz-room-read-{}",addr.port());
             let mut blocked_reads:Vec<(i32,String)>=Vec::new();
+            let mut initial_reads=0;
+            let mut initial_slots=0;
             let result=(||->Result<(),String>{
                 for line in &mut output{
                     let request:Value=serde_json::from_str(&line.map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
@@ -1386,6 +1389,9 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                     match command{
                         "read_lock"=>{
                             assert!(!held);
+                            initial_reads=diagnostics.reads_started();
+                            initial_slots=diagnostics.available_slots();
+                            assert_eq!(initial_slots,125);
                             blocker.batch_execute("BEGIN; LOCK TABLE qwiz_round_stand.room_events IN ACCESS EXCLUSIVE MODE").unwrap();
                             held=true;
                         },
@@ -1393,15 +1399,20 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                             let start=Instant::now();
                             loop{
                                 blocked_reads=db.query("SELECT pid,query_start::text FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' ORDER BY pid",&[&readers]).unwrap().into_iter().map(|r|(r.get(0),r.get(1))).collect();
-                                if blocked_reads.len()==2{break}
+                                if blocked_reads.len()==2&&diagnostics.available_slots()==initial_slots-20{break}
                                 assert!(start.elapsed()<Duration::from_secs(2),"expected both dedicated readers blocked");
                                 std::thread::sleep(Duration::from_millis(10));
                             }
                         },
                         "read_release"=>{
-                            // Allow EOF processing on the separate async server,
-                            // then let the two already-started SQL reads finish.
-                            std::thread::sleep(Duration::from_millis(300));
+                            // Require every disconnected socket to release its
+                            // admission permit before releasing the SQL lock.
+                            let start=Instant::now();
+                            while diagnostics.available_slots()!=initial_slots{
+                                assert!(start.elapsed()<Duration::from_secs(2),"disconnected socket permits leaked");
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            assert_eq!(diagnostics.reads_started(),initial_reads+2);
                             assert!(held);blocker.batch_execute("COMMIT").unwrap();held=false;
                             let start=Instant::now();
                             loop{
@@ -1412,7 +1423,8 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                             }
                             std::thread::sleep(Duration::from_millis(250));
                             let after:Vec<(i32,String)>=db.query("SELECT pid,query_start::text FROM pg_stat_activity WHERE application_name=$1 ORDER BY pid",&[&readers]).unwrap().into_iter().map(|r|(r.get(0),r.get(1))).collect();
-                            assert_eq!(after,blocked_reads,"disconnected peers must not dispatch further SQL");
+                            println!("room WebSocket cancellation diagnostics: pg query_start before {blocked_reads:?}, after {after:?}");
+                            assert_eq!(diagnostics.reads_started(),initial_reads+2,"disconnected peers must not dispatch further SQL");
                         },
                         "cancel_pass"=>{
                             println!("room WebSocket cancellation: 20 disconnected readers, only two already-started SQL reads, no queued stale work, fresh read recovered");
