@@ -1,0 +1,130 @@
+import {test,expect} from '@playwright/test';
+
+const origin='http://127.0.0.1:8080';
+const wasmPath='/rust-core/target/wasm32-unknown-unknown/release/qwiz_core.wasm';
+
+test('Real Rust clock, capture and audio worklet run with consent and server-owned results',async({page})=>{
+ test.setTimeout(45000);
+ const errors=[],external=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.route('**/*',async route=>{
+  const url=new URL(route.request().url());
+  if(url.origin!==origin){external.push(url.origin);return route.abort();}
+  if(url.pathname==='/next/rust-noise-fixture.html')return route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta charset="utf-8"><main id="gameContent"></main>'});
+  if(url.pathname==='/next/noise-meter-worklet.js'){
+   // Test-only observation of the actual registered processor: the marker
+   // can be emitted only when its native processRust method is invoked.
+   const response=await route.fetch(),body=await response.text();
+   return route.fulfill({response,body:body+`
+const nativeProcess=QwizQuietPower.prototype.processRust;
+QwizQuietPower.prototype.processRust=function(input){
+ if(input?.length&&!this.__qaNativeSeen){this.__qaNativeSeen=true;this.port.postMessage({qaNative:true});}
+ return nativeProcess.call(this,input);
+};
+`});
+  }
+  return route.continue();
+ });
+ await page.goto(origin+'/next/rust-noise-fixture.html');
+ for(const name of ['stage.js','noise-score.js','noise-capture.js','noise-mic.js','noise-round.js'])await page.addScriptTag({url:origin+'/next/'+name});
+ await page.evaluate(async wasmPath=>{
+  const response=await fetch(wasmPath);
+  if(!response.ok)throw Error('Missing CI-built WASM');
+  const module=await WebAssembly.compile(await response.arrayBuffer());
+  window.QwizRustClient={enabled:true,noiseModule:module};
+  const f=window.fixture={micCalls:0,clockCalls:0,accepted:0,workletCalls:0,tracks:[],submits:[],clockNative:false,captureNative:false};
+  const score=QwizNoiseScore,capture=QwizNoiseCapture;
+  window.QwizNoiseScore={...score,createClock(...args){
+   const clock=score.createClock(...args);f.clockNative=clock.rustModule===module;
+   return {...clock,phaseAt(now){f.clockCalls++;return clock.phaseAt(now);}};
+  }};
+  window.QwizNoiseCapture={...capture,create(...args){
+   const c=capture.create(...args);f.captureNative=c.rustModule===module;
+   return {...c,add(...a){const result=c.add(...a);if(result)f.accepted++;return result;}};
+  }};
+  const OriginalNode=AudioWorkletNode;
+  window.AudioWorkletNode=class extends OriginalNode{
+   constructor(...args){super(...args);this.port.addEventListener('message',e=>{if(e.data?.qaNative)f.workletCalls++;});this.port.start();}
+  };
+  // Synthetic media source only. The actual consent, AudioWorklet,
+  // sample callback, Rust calculation and cleanup remain unmodified.
+  navigator.mediaDevices.getUserMedia=async opts=>{
+   f.micCalls++;if(opts.video!==false)throw Error('Unexpected video');
+   const ctx=new AudioContext(),osc=ctx.createOscillator(),gain=ctx.createGain(),out=ctx.createMediaStreamDestination();
+   f.ctx=ctx;gain.gain.value=.025;osc.connect(gain);gain.connect(out);osc.start();await ctx.resume();
+   f.tracks=out.stream.getTracks();return out.stream;
+  };
+  const start=Date.now()-11000,teams=[{id:'a',name:'A'},{id:'b',name:'B'}];
+  const client={rpc:async(method,args)=>{
+   if(method==='qwiz_noise_snapshot'){
+    const rating=Date.now()>=start+35000?[{...teams[0],score:79,valid:1,total:1},{...teams[1],score:0,valid:1,total:1}]:null;
+    return {data:{now:new Date().toISOString(),attempt:'rust-fixture',start:new Date(start).toISOString(),mode:'devices',seconds:10,settle_ms:5000,teams,paused:false,cancelled:false,rating}};
+   }
+   if(method==='qwiz_noise_submit'){f.submits.push(args);return {data:true};}
+   throw Error('Unexpected RPC '+method);
+  }};
+  QwizNoiseRound.mount('player',document.querySelector('#gameContent'),{code:'RUSTTEST',phase:'intermission',activity:{settings:{arcade_mode:'noise',_noise_attempt:'rust-fixture'}},me:{team_id:'a'}},client);
+ },wasmPath);
+ try{
+  await expect(page.locator('[data-noise-allow]')).toBeVisible();
+  expect(await page.evaluate(()=>({calls:fixture.micCalls,clock:fixture.clockNative,capture:fixture.captureNative}))).toEqual({calls:0,clock:true,capture:true});
+  await page.locator('[data-noise-allow]').click();
+  await expect.poll(()=>page.evaluate(()=>fixture.workletCalls),{timeout:6000}).toBe(1);
+  await expect(page.locator('.noise-round')).toHaveAttribute('data-phase','measure',{timeout:13000});
+  await expect.poll(()=>page.evaluate(()=>fixture.accepted),{timeout:5000}).toBeGreaterThan(0);
+  await expect(page.locator('.noise-rank').first()).toContainText('79%',{timeout:23000});
+  await expect(page.locator('.noise-rank').nth(1)).toContainText('0%');
+  await expect.poll(()=>page.evaluate(()=>fixture.tracks.length>0&&fixture.tracks.every(t=>t.readyState==='ended'))).toBe(true);
+  const result=await page.evaluate(()=>({clockCalls:fixture.clockCalls,accepted:fixture.accepted,workletCalls:fixture.workletCalls,micCalls:fixture.micCalls,submits:fixture.submits}));
+  expect(result.clockCalls).toBeGreaterThan(1);expect(result.micCalls).toBe(1);
+  for(const row of result.submits){expect(row.p_quiet).toBeLessThanOrEqual(row.p_observed);expect(row.p_observed).toBeGreaterThanOrEqual(45);expect(row.p_observed).toBeLessThanOrEqual(50);}
+  expect(errors).toEqual([]);expect(external).toEqual([]);
+  console.log(JSON.stringify({rustNoiseBrowser:'passed',...result,submits:result.submits.length}));
+ }finally{await page.evaluate(()=>{QwizNoiseRound.stop('player');fixture.ctx?.close()?.catch(()=>{});});}
+});
+
+test('Same Chromium realm capture benchmark separates initialization and native calls',async({page})=>{
+ await page.route('**/next/rust-noise-bench.html',r=>r.fulfill({contentType:'text/html',body:'<!doctype html>'}));
+ await page.goto(origin+'/next/rust-noise-bench.html');
+ for(const name of ['noise-score.js','noise-capture.js'])await page.addScriptTag({url:origin+'/next/'+name});
+ const result=await page.evaluate(async path=>{
+  const response=await fetch(path);if(!response.ok)throw Error('Missing WASM');
+  const bytes=await response.arrayBuffer(),module=await WebAssembly.compile(bytes),score=QwizNoiseScore;
+  const schedule=score.timeline(1700000000000,'hall',Array.from({length:15},(_,i)=>String(i)),120,5000);
+  const frames=[];
+  for(let i=0;i<15;i++)frames.push([{power:.0001,peak:.04},schedule.calibration+(i+1)*200]);
+  for(const slot of schedule.slots)for(let i=0;i<slot.expected;i++)frames.push([{power:i%5?.0001:.0004,peak:.04},slot.start+(i+1)*200]);
+  function measure(native){
+   const init=performance.now(),c=QwizNoiseCapture.create(schedule,score,native?module:null);
+   const initMs=performance.now()-init;if(native&&c.rustModule!==module)throw Error('Native fallback');
+   const begin=performance.now();let accepted=0,checksum=0;
+   for(const [frame,now] of frames){const r=c.add(frame,now);if(r){accepted++;checksum+=r.relativeDb;}}
+   const snapshots=schedule.slots.map(s=>c.snapshot(s.index));
+   return {ms:performance.now()-begin,initMs,accepted,checksum,snapshots};
+  }
+  for(let i=0;i<8;i++){measure(false);measure(true);}
+  const rows=[];
+  for(let i=0;i<9;i++){
+   const a=measure(i%2===0),b=measure(i%2!==0);
+   const js=i%2===0?b:a,wasm=i%2===0?a:b;
+   if(js.accepted!==wasm.accepted||JSON.stringify(js.snapshots)!==JSON.stringify(wasm.snapshots)||Math.abs(js.checksum-wasm.checksum)>1e-6)throw Error('Capture mismatch');
+   rows.push({js:js.ms,wasm:wasm.ms,jsInit:js.initMs,wasmInit:wasm.initMs});
+  }
+  // A separate lower-level diagnostic, not a like-for-like JS speed
+  // comparison: time the raw Rust ABI without JS result-object/log work.
+  const w=new WebAssembly.Instance(module,{}).exports;
+  const buf=new Float64Array(w.memory.buffer,w.qwiz_frame_ptr(),45);
+  for(const s of schedule.slots)buf.set([s.start,s.end,s.expected],s.index*3);
+  const raw=[];
+  for(let i=0;i<9;i++){
+   if(w.qwiz_capture_init(schedule.calibration,schedule.measurement,15)!==1)throw Error('Raw init');
+   let count=0;const begin=performance.now();
+   for(const [f,t] of frames)if(w.qwiz_capture_add(f.power,f.peak,t))count++;
+   if(count!==9000)throw Error('Raw capture count');
+   raw.push(performance.now()-begin);
+  }
+  const median=x=>[...x].sort((a,b)=>a-b)[Math.floor(x.length/2)];
+  return {frames:frames.length,rows,raw,jsMedianMs:median(rows.map(r=>r.js)),wasmMedianMs:median(rows.map(r=>r.wasm)),rawMedianMs:median(raw),wasmBytes:bytes.byteLength};
+ },wasmPath);
+ console.log(JSON.stringify({rustNoiseBrowserBenchmark:result}));
+});

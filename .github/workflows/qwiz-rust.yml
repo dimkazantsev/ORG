@@ -5,6 +5,8 @@ on:
       - 'rust-core/**'
       - '.github/workflows/qwiz-rust.yml'
       - 'next/noise-score.js'
+      - 'next/noise-capture.js'
+      - 'next/noise-round.js'
       - 'next/noise-meter-worklet.js'
       - 'next/noise-mic.js'
       - 'next/noise-mic.test.mjs'
@@ -42,6 +44,14 @@ jobs:
         run: node --test next/noise-score.test.mjs next/noise-mic.test.mjs
       - name: Compare Rust WASM with the existing game and measure bridge overhead
         run: node rust-core/parity.mjs
+      - name: Install pinned Chromium test tooling
+        run: |
+          npm install --no-save --no-package-lock @playwright/test@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Real opt-in Rust WASM noise round in Chromium
+        run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 >/tmp/qwiz-rust-browser.log 2>&1 &
+          npx playwright test rust-core/noise-browser.spec.mjs --workers=1 --reporter=line
       - uses: actions/upload-artifact@v4
         with:
           name: qwiz-rust-experimental-wasm
