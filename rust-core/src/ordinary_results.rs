@@ -335,7 +335,7 @@ struct GeographyLifecycle {
  admit:Statement,enter:Statement,visit:Statement,roster:Statement,
  members:Statement,decks:Statement,open:Statement,projection:Statement,
  playing:Statement,completion:Statement,close:Statement,award:Statement,
- stats:Statement,deadline:Statement,skip:Statement,summary:Statement,
+ stats:Statement,deadline:Statement,skip:Statement,summary:Statement,unfinished:Statement,
 }
 impl GeographyLifecycle {
  fn attach(db:&mut Client)->Result<Self,Error>{
@@ -405,6 +405,10 @@ impl GeographyLifecycle {
      'players',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'nickname',nickname,'team_id',team_id,'team_name',team_name,'score',score,'metric',NULL,'answers',answers,'correct',correct) ORDER BY score DESC,nickname,id) FROM people),'[]'::jsonb))"#)?,
    stats:db.prepare("UPDATE qwiz_round_stand.geography_timeline SET stage='stats' WHERE (room,card)=($1::text::uuid,$2) AND stage='playing'")?,
    deadline:db.prepare("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid")?,
+   unfinished:db.prepare(r#"SELECT EXISTS(SELECT FROM qwiz_geo_stand.memberships m
+    LEFT JOIN qwiz_geo_stand.runs n ON (n.room,n.card,n.generation,n.player)=(m.room,$2,$3,m.player)
+    WHERE m.room=$1 AND m.eligible AND NOT qwiz_geo_stand.card_skipped($1,$2,m.player)
+    AND (n.player IS NULL OR n.current_index<jsonb_array_length(n.deck)))"#)?,
    skip:db.prepare(r#"UPDATE qwiz_geo_stand.runs n SET current_index=current_index+1,updated_us=$4
     WHERE (n.room,n.card,n.generation)=($1,$2,$3) AND n.current_index<jsonb_array_length(n.deck)
     AND NOT qwiz_geo_stand.card_skipped($1,$2,n.player)
@@ -463,7 +467,8 @@ impl GeographyLifecycle {
   let complete:bool=tx.query_one(&self.completion,&[&geo,&card,&generation])?.get(0);
   if !complete&&now<v.get::<_,i64>(9){
    if !manual{return Ok(Some(Step::Parked))}
-   if tx.execute(&self.skip,&[&geo,&card,&generation,&now])?>0{return Ok(Some(Step::Activity))}
+   tx.execute(&self.skip,&[&geo,&card,&generation,&now])?;
+   if tx.query_one(&self.unfinished,&[&geo,&card,&generation])?.get::<_,bool>(0){return Ok(Some(Step::Activity))}
   }
   // No new answer can acquire its shared room lock until this transaction
   // commits. Transfer only this visit's points, exactly once with its stage.
