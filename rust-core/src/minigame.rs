@@ -186,9 +186,98 @@ pub fn consensus_choice(decision:Option<i32>,votes:&[(i32,i64)])->Option<i32>{
  counts.into_iter().min_by_key(|(choice,(count,time))|(std::cmp::Reverse(*count),*time,*choice)).map(|(choice,_)|choice)
 }
 pub fn consensus_cutoff(start:i64,deadline:i64,votes:&[Option<i64>])->i64{
- if votes.is_empty()||votes.iter().any(Option::is_none){deadline}
- else{deadline.min(start.saturating_add(3000).max(votes.iter().flatten().copied().max().unwrap_or(start)))}
+ consensus_cutoff_units(start,deadline,votes,3000)
 }
+fn consensus_cutoff_units(start:i64,deadline:i64,votes:&[Option<i64>],reading:i64)->i64{
+ if votes.is_empty()||votes.iter().any(Option::is_none){deadline}
+ else{deadline.min(start.saturating_add(reading).max(votes.iter().flatten().copied().max().unwrap_or(start)))}
+}
+
+/// Server phase contract for a trusted persisted Blitz run. All timestamps
+/// are microseconds, unlike the existing browser parity cutoff helper.
+/// The adapter must freeze the eligible roster and elected captains, hold
+/// the room lock and persist each authorized ballot before recomputing cutoff.
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum BlitzStage{Reading,Voting,Captain,Completed}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum BlitzAction{Vote,Final}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum BlitzReject{Choice,Ineligible,Closed,WrongPhase,NotCaptain}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub struct BlitzWindow{
+ pub reading_until_us:i64,
+ pub vote_until_us:i64,
+ pub ends_us:i64,
+}
+impl BlitzWindow{
+ pub fn from_votes(start_us:i64,configured:Option<i32>,votes:&[Option<i64>])->Option<Self>{
+  let seconds=i64::from(arcade_seconds(Mode::Blitz,configured));
+  let reading_until_us=start_us.checked_add(3_000_000)?;
+  let normal_cutoff=start_us.checked_add(((seconds*65+99)/100).max(7)*1_000_000)?;
+  let ends_us=start_us.checked_add(seconds*1_000_000)?;
+  let vote_until_us=consensus_cutoff_units(start_us,normal_cutoff,votes,3_000_000);
+  Some(Self{reading_until_us,vote_until_us,ends_us})
+ }
+ /// Match the legacy projection order, including short configured rounds
+ /// where the nominal voting cutoff exceeds the overall deadline.
+ pub fn stage(self,now_us:i64)->BlitzStage{
+  if now_us<self.reading_until_us{BlitzStage::Reading}
+  else if now_us<self.vote_until_us{BlitzStage::Voting}
+  else if now_us<self.ends_us{BlitzStage::Captain}
+  else{BlitzStage::Completed}
+ }
+ /// Unlike the legacy display stage, write authority always closes at
+ /// the overall deadline. Caller must also validate room phase/generation.
+ pub fn admit(self,now_us:i64,action:BlitzAction,choice:i32,eligible:bool,captain:bool,paused:bool,settled:bool)->Result<(),BlitzReject>{
+  if !(0..=3).contains(&choice){return Err(BlitzReject::Choice)}
+  if !eligible{return Err(BlitzReject::Ineligible)}
+  if paused||settled||now_us<self.reading_until_us||now_us>=self.ends_us{return Err(BlitzReject::Closed)}
+  match (action,self.stage(now_us)){
+   (BlitzAction::Vote,BlitzStage::Voting)=>Ok(()),
+   (BlitzAction::Final,BlitzStage::Captain) if captain=>Ok(()),
+   (BlitzAction::Final,BlitzStage::Captain)=>Err(BlitzReject::NotCaptain),
+   _=>Err(BlitzReject::WrongPhase),
+  }
+ }
+}
+
+#[cfg(test)]
+mod blitz_window_tests{
+ use super::*;
+ #[test]
+ fn exact_server_cutoff_and_captain_authority(){
+  let start=10_000_000;
+  let partial=BlitzWindow::from_votes(start,None,&[Some(start+4_000_001),None]).unwrap();
+  assert_eq!(partial.vote_until_us,start+39_000_000);
+  assert_eq!(partial.stage(start+2_999_999),BlitzStage::Reading);
+  assert_eq!(partial.admit(start+3_000_000,BlitzAction::Vote,3,true,false,false,false),Ok(()));
+  assert_eq!(partial.admit(start+3_000_000,BlitzAction::Final,3,true,true,false,false),Err(BlitzReject::WrongPhase));
+  let complete=BlitzWindow::from_votes(start,None,&[Some(start+4_000_001),Some(start+5_000_003)]).unwrap();
+  assert_eq!(complete.vote_until_us,start+5_000_003);
+  let now=complete.vote_until_us;
+  assert_eq!(complete.stage(now),BlitzStage::Captain);
+  assert_eq!(complete.admit(now,BlitzAction::Vote,0,true,true,false,false),Err(BlitzReject::WrongPhase));
+  assert_eq!(complete.admit(now,BlitzAction::Final,0,true,false,false,false),Err(BlitzReject::NotCaptain));
+  assert_eq!(complete.admit(now,BlitzAction::Final,0,true,true,false,false),Ok(()));
+  assert_eq!(complete.admit(now,BlitzAction::Final,4,true,true,false,false),Err(BlitzReject::Choice));
+  assert_eq!(complete.admit(now,BlitzAction::Final,0,false,true,false,false),Err(BlitzReject::Ineligible));
+  assert_eq!(complete.admit(now,BlitzAction::Final,0,true,true,true,false),Err(BlitzReject::Closed));
+  assert_eq!(complete.admit(now,BlitzAction::Final,0,true,true,false,true),Err(BlitzReject::Closed));
+  assert_eq!(complete.admit(complete.ends_us,BlitzAction::Final,0,true,true,false,false),Err(BlitzReject::Closed));
+ }
+ #[test]
+ fn no_votes_short_windows_and_checked_clock(){
+  let w=BlitzWindow::from_votes(0,Some(5),&[]).unwrap();
+  assert_eq!((w.vote_until_us,w.ends_us),(7_000_000,5_000_000));
+  assert_eq!(w.stage(w.ends_us),BlitzStage::Voting);
+  assert_eq!(w.admit(w.ends_us,BlitzAction::Vote,0,true,false,false,false),Err(BlitzReject::Closed));
+  assert!(BlitzWindow::from_votes(i64::MAX,None,&[]).is_none());
+  let w=BlitzWindow::from_votes(0,Some(61),&[Some(1),Some(2)]).unwrap();
+  assert_eq!(w.vote_until_us,3_000_000);
+  assert_eq!(BlitzWindow::from_votes(0,Some(61),&[]).unwrap().vote_until_us,40_000_000);
+ }
+}
+
 
 
 /// Exact rational rank score, prior to display rounding. The server adapter
