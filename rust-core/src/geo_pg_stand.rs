@@ -441,9 +441,12 @@ impl<'a> Adapter<'a> {
                 WHERE oa.room=l.room AND oa.user_id=s.user_id AND ia.player=m.player))"#;
             let auth=if linked{AUTH_VERIFIED.replace("FOR SHARE OF s,a,m,g",&format!("{legacy_guard} FOR SHARE OF s,a,m,g"))}else{AUTH_VERIFIED.to_owned()};
             let uuid=auth_for_uuid();
-            let uuid=if linked{uuid.replace("FOR SHARE OF s,a,m,g,z",&format!("{scope} FOR SHARE OF s,a,m,g,z"))}else{uuid};
+            let frozen="CASE WHEN y.paused THEN (SELECT l.paused_at_us FROM qwiz_round_stand.geography_timeline l WHERE (l.geo_room,l.card,l.geo_generation)=(y.room,y.card,y.generation) AND l.stage='playing') END";
+            let uuid=if linked{uuid.replace("FOR SHARE OF s,a,m,g,z",&format!("{scope} FOR SHARE OF s,a,m,g,z"))
+                .replace("y.card_excluded\nFROM scope y",&format!("y.card_excluded,{frozen}\nFROM scope y"))}else{uuid};
             let read=read_for_uuid();
-            let read=if linked{read.replace("AND clock_timestamp()<to_timestamp($4::bigint::double precision)",&format!("{scope} AND clock_timestamp()<to_timestamp($4::bigint::double precision)"))}else{read};
+            let read=if linked{read.replace("AND clock_timestamp()<to_timestamp($4::bigint::double precision)",&format!("{scope} AND clock_timestamp()<to_timestamp($4::bigint::double precision)"))
+                .replace("y.generation,y.room,(extract(epoch FROM clock_timestamp())*1000000)::bigint",&format!("y.generation,y.room,coalesce({frozen},(extract(epoch FROM clock_timestamp())*1000000)::bigint)"))}else{read};
             let visibility=if linked{"  AND (NOT EXISTS(SELECT FROM qwiz_round_stand.geography_timeline l WHERE l.geo_room=g.id) OR EXISTS(SELECT FROM qwiz_round_stand.geography_timeline l JOIN qwiz_round_stand.display d ON d.room=l.room AND d.show_projector JOIN qwiz_round_stand.rooms o ON (o.id,o.generation)=(l.room,l.ordinary_generation) WHERE (l.geo_room,l.card,l.geo_generation)=(g.id,g.card,g.generation) AND l.stage='playing' AND o.phase='intermission'))"}else{""};
             (db.prepare(&auth)?,db.prepare(PEEK_VERIFIED)?,db.prepare(&uuid)?,db.prepare(&read)?,
              db.prepare(&format!("{PROJECT} AND g.generation>0 AND EXISTS (SELECT FROM qwiz_geo_stand.room_alias z WHERE z.room=g.id){visibility}"))?)
@@ -941,7 +944,7 @@ impl<'a> Adapter<'a> {
             });
         }
         let paused: bool = row.get(3);
-        let now_us: i64 = old.get(0);
+        let now_us: i64 = if paused && row.len()>20 {row.get::<_,Option<i64>>(20).unwrap_or_else(||old.get(0))}else{old.get(0)};
         let remaining_secs = room_remaining(now_us, row.get(4), row.get(15), paused);
         let index = row.get::<_, Option<i32>>(9).ok_or(Error::LegacyDeck)?;
         let modes: Vec<String> = row.get(7);
