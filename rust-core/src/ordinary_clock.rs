@@ -9,7 +9,8 @@ use std::{
 
 const PLAN: &str = r#"
 SELECT r.id::text,r.phase,r.generation,r.question_index,r.deadline_us,
-       (extract(epoch FROM clock_timestamp())*1000000)::bigint
+       (extract(epoch FROM clock_timestamp())*1000000)::bigint,
+       qwiz_round_stand.native_wake_us(r.id,r.question_index,r.generation,r.deadline_us,r.phase)
 FROM qwiz_round_stand.clock_rooms c JOIN qwiz_round_stand.rooms r ON r.id=c.room
 WHERE NOT r.paused AND r.cinema_wait_us IS NULL AND r.flag_unlock_us IS NULL
   AND r.deadline_us IS NOT NULL AND r.phase IN ('question','result','countdown','intermission')
@@ -93,6 +94,7 @@ struct Ticket {
     generation: String,
     index: i32,
     deadline: i64,
+    wake_us: i64,
 }
 
 fn ticket(row: &Row) -> (Ticket, Instant) {
@@ -101,8 +103,9 @@ fn ticket(row: &Row) -> (Ticket, Instant) {
         generation: row.get(2),
         index: row.get(3),
         deadline: row.get(4),
+        wake_us: row.get(6),
     };
-    let remaining = t.deadline.saturating_sub(row.get(5)).max(0) as u64;
+    let remaining = t.wake_us.saturating_sub(row.get(5)).max(0) as u64;
     (t, Instant::now() + Duration::from_micros(remaining))
 }
 
@@ -221,6 +224,7 @@ pub struct Worker<'a> {
     db: &'a mut Client,
     plan: Statement,
     lock: Statement,
+    effective_deadline: Statement,
     transitions: Transitions,
     pending: HashMap<String, Entry>,
     deadlines: BTreeSet<(Instant, String)>,
@@ -236,20 +240,23 @@ impl<'a> Worker<'a> {
             "SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgenabled IN ('O','A') AND (tgrelid,tgname) IN (
               ('qwiz_round_stand.rooms'::regclass,'wake_ordinary_room'),
               ('qwiz_round_stand.clock_rooms'::regclass,'wake_ordinary_binding'),
-              ('qwiz_round_stand.clock_next'::regclass,'wake_ordinary_next'))",&[])?.get(0);
-        if registered != 3 {
+              ('qwiz_round_stand.clock_next'::regclass,'wake_ordinary_next'),
+              ('qwiz_round_stand.answers'::regclass,'wake_native_fog_answer'))",&[])?.get(0);
+        if registered != 4 {
             return Err(Error::WrongDatabase);
         }
         wake.batch_execute("LISTEN qwiz_ordinary_clock_v1")?;
         let plan = wake.prepare(&format!("{PLAN} AND r.id=$1::text::uuid"))?;
         let rows = wake.query(PLAN, &[])?;
         let lock = db.prepare(LOCK)?;
+        let effective_deadline=db.prepare("SELECT qwiz_round_stand.native_wake_us($1::text::uuid,$2,$3,$4,$5)")?;
         let transitions = Transitions::attach(db)?;
         let mut w = Self {
             wake,
             db,
             plan,
             lock,
+            effective_deadline,
             transitions,
             pending: HashMap::new(),
             deadlines: BTreeSet::new(),
@@ -312,7 +319,12 @@ impl<'a> Worker<'a> {
         let q: Value = row.get(0);
         let now: i64 = row.get(1);
         if now < t.deadline {
-            return Ok(Step::Retry);
+            // A stale early timer cannot reveal a newer generation or an
+            // unexpired eligible player. Recompute in a fresh statement
+            // under the same room lock as answers and host transitions.
+            if t.phase!="question" || now<t.wake_us {return Ok(Step::Retry)}
+            let current:i64=tx.query_one(&self.effective_deadline,&[&room,&t.index,&t.generation,&t.deadline,&t.phase])?.get(0);
+            if now<current{return Ok(Step::Retry)}
         }
         let step = self.transitions.apply(&mut tx, room, &t.phase, &t.generation, t.index, q, now)?;
         if matches!(step, Step::Revealed | Step::NextQuestion | Step::RoundStats | Step::RoundIntro | Step::Activity | Step::Finished) { tx.commit()?; }
