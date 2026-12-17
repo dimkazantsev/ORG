@@ -142,6 +142,49 @@ try{
   await Promise.all([replacement,...capacity.slice(1)].map(async s=>assert(Number.isInteger((await s.next()).close))));
   console.log(JSON.stringify({command:'capacity_pass',count:128}));
   await nextLine();
+  // Pause actual socket consumption, not just a JS rendering callback.
+  // Healthy peers must continue to receive committed events. Recover from
+  // the last consumed cursor, first with a full retained window and then
+  // with a reset when the retained history has been exceeded.
+  const slow=new RawSocket(fixture.ws);
+  const slowReady=deadline(new Promise(resolve=>slow.once('message',raw=>resolve(JSON.parse(raw.toString())))));
+  slow.once('open',()=>slow.send(JSON.stringify({room:fixture.room,after:recovered.head,auth:member})));
+  slow.on('error',()=>{});
+  assert.equal((await slowReady).next,recovered.head);
+  slow.pause();
+  const backlog=await command('retained_window');
+  assert.equal(backlog.head,recovered.head+256);
+  let next=recovered.head;
+  for(let i=0;i<8;i++){
+    const p=await page(replay);
+    assert.equal(p.reset,false);assert.equal(p.events.length,32);
+    assert.equal(p.events[0].seq,next+1);next+=32;assert.equal(p.next,next);
+    assert.equal(p.more,i<7);
+  }
+  assert.equal(next,backlog.head);
+  const slowClosed=new Promise(resolve=>slow.once('close',resolve));
+  slow.terminate();await slowClosed;
+  const caught=open(member,recovered.head);
+  next=recovered.head;
+  for(let i=0;i<8;i++){
+    const p=await page(caught);
+    assert.equal(p.reset,false);assert.equal(p.events.length,32);
+    for(const event of p.events)assert.equal(event.seq,++next);
+    assert.equal(p.next,next);assert.equal(p.more,i<7);
+  }
+  assert.equal(next,backlog.head);
+  caught.ws.close();await caught.next();
+  const over=await command('commit');
+  assert.equal(over.head,backlog.head+1);
+  const tooOld=open(member,recovered.head);
+  const resync=await page(tooOld);
+  assert.equal(resync.reset,true);assert.equal(resync.next,over.head);assert.deepEqual(resync.events,[]);
+  tooOld.ws.close();await tooOld.next();
+  for(let i=0;i<8;i++)await page(screen);
+  assert.equal((await page(screen)).next,over.head);
+  assert.equal((await page(replay)).next,over.head);
+  console.log(JSON.stringify({command:'slow_pass'}));await nextLine();
+
   // A real client that deliberately never answers protocol Ping frames.
   // Run its heartbeat timeout concurrently with the idle-expiry scenario.
   const silent=new RawSocket(fixture.ws,{autoPong:false});
@@ -150,12 +193,12 @@ try{
   silent.on('ping',()=>pings++);
   silent.on('error',()=>{});
   const silentReady=deadline(new Promise(resolve=>silent.once('message',raw=>resolve(JSON.parse(raw.toString())))));
-  silent.once('open',()=>silent.send(JSON.stringify({room:fixture.room,after:recovered.head,auth:{kind:'member',token:fixture.host}})));
-  assert.equal((await silentReady).next,recovered.head);
-  const idle=open({kind:'member',token:fixture.idle},recovered.head);
+  silent.once('open',()=>silent.send(JSON.stringify({room:fixture.room,after:over.head,auth:{kind:'member',token:fixture.host}})));
+  assert.equal((await silentReady).next,over.head);
+  const idle=open({kind:'member',token:fixture.idle},over.head);
   await page(idle);
   const expired=await command('idle_expire');
-  assert.equal(expired.head,recovered.head);
+  assert.equal(expired.head,over.head);
   assert.equal((await idle.next(22000)).close,1008);
   const revoked=await command('revoke');
   assert.equal(revoked.ok,true);
