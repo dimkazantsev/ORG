@@ -1,3 +1,22 @@
+# Current checkpoint: verified bonuses and measured bounded SQL; start Blitz
+
+Resumed actual PR #276 head 6ef17221750ab7ca3c2b4072812252ea51006b11. Checked available Dot history; no later verified implementation for this branch. PR QA 49986897034 succeeded, 15 HTTP/PG tests and one ordinary clock test, both jobs passed. Previous bounded projection, all six effects and timer restart are verified.
+
+## Verified in this slice
+- 85afbd6496dffc01ffa43a805990721267e0b711: expanded Secret Code HTTP/PG scenario with tied vote, missing ranked sabotage recipient, expired vote (previous case retained), and rollback after failed second score update in Resource Intercept. Tie and absent recipient use explicitly synthetic frozen electorate/ranking fixtures; actual room transitions and database receipts exercised. Added SQL/Rust predicate parity (19 kinds including missing kind x 6 option representations) and disposable PostgreSQL benchmark. Push QA 49987273039: both jobs succeeded, 16 HTTP/PG tests and one standalone clock test, zero failures. Test logs job 154082212907.
+- Measured on synthetic 3,000-question deck, prepared statements, loopback PostgreSQL, 60 warm samples per path alternating order: old p50 5668 us, p95 6072 us; new p50 120 us, p95 181 us. EXPLAIN ANALYZE old 1.863 ms (sequential scan and sort, 3000 rows, 250 shared buffer hits), new 0.031 ms (primary key scan + partial-index scan limited to 4, 1 row, 6 shared buffer hits). This measures query and row transfer, NOT end-to-end game speed, throughput or 100-player load. No production DB write. Native deadline planner cost and timing metrics still require measurement.
+
+## Implemented (CI pending)
+- ade9e46d3ae6676c81b06c9be1a95ce089058096: began Blitz Consensus native server phase contract in minigame.rs. Read actual legacy migrations 20261027_blitz_consensus_core.sql, 20261027_blitz_consensus_integrations.sql and 20261206_blitz_vote_early_cutoff.sql. Reuse existing cutoff algorithm, now parameterized for microsecond timestamps; new BlitzWindow supplies 3s reading, ceil(65% duration) voting cutoff (at least 7s), early transition after all frozen eligible players vote, overall deadline, captain-only final decision, invalid choice/phase/member/pause/settled rejection. Two unit tests cover precise boundaries including short-duration legacy display order and checked time arithmetic. Not yet attached to PostgreSQL lifecycle or RPC. Existing score/ranking/choice primitives not rewritten.
+- UI/UX Design Studio visual regression and Software Engineering Studio benchmarking/incremental/SQL skills read. No frontend/CSS/JS/assets altered. No actual screenshot comparison or physical-device test; source diff only. Local environment lacks Cargo and psql; direct git remote DNS failed. GitHub Actions used for verification.
+
+## Resume here
+1. Verify final head CI and fix exact failures. Do not repeat bonus tests or bounded SQL implementation. Retain benchmark results above. Measure native wake planner p95 with frozen roster and eligibility changes, review timing metrics.
+2. Continue Blitz integration: private prepared question/option permutation and frozen team/captain/eligible roster, generation/card-scoped persisted votes and captain decisions, authorized qwiz_consensus_vote RPC and read-only consensus projection, worker transitions, settlement/score/bonus receipts, real PG/HTTP tests including reconnect and two concurrent writers. Reuse BlitzWindow, consensus_choice, rank_teams and existing bonus authority. Legacy duration 5-6 seconds can project voting after finish but writes must reject at deadline; do not silently redesign.
+3. Then remaining minigames, multi-card identity, Secret Code pause/Finish, schema import, lobby/media, client and authenticated WebSocket. Whole-game parity, visual/physical-device checks, 100-player staging load, native hosting and actual publication remain open. Keep draft PR and live version isolated until release gates pass.
+
+---
+
 # Current checkpoint: bounded native penalty projection and score award coverage
 
 Resumed actual PR #276 head b5cd00f69b9da7946d3e21a1516d7e0187461351. PR QA 49985975970 succeeded, both contract and disposable-http jobs, including one-shot fog expiration. Push run 49985969504 was later cancelled. Previous code not rewritten.
