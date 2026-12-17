@@ -1,6 +1,8 @@
 // Stand-only integration client; credentials are passed in stdin, not URLs.
 import assert from 'node:assert/strict';
 import {createInterface} from 'node:readline';
+import {createRequire} from 'node:module';
+const RawSocket=createRequire(import.meta.url)(process.env.QWIZ_WS_MODULE||'ws');
 const lines=createInterface({input:process.stdin,crlfDelay:Infinity})[Symbol.asyncIterator]();
 const nextLine=async()=>JSON.parse((await lines.next()).value);
 const fixture=await nextLine();
@@ -93,8 +95,13 @@ try{
   // remaining 125 with authorized sockets and check rejection of the 129th.
   const capacity=Array.from({length:125},()=>open(member,recovered.head));
   await Promise.all(capacity.map(async s=>assert.equal((await page(s)).next,recovered.head)));
-  const excess=open(member,recovered.head);
-  assert.equal((await excess.next()).close,1006);
+  const rejected=await deadline(new Promise((resolve,reject)=>{
+    const extra=new RawSocket(fixture.ws);
+    extra.once('unexpected-response',(_req,res)=>{res.resume();resolve(res.statusCode);extra.terminate();});
+    extra.once('error',reject);
+    extra.once('open',()=>{extra.terminate();reject(Error('129th socket admitted'));});
+  }));
+  assert.equal(rejected,503);
   capacity[0].ws.close();
   assert(Number.isInteger((await capacity[0].next()).close));
   // A released permit must admit a new connection, not leak until restart.
@@ -105,6 +112,16 @@ try{
   await Promise.all([replacement,...capacity.slice(1)].map(async s=>assert(Number.isInteger((await s.next()).close))));
   console.log(JSON.stringify({command:'capacity_pass',count:128}));
   await nextLine();
+  // A real client that deliberately never answers protocol Ping frames.
+  // Run its heartbeat timeout concurrently with the idle-expiry scenario.
+  const silent=new RawSocket(fixture.ws,{autoPong:false});
+  const silentClosed=new Promise(resolve=>silent.once('close',(code,reason)=>resolve({code,reason:reason.toString()})));
+  let pings=0;
+  silent.on('ping',()=>pings++);
+  silent.on('error',()=>{});
+  const silentReady=deadline(new Promise(resolve=>silent.once('message',raw=>resolve(JSON.parse(raw.toString())))));
+  silent.once('open',()=>silent.send(JSON.stringify({room:fixture.room,after:recovered.head,auth:{kind:'member',token:fixture.host}})));
+  assert.equal((await silentReady).next,recovered.head);
   const idle=open({kind:'member',token:fixture.idle},recovered.head);
   await page(idle);
   const expired=await command('idle_expire');
@@ -123,6 +140,18 @@ try{
   const readonly=open({kind:'member',token:fixture.host},retained.head);
   await page(readonly);readonly.ws.send('{"action":"finish"}');
   assert.equal((await readonly.next()).close,1008);
+  const silentResult=await deadline(silentClosed,48000);
+  assert.equal(silentResult.code,1001);
+  assert.equal(silentResult.reason,'heartbeat timeout');
+  assert(pings>=2);
+  console.log(JSON.stringify({command:'heartbeat_pass',pings}));
+  await nextLine();
+  // Keep a fresh connection open during the actual server stop.
+  const final=open({kind:'member',token:fixture.host},retained.head);
+  await page(final);
+  const closing=final.next();
+  await command('shutdown');
+  assert.equal((await closing).close,1001);
   console.log(JSON.stringify({command:'done'}));
 }finally{
   for(const ws of sockets)ws.close();
