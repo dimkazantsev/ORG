@@ -1729,6 +1729,8 @@ async fn secret_code_lifecycle_settlement_is_atomic_and_bonus_is_not_skipped() {
     secret_lifecycle(Some("momentum")).await;
     secret_lifecycle(Some("resource_intercept")).await;
     secret_lifecycle(Some("timeout")).await;
+    secret_lifecycle(Some("tie")).await;
+    secret_lifecycle(Some("no_target")).await;
     secret_lifecycle(Some("time_fog")).await;
     secret_lifecycle(Some("blind_zone")).await;
 }
@@ -1872,7 +1874,27 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
             assert_eq!(public["winner_team"],initial["winner_team"]);
             assert_eq!(vote(2,"support").0,403);
             assert_eq!(vote(1,"headstart").0,400);
-            if bonus==Some("timeout"){
+            if bonus==Some("tie"){
+                // Synthetic second frozen voter, inserted after settlement to
+                // isolate the resolution contract from ranking and rewards.
+                db.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,3,1,true)",&[&room]).unwrap();
+                db.execute("INSERT INTO qwiz_round_stand.secret_members(room,card,player,team) VALUES($1::text::uuid,1,3,1)",&[&room]).unwrap();
+                assert_eq!(vote(1,"support").0,200);
+                db.execute("INSERT INTO qwiz_round_stand.secret_ballots VALUES($1::text::uuid,1,3,'strategy','sabotage')",&[&room]).unwrap();
+                assert_eq!(next().0,200);
+                assert!(db.query_one("SELECT choice IS NULL AND target_team IS NULL AND target_round IS NULL FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,bool>(0));
+                db.execute("DELETE FROM qwiz_round_stand.secret_ballots WHERE room=$1::text::uuid AND player=3",&[&room]).unwrap();
+                db.execute("DELETE FROM qwiz_round_stand.secret_members WHERE room=$1::text::uuid AND player=3",&[&room]).unwrap();
+                db.execute("DELETE FROM qwiz_round_stand.players WHERE room=$1::text::uuid AND id=3",&[&room]).unwrap();
+            }else if bonus==Some("no_target"){
+                // A sabotage ballot may have been valid when cast; if its
+                // ranked recipient is absent, resolve an explicit no-op.
+                assert_eq!(vote(1,"sabotage").0,200);
+                assert_eq!(vote(1,"resource_intercept").0,200);
+                db.execute("UPDATE qwiz_round_stand.secret_runs SET ranking=jsonb_build_array(ranking->0) WHERE room=$1::text::uuid",&[&room]).unwrap();
+                assert_eq!(next().0,200);
+                assert!(db.query_one("SELECT choice IS NULL AND target_team IS NULL AND target_round IS NULL FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,bool>(0));
+            }else if bonus==Some("timeout"){
                 assert_eq!(vote(1,"support").0,200);
                 // Expire the shared window without an option majority.
                 db.execute("UPDATE qwiz_round_stand.secret_runs SET awarded_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-61000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
@@ -1930,6 +1952,16 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
             assert!(!failed.get::<_,bool>(0));assert_eq!(failed.get::<_,Option<i32>>(1),None);assert!(failed.get::<_,bool>(2));assert_eq!(failed.get::<_,i64>(3),0);
             db.batch_execute("ALTER TABLE qwiz_round_stand.ordinary_run_members DROP CONSTRAINT timed_projection_fail").unwrap();
         }
+        if bonus==Some("resource_intercept") {
+            // Fail the second score update, after the target was debited.
+            // Both score writes and the receipt must roll back.
+            db.batch_execute("ALTER TABLE qwiz_round_stand.teams ADD CONSTRAINT intercept_test_fail CHECK(id<>1 OR score<>45) NOT VALID").unwrap();
+            assert_ne!(next().0,200);
+            assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
+            assert_eq!(read(0).2["phase"],"countdown");
+            assert!(!db.query_one("SELECT applied FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,bool>(0));
+            db.batch_execute("ALTER TABLE qwiz_round_stand.teams DROP CONSTRAINT intercept_test_fail").unwrap();
+        }
         assert_eq!(next().0,200);
         let (winner_base,rival_base)=match bonus{
             Some("headstart")=>(52,50),
@@ -1939,7 +1971,7 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
             _=>(40,50),
         };
         assert_eq!(scores(&mut db),(vec![winner_base,rival_base],vec![1000,5],3,2));
-        if eligible_bonus && bonus!=Some("timeout") {
+        if eligible_bonus && !matches!(bonus,Some("timeout"|"tie"|"no_target")) {
             assert!(db.query_one("SELECT applied FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,bool>(0));
             assert_ne!(control(0,"next",&rev).0,200);
             assert_eq!(scores(&mut db),(vec![winner_base,rival_base],vec![1000,5],3,2));
@@ -2077,4 +2109,62 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
         assert_eq!(scores(&mut db),(vec![winner_score,rival_score],vec![1000,5],3,2));
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
+}
+
+#[test]
+#[ignore = "requires initialized disposable PostgreSQL"]
+fn bounded_penalty_query_parity_and_latency() {
+    use qwiz_core::penalty::{Applied,Kind,Question,QuizPenalties};
+    let mut db=config().connect(postgres::NoTls).unwrap();
+    let mut tx=db.transaction().unwrap();
+    // Check the SQL partial-index predicate against the native planner,
+    // including missing kind, short arrays and non-array options.
+    let award=[Applied{card_position:1,first_question:0,kind:Kind::BlindZone{seed:1}}];
+    for kind in [None,Some("single"),Some("boolean"),Some("flag"),Some("portrait"),Some("image"),
+        Some("audio"),Some("video"),Some("map"),Some("poll"),Some("multi"),Some("text"),
+        Some("number"),Some("match"),Some("order"),Some("sequence"),Some("date"),Some("riddle"),Some("blitz")] {
+        for options in [Value::Null,json!([]),json!(["a"]),json!(["a","b"]),json!(["a","b","c"]),json!({"0":"a","1":"b"})] {
+            let mut q=json!({"options":options});
+            if let Some(kind)=kind{q["kind"]=json!(kind);}
+            let native=Question::from_fields(kind,q["options"].as_array().map(|a|a.len() as u32),None,None);
+            let expected=QuizPenalties::new(&[native]).at(0,&award).is_some();
+            let actual:bool=tx.query_one("SELECT qwiz_round_stand.blind_eligible($1::jsonb)",&[&q]).unwrap().get(0);
+            assert_eq!(expected,actual,"{q}");
+        }
+    }
+    let room:String=tx.query_one("SELECT gen_random_uuid()::text",&[]).unwrap().get(0);
+    tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,question) VALUES($1::text::uuid,'finished','benchmark',0,'{}')",&[&room]).unwrap();
+    tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&room]).unwrap();
+    tx.execute("INSERT INTO qwiz_round_stand.rewind_rooms VALUES($1::text::uuid,true)",&[&room]).unwrap();
+    tx.execute("INSERT INTO qwiz_round_stand.rewind_questions SELECT $1::text::uuid,i,jsonb_build_object('kind',CASE WHEN i%5<2 THEN 'text' ELSE 'single' END,'options',jsonb_build_array('A','B','C'),'prompt',repeat(md5(i::text),16),'duration',31) FROM generate_series(0,2999) i",&[&room]).unwrap();
+    tx.batch_execute("ANALYZE qwiz_round_stand.rewind_questions").unwrap();
+    let old_sql="SELECT question_index,question FROM qwiz_round_stand.rewind_questions WHERE room=$1::text::uuid AND question_index<=$2 ORDER BY question_index";
+    let new_sql="SELECT question,ARRAY(SELECT question_index FROM qwiz_round_stand.rewind_questions WHERE room=$1::text::uuid AND question_index<=$2 AND qwiz_round_stand.blind_eligible(question) ORDER BY question_index DESC LIMIT 4) FROM qwiz_round_stand.rewind_questions WHERE room=$1::text::uuid AND question_index=$2";
+    let old=tx.prepare(old_sql).unwrap();
+    let new=tx.prepare(new_sql).unwrap();
+    let index=2999_i32;
+    for sql in [old_sql,new_sql] {
+        let plan:Value=tx.query_one(&format!("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) {sql}"),&[&room,&index]).unwrap().get(0);
+        println!("PENALTY_SQL_PLAN {plan}");
+    }
+    let mut old_us=Vec::new();let mut new_us=Vec::new();
+    for i in 0..65 {
+        for bounded in [i%2==0,i%2!=0] {
+            let start=Instant::now();
+            let rows=tx.query(if bounded{&new}else{&old},&[&room,&index]).unwrap();
+            let us=start.elapsed().as_micros();
+            if bounded {
+                assert_eq!(rows.len(),1);
+                assert_eq!(rows[0].get::<_,Vec<i32>>(1),vec![2999,2998,2997,2994]);
+                if i>=5{new_us.push(us);}
+            }else{
+                assert_eq!(rows.len(),3000);
+                if i>=5{old_us.push(us);}
+            }
+        }
+    }
+    old_us.sort_unstable();new_us.sort_unstable();
+    println!("PENALTY_SQL_BENCH samples=60 deck=3000 old_p50_us={} old_p95_us={} new_p50_us={} new_p95_us={}",
+        old_us[29],old_us[56],new_us[29],new_us[56]);
+    tx.rollback().unwrap();
 }
