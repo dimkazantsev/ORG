@@ -10,7 +10,7 @@ use std::{
 const PLAN: &str = r#"
 SELECT r.id::text,r.phase,r.generation,r.question_index,r.deadline_us,
        (extract(epoch FROM clock_timestamp())*1000000)::bigint,
-       qwiz_round_stand.native_wake_us(r.id,r.question_index,r.generation,r.deadline_us,r.phase)
+       qwiz_round_stand.timeline_wake_us(r.id,r.question_index,r.generation,r.deadline_us,r.phase)
 FROM qwiz_round_stand.clock_rooms c JOIN qwiz_round_stand.rooms r ON r.id=c.room
 WHERE NOT r.paused AND r.cinema_wait_us IS NULL AND r.flag_unlock_us IS NULL
   AND r.deadline_us IS NOT NULL AND r.phase IN ('question','result','countdown','intermission')
@@ -244,15 +244,16 @@ impl<'a> Worker<'a> {
               ('qwiz_round_stand.clock_rooms'::regclass,'wake_ordinary_binding'),
               ('qwiz_round_stand.clock_next'::regclass,'wake_ordinary_next'),
               ('qwiz_round_stand.answers'::regclass,'wake_native_fog_answer'),
-              ('qwiz_round_stand.players'::regclass,'wake_native_fog_eligibility'))",&[])?.get(0);
-        if registered != 5 {
+              ('qwiz_round_stand.players'::regclass,'wake_native_fog_eligibility'),
+              ('qwiz_geo_stand.finish_gate'::regclass,'wake_linked_geography'))",&[])?.get(0);
+        if registered != 6 {
             return Err(Error::WrongDatabase);
         }
         wake.batch_execute("LISTEN qwiz_ordinary_clock_v1")?;
         let plan = wake.prepare(&format!("{PLAN} AND r.id=$1::text::uuid"))?;
         let rows = wake.query(PLAN, &[])?;
         let lock = db.prepare(LOCK)?;
-        let effective_deadline=db.prepare("SELECT qwiz_round_stand.native_wake_us($1::text::uuid,$2,$3,$4,$5)")?;
+        let effective_deadline=db.prepare("SELECT qwiz_round_stand.timeline_wake_us($1::text::uuid,$2,$3,$4,$5)")?;
         let transitions = Transitions::attach(db)?;
         let mut w = Self {
             wake,
@@ -325,7 +326,7 @@ impl<'a> Worker<'a> {
             // A stale early timer cannot reveal a newer generation or an
             // unexpired eligible player. Recompute in a fresh statement
             // under the same room lock as answers and host transitions.
-            if t.phase!="question" || now<t.wake_us {return Ok(Step::Retry)}
+            if !matches!(t.phase.as_str(),"question"|"intermission") || now<t.wake_us {return Ok(Step::Retry)}
             let current:i64=tx.query_one(&self.effective_deadline,&[&room,&t.index,&t.generation,&t.deadline,&t.phase])?.get(0);
             if now<current{return Ok(Step::Retry)}
         }
