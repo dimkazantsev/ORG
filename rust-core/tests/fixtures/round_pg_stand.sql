@@ -487,3 +487,15 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.captain_boards(
  CHECK((second_tile IS NULL)=(hide_until_us IS NULL)),
  CHECK(second_tile IS NULL OR (first_tile IS NOT NULL AND first_tile<>second_tile))
 );
+
+-- Prepared Captain Duel timeline input. Not a production schema migration.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.captain_config(
+ room uuid PRIMARY KEY,card int NOT NULL,duration_seconds int NOT NULL DEFAULT 100 CHECK(duration_seconds BETWEEN 5 AND 2147480000),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.captain_selection(
+ room uuid NOT NULL,team bigint NOT NULL,player bigint NOT NULL,PRIMARY KEY(room,team),
+ FOREIGN KEY(room) REFERENCES qwiz_round_stand.captain_config(room),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id),
+ FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id)
+);

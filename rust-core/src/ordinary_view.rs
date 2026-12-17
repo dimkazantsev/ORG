@@ -89,14 +89,18 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        r.countdown_seconds,
        (SELECT rr.public_metrics FROM qwiz_round_stand.ordinary_round_results rr
           WHERE rr.room=r.id AND r.question->'round_index'=to_jsonb(rr.card)),
-       (SELECT jsonb_build_object('type',CASE WHEN a.kind='secret' AND s.stage='intro' THEN 'card_intro' WHEN a.kind='blitz' AND b.room IS NULL THEN 'card_intro' WHEN a.kind IN ('secret','blitz') THEN 'round' ELSE a.kind END,'title',c.title,'icon',c.icon,
-          'settings',CASE WHEN a.kind='secret' AND s.stage='intro' THEN jsonb_build_object('queued_kind','round','queued_settings',jsonb_build_object('arcade_mode','sequence_memory'),'queued_icon',c.icon,'lead_seconds',10) WHEN a.kind='secret' THEN jsonb_build_object('arcade_mode','sequence_memory','arcade_seconds',sc.answer_seconds,'stats_seconds',7) WHEN a.kind='blitz' AND b.room IS NULL THEN jsonb_build_object('queued_kind','round','queued_settings',jsonb_build_object('arcade_mode','blitz','arcade_seconds',bc.duration_seconds),'queued_icon',c.icon,'lead_seconds',10) WHEN a.kind='blitz' THEN jsonb_build_object('arcade_mode','blitz','arcade_seconds',b.duration_seconds,'stats_seconds',7) ELSE '{}'::jsonb END,'sound',c.sound)
+       (SELECT jsonb_build_object('type',CASE WHEN a.kind='secret' AND s.stage='intro' THEN 'card_intro' WHEN a.kind='blitz' AND b.room IS NULL THEN 'card_intro' WHEN a.kind='captain' AND cp.room IS NULL THEN 'card_intro' WHEN a.kind IN ('secret','blitz','captain') THEN 'round' ELSE a.kind END,'title',c.title,'icon',c.icon,
+          'settings',CASE WHEN a.kind='secret' AND s.stage='intro' THEN jsonb_build_object('queued_kind','round','queued_settings',jsonb_build_object('arcade_mode','sequence_memory'),'queued_icon',c.icon,'lead_seconds',10) WHEN a.kind='secret' THEN jsonb_build_object('arcade_mode','sequence_memory','arcade_seconds',sc.answer_seconds,'stats_seconds',7) WHEN a.kind='blitz' AND b.room IS NULL THEN jsonb_build_object('queued_kind','round','queued_settings',jsonb_build_object('arcade_mode','blitz','arcade_seconds',bc.duration_seconds),'queued_icon',c.icon,'lead_seconds',10) WHEN a.kind='blitz' THEN jsonb_build_object('arcade_mode','blitz','arcade_seconds',b.duration_seconds,'stats_seconds',7)
+          WHEN a.kind='captain' AND cp.room IS NULL THEN jsonb_build_object('queued_kind','round','queued_settings',jsonb_build_object('arcade_mode','captain','arcade_seconds',cc.duration_seconds),'queued_icon',c.icon,'lead_seconds',10)
+          WHEN a.kind='captain' THEN jsonb_build_object('arcade_mode','captain','arcade_seconds',cp.duration_seconds,'stats_seconds',7) ELSE '{}'::jsonb END,'sound',c.sound)
         FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.ordinary_cards c
           ON (c.room,c.card,c.kind)=(a.room,a.card,a.kind)
         LEFT JOIN qwiz_round_stand.secret_runs s ON (s.room,s.card)=(a.room,a.card)
         LEFT JOIN qwiz_round_stand.secret_config sc ON (sc.room,sc.card)=(a.room,a.card)
         LEFT JOIN qwiz_round_stand.blitz_runs b ON (b.room,b.card,b.generation)=(a.room,a.card,r.generation)
-        LEFT JOIN qwiz_round_stand.blitz_config bc ON (bc.room,bc.card)=(a.room,a.card) WHERE a.room=r.id),
+        LEFT JOIN qwiz_round_stand.blitz_config bc ON (bc.room,bc.card)=(a.room,a.card)
+        LEFT JOIN qwiz_round_stand.captain_runs cp ON (cp.room,cp.card,cp.generation)=(a.room,a.card,r.generation)
+        LEFT JOIN qwiz_round_stand.captain_config cc ON (cc.room,cc.card)=(a.room,a.card) WHERE a.room=r.id),
        (EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.secret_runs s USING(room,card) WHERE a.room=r.id AND s.stage='settled')
        OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.blitz_runs b USING(room,card) WHERE a.room=r.id AND b.awarded_us IS NOT NULL)),r.penalty_remaining
 FROM scope r CROSS JOIN team_rows
@@ -215,7 +219,7 @@ impl View {
             })
             .collect();
         let ends: Option<Value> = row.get(24);
-        let base_duration = if phase == "countdown" { i64::from(row.get::<_,i32>(31)) } else if stats { int(&activity.as_ref().ok_or(Error::Legacy)?["settings"]["stats_seconds"],7) } else if let Some(a)=passive.as_ref(){if a["type"]=="break"{12}else if a["type"]=="card_intro"{10}else if a["settings"]["arcade_mode"]=="sequence_memory"{int(&a["settings"]["arcade_seconds"],45)+21}else{9}} else if finished { 0 } else if result {
+        let base_duration = if phase == "countdown" { i64::from(row.get::<_,i32>(31)) } else if stats { int(&activity.as_ref().ok_or(Error::Legacy)?["settings"]["stats_seconds"],7) } else if let Some(a)=passive.as_ref(){if a["type"]=="break"{12}else if a["type"]=="card_intro"{10}else if a["settings"]["arcade_mode"]=="sequence_memory"{int(&a["settings"]["arcade_seconds"],45)+21}else if a["settings"]["arcade_mode"]=="captain"{int(&a["settings"]["arcade_seconds"],100)}else{9}} else if finished { 0 } else if result {
             int(&q["answer_duration"], 8).clamp(5, 30)
         } else {
             int(&q["duration"], 30).clamp(10, 120)
