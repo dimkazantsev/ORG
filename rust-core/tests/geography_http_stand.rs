@@ -1535,6 +1535,65 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires initialized disposable PostgreSQL"]
+async fn ordinary_browser_native_rpc_recovers_lost_mutations_without_replay() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,700);
+    let generation=run_sid(stamp,701);
+    let code=format!("{:08X}",stamp & 0xffff_ffff);
+    let roles:Vec<_>=(1..=4u32).map(|i|(run_sid(stamp,710+i),run_sid(stamp,720+i))).collect();
+    let (r,c,g,ids)=(room.clone(),code.clone(),generation.clone(),roles.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let q=json!({"kind":"single","prompt":"Ordinary browser fixture","options":["A","B"],"correct":1,"duration":60,"answer_duration":8,"round_index":0});
+        let mut tx=db.transaction().unwrap();
+        for (sub,sid) in &ids {tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();}
+        tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1) ON CONFLICT DO NOTHING",&[&ids[0].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question) VALUES($1::text::uuid,'question',$2,0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,$3)",&[&r,&g,&q]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Browser native RPC fixture',2,$3,true)",&[&r,&c,&ids[0].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&r]).unwrap();
+        for i in 1..=2usize{
+            let slot=i as i64;
+            tx.execute("INSERT INTO qwiz_round_stand.teams(room,id,score) VALUES($1::text::uuid,$2,0)",&[&r,&slot]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.team_display VALUES($1::text::uuid,$2,gen_random_uuid(),$3,$4)",&[&r,&slot,&(i as i32),&format!("Team {i}")]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,$2,$2,true)",&[&r,&slot]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.player_display VALUES($1::text::uuid,$2,gen_random_uuid(),$3)",&[&r,&slot,&format!("Player {i}")]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,$3)",&[&r,&ids[i].0,&slot]).unwrap();
+        }
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();
+    let addr=api.address().unwrap();
+    let (stop,shutdown)=tokio::sync::oneshot::channel();
+    let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    let fixture=json!({"rust":format!("http://{addr}"),"room":room,"code":code,"generation":generation,
+        "host":tokens[0],"player":tokens[1],"other":tokens[2],"outsider":tokens[3]});
+    let result=tokio::task::spawn_blocking(move||{
+        let output=std::process::Command::new("node")
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/ordinary-native-rpc-e2e.mjs"))
+            .env_remove(URL).env("QWIZ_BROWSER_FIXTURE",fixture.to_string())
+            .output().unwrap();
+        assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+        println!("{}",String::from_utf8_lossy(&output.stdout));
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let row=db.query_one("SELECT r.phase,r.paused,(SELECT count(*) FROM qwiz_round_stand.answers WHERE room=r.id),
+            (SELECT sum(score)::bigint FROM qwiz_round_stand.teams WHERE room=r.id),
+            (SELECT count(*) FROM qwiz_round_stand.phase_events WHERE room=r.id)
+            FROM qwiz_round_stand.rooms r WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(row.get::<_,String>(0),"result");
+        assert!(!row.get::<_,bool>(1));
+        assert_eq!(row.get::<_,i64>(2),1);
+        assert_eq!(row.get::<_,i64>(3),10);
+        assert_eq!(row.get::<_,i64>(4),1);
+        db.execute("DELETE FROM qwiz_round_stand.clock_rooms WHERE room=$1::text::uuid",&[&room]).unwrap();
+    }).await;
+    stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
 async fn ordinary_host_commands_share_timer_authority_and_reject_stale_revisions() {
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
     let room=run_sid(stamp,200);
