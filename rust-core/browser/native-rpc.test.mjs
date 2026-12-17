@@ -231,3 +231,31 @@ test('native stand join is code scoped, role limited and never replays to legacy
  }
  assert.equal(x.counts().legacy,0);
 });
+
+
+test('native profile transport executes actual profile RPC, with session scope and no room or credential fallback',async()=>{
+ const x=setup({role:'profile',room:null,code:null});
+ assert.throws(()=>setup({role:'profile'}),/invalid_stand_configuration/);
+ const {readFile}=await import('node:fs/promises');
+ const original=await readFile(new URL('../../next/profile.js',import.meta.url),'utf8');
+ const fn=original.split('\n').find(l=>l.startsWith('async function rpc(action,data='));
+ assert.ok(fn);
+ const rpc=new Function('s',fn+'\nreturn rpc;')({db:x.api});
+ const update={full_name:'Test Student',nickname:'Tester',avatar:'zebra'};
+ await rpc('me');x.rotate('second');await rpc('update',update);
+ assert.deepEqual(x.calls.map(c=>JSON.parse(c.body)),[{p_action:'me',p_data:{}},{p_action:'update',p_data:update}]);
+ assert.deepEqual(x.calls.map(c=>c.headers.authorization),['Bearer first','Bearer second']);
+ for(const [action,data] of [['register',{}],['login',{}],['change_password',{}],['pair_create',{}],['pair_claim',{}],['me',{account_id:room}],['update',{...update,account_id:room}],['update',{...update,avatar:null}]]){
+  await assert.rejects(rpc(action,data),/unsupported_native_rpc/);
+ }
+ assert.equal((await x.api.rpc('qwiz_party_state_read',{p_code:code})).error.code,'unsupported_native_rpc');
+ const player=setup();await player.api.rpc('qwiz_student_identity',{p_action:'me',p_data:{}});
+ assert.equal(player.calls.length,1);
+ assert.equal((await player.api.rpc('qwiz_student_identity',{p_action:'update',p_data:update})).error.code,'unsupported_native_rpc');
+ for(const role of ['host','projector']){
+  const y=setup({role});assert.equal((await y.api.rpc('qwiz_student_identity',{p_action:'me',p_data:{}})).error.code,'unsupported_native_rpc');
+  assert.equal(y.calls.length,0);assert.equal(y.counts().auth,0);
+ }
+ assert.equal(x.calls.length,2);assert.deepEqual(x.counts(),{legacy:0,auth:2});
+ x.api.close();await assert.rejects(rpc('me'),/aborted/);
+});

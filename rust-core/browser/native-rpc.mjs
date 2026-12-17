@@ -1,19 +1,22 @@
 // Explicit disposable-stand transport. Never install on a live Supabase client.
 // A room binds to one authority; unsupported methods fail closed, never replay.
 const readMethods=Object.freeze({
- player:new Set(['qwiz_party_state_read','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot','qwiz_geo_read','qwiz_my_question_result']),
+ player:new Set(['qwiz_party_state_read','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot','qwiz_geo_read','qwiz_my_question_result','qwiz_student_identity']),
  host:new Set(['qwiz_party_state_read','qwiz_party_state','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot']),
- projector:new Set(['qwiz_party_projection_read','qwiz_geo_projection','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot'])
+ projector:new Set(['qwiz_party_projection_read','qwiz_geo_projection','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot']),
+ profile:new Set(['qwiz_student_identity'])
 });
 const writeMethods=Object.freeze({
  player:new Set(['qwiz_submit_answer','qwiz_secret_code_submit','qwiz_consensus_vote','qwiz_arcade_play','qwiz_roulette_pick','qwiz_vote_boost','qwiz_geo_play','org_next_join','qwiz_join_team']),
  host:new Set(['qwiz_party_control_checked','qwiz_room_projector_ticket']),
- projector:new Set()
+ projector:new Set(),
+ profile:new Set(['qwiz_student_identity'])
 });
 const attemptMethods=Object.freeze({
  player:new Set(['qwiz_noise_submit']),
  host:new Set(['qwiz_noise_claim','qwiz_noise_submit']),
- projector:new Set()
+ projector:new Set(),
+ profile:new Set()
 });
 // Export immutable copies for the inventory contract; runtime sets stay private.
 const copySets=sets=>Object.freeze(Object.fromEntries(Object.entries(sets).map(([role,methods])=>[role,Object.freeze([...methods])])));
@@ -82,13 +85,19 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
  if(!enabled)return client;
  const url=new URL(origin);
  if(!disposable||url.protocol!=='http:'||url.hostname!=='127.0.0.1'||url.username||url.password||url.pathname!=='/'||url.search||url.hash||
-    (globalThis.location&&globalThis.location.origin!==url.origin)||!owns(readMethods,role)||!roomCode.test(code||'')||
-    (role!=='projector'&&!uuid.test(room||'')))throw Error('invalid_stand_configuration');
+    (globalThis.location&&globalThis.location.origin!==url.origin)||!owns(readMethods,role)||
+    (role==='profile'?(room!=null||code!=null):(!roomCode.test(code||'')||role!=='projector'&&!uuid.test(room||''))))throw Error('invalid_stand_configuration');
  let closed=false;
  const active=()=>!closed&&current();
  const controllers=new Set(),noise=noiseAttemptBinding(role),geo=geographyContext(room,newGeoId);
  function eligible(method,args){
   if(!args||typeof args!=='object'||Array.isArray(args))return false;
+  if(method==='qwiz_student_identity'){
+   if(!exact(args,['p_action','p_data'])||!args.p_data||typeof args.p_data!=='object'||Array.isArray(args.p_data))return false;
+   if(args.p_action==='me')return (role==='player'||role==='profile')&&exact(args.p_data,[]);
+   return role==='profile'&&args.p_action==='update'&&exact(args.p_data,['full_name','nickname','avatar'])&&
+    Object.values(args.p_data).every(v=>typeof v==='string');
+  }
   if(method==='org_next_join'||method==='qwiz_join_team'){
    const keys=method==='org_next_join'?['p_code','p_name','p_group']:['p_code','p_name','p_group','p_team','p_inviter'];
    return role==='player'&&exact(args,keys)&&args.p_code===code&&typeof args.p_name==='string'&&

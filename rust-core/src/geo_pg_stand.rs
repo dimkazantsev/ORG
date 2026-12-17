@@ -69,6 +69,8 @@ pub struct Adapter<'a> {
     #[cfg(feature = "http-stand")]
     ordinary_view: Option<crate::ordinary_view::View>,
     #[cfg(feature = "http-stand")]
+    student_identity: Option<crate::student_identity::Identity>,
+    #[cfg(feature = "http-stand")]
     ordinary_control: Option<crate::ordinary_control::Control>,
     #[cfg(feature = "http-stand")]
     secret: Option<crate::secret_pg_stand::Rpc>,
@@ -459,6 +461,8 @@ impl<'a> Adapter<'a> {
         #[cfg(feature = "http-stand")]
         let ordinary_view = crate::ordinary_view::View::attach(db)?;
         #[cfg(feature = "http-stand")]
+        let student_identity = crate::student_identity::Identity::attach(db)?;
+        #[cfg(feature = "http-stand")]
         let ordinary_control = crate::ordinary_control::Control::attach(db)?;
         #[cfg(feature = "http-stand")]
         let secret = crate::secret_pg_stand::Rpc::attach(db)?;
@@ -499,6 +503,8 @@ impl<'a> Adapter<'a> {
             ordinary,
             #[cfg(feature = "http-stand")]
             ordinary_view,
+            #[cfg(feature = "http-stand")]
+            student_identity,
             #[cfg(feature = "http-stand")]
             ordinary_control,
             #[cfg(feature = "http-stand")]
@@ -691,6 +697,10 @@ impl<'a> Adapter<'a> {
     #[cfg(feature = "http-stand")]
     pub(super) fn ordinary_join_rpc(&mut self,viewer:crate::ordinary_view::Viewer<'_>,code:&str,name:&str,group:&str,team:Option<&str>,inviter:Option<&str>)->Result<Value,crate::ordinary_pg_stand::Error>{
         self.ordinary_view.as_ref().ok_or(crate::ordinary_pg_stand::Error::Legacy)?.join(self.db,viewer,code,name,group,team,inviter)
+    }
+    #[cfg(feature = "http-stand")]
+    pub(super) fn student_identity_rpc(&mut self,viewer:crate::ordinary_view::Viewer<'_>,action:crate::student_identity::Action)->Result<Value,crate::ordinary_pg_stand::Error>{
+        self.student_identity.as_ref().ok_or(crate::ordinary_pg_stand::Error::Legacy)?.execute(self.db,viewer,action)
     }
     #[cfg(feature = "http-stand")]
     pub(super) fn ordinary_verdict_rpc(&mut self,room:&str,index:i32,viewer:crate::ordinary_view::Viewer<'_>)->Result<Value,crate::ordinary_pg_stand::Error>{

@@ -17,6 +17,10 @@ struct Read {
 struct VerdictRead {p_room:String,p_index:i32}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct StudentIdentityRequest {p_action:String,#[serde(default="empty_data")] p_data:serde_json::Value}
+fn empty_data()->serde_json::Value{serde_json::json!({})}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct JoinRoom {
     p_code:String,p_name:String,#[serde(default)] p_group:String,
     #[serde(default)] p_team:Option<String>,#[serde(default)] p_inviter:Option<String>,
@@ -138,6 +142,17 @@ pub(super) async fn handle(
           ||p.p_team.as_ref().is_some_and(|v|!jwt::uuid(v))||p.p_inviter.as_ref().is_some_and(|v|!jwt::uuid(v))
           ||method=="org_next_join"&&(p.p_team.is_some()||p.p_inviter.is_some()){return failure(Problem::Input)}
         return queue(&g,Call::OrdinaryJoin{code,name:p.p_name,group:p.p_group,team:p.p_team,inviter:p.p_inviter},Some(identity)).await;
+    }
+    if method=="qwiz_student_identity"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:StudentIdentityRequest=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        let action=match p.p_action.as_str(){
+            "me" if p.p_data.as_object().is_some_and(|o|o.is_empty())=>crate::student_identity::Action::Me,
+            "me"=>return failure(Problem::Input),
+            "update"=>match serde_json::from_value(p.p_data){Ok(v)=>crate::student_identity::Action::Update(v),Err(_)=>return failure(Problem::Input)},
+            _=>return failure(Problem::Legacy)
+        };
+        return queue(&g,Call::StudentIdentity{action},Some(identity)).await;
     }
     if method=="qwiz_my_question_result"{
         let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};

@@ -941,3 +941,18 @@ END
 $events$;
 CREATE OR REPLACE TRIGGER revoke_hidden_projector AFTER UPDATE OF show_projector,owner_id
 ON qwiz_round_stand.display FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.revoke_hidden_projector();
+
+
+-- Explicit synthetic profile accounts and device links. No passwords, public
+-- account registration or production data import is supported by this fixture.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.student_accounts(
+ id uuid PRIMARY KEY, login text UNIQUE NOT NULL CHECK(login ~ '^[a-z0-9._-]{3,25}$'),
+ full_name text NOT NULL CHECK(char_length(full_name) BETWEEN 2 AND 100),
+ nickname text NOT NULL CHECK(char_length(nickname) BETWEEN 2 AND 50),
+ avatar text NOT NULL CHECK(avatar IN ('fox','owl','cat','panda','otter','raccoon','capybara','penguin','koala','red-panda','rabbit','bear','giraffe','gorilla','hyena','kangaroo','leopard','lion','orca','polarbear','rhinoceros','toucan','turtle','wolf','zebra'))
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.student_links(
+ user_id text PRIMARY KEY,account_id uuid NOT NULL REFERENCES qwiz_round_stand.student_accounts(id)
+);
+CREATE INDEX IF NOT EXISTS student_links_account_idx ON qwiz_round_stand.student_links(account_id,user_id);
+CREATE INDEX IF NOT EXISTS student_profile_access_idx ON qwiz_round_stand.access(user_id,room,player);

@@ -134,7 +134,7 @@
     "qwiz_roulette_pick": "native_stand",
     "qwiz_secret_code_state": "native_stand",
     "qwiz_secret_code_submit": "native_stand",
-    "qwiz_student_identity": "uncovered",
+    "qwiz_student_identity": "partial_native_stand",
     "qwiz_studio": "uncovered",
     "qwiz_submit_answer": "partial_native_stand",
     "qwiz_teacher_stats": "uncovered",

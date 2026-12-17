@@ -4358,3 +4358,78 @@ async fn noise_hundred_clients_burst_and_aggregate_benchmark(){
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
 }
+
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn student_identity_profile_is_session_scoped_and_deduplicates_disclosed_answers() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,1100);
+    let roles:Vec<_>=(0..4u32).map(|i|(run_sid(stamp,1110+i),run_sid(stamp,1120+i))).collect();
+    let accounts=[run_sid(stamp,1130),run_sid(stamp,1131)];
+    let (r,ids,accts)=(room.clone(),roles.clone(),accounts.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut tx=db.transaction().unwrap();
+        for (sub,sid) in &ids {
+            tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();
+        }
+        let login_a=format!("a{:016x}",stamp);
+        let login_b=format!("b{:016x}",stamp);
+        tx.execute("INSERT INTO qwiz_round_stand.student_accounts(id,login,full_name,nickname,avatar) VALUES($1::text::uuid,$2,'First Student','First','fox'),($3::text::uuid,$4,'Other Student','Other','owl')",&[&accts[0],&login_a,&accts[1],&login_b]).unwrap();
+        for (i,a) in [(0usize,0usize),(1,0),(2,1)]{
+            tx.execute("INSERT INTO qwiz_round_stand.student_links(user_id,account_id) VALUES($1,$2::text::uuid)",&[&ids[i].0,&accts[a]]).unwrap();
+        }
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,question) VALUES($1::text::uuid,'question','profile-visit',1,'{}'::jsonb)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.teams(room,id,score) VALUES($1::text::uuid,1,0)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,1,1,true),($1::text::uuid,2,1,true)",&[&r]).unwrap();
+        for (i,p) in [(0usize,1i64),(1,1),(2,2)]{
+            tx.execute("INSERT INTO qwiz_round_stand.access(room,user_id,player) VALUES($1::text::uuid,$2,$3)",&[&r,&ids[i].0,&p]).unwrap();
+        }
+        tx.execute("INSERT INTO qwiz_round_stand.answers(room,player,question_index,generation,choice,correct,points,response) VALUES
+          ($1::text::uuid,1,0,'old-visit',0,true,10,'{}'),($1::text::uuid,1,1,'profile-visit',1,true,10,'{}'),
+          ($1::text::uuid,2,0,'old-visit',1,false,0,'{}')",&[&r]).unwrap();
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    tokio::task::spawn_blocking(move||{
+        let request=|token:Option<&str>,action:&str,data:serde_json::Value|rpc_wire(addr,"qwiz_student_identity",token,&[],json!({"p_action":action,"p_data":data}));
+        let me=|i:usize|request(Some(&tokens[i]),"me",json!({}));
+        let update=|i:usize,data:serde_json::Value|request(Some(&tokens[i]),"update",data);
+        assert_eq!(request(None,"me",json!({})).0,401);
+        assert_eq!(me(3).2,json!({"registered":false}));
+        let own=me(0);assert_eq!(own.0,200);assert_eq!(own.2["registered"],true);
+        assert_eq!(own.2["full_name"],"First Student");assert_eq!(own.2["nickname"],"First");
+        assert_eq!(own.2.as_object().unwrap().len(),6);
+        assert_eq!(own.2["stats"],json!({"games":1,"answers":1,"correct":1,"points":10}));
+        assert_eq!(me(1).2,own.2);
+        let other=me(2);assert_eq!(other.0,200);
+        assert_eq!(other.2["stats"],json!({"games":1,"answers":1,"correct":0,"points":0}));
+        assert_eq!(other.2["nickname"],"Other");
+        assert_eq!(request(Some(&tokens[0]),"me",json!({"account_id":accounts[1]})).0,400);
+        assert_eq!(request(Some(&tokens[0]),"register",json!({})).0,409);
+        assert_eq!(update(3,json!({"full_name":"Unlinked Student","nickname":"Unknown","avatar":"fox"})).0,403);
+        assert_eq!(update(0,json!({"full_name":"A","nickname":"Good","avatar":"fox"})).0,400);
+        assert_eq!(update(0,json!({"full_name":"Valid Student","nickname":"Good","avatar":"unrecognized"})).0,400);
+        assert_eq!(update(0,json!({"full_name":"Valid Student","nickname":"Good","avatar":"fox","account_id":accounts[1]})).0,400);
+        let changed=update(0,json!({"full_name":"  Changed Student  ","nickname":"  Changed  ","avatar":"zebra"}));
+        assert_eq!(changed.0,200);assert_eq!(changed.2,json!({"ok":true}));
+        assert_eq!(me(1).2["full_name"],"Changed Student");assert_eq!(me(1).2["nickname"],"Changed");
+        assert_eq!(me(1).2["avatar"],"zebra");assert_eq!(me(2).2,other.2);
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        db.execute("UPDATE qwiz_round_stand.rooms SET phase='result' WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(me(0).2["stats"],json!({"games":1,"answers":2,"correct":2,"points":20}));
+        db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1",&[&roles[1].1]).unwrap();
+        assert_eq!(me(1).0,403);
+        assert_eq!(update(1,json!({"full_name":"Denied Update","nickname":"Denied","avatar":"fox"})).0,403);
+        assert_eq!(me(0).2["nickname"],"Changed");
+        db.execute("DELETE FROM qwiz_round_stand.student_links WHERE user_id=$1",&[&roles[0].0]).unwrap();
+        assert_eq!(me(0).2,json!({"registered":false}));
+        println!("nativeStudentProfile: session scopes, linked devices, profile update, private stats and disclosure fence passed");
+    }).await.unwrap();
+    stop.send(()).unwrap();server.await.unwrap().unwrap();
+}

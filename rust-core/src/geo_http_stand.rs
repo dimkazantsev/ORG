@@ -78,6 +78,7 @@ enum Call {
     },
     OrdinaryJoin {code:String,name:String,group:String,team:Option<String>,inviter:Option<String>},
     OrdinaryVerdict {room:String,index:i32},
+    StudentIdentity {action:crate::student_identity::Action},
     OrdinaryView {
         code: String,
         projector: bool,
@@ -365,6 +366,10 @@ fn dispatch(
         }
         Call::OrdinaryJoin {code,name,group,team,inviter} => return Ok(Reply{
             value:api.ordinary_join_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&code,&name,&group,team.as_deref(),inviter.as_deref())?,
+            replayed:None,tag:None
+        }),
+        Call::StudentIdentity {action} => return Ok(Reply{
+            value:api.student_identity_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},action)?,
             replayed:None,tag:None
         }),
         Call::OrdinaryVerdict {room,index} => return Ok(Reply{
