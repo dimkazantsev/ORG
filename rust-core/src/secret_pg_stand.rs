@@ -42,13 +42,13 @@ ON CONFLICT(room,team) DO UPDATE SET credits=least(1000,w.credits+excluded.credi
 "#;
 pub(crate) struct Lifecycle {
  enter:Statement,load:Statement,start:Statement,rank:Statement,award:Statement,
- activate:Statement,settle:Statement,score:Statement,
+ activate:Statement,settle:Statement,score:Statement,bonus:crate::bonus_pg_stand::Resolve,
 }
 impl Lifecycle {
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{
   Ok(Self{
-   enter:db.prepare(ENTER)?,
-   load:db.prepare("SELECT s.stage,s.bonus_pending,c.answer_seconds,c.rating_points,c.bonus_percent,c.bonus_lead,c.bonus_min_points,s.started_us FROM qwiz_round_stand.secret_runs s JOIN qwiz_round_stand.secret_config c USING(room,card) WHERE s.room=$1::text::uuid AND s.card=$2 FOR UPDATE OF s FOR SHARE OF c")?,
+   enter:db.prepare(ENTER)?,bonus:crate::bonus_pg_stand::Resolve::attach(db)?,
+   load:db.prepare("SELECT s.stage,s.bonus_pending,c.answer_seconds,c.rating_points,c.bonus_percent,c.bonus_lead,c.bonus_min_points,s.started_us,s.awarded_us,s.winner,s.ranking,c.bonus_vote_seconds FROM qwiz_round_stand.secret_runs s JOIN qwiz_round_stand.secret_config c USING(room,card) WHERE s.room=$1::text::uuid AND s.card=$2 FOR UPDATE OF s FOR SHARE OF c")?,
    start:db.prepare(START)?,rank:db.prepare(RANK)?,award:db.prepare(AWARD)?,
    activate:db.prepare("UPDATE qwiz_round_stand.rooms SET phase='intermission',generation=gen_random_uuid()::text,paused=false,deadline_us=$2 WHERE id=$1::text::uuid")?,
    settle:db.prepare("UPDATE qwiz_round_stand.secret_runs SET stage='settled',awarded_us=$3,winner=$4,bonus_pending=$5,ranking=$6 WHERE room=$1::text::uuid AND card=$2 AND stage='playing'")?,
@@ -105,10 +105,16 @@ impl Lifecycle {
      tx.execute(&self.score,&[&room,&team,&row.get::<_,i32>(3)])?;
     }
     tx.execute(&self.award,&[&room,&card,&json!(awards)])?;
-    tx.execute(&self.activate,&[&room,&(now+7_000_000)])?;
+    let delay=if pending{i64::from(row.get::<_,i32>(11))*1_000_000}else{7_000_000};
+    tx.execute(&self.activate,&[&room,&(now+delay)])?;
     Ok(Some(Step::Activity))
    }
-   "settled"=>if row.get::<_,bool>(1){Ok(Some(Step::Parked))}else{Ok(None)},
+   "settled"=>if row.get::<_,bool>(1){
+    let done=self.bonus.resolve(tx,room,card,now,row.get(8),row.get(11),row.get(9),&row.get::<_,Value>(10))?;
+    if !done{return Ok(Some(Step::Parked))}
+    tx.execute(&self.activate,&[&room,&(now+7_000_000)])?;
+    Ok(Some(Step::Activity))
+   }else{Ok(None)},
    _=>Ok(Some(Step::Parked))
   }
  }
