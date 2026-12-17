@@ -40,14 +40,13 @@ fn tally(db:&mut impl postgres::GenericClient,stmt:&Statement,room:&str,card:i32
  let r=db.query_one(stmt,&[&room,&card])?;
  Ok(Tally{members:r.get(0),support:r.get(1),sabotage:r.get(2),options:r.get(3),counts:r.get(4)})
 }
-pub(crate) struct Resolve{tally:Statement,target:Statement,save:Statement,clear:Statement,deadline:Statement}
+pub(crate) struct Resolve{tally:Statement,target:Statement,save:Statement,clear:Statement}
 impl Resolve{
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{Ok(Self{
   tally:db.prepare(TALLY)?,
   target:db.prepare("SELECT c.card FROM qwiz_round_stand.ordinary_cards c WHERE c.room=$1::text::uuid AND c.card>$2 AND c.kind='round' ORDER BY c.card LIMIT 1")?,
   save:db.prepare("INSERT INTO qwiz_round_stand.secret_boost_decisions(room,card,choice,target_team,target_round) VALUES($1::text::uuid,$2,$3,$4,$5)")?,
   clear:db.prepare("UPDATE qwiz_round_stand.secret_runs SET bonus_pending=false WHERE room=$1::text::uuid AND card=$2 AND bonus_pending")?,
-  deadline:db.prepare("UPDATE qwiz_round_stand.rooms SET deadline_us=$2,generation=gen_random_uuid()::text WHERE id=$1::text::uuid")?,
  })}
  // Returns true only once the decision can be recorded. Unsupported penalties
  // are persisted, but their target-round entry must park until supported.
@@ -56,7 +55,6 @@ impl Resolve{
   let t=tally(tx,&self.tally,room,card)?;
   if elapsed<window&&!t.complete(elapsed,window){
    // Keep the shared worker asleep until the real full-window deadline.
-   tx.execute(&self.deadline,&[&room,&start.saturating_add(window)])?;
    return Ok(false)
   }
   let target_round:Option<i32>=tx.query_opt(&self.target,&[&room,&card])?.map(|r|r.get(0));
