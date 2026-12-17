@@ -1379,6 +1379,10 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                     let mut status=200;
                     let mut http_ms=0.0;
                     match command{
+                        "capacity_pass"=>{
+                            assert_eq!(request["count"],128);
+                            println!("room WebSocket capacity: 128 admitted, excess denied, released permit reused");
+                        },
                         "metrics"|"reconnect_metrics"=>{
                             assert_eq!(request["count"],100);
                             println!("room WebSocket load: {request}");
