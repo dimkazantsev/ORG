@@ -383,8 +383,12 @@ impl Ordinary {
                     None,
                 )?)
             }
-            // Do not coerce original JSON coordinates through f64.
-            "hotspot" => Err(Error::Legacy),
+            "hotspot" => {
+                let (x,y,radius)=crate::ordinary_clock::hotspot_key(q).ok_or(Error::Legacy)?;
+                let a=crate::ordinary_clock::json_decimal(&p["x"])?;
+                let b=crate::ordinary_clock::json_decimal(&p["y"])?;
+                Ok(grade(&Key::Hotspot{x,y,radius},Answer::Hotspot(a,b),None)?)
+            }
             _ => Err(Error::Legacy),
         }
     }

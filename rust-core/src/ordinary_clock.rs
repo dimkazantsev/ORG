@@ -158,10 +158,43 @@ pub(crate) fn assembly_view(q:&Value,kind:&str)->Option<(Value,Vec<String>)>{
     Some((json!({"orientation":orientation,"colors":palette}),order))
 }
 
+// Preserve the exact decimal wire representation. The JSON parser has
+// arbitrary_precision enabled, so neither SQL keys nor browser coordinates
+// are rounded through a binary float before fixed-point grading.
+pub(crate) fn json_decimal(v:&Value)->Result<crate::round::Decimal,crate::round::GradeError>{
+    use crate::round::{Decimal,GradeError};
+    let text=v.as_number().ok_or(GradeError::InvalidNumber)?.to_string();
+    let Some((mantissa,exponent))=text.split_once(['e','E']) else{return Decimal::parse(&text)};
+    let exponent:i32=exponent.parse().map_err(|_|GradeError::NeedsSqlNumeric)?;
+    if !(-100..=100).contains(&exponent){return Err(GradeError::NeedsSqlNumeric)}
+    let (sign,body)=if let Some(s)=mantissa.strip_prefix('-'){("-",s)}else{("",mantissa)};
+    let (whole,fraction)=body.split_once('.').unwrap_or((body,""));
+    let digits=format!("{whole}{fraction}");
+    let point=i32::try_from(whole.len()).map_err(|_|GradeError::NeedsSqlNumeric)?+exponent;
+    let plain=if point<=0{format!("{sign}0.{}{digits}","0".repeat((-point) as usize))}
+    else if point as usize>=digits.len(){format!("{sign}{digits}{}","0".repeat(point as usize-digits.len()))}
+    else{format!("{sign}{}.{}",&digits[..point as usize],&digits[point as usize..])};
+    Decimal::parse(&plain)
+}
+
+// A hotspot is an ordinary timed question, but its solution coordinates
+// belong exclusively to the server until the result phase.
+pub(crate) fn hotspot_key(q:&Value)->Option<(crate::round::Decimal,crate::round::Decimal,crate::round::Decimal)>{
+    use crate::round::Decimal;
+    let url=q["media_url"].as_str()?;
+    if !url.starts_with("https://")||url.len()<=8||url.chars().any(|c|c.is_whitespace()||c.is_control()){return None}
+    let s=&q["solution"];
+    let (x,y,r)=(json_decimal(&s["x"]).ok()?,json_decimal(&s["y"]).ok()?,json_decimal(&s["radius"]).ok()?);
+    let zero=Decimal::parse("0").ok()?;let max=Decimal::parse("100").ok()?;let min=Decimal::parse("0.1").ok()?;
+    if !(zero..=max).contains(&x)||!(zero..=max).contains(&y)||!(min..=max).contains(&r){return None}
+    Some((x,y,r))
+}
+
 // Only basic prepared cards are driven here; media gates and bonus effects stay outside.
 pub(crate) fn basic(q: &Value) -> bool {
     q.is_object()
         && q["flag_memory"].is_null()
+        && (q["kind"]!="hotspot"||hotspot_key(q).is_some())
         && (q["flag_assembly"].is_null()||assembly_view(q,q["kind"].as_str().unwrap_or("single")).is_some())
         && match q.get("kind") {
             None => true,
@@ -185,6 +218,7 @@ pub(crate) fn basic(q: &Value) -> bool {
                         | "riddle"
                         | "blitz"
                         | "number"
+                        | "hotspot"
                 )
             ),
         }
@@ -436,5 +470,31 @@ impl<'a> Worker<'a> {
             return Ok(Step::Wake);
         }
         self.due().map_or(Ok(Step::Idle), |room| self.fire(room))
+    }
+}
+
+#[cfg(test)]
+mod hotspot_wire_tests {
+    use super::*;
+    use crate::round::{grade,Answer,Decimal,GradeError,Key};
+    #[test]
+    fn exact_json_decimal_and_hotspot_bounds() {
+        let read=|s:&str|serde_json::from_str::<Value>(s).unwrap();
+        for (wire,plain) in [("5.5e1","55"),("1e-1","0.1"),("1.234e-2","0.01234"),("-5E+1","-50"),("55.000000000000000001","55.000000000000000001")]{
+            assert_eq!(json_decimal(&read(wire)).unwrap(),Decimal::parse(plain).unwrap());
+        }
+        assert_eq!(json_decimal(&read("1e-19")),Err(GradeError::NeedsSqlNumeric));
+        assert_eq!(json_decimal(&json!("55")),Err(GradeError::InvalidNumber));
+        let q=json!({"kind":"hotspot","media_url":"https://example.invalid/a.png","solution":{"x":50,"y":50,"radius":5}});
+        let (x,y,radius)=hotspot_key(&q).unwrap();
+        assert!(basic(&q));
+        let key=Key::Hotspot{x,y,radius};
+        assert!(grade(&key,Answer::Hotspot(json_decimal(&read("55")).unwrap(),y),None).unwrap().correct);
+        assert!(!grade(&key,Answer::Hotspot(json_decimal(&read("55.000000000000000001")).unwrap(),y),None).unwrap().correct);
+        for (field,value) in [("x",json!(-1)),("y",json!(101)),("radius",json!(0)),("radius",json!("5"))]{
+            let mut bad=q.clone();bad["solution"][field]=value;
+            assert!(hotspot_key(&bad).is_none());
+            assert!(!basic(&bad));
+        }
     }
 }

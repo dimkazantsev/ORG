@@ -408,6 +408,7 @@ impl View {
         }
         let kind = q["kind"].as_str().unwrap_or("single");
         if !supported(kind)
+            || kind=="hotspot"&&crate::ordinary_clock::hotspot_key(&q).is_none()
             || !matches!(phase, "question" | "result" | "countdown" | "intermission" | "finished")
             || paused && row.get::<_, Option<i64>>(25).is_none()
             || phase != "finished" && !paused && deadline.is_none_or(|d| d <= now) && !row.get::<_,bool>(34)
@@ -584,6 +585,7 @@ fn supported(kind: &str) -> bool {
             | "date"
             | "number"
             | "estimate"
+            | "hotspot"
     )
 }
 fn safe_url(v: &Value) -> Option<&str> {
@@ -633,6 +635,7 @@ fn answer_view(q: &Value, kind: &str) -> Result<Value, Error> {
     let sol = &q["solution"];
     let mut indices = Vec::<usize>::new();
     let mut image = None;
+    let mut hotspot=Value::Null;
     let options = || q["options"].as_array().ok_or(Error::Legacy);
     let labels = |i: usize| {
         sol["option_labels"]
@@ -642,6 +645,11 @@ fn answer_view(q: &Value, kind: &str) -> Result<Value, Error> {
             .ok_or(Error::Legacy)
     };
     let text = match kind {
+        "hotspot" => {
+            crate::ordinary_clock::hotspot_key(q).ok_or(Error::Legacy)?;
+            hotspot=json!({"x":sol["x"],"y":sol["y"],"radius":sol["radius"]});
+            "Верная область отмечена ведущим.".to_owned()
+        }
         "poll" => "Голосование завершено".to_owned(),
         "multi" => {
             indices = sol["correct_indices"]
@@ -713,6 +721,6 @@ fn answer_view(q: &Value, kind: &str) -> Result<Value, Error> {
         .unwrap_or_default();
     Ok(
         json!({"text":if text.is_empty(){"Ответ не указан"}else{&text},"image_url":image,
-        "explanation":q["explanation"].as_str().unwrap_or(""),"sources":sources,"indices":indices,"hotspot":null}),
+        "explanation":q["explanation"].as_str().unwrap_or(""),"sources":sources,"indices":indices,"hotspot":hotspot}),
     )
 }
