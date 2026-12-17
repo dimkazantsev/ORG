@@ -40,6 +40,9 @@ struct BonusVote {p_room:String,p_choice:String}
 struct BlitzVote {p_room:String,p_choice:i32,p_phase:String}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CaptainFlip {p_room:String,p_action:String,p_tile:Option<u8>}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SecretSubmit {
     p_room:String,
     p_answer:Vec<String>,
@@ -104,6 +107,13 @@ pub(super) async fn handle(
         let p:Projection=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
         if p.p_code.len()!=8||!p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')){return failure(Problem::Input)}
         return queue(&g,Call::SecretRead{code:p.p_code,arcade:method=="qwiz_party_arcade_read"},identity).await;
+    }
+    if method=="qwiz_arcade_play"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:CaptainFlip=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room)||p.p_action!="flip"{return failure(Problem::Input)}
+        let Some(tile)=p.p_tile.filter(|&t|t<12) else{return failure(Problem::Input)};
+        return queue(&g,Call::CaptainFlip{room:p.p_room,tile},Some(identity)).await;
     }
     if method=="qwiz_consensus_vote"{
         let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};

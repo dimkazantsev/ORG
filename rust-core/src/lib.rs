@@ -212,3 +212,6 @@ mod blitz_pg_stand;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
 mod blitz_lifecycle;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
+mod captain_pg_stand;

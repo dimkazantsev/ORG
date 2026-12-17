@@ -39,20 +39,45 @@ impl Runner{
 }
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum Flip { Invalid,Completed,AlreadyOpen,Wait(i64),First(u8),Match{first:u8,second:u8,pairs:u8,completed:bool},Mismatch{first:u8,second:u8,hide_ms:i64} }
-pub struct Memory{deck:[u8;12],matched:u16,first:Option<u8>,hide_until:Option<i64>,moves:u32}
+pub struct Memory{deck:[u8;12],matched:u16,first:Option<u8>,second:Option<u8>,hide_until:Option<i64>,moves:u32}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub struct MemorySnapshot{
+ pub matched:u16,pub first:Option<u8>,pub second:Option<u8>,pub hide_until:Option<i64>,pub moves:u32,
+}
 impl Memory{
  pub fn new(deck:[u8;12])->Option<Self>{
   let mut count=[0u8;256];for id in deck{count[id as usize]+=1;}
   if count.iter().any(|&n|n!=0&&n!=2){return None}
-  Some(Self{deck,matched:0,first:None,hide_until:None,moves:0})
+  Some(Self{deck,matched:0,first:None,second:None,hide_until:None,moves:0})
  }
  pub fn moves(&self)->u32{self.moves}
- pub fn flip(&mut self,tile:u8,now:i64)->Flip{
+ pub fn snapshot(&self)->MemorySnapshot{MemorySnapshot{matched:self.matched,first:self.first,second:self.second,hide_until:self.hide_until,moves:self.moves}}
+ /// Validate persisted private board state before processing a request.
+ /// Timestamps use the unit selected by the caller (milliseconds or microseconds).
+ pub fn restore(deck:[u8;12],s:MemorySnapshot)->Option<Self>{
+  let mut m=Self::new(deck)?;
+  if s.matched&!0xfff!=0||s.moves<s.matched.count_ones()/2{return None}
+  for i in 0..12{
+   if s.matched&(1<<i)!=0 && !(0..12).any(|j|i!=j&&deck[i]==deck[j]&&s.matched&(1<<j)!=0){return None}
+  }
+  if [s.first,s.second].into_iter().flatten().any(|i|i>=12||s.matched&(1<<i)!=0){return None}
+  if s.second.is_some()!=s.hide_until.is_some(){return None}
+  if let Some(j)=s.second{
+   let i=s.first?;
+   if i==j||deck[i as usize]==deck[j as usize]||s.moves==0{return None}
+  }
+  m.matched=s.matched;m.first=s.first;m.second=s.second;m.hide_until=s.hide_until;m.moves=s.moves;
+  Some(m)
+ }
+ pub fn flip(&mut self,tile:u8,now:i64)->Flip{self.flip_units(tile,now,1)}
+ /// Exact microsecond authority for PostgreSQL; replies remain milliseconds.
+ pub fn flip_us(&mut self,tile:u8,now:i64)->Flip{self.flip_units(tile,now,1000)}
+ fn flip_units(&mut self,tile:u8,now:i64,unit:i64)->Flip{
   if tile>=12{return Flip::Invalid}
   if self.matched==0xfff{return Flip::Completed}
   if let Some(end)=self.hide_until{
-   if now<end{return Flip::Wait(end.saturating_sub(now).clamp(1,700))}
-   self.hide_until=None;self.first=None;
+   if now<end{return Flip::Wait((end.saturating_sub(now)/unit+i64::from(end.saturating_sub(now)%unit!=0)).clamp(1,700))}
+   self.hide_until=None;self.first=None;self.second=None;
   }
   if self.matched&(1<<tile)!=0||self.first==Some(tile){return Flip::AlreadyOpen}
   let icon=self.deck[tile as usize];
@@ -61,7 +86,7 @@ impl Memory{
    if icon==previous{
     self.matched|=(1<<first)|(1<<tile);self.first=None;
     Flip::Match{first:previous,second:icon,pairs:(self.matched.count_ones()/2) as u8,completed:self.matched==0xfff}
-   }else{self.hide_until=Some(now.saturating_add(640));Flip::Mismatch{first:previous,second:icon,hide_ms:640}}
+   }else{self.second=Some(tile);self.hide_until=Some(now.saturating_add(640*unit));Flip::Mismatch{first:previous,second:icon,hide_ms:640}}
   }else{self.first=Some(tile);Flip::First(icon)}
  }
 }
@@ -382,5 +407,35 @@ mod blitz_reward_tests{
   assert_eq!(wrong.decision,Some(0));
   let tied=blitz_team_result(4,5,2,1,None,&[(1,1),(0,2)]);
   assert_eq!(tied.decision,Some(1));
+ }
+}
+
+#[cfg(test)]
+mod memory_durable_tests{
+ use super::*;
+ #[test]
+ fn durable_board_preserves_microsecond_mismatch_and_private_state(){
+  let deck=[0,1,0,1,2,2,3,3,4,4,5,5];
+  let mut m=Memory::new(deck).unwrap();
+  assert_eq!(m.flip_us(0,1_000_001),Flip::First(0));
+  assert!(matches!(m.flip_us(1,1_001_003),Flip::Mismatch{hide_ms:640,..}));
+  let state=m.snapshot();assert_eq!(state.second,Some(1));assert_eq!(state.hide_until,Some(1_641_003));
+  let mut m=Memory::restore(deck,state).unwrap();
+  assert_eq!(m.flip_us(2,1_641_002),Flip::Wait(1));
+  assert_eq!(m.flip_us(2,1_641_003),Flip::First(0));
+  assert_eq!(m.flip_us(0,1_641_004),Flip::Match{first:0,second:0,pairs:1,completed:false});
+  let s=m.snapshot();assert_eq!(s.matched,5);assert_eq!(s.moves,2);assert_eq!(s.second,None);
+  assert!(Memory::restore(deck,MemorySnapshot{matched:1,..s}).is_none());
+  assert!(Memory::restore(deck,MemorySnapshot{first:Some(12),..s}).is_none());
+  assert!(Memory::restore(deck,MemorySnapshot{second:Some(1),..s}).is_none());
+  let mut m=Memory::restore(deck,s).unwrap();
+  assert_eq!(m.flip_us(2,2_000_000),Flip::AlreadyOpen);
+  for (a,b) in [(1,3),(4,5),(6,7),(8,9),(10,11)] {
+   assert!(matches!(m.flip_us(a,2_000_000),Flip::First(_)));
+   assert!(matches!(m.flip_us(b,2_000_001),Flip::Match{..}));
+   m=Memory::restore(deck,m.snapshot()).unwrap();
+  }
+  assert_eq!(m.flip_us(11,2_000_002),Flip::Completed);
+  assert_eq!(m.moves(),7);
  }
 }

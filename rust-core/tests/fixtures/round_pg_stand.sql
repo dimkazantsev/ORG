@@ -123,7 +123,7 @@ CREATE INDEX IF NOT EXISTS rewind_answers_range ON qwiz_round_stand.answers(room
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  room uuid NOT NULL REFERENCES qwiz_round_stand.rewind_rooms(room),
  card int NOT NULL CHECK(card BETWEEN 0 AND 100000),
- kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats','secret','blitz')),
+ kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats','secret','blitz','captain')),
  title text NOT NULL, icon text NOT NULL DEFAULT 'round',
  first_index int, last_index int,
  stats_seconds int NOT NULL DEFAULT 7 CHECK(stats_seconds BETWEEN 5 AND 10),
@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  sound text NOT NULL DEFAULT 'fanfare',
  PRIMARY KEY(room,card),
  CHECK((kind='round' AND first_index IS NOT NULL AND last_index IS NOT NULL AND first_index>=0 AND last_index>=first_index)
- OR (kind IN ('finale','break','intro','team_stats','player_stats','secret','blitz') AND first_index IS NULL AND last_index IS NULL))
+ OR (kind IN ('finale','break','intro','team_stats','player_stats','secret','blitz','captain') AND first_index IS NULL AND last_index IS NULL))
 );
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_round_results(
  room uuid NOT NULL,card int NOT NULL,payload jsonb NOT NULL,
@@ -169,7 +169,7 @@ ALTER TABLE qwiz_round_stand.player_display ADD COLUMN IF NOT EXISTS joined_us b
 -- generation/revision. No new browser RPC is introduced.
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_activity(
  room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rewind_rooms(room),
- card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats','secret','blitz')),
+ card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats','secret','blitz','captain')),
  FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
 );
 
@@ -466,3 +466,24 @@ $fixture$;
 DROP TRIGGER IF EXISTS wake_native_fog_eligibility ON qwiz_round_stand.players;
 CREATE TRIGGER wake_native_fog_eligibility AFTER UPDATE OF eligible,cut_seconds ON qwiz_round_stand.players
 FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.wake_native_fog_eligibility();
+
+-- Prepared disposable Captain Duel visit. One visit per room until the
+-- browser carries a generation precondition. No automatic launch yet.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.captain_runs(
+ room uuid PRIMARY KEY,card int NOT NULL,generation text NOT NULL,started_us bigint NOT NULL,
+ duration_seconds int NOT NULL CHECK(duration_seconds BETWEEN 5 AND 2147480000),awarded_us bigint,
+ UNIQUE(room,card),FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.captain_boards(
+ room uuid NOT NULL,card int NOT NULL,team bigint NOT NULL,player bigint NOT NULL,
+ deck int[] NOT NULL CHECK(cardinality(deck)=12 AND array_position(deck,NULL) IS NULL),
+ matched int NOT NULL DEFAULT 0 CHECK(matched BETWEEN 0 AND 4095),
+ first_tile int CHECK(first_tile BETWEEN 0 AND 11),second_tile int CHECK(second_tile BETWEEN 0 AND 11),hide_until_us bigint,
+ moves int NOT NULL DEFAULT 0 CHECK(moves>=0),completed_us bigint,
+ PRIMARY KEY(room,card,team),UNIQUE(room,card,player),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.captain_runs(room,card),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id),
+ FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id),
+ CHECK((second_tile IS NULL)=(hide_until_us IS NULL)),
+ CHECK(second_tile IS NULL OR (first_tile IS NOT NULL AND first_tile<>second_tile))
+);
