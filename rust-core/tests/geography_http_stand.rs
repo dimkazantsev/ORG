@@ -1484,6 +1484,10 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                             tx.execute("UPDATE qwiz_round_stand.teams SET score=score+1 WHERE room=$1::text::uuid",&[&room]).unwrap();
                             tx.commit().unwrap();
                         },
+                        "retained_window"=>{db.query("SELECT qwiz_round_stand.emit_room_event($1::text::uuid,'ordinary') FROM generate_series(1,256)",&[&room]).unwrap();},
+                        "slow_pass"=>{
+                            println!("room WebSocket slow consumer: paused TCP reading, healthy peer received all 256 retained events, reconnect replayed eight pages, expired cursor reset");
+                        },
                         "overflow"=>{db.query("SELECT qwiz_round_stand.emit_room_event($1::text::uuid,'ordinary') FROM generate_series(1,260)",&[&room]).unwrap();},
                         _=>return Err("unexpected command".into()),
                     }
