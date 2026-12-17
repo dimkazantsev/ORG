@@ -46,7 +46,7 @@ SELECT EXISTS(
  WHERE w.room=$1::text::uuid AND w.external_effects_absent AND q.question=$3
  AND $2>=0 AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=w.room AND c.kind='round' AND q.question->'round_index'=to_jsonb(c.card) AND $2 BETWEEN c.first_index AND c.last_index)
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=w.room AND a.question_index>$2)
- AND NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=w.room AND a.kind IN ('secret','blitz','captain','roulette','noise'))
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=w.room AND a.kind IN ('secret','blitz','captain','roulette','noise','geography'))
  AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=w.room AND c.kind='finale')
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=w.room
   AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
@@ -160,6 +160,7 @@ pub(crate) struct Boundary {
  captain:crate::captain_lifecycle::Lifecycle,
  roulette:crate::roulette_lifecycle::Lifecycle,
  noise:crate::noise_lifecycle::Lifecycle,
+ geography:GeographyLifecycle,
  finish_allowed:Statement,close_run:Statement,clear_activity:Statement,set_activity:Statement,activate:Statement,
  round_save:Statement,final_save:Statement,stats:Statement,countdown:Statement,finish:Statement,
 }
@@ -172,6 +173,7 @@ impl Boundary {
    captain:crate::captain_lifecycle::Lifecycle::attach(db)?,
    roulette:crate::roulette_lifecycle::Lifecycle::attach(db)?,
    noise:crate::noise_lifecycle::Lifecycle::attach(db)?,
+   geography:GeographyLifecycle::attach(db)?,
    finish_allowed:db.prepare(FINISH_ALLOWED)?,
    close_run:db.prepare("UPDATE qwiz_round_stand.ordinary_runs v SET closed_us=greatest(v.started_us,least($3,coalesce(r.deadline_us,$3))) FROM qwiz_round_stand.rooms r WHERE r.id=v.room AND v.room=$1::text::uuid AND v.question_index=$2 AND v.closed_us IS NULL")?,
    clear_activity:db.prepare("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid")?,
@@ -228,6 +230,9 @@ impl Boundary {
    (c,false)
   }};
   let card:i32=c.get(0);let total:i32=c.get(4);
+  if passive && c.get::<_,&str>(10)=="geography" {
+   if let Some(step)=self.geography.advance(tx,room,card,now,manual_next)?{return Ok(step)}
+  }
   if passive && c.get::<_,&str>(10)=="noise" {
    if let Some(step)=self.noise.advance(tx,room,card,now,manual_next)?{return Ok(step)}
   }
@@ -253,6 +258,9 @@ impl Boundary {
    let q:Value=row.get(0);
    if !basic(&q)||q["round_index"].as_i64()!=Some(i64::from(next_card)){return Ok(Step::Parked)}
    Some((i,q))
+  }else if next_kind=="geography" {
+   if !self.geography.admit(tx,room,next_card)?{return Ok(Step::Parked)}
+   None
   }else if (next_kind=="finale"&&index.checked_add(1)==Some(total))||passive_seconds(next_kind).is_some()||matches!(next_kind,"secret"|"blitz"|"captain"|"roulette"|"noise"){None}
   else{return Ok(Step::Parked)};
   if !passive && (phase=="intermission") != c.get::<_,bool>(9){return Ok(Step::Parked)}
@@ -264,6 +272,12 @@ impl Boundary {
    tx.execute(&self.round_save,&[&room,&card,&payload,&metrics])?;
    tx.execute(&self.stats,&[&room,&(now+i64::from(duration)*1_000_000)])?;
    return Ok(Step::RoundStats)
+  }
+  if next_kind=="geography" {
+   tx.execute(&self.set_activity,&[&room,&next_card,&next_kind])?;
+   tx.execute(&self.activate,&[&room,&(now+10_000_000)])?;
+   self.geography.enter(tx,room,next_card)?;
+   return Ok(Step::Activity)
   }
   if next_kind=="noise" {
    tx.execute(&self.set_activity,&[&room,&next_card,&next_kind])?;
@@ -311,5 +325,132 @@ impl Boundary {
    tx.execute(&self.finish,&[&room])?;
    Ok(Step::Finished)
   }
+ }
+}
+
+
+// Explicit, single prepared geography visit. The ordinary room lock owns
+// every stage transition. Geography answers never acquire that lock.
+struct GeographyLifecycle {
+ admit:Statement,enter:Statement,visit:Statement,roster:Statement,
+ members:Statement,decks:Statement,open:Statement,projection:Statement,
+ playing:Statement,completion:Statement,close:Statement,award:Statement,
+ stats:Statement,deadline:Statement,skip:Statement,
+}
+impl GeographyLifecycle {
+ fn attach(db:&mut Client)->Result<Self,Error>{
+  Ok(Self{
+   admit:db.prepare(r#"SELECT EXISTS(SELECT FROM qwiz_round_stand.geography_timeline t
+    JOIN qwiz_geo_stand.room_alias a ON (a.public_id,a.room)=(t.room,t.geo_room)
+    JOIN qwiz_geo_stand.rooms g ON g.id=t.geo_room
+    JOIN qwiz_round_stand.display d ON d.room=t.room
+    JOIN qwiz_geo_stand.projection_meta m ON (m.room,m.code)=(g.id,d.code)
+    WHERE (t.room,t.card)=($1::text::uuid,$2) AND t.stage='prepared'
+    AND g.card<t.card AND NOT g.accepting AND NOT g.paused
+    AND NOT EXISTS(SELECT FROM qwiz_geo_stand.runtime_rooms r WHERE r.id=g.id))"#)?,
+   enter:db.prepare(r#"UPDATE qwiz_round_stand.geography_timeline t SET stage='intro',ordinary_generation=r.generation
+    FROM qwiz_round_stand.rooms r WHERE (t.room,t.card)=($1::text::uuid,$2) AND t.stage='prepared' AND r.id=t.room"#)?,
+   visit:db.prepare(r#"SELECT t.stage,t.geo_room,t.duration_seconds,t.task_count,t.geo_generation,g.generation,g.card,
+    g.accepting,g.paused,g.deadline_us,g.modes,c.title,c.stats_seconds,
+    EXISTS(SELECT FROM qwiz_geo_stand.runtime_rooms a WHERE a.id=g.id)
+    FROM qwiz_round_stand.geography_timeline t
+    JOIN qwiz_round_stand.rooms r ON (r.id,r.generation)=(t.room,t.ordinary_generation)
+    JOIN qwiz_round_stand.ordinary_cards c ON (c.room,c.card)=(t.room,t.card)
+    JOIN qwiz_geo_stand.rooms g ON g.id=t.geo_room
+    WHERE (t.room,t.card)=($1::text::uuid,$2) FOR UPDATE OF t,g"#)?,
+   roster:db.prepare(r#"SELECT p.id,p.team,m.player,m.team,p.eligible,m.eligible,
+    qwiz_round_stand.roulette_skipped(p.room,p.id,$2),qwiz_geo_stand.card_skipped($3,$2,m.player),
+    s.tasks::text,
+    (SELECT count(*) FROM qwiz_geo_stand.memberships z WHERE z.room=$3),
+    (SELECT count(*) FROM qwiz_round_stand.players z WHERE z.room=p.room)
+    FROM qwiz_round_stand.players p
+    JOIN qwiz_round_stand.player_display d ON (d.room,d.id)=(p.room,p.id)
+    JOIN qwiz_geo_stand.import_player_alias a ON a.room=$3 AND a.public_id=d.public_id
+    JOIN qwiz_geo_stand.memberships m ON (m.room,m.player)=(a.room,a.player)
+    LEFT JOIN qwiz_geo_stand.saved_geo_decks s ON (s.room,s.card,s.player)=(a.room,$2,a.player)
+    WHERE p.room=$1::text::uuid ORDER BY p.id FOR SHARE OF p,d,a,m"#)?,
+   members:db.prepare(r#"INSERT INTO qwiz_round_stand.geography_timeline_members(room,player,team,geo_player)
+    SELECT $1::text::uuid,x.player,x.team,x.geo_player FROM unnest($2::bigint[],$3::bigint[],$4::bigint[]) x(player,team,geo_player)"#)?,
+   decks:db.prepare(r#"INSERT INTO qwiz_geo_stand.runs(room,card,generation,player,deck,updated_us)
+    SELECT $1,$2,$3,x.player,x.deck::jsonb,$6 FROM unnest($4::bigint[],$5::text[]) x(player,deck)"#)?,
+   open:db.prepare(r#"UPDATE qwiz_geo_stand.rooms SET card=$2,generation=$3,accepting=true,paused=false,
+    deadline_us=$4,pause_remaining_ms=NULL WHERE id=$1 AND NOT accepting AND card<$2"#)?,
+   projection:db.prepare("UPDATE qwiz_geo_stand.projection_meta SET phase='intermission',mode=$2,title=$3,configured_count=$4 WHERE room=$1")?,
+   playing:db.prepare("UPDATE qwiz_round_stand.geography_timeline SET stage='playing',geo_generation=$2 WHERE room=$1::text::uuid AND stage='intro'")?,
+   completion:db.prepare("SELECT EXISTS(SELECT FROM qwiz_geo_stand.finish_gate WHERE (room,card,generation)=($1,$2,$3) AND advanced_us IS NOT NULL)")?,
+   close:db.prepare("UPDATE qwiz_geo_stand.rooms SET accepting=false,deadline_us=0,pause_remaining_ms=NULL WHERE (id,card,generation)=($1,$2,$3) AND accepting AND NOT paused")?,
+   award:db.prepare(r#"WITH totals AS (
+    SELECT m.team,sum(r.score)::bigint score FROM qwiz_round_stand.geography_timeline_members m
+    JOIN qwiz_geo_stand.runs r ON (r.room,r.card,r.generation,r.player)=($2,$3,$4,m.geo_player)
+    WHERE m.room=$1::text::uuid GROUP BY m.team
+   ) UPDATE qwiz_round_stand.teams t SET score=(t.score+v.score)::int FROM totals v WHERE t.room=$1::text::uuid AND t.id=v.team"#)?,
+   stats:db.prepare("UPDATE qwiz_round_stand.geography_timeline SET stage='stats' WHERE room=$1::text::uuid AND stage='playing'")?,
+   deadline:db.prepare("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid")?,
+   skip:db.prepare(r#"UPDATE qwiz_geo_stand.runs n SET current_index=current_index+1,updated_us=$4
+    WHERE (n.room,n.card,n.generation)=($1,$2,$3) AND n.current_index<jsonb_array_length(n.deck)
+    AND NOT qwiz_geo_stand.card_skipped($1,$2,n.player)
+    AND EXISTS(SELECT FROM qwiz_geo_stand.memberships m WHERE (m.room,m.player)=(n.room,n.player) AND m.eligible)"#)?,
+  })
+ }
+ fn admit(&self,tx:&mut Transaction<'_>,room:&str,card:i32)->Result<bool,Error>{
+  Ok(tx.query_one(&self.admit,&[&room,&card])?.get(0))
+ }
+ fn enter(&self,tx:&mut Transaction<'_>,room:&str,card:i32)->Result<(),Error>{
+  if !self.admit(tx,room,card)?||tx.execute(&self.enter,&[&room,&card])?!=1{return Err(Error::LegacyDeck)}
+  Ok(())
+ }
+ fn advance(&self,tx:&mut Transaction<'_>,room:&str,card:i32,now:i64,manual:bool)->Result<Option<Step>,Error>{
+  use crate::geography::{Mode,RestoredDeck};
+  let Some(v)=tx.query_opt(&self.visit,&[&room,&card])?else{return Ok(Some(Step::Parked))};
+  let geo:i64=v.get(1);let stage:&str=v.get(0);
+  if v.get::<_,bool>(13)||v.get::<_,bool>(8){return Ok(Some(Step::Parked))}
+  if stage=="stats"{return Ok(None)}
+  let count:i32=v.get(3);let title:&str=v.get(11);
+  if stage=="intro"{
+   if v.get::<_,bool>(7)||v.get::<_,i32>(6)>=card{return Ok(Some(Step::Parked))}
+   let generation=v.get::<_,i64>(5).checked_add(1).ok_or(Error::InvalidInput)?;
+   let modes:Vec<String>=v.get(10);
+   let allowed=modes.iter().map(|m|Mode::parse(m)).collect::<Option<Vec<_>>>().ok_or(Error::LegacyDeck)?;
+   let rows=tx.query(&self.roster,&[&room,&card,&geo])?;
+   if rows.is_empty()||rows.len()>100{return Ok(Some(Step::Parked))}
+   let n=rows.len() as i64;
+   if rows.iter().any(|r|r.get::<_,i64>(9)!=n||r.get::<_,i64>(10)!=n||r.get::<_,bool>(4)!=r.get::<_,bool>(5)||r.get::<_,bool>(6)!=r.get::<_,bool>(7)){return Ok(Some(Step::Parked))}
+   let mut players=Vec::new();let mut teams=Vec::new();let mut geo_players=Vec::new();
+   let mut run_players=Vec::new();let mut decks=Vec::new();
+   let mut forward=std::collections::HashMap::new();let mut reverse=std::collections::HashMap::new();
+   for r in &rows{
+    let player:i64=r.get(0);let team:i64=r.get(1);let gp:i64=r.get(2);let gt:i64=r.get(3);
+    if forward.insert(team,gt).is_some_and(|old|old!=gt)||reverse.insert(gt,team).is_some_and(|old|old!=team){return Ok(Some(Step::Parked))}
+    players.push(player);teams.push(team);geo_players.push(gp);
+    if r.get::<_,bool>(4)&&!r.get::<_,bool>(6){
+     let Some(deck)=r.get::<_,Option<&str>>(8)else{return Ok(Some(Step::Parked))};
+     if !RestoredDeck::decode(deck,&allowed).is_ok_and(|d|d.len()==count as usize){return Ok(Some(Step::Parked))}
+     run_players.push(gp);decks.push(deck);
+    }
+   }
+   let end=now.checked_add(i64::from(v.get::<_,i32>(2))*1_000_000).ok_or(Error::InvalidInput)?;
+   if tx.execute(&self.members,&[&room,&players,&teams,&geo_players])?!=n as u64{return Err(Error::Conflict)}
+   if tx.execute(&self.decks,&[&geo,&card,&generation,&run_players,&decks,&now])?!=run_players.len() as u64{return Err(Error::Conflict)}
+   if tx.execute(&self.open,&[&geo,&card,&generation,&end])?!=1||tx.execute(&self.playing,&[&room,&generation])?!=1{return Err(Error::Conflict)}
+   if tx.execute(&self.projection,&[&geo,&"russia_map",&title,&count])?!=1{return Err(Error::Conflict)}
+   tx.execute(&self.deadline,&[&room,&end])?;
+   return Ok(Some(Step::Activity))
+  }
+  if stage!="playing"{return Ok(Some(Step::Parked))}
+  let generation=v.get::<_,Option<i64>>(4).ok_or(Error::Conflict)?;
+  if !v.get::<_,bool>(7)||v.get::<_,i64>(5)!=generation||v.get::<_,i32>(6)!=card{return Ok(Some(Step::Parked))}
+  let complete:bool=tx.query_one(&self.completion,&[&geo,&card,&generation])?.get(0);
+  if !complete&&now<v.get::<_,i64>(9){
+   if !manual{return Ok(Some(Step::Parked))}
+   if tx.execute(&self.skip,&[&geo,&card,&generation,&now])?>0{return Ok(Some(Step::Activity))}
+  }
+  // No new answer can acquire its shared room lock until this transaction
+  // commits. Transfer only this visit's points, exactly once with its stage.
+  if tx.execute(&self.close,&[&geo,&card,&generation])?!=1{return Err(Error::Conflict)}
+  tx.execute(&self.award,&[&room,&geo,&card,&generation])?;
+  if tx.execute(&self.stats,&[&room])?!=1{return Err(Error::Conflict)}
+  tx.execute(&self.projection,&[&geo,&"",&title,&count])?;
+  tx.execute(&self.deadline,&[&room,&(now+i64::from(v.get::<_,i32>(12))*1_000_000)])?;
+  Ok(Some(Step::RoundStats))
  }
 }
