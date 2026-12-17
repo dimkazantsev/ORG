@@ -1,0 +1,30 @@
+name: Rust WebSocket lockfile probe
+on:
+  push:
+    branches: [rust/ws-lock-probe-20261217]
+    paths: ['.github/workflows/ws-lock-probe.yml']
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve pinned Axum WebSocket feature
+        working-directory: rust-core
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('Cargo.toml')
+          old = p.read_text()
+          new = old.replace('axum = { version = "=0.8.8", optional = true }', 'axum = { version = "=0.8.8", features = ["ws"], optional = true }')
+          assert new != old
+          p.write_text(new)
+          PY
+          cargo check --features http-stand
+          echo 'QWIZ_WS_LOCK_BEGIN'
+          cat Cargo.lock
+          echo 'QWIZ_WS_LOCK_END'
