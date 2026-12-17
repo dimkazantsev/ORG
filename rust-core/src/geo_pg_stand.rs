@@ -442,7 +442,10 @@ impl<'a> Adapter<'a> {
             let auth=if linked{AUTH_VERIFIED.replace("FOR SHARE OF s,a,m,g",&format!("{legacy_guard} FOR SHARE OF s,a,m,g"))}else{AUTH_VERIFIED.to_owned()};
             let uuid=auth_for_uuid();
             let frozen="CASE WHEN y.paused THEN (SELECT l.paused_at_us FROM qwiz_round_stand.geography_timeline l WHERE (l.geo_room,l.card,l.geo_generation)=(y.room,y.card,y.generation) AND l.stage='playing') END";
-            let uuid=if linked{uuid.replace("FOR SHARE OF s,a,m,g,z",&format!("{scope} FOR SHARE OF s,a,m,g,z"))
+            // Hold canonical identity/access rows through the write transaction.
+            // Read-only projections retain the non-locking MVCC scope.
+            let write_scope=scope.replace("AND ia.player=m.player))","AND ia.player=m.player FOR SHARE OF oa,pd,ia))");
+            let uuid=if linked{uuid.replace("FOR SHARE OF s,a,m,g,z",&format!("{write_scope} FOR SHARE OF s,a,m,g,z"))
                 .replace("y.card_excluded\nFROM scope y",&format!("y.card_excluded,{frozen}\nFROM scope y"))}else{uuid};
             let read=read_for_uuid();
             let read=if linked{read.replace("AND clock_timestamp()<to_timestamp($4::bigint::double precision)",&format!("{scope} AND clock_timestamp()<to_timestamp($4::bigint::double precision)"))
