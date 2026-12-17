@@ -47,6 +47,8 @@ pub struct Adapter<'a> {
     ordinary_view: Option<crate::ordinary_view::View>,
     #[cfg(feature = "http-stand")]
     ordinary_control: Option<crate::ordinary_control::Control>,
+    #[cfg(feature = "http-stand")]
+    secret: Option<crate::secret_pg_stand::Rpc>,
     write: Statement,
     write_finish: Statement,
     close_stage: Statement,
@@ -394,6 +396,8 @@ impl<'a> Adapter<'a> {
         let ordinary_view = crate::ordinary_view::View::attach(db)?;
         #[cfg(feature = "http-stand")]
         let ordinary_control = crate::ordinary_control::Control::attach(db)?;
+        #[cfg(feature = "http-stand")]
+        let secret = crate::secret_pg_stand::Rpc::attach(db)?;
         let write = db.prepare(WRITE)?;
         let write_finish = db.prepare(&format!(
             "{}{FINISH_WRITE_TAIL}",
@@ -419,6 +423,8 @@ impl<'a> Adapter<'a> {
             ordinary_view,
             #[cfg(feature = "http-stand")]
             ordinary_control,
+            #[cfg(feature = "http-stand")]
+            secret,
         })
     }
 
@@ -499,6 +505,14 @@ impl<'a> Adapter<'a> {
         )
     }
 
+    #[cfg(feature = "http-stand")]
+    pub(super) fn secret_read_rpc(&mut self,code:&str,viewer:Option<crate::ordinary_view::Viewer<'_>>,arcade:bool)->Result<Value,Error>{
+        self.secret.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer,arcade)
+    }
+    #[cfg(feature = "http-stand")]
+    pub(super) fn secret_submit_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,room:&str,answer:&[String])->Result<Value,Error>{
+        self.secret.as_ref().ok_or(Error::LegacyDeck)?.submit(self.db,who,room,answer)
+    }
     #[cfg(feature = "http-stand")]
     pub(super) fn ordinary_view_rpc(
         &mut self,
