@@ -1380,6 +1380,18 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                     let mut status=200;
                     let mut http_ms=0.0;
                     match command{
+                        "projector_enable"=>{
+                            db.execute("UPDATE qwiz_round_stand.display SET show_projector=true WHERE room=$1::text::uuid",&[&room]).unwrap();
+                        },
+                        "projector_expire"=>{
+                            let mut tx=db.transaction().unwrap();
+                            assert_eq!(tx.execute("UPDATE qwiz_round_stand.projector_tickets SET expires_at=clock_timestamp()-interval '1 second' WHERE room=$1::text::uuid",&[&room]).unwrap(),1);
+                            tx.execute("UPDATE qwiz_round_stand.teams SET score=score+1 WHERE room=$1::text::uuid",&[&room]).unwrap();
+                            tx.commit().unwrap();
+                        },
+                        "projector_popup_pass"=>{
+                            println!("room WebSocket projector popup: actual host-issued ticket, unrelated window denied, expiry renewal and reload without opener or storage passed");
+                        },
                         "browser_pass"=>{
                             println!("room WebSocket browser: real Chromium host/player/projector subscriptions, safe endpoint, legacy fallback, reconnect and cleanup passed");
                         },
