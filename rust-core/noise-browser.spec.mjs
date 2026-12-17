@@ -343,11 +343,12 @@ test('Separate public feature flags and arcade fallback DOM preserve ordinary ma
 test('Secret Code trusted native decision preserves stale symbol, submission and fresh card DOM',async({page})=>{
  const bytes=await readFile(new URL('./target/wasm32-unknown-unknown/release/qwiz_core.wasm',import.meta.url));
  const digest=await import('node:crypto').then(({createHash})=>createHash('sha256').update(bytes).digest('hex'));
- await page.route('**/next/rust-secret-fixture.html',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><main id="root"><div data-arcade-root><div data-secret-stage><span data-secret-phase></span><span data-secret-symbol></span><span data-secret-progress></span></div><section data-secret-panel></section><p data-arcade-alert></p></div></main>'}));
+ await page.route('**/next/rust-secret-fixture.html',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta charset="utf-8"><main id="root"><div data-arcade-root><div data-secret-stage><span data-secret-phase></span><span data-secret-symbol></span><span data-secret-progress></span></div><section data-secret-panel></section><p data-arcade-alert></p></div></main>'}));
  let requests=0;
  await page.route('**/next/qwiz_core.wasm',r=>{requests++;return r.fulfill({contentType:'application/wasm',body:bytes});});
  async function scenario(native){
   await page.goto(origin+'/next/rust-secret-fixture.html');
+  expect(await page.evaluate(()=>document.characterSet)).toBe('UTF-8');
   await page.addScriptTag({url:origin+'/next/secret-code.js'});
   await page.evaluate(({native,digest})=>{
    const secret=QwizSecretCode;window.secretNativeCalls=0;
@@ -392,6 +393,7 @@ test('Secret Code trusted native decision preserves stale symbol, submission and
  expect(actual).toEqual(expected);
  expect(native.current).toEqual(native.staleTime);expect(native.current).toEqual(native.staleIndex);
  expect(native.open).toEqual(native.stalePhase);expect(native.ack).toEqual(native.retained);
+ expect(native.current.symbol).toBe('🔵');
  expect(native.ack.panel).toContain('Ответ принят сервером');
  expect(native.fresh.panel).toContain('data-secret-submit');expect(native.submissions).toBe(1);
  console.log(JSON.stringify({publicSecretBrowser:'passed',requests,submissions:native.submissions}));
