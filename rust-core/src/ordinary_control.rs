@@ -75,7 +75,7 @@ impl Control {
             return Err(Error::LegacyDeck)
         }
         if row.get::<_,bool>(11) && geo_stage.is_none() && action!="next" {return Err(Error::LegacyDeck)}
-        if geo_stage.is_some()&&!matches!(action,"pause"|"resume"|"next"){return Err(Error::LegacyDeck)}
+        if geo_stage.is_some()&&!matches!(action,"pause"|"resume"|"next"|"finish"){return Err(Error::LegacyDeck)}
         // The ordinary lock precedes the geo lock. A fresh wall clock after
         // waiting for in-flight answers prevents their time from being lost.
         if geo_stage==Some("playing")&&matches!((action,paused),("pause",false)|("resume",true)|("next",true)){
