@@ -245,7 +245,8 @@ ALTER TABLE qwiz_round_stand.secret_boost_decisions ADD COLUMN IF NOT EXISTS pen
 -- Native fog changes only the worker's wake time, not the shared room
 -- deadline seen by the host/projector. This pure read is also rechecked
 -- after acquiring the room lock. Unadmitted legacy rooms keep old behavior.
-CREATE OR REPLACE FUNCTION qwiz_round_stand.native_wake_us(
+-- Original implementation retained only as a disposable benchmark oracle.
+CREATE OR REPLACE FUNCTION qwiz_round_stand.native_wake_reference_us(
  p_room uuid,p_index int,p_generation text,p_deadline bigint,p_phase text
 ) RETURNS bigint LANGUAGE sql STABLE SET search_path='' AS $fixture$
  SELECT CASE WHEN p_phase='question' AND EXISTS(
@@ -260,6 +261,33 @@ CREATE OR REPLACE FUNCTION qwiz_round_stand.native_wake_us(
   WHERE m.room=p_room AND m.question_index=p_index AND p.eligible
    AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE
     (a.room,a.player,a.question_index,a.generation)=(m.room,m.player,m.question_index,p_generation))
+ ),p_deadline) ELSE p_deadline END
+$fixture$;
+
+
+-- Cover the active visit in one indexed range, not repeated per-player
+-- probes. Explicitly scope every relation to the same generation.
+CREATE INDEX IF NOT EXISTS native_fog_answer_visit ON qwiz_round_stand.answers(room,question_index,generation,player);
+CREATE INDEX IF NOT EXISTS native_fog_members_visit ON qwiz_round_stand.ordinary_run_members(room,question_index,player) INCLUDE(team,cut_micros);
+CREATE OR REPLACE FUNCTION qwiz_round_stand.native_wake_us(
+ p_room uuid,p_index int,p_generation text,p_deadline bigint,p_phase text
+) RETURNS bigint LANGUAGE sql STABLE SET search_path='' AS $fixture$
+ SELECT CASE WHEN p_phase='question' THEN coalesce((
+  WITH roster AS MATERIALIZED (
+   SELECT m.player,m.cut_micros FROM qwiz_round_stand.ordinary_runs v
+   JOIN qwiz_round_stand.ordinary_run_members m USING(room,question_index)
+   WHERE v.room=p_room AND v.question_index=p_index AND v.generation=p_generation AND v.closed_us IS NULL
+  ), present AS MATERIALIZED (
+   SELECT p.id,p.cut_seconds FROM qwiz_round_stand.players p WHERE p.room=p_room AND p.eligible
+  ), answered AS MATERIALIZED (
+   SELECT a.player FROM qwiz_round_stand.answers a
+   WHERE a.room=p_room AND a.question_index=p_index AND a.generation=p_generation
+  )
+  SELECT CASE WHEN bool_or(m.cut_micros>0) THEN
+   p_deadline-min(coalesce(m.cut_micros,p.cut_seconds::bigint*1000000))
+    FILTER(WHERE p.id IS NOT NULL AND a.player IS NULL)
+  END
+  FROM roster m LEFT JOIN present p ON p.id=m.player LEFT JOIN answered a ON a.player=m.player
  ),p_deadline) ELSE p_deadline END
 $fixture$;
 
@@ -414,3 +442,27 @@ FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.guard_bonus_source();
 DROP TRIGGER IF EXISTS guard_bonus_receipt ON qwiz_round_stand.secret_boost_decisions;
 CREATE TRIGGER guard_bonus_receipt BEFORE INSERT ON qwiz_round_stand.secret_boost_decisions
 FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.guard_bonus_source();
+
+-- Eligibility and legacy cut changes can move the latest individual
+-- deadline in either direction. Notify only an active frozen fog visit.
+-- All application writers that change eligibility must hold the room lock.
+CREATE OR REPLACE FUNCTION qwiz_round_stand.wake_native_fog_eligibility() RETURNS trigger
+LANGUAGE plpgsql SET search_path='' AS $fixture$
+BEGIN
+ IF (NEW.eligible,NEW.cut_seconds) IS DISTINCT FROM (OLD.eligible,OLD.cut_seconds)
+ AND EXISTS(
+  SELECT FROM qwiz_round_stand.rooms r
+  JOIN qwiz_round_stand.clock_rooms c ON c.room=r.id
+  JOIN qwiz_round_stand.ordinary_runs v ON (v.room,v.question_index,v.generation)=(r.id,r.question_index,r.generation)
+  JOIN qwiz_round_stand.ordinary_run_members member ON (member.room,member.question_index,member.player)=(v.room,v.question_index,NEW.id)
+  WHERE r.id=NEW.room AND r.phase='question' AND NOT r.paused AND v.closed_us IS NULL
+   AND EXISTS(SELECT FROM qwiz_round_stand.ordinary_run_members m WHERE (m.room,m.question_index)=(v.room,v.question_index) AND m.cut_micros>0)
+ ) THEN
+  PERFORM pg_catalog.pg_notify('qwiz_ordinary_clock_v1',NEW.room::text);
+ END IF;
+ RETURN NULL;
+END
+$fixture$;
+DROP TRIGGER IF EXISTS wake_native_fog_eligibility ON qwiz_round_stand.players;
+CREATE TRIGGER wake_native_fog_eligibility AFTER UPDATE OF eligible,cut_seconds ON qwiz_round_stand.players
+FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.wake_native_fog_eligibility();

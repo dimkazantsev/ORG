@@ -2065,6 +2065,14 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
                     db.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+9000000 WHERE id=$1::text::uuid",&[&room]).unwrap();
                     let mut l=config().connect(postgres::NoTls).unwrap();let mut w=config().connect(postgres::NoTls).unwrap();
                     let mut clock=Worker::attach(&mut l,&mut w).unwrap();
+                    for eligible in [false,true]{
+                        let mut tx=db.transaction().unwrap();
+                        tx.query_one("SELECT id::text FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid FOR UPDATE",&[&room]).unwrap();
+                        tx.execute("UPDATE qwiz_round_stand.players SET eligible=$2 WHERE room=$1::text::uuid AND id=1",&[&room,&eligible]).unwrap();
+                        tx.commit().unwrap();
+                        assert_eq!(clock.step(Duration::from_millis(500)).unwrap(),Step::Wake);
+                        assert_eq!(read(0).2["phase"],"question");
+                    }
                     assert_eq!(answer(1,generation,idx,0).0,200);
                     assert_eq!(read(0).2["phase"],"question");
                     // Process the committed notification then pause. A
@@ -2456,7 +2464,13 @@ fn native_wake_planner_hundred_frozen_members() {
     tx.execute("INSERT INTO qwiz_round_stand.ordinary_run_members(room,question_index,player,team,cut_micros) SELECT room,0,id,team,CASE WHEN team=2 THEN 7500000 ELSE NULL END FROM qwiz_round_stand.players WHERE room=$1::text::uuid",&[&room]).unwrap();
     let plan=tx.prepare("SELECT qwiz_round_stand.native_wake_us(id,question_index,generation,deadline_us,phase) FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid").unwrap();
     let base=tx.prepare("SELECT deadline_us FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid").unwrap();
-    let read=|tx:&mut postgres::Transaction<'_>|tx.query_one(&plan,&[&room]).unwrap().get::<_,i64>(0);
+    let old=tx.prepare("SELECT qwiz_round_stand.native_wake_reference_us(id,question_index,generation,deadline_us,phase) FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid").unwrap();
+    let read=|tx:&mut postgres::Transaction<'_>|{
+        let actual=tx.query_one(&plan,&[&room]).unwrap().get::<_,i64>(0);
+        let expected=tx.query_one(&old,&[&room]).unwrap().get::<_,i64>(0);
+        assert_eq!(actual,expected);
+        actual
+    };
     assert_eq!(read(&mut tx),deadline);
     tx.execute("INSERT INTO qwiz_round_stand.answers(room,player,question_index,generation,choice,correct,points,response,answered_us) SELECT room,id,0,'wake-bench',0,true,10,'{}',95000000 FROM qwiz_round_stand.players WHERE room=$1::text::uuid AND id<50",&[&room]).unwrap();
     assert_eq!(read(&mut tx),deadline); // one unanswered normal member
@@ -2466,17 +2480,28 @@ fn native_wake_planner_hundred_frozen_members() {
     assert_eq!(read(&mut tx),deadline);
     tx.execute("INSERT INTO qwiz_round_stand.answers(room,player,question_index,generation,choice,correct,points,response,answered_us) VALUES($1::text::uuid,50,0,'wake-bench',0,true,10,'{}',95000000)",&[&room]).unwrap();
     assert_eq!(read(&mut tx),deadline-7500000);
-    let mut normal=Vec::new();let mut effective=Vec::new();
+    tx.execute("UPDATE qwiz_round_stand.players SET cut_seconds=2 WHERE room=$1::text::uuid AND id=51",&[&room]).unwrap();
+    assert_eq!(read(&mut tx),deadline-7500000); // frozen native cut wins
+    tx.execute("UPDATE qwiz_round_stand.ordinary_run_members SET cut_micros=NULL WHERE room=$1::text::uuid AND player=51",&[&room]).unwrap();
+    assert_eq!(read(&mut tx),deadline-2000000);
+    tx.execute("UPDATE qwiz_round_stand.ordinary_run_members SET cut_micros=7500000 WHERE room=$1::text::uuid AND player=51",&[&room]).unwrap();
+    let mut timings:[Vec<u128>;3]=Default::default();
+    let queries=[&base,&old,&plan];
     for i in 0..110{
-        for native in [i%2==0,i%2!=0]{
+        for offset in 0..3{
+            let j=(i+offset)%3;
             let at=Instant::now();
-            let value:i64=tx.query_one(if native{&plan}else{&base},&[&room]).unwrap().get(0);
+            let value:i64=tx.query_one(queries[j],&[&room]).unwrap().get(0);
             let us=at.elapsed().as_micros();
-            assert_eq!(value,if native{deadline-7500000}else{deadline});
-            if i>=10{if native{effective.push(us)}else{normal.push(us)}}
+            assert_eq!(value,if j==0{deadline}else{deadline-7500000});
+            if i>=10{timings[j].push(us);}
         }
     }
-    normal.sort_unstable();effective.sort_unstable();
-    println!("NATIVE_WAKE_BENCH samples=100 members=100 shared_p50_us={} shared_p95_us={} effective_p50_us={} effective_p95_us={}",normal[49],normal[94],effective[49],effective[94]);
+    for v in &mut timings{v.sort_unstable();}
+    println!("NATIVE_WAKE_COMPARE samples=100 members=100 shared_p50_us={} shared_p95_us={} old_p50_us={} old_p95_us={} new_p50_us={} new_p95_us={}",timings[0][49],timings[0][94],timings[1][49],timings[1][94],timings[2][49],timings[2][94]);
+    tx.execute("UPDATE qwiz_round_stand.players SET eligible=false WHERE room=$1::text::uuid",&[&room]).unwrap();
+    assert_eq!(read(&mut tx),deadline); // conservative empty roster
+    tx.execute("UPDATE qwiz_round_stand.ordinary_runs SET closed_us=120000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
+    assert_eq!(read(&mut tx),deadline);
     tx.rollback().unwrap();
 }

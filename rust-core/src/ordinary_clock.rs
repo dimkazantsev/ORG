@@ -241,8 +241,9 @@ impl<'a> Worker<'a> {
               ('qwiz_round_stand.rooms'::regclass,'wake_ordinary_room'),
               ('qwiz_round_stand.clock_rooms'::regclass,'wake_ordinary_binding'),
               ('qwiz_round_stand.clock_next'::regclass,'wake_ordinary_next'),
-              ('qwiz_round_stand.answers'::regclass,'wake_native_fog_answer'))",&[])?.get(0);
-        if registered != 4 {
+              ('qwiz_round_stand.answers'::regclass,'wake_native_fog_answer'),
+              ('qwiz_round_stand.players'::regclass,'wake_native_fog_eligibility'))",&[])?.get(0);
+        if registered != 5 {
             return Err(Error::WrongDatabase);
         }
         wake.batch_execute("LISTEN qwiz_ordinary_clock_v1")?;
