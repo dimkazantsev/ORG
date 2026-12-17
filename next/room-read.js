@@ -90,7 +90,7 @@
  const native=new WeakSet();
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  const safe=v=>Number.isSafeInteger(v)&&v>=0;
- const options={config:{broadcast:{ack:false}}};
+ const options=()=>({config:{broadcast:{ack:false}}});
  function endpoint(config){
   if(config?.enabled!==true||config?.nativeRpc!==true||!root.WebSocket||!root.location)return null;
   try{
@@ -114,7 +114,7 @@
  function channel(client,code,roomId,role){
   const config=root.QwizRustRealtime,url=endpoint(config);
   if(!url||!['player','host','projector'].includes(role)
-   ||(role==='projector'?typeof config.projectorCredential!=='function':!uuid.test(roomId||'')))return client.channel('org-next-'+code,options);
+   ||(role==='projector'?typeof config.projectorCredential!=='function':!uuid.test(roomId||'')))return client.channel('org-next-'+code,options());
   const handlers=[];
   let status=()=>{},legacy=null,socket=null,closed=false,started=false,generation=0;
   let retry=null,opening=null,attempts=0,cursor=0,room=null;
@@ -139,7 +139,7 @@
    // Fence old callbacks before switching transports. Only one channel can
    // dispatch hints, including while an asynchronous unsubscribe completes.
    try{
-    legacy=client.channel('org-next-'+code,options);
+    legacy=client.channel('org-next-'+code,options());
     for(const h of handlers)legacy.on(h.type,h.filter,(...args)=>{if(current(epoch))h.callback(...args)});
     legacy.subscribe((...args)=>{if(current(epoch))status(...args)});
    }catch{legacy=null;}
@@ -183,6 +183,7 @@
       // Existing subscription callbacks always request a fresh snapshot,
       // even when the resumed cursor has no missing journal entries.
       status('SUBSCRIBED');pending=false;
+      if(current(g))signal('phase',{payload:{changed:true}});
      }else if(pending){pending=false;signal('phase',{payload:{changed:true}});}
     };
    }catch{fallback(g,'CHANNEL_ERROR')}
