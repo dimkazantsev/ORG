@@ -175,7 +175,7 @@ globalThis.QwizNoiseRound=(()=>{
   }finally{clearTimeout(timer);}
  }
  function serverNow(v){return v.preview?Date.parse(v.snapshot.now):Date.now()+v.offset;}
- function phase(v){return v.clock?v.clock.phaseAt(serverNow(v)):QwizNoiseScore.phaseAt(v.schedule,serverNow(v));}
+ function phase(v){return v.phaseClock?v.phaseClock.phaseAt(serverNow(v)):QwizNoiseScore.phaseAt(v.schedule,serverNow(v));}
  function resetMeter(v){
   v.levels=[];v.lastSignalAt=0;for(const bar of v.bars){bar.style.setProperty('--level',.035);bar.classList.remove('is-loud');}
   text(v.threshold,'—');text(v.live,'Ожидаем сигнал микрофона');
@@ -225,8 +225,8 @@ globalThis.QwizNoiseRound=(()=>{
      // and the same compiled module is shared with the audio worklet.
      const config=globalThis.QwizRustClient;
      const module=!v.preview&&config?.enabled===true?config.noiseModule:null;
-     v.clock=QwizNoiseScore.createClock(Date.parse(data.start),data.mode,data.teams.map(t=>t.id),data.seconds,data.settle_ms,module);
-     v.schedule=v.clock.schedule;
+     v.phaseClock=QwizNoiseScore.createClock(Date.parse(data.start),data.mode,data.teams.map(t=>t.id),data.seconds,data.settle_ms,module);
+     v.schedule=v.phaseClock.schedule;
      v.capture=QwizNoiseCapture.create(v.schedule,QwizNoiseScore,module);
     }
     v.snapshot=data;v.missing=false;v.lastGood=Date.now();v.failures=0;

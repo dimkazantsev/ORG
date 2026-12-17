@@ -193,3 +193,50 @@ phaseBench(false);phaseBench(true);
 const phaseRuns=[];
 for(let i=0;i<5;i++){const x=phaseBench(i%2===0),y=phaseBench(i%2!==0);assert.equal(x.checksum,y.checksum);phaseRuns.push(i%2===0?{wasm:x.ms,js:y.ms}:{js:x.ms,wasm:y.ms});}
 console.log(JSON.stringify({noiseClock:'passed',clockCases,phaseCases,maxCaptureSlots:15,maxCaptureFrames:9000,wasmBytes:bytes.length,phaseRuns,jsMedianMs:median(phaseRuns.map(x=>x.js)),wasmMedianMs:median(phaseRuns.map(x=>x.wasm))}));
+
+ // Realistic 250ms UI cadence plus backwards server-offset corrections.
+const ticks=[];
+for(let i=0;i<100000;i++)ticks.push(a.schedule.start+(i*250)%1900000);
+for(const at of [a.schedule.slots[14].end-1,a.schedule.slots[0].start+1,a.schedule.start-1,a.schedule.permission,a.schedule.permission-1,NaN,Infinity,-Infinity]){
+ assert.deepEqual(a.phaseAt(at),score.phaseAt(a.schedule,at));
+}
+const first=a.phaseAt(a.schedule.measurement+1);
+first.phase='changed by caller';
+assert.deepEqual(a.phaseAt(a.schedule.measurement+2),score.phaseAt(a.schedule,a.schedule.measurement+2));
+function tickBench(native){
+ let sum=0;
+ const fn=native?now=>a.phaseAt(now):now=>score.phaseAt(a.schedule,now);
+ const t=performance.now();
+ for(const now of ticks){const p=fn(now);sum+=p.end+(p.slot?.index??-1);}
+ return {ms:performance.now()-t,sum};
+}
+tickBench(false);tickBench(true);
+const tickRuns=[];
+for(let i=0;i<5;i++){const x=tickBench(i%2===0),y=tickBench(i%2!==0);assert.equal(x.sum,y.sum);tickRuns.push(i%2===0?{wasm:x.ms,js:y.ms}:{js:x.ms,wasm:y.ms});}
+console.log(JSON.stringify({noiseClockCadence:'250ms synthetic UI ticks, wraps simulate backwards clock correction',tickRuns,jsMedianMs:median(tickRuns.map(x=>x.js)),wasmMedianMs:median(tickRuns.map(x=>x.wasm))}));
+
+// Benchmark the actual capture adapter in the same realm, including its
+// per-frame calls and snapshot reads; allocation/initialization is separate.
+const captureSameRealm=new Function(source('noise-capture.js')+';return globalThis.QwizNoiseCapture.create')();
+const fixture=[];
+for(let i=0;i<15;i++)fixture.push([{power:.0001,peak:.04},maxSchedule.calibration+(i+1)*200]);
+for(const slot of maxSchedule.slots)for(let i=0;i<slot.expected;i++)fixture.push([{power:i%5?.0001:.0004,peak:.04},slot.start+(i+1)*200]);
+function captureBench(native){
+ const init=performance.now();
+ const c=captureSameRealm(maxSchedule,score,native?module:null);
+ const initMs=performance.now()-init;
+ const t=performance.now();
+ let accepted=0;
+ for(const [frame,at] of fixture)if(c.add(frame,at))accepted++;
+ const snapshots=maxSchedule.slots.map(slot=>c.snapshot(slot.index));
+ return {ms:performance.now()-t,initMs,accepted,snapshots};
+}
+captureBench(false);captureBench(true);
+const captureRuns=[];
+for(let i=0;i<5;i++){
+ const x=captureBench(i%2===0),y=captureBench(i%2!==0);
+ assert.equal(x.accepted,y.accepted);assert.deepEqual(x.snapshots,y.snapshots);
+ const row=r=>({ms:r.ms,initMs:r.initMs});
+ captureRuns.push(i%2===0?{wasm:row(x),js:row(y)}:{js:row(x),wasm:row(y)});
+}
+console.log(JSON.stringify({noiseCaptureBenchmark:'same V8 realm, actual capture adapters, 15 teams x 120s',frames:fixture.length,captureRuns,jsMedianMs:median(captureRuns.map(x=>x.js.ms)),wasmMedianMs:median(captureRuns.map(x=>x.wasm.ms))}));
