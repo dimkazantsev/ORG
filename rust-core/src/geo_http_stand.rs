@@ -41,6 +41,7 @@ struct Input {
     answer: String,
 }
 enum Call {
+    BonusVote {room:String,choice:String},
     SecretRead {code:String,arcade:bool},
     SecretSubmit {room:String,answer:Vec<String>},
     Legacy {
@@ -269,6 +270,7 @@ fn dispatch(
         return Err(Problem::Token);
     }
     let ok = match call {
+        Call::BonusVote{room,choice}=>return Ok(Reply{value:api.bonus_vote_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,&choice)?,replayed:None,tag:None}),
         Call::SecretRead{..}=>unreachable!("handled before auth"),
         Call::SecretSubmit{room,answer}=>return Ok(Reply{value:api.secret_submit_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,&answer)?,replayed:None,tag:None}),
         Call::Legacy { input, id } => api.submit_authenticated(
