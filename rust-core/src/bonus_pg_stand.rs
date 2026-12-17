@@ -1,4 +1,4 @@
-//! Durable voting on a single admitted Secret Code card. Room lock is the
+//! Durable voting shared by admitted native mini-game cards. Room lock is the
 //! write authority; vote snapshots are read-only and contain no private keys.
 use crate::{geo_pg_stand::Error, minigame::{Choice,Strategy,VoteStage}};
 use postgres::{Client,Statement,Transaction};
@@ -24,7 +24,7 @@ fn strategy_name(strategy:Strategy)->&'static str{match strategy{Strategy::Suppo
 fn choice(s:&str)->Option<Choice>{Some(match s{"support"=>Choice::Support,"sabotage"=>Choice::Sabotage,"headstart"=>Choice::Headstart,"teamwork"=>Choice::Teamwork,"momentum"=>Choice::Momentum,"time_fog"=>Choice::TimeFog,"blind_zone"=>Choice::BlindZone,"resource_intercept"=>Choice::ResourceIntercept,_=>return None})}
 const TALLY:&str=r#"
 WITH electorate AS MATERIALIZED (
- SELECT m.player FROM qwiz_round_stand.secret_members m JOIN qwiz_round_stand.secret_runs s USING(room,card)
+ SELECT m.player FROM qwiz_round_stand.bonus_members m JOIN qwiz_round_stand.bonus_runs s USING(room,card)
  WHERE m.room=$1::text::uuid AND m.card=$2 AND m.team=s.winner
 ), counts AS (
  SELECT b.choice,count(*) n FROM qwiz_round_stand.secret_ballots b JOIN electorate e USING(player)
@@ -40,13 +40,14 @@ fn tally(db:&mut impl postgres::GenericClient,stmt:&Statement,room:&str,card:i32
  let r=db.query_one(stmt,&[&room,&card])?;
  Ok(Tally{members:r.get(0),support:r.get(1),sabotage:r.get(2),options:r.get(3),counts:r.get(4)})
 }
-pub(crate) struct Resolve{tally:Statement,target:Statement,save:Statement,clear:Statement}
+pub(crate) struct Resolve{tally:Statement,target:Statement,save:Statement,clear:Statement,clear_blitz:Statement}
 impl Resolve{
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{Ok(Self{
   tally:db.prepare(TALLY)?,
   target:db.prepare("SELECT c.card FROM qwiz_round_stand.ordinary_cards c WHERE c.room=$1::text::uuid AND c.card>$2 AND c.kind='round' ORDER BY c.card LIMIT 1")?,
   save:db.prepare("INSERT INTO qwiz_round_stand.secret_boost_decisions(room,card,choice,target_team,target_round) VALUES($1::text::uuid,$2,$3,$4,$5)")?,
   clear:db.prepare("UPDATE qwiz_round_stand.secret_runs SET bonus_pending=false WHERE room=$1::text::uuid AND card=$2 AND bonus_pending")?,
+  clear_blitz:db.prepare("UPDATE qwiz_round_stand.blitz_runs SET bonus_pending=false WHERE room=$1::text::uuid AND card=$2 AND bonus_pending")?,
  })}
  // Returns true only once the decision can be recorded. Unsupported penalties
  // are persisted, but their target-round entry must park until supported.
@@ -62,35 +63,36 @@ impl Resolve{
   let mut recipient=Some(winner);
   if t.strategy()==Some(Strategy::Sabotage){
    // Ranking stores public IDs; resolve the runner-up within this room only.
-   let id=ranking.as_array().and_then(|a|a.get(1)).and_then(|v|v["id"].as_str());
-   recipient=if let Some(id)=id{tx.query_opt("SELECT id FROM qwiz_round_stand.team_display WHERE room=$1::text::uuid AND public_id=$2::text::uuid",&[&room,&id])?.map(|r|r.get(0))}else{None};
+   recipient=tx.query_opt(r#"SELECT d.id FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS x(v,pos)
+    JOIN qwiz_round_stand.team_display d ON d.room=$1::text::uuid AND d.public_id::text=x.v->>'id'
+    WHERE d.id<>$3 ORDER BY x.pos LIMIT 1"#,&[&room,ranking,&winner])?.map(|r|r.get(0));
   }
   if recipient.is_none(){effect=None;}
   tx.execute(&self.save,&[&room,&card,&effect,&recipient.filter(|_|effect.is_some()),&target_round.filter(|_|effect.is_some())])?;
-  if tx.execute(&self.clear,&[&room,&card])?!=1{return Err(Error::Conflict)}
+  if tx.execute(&self.clear,&[&room,&card])?+tx.execute(&self.clear_blitz,&[&room,&card])?!=1{return Err(Error::Conflict)}
   Ok(true)
  }
 }
 #[cfg(feature="http-stand")]
-pub(crate) struct Rpc{lock:Statement,tally:Statement,save:Statement,expire:Statement,view:Statement}
+pub(crate) struct Rpc{lock:Statement,authority:Statement,tally:Statement,save:Statement,expire:Statement,view:Statement}
 #[cfg(feature="http-stand")]
 impl Rpc{
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{Ok(Self{
-  lock:db.prepare(r#"
-WITH locked AS MATERIALIZED (
- SELECT r.id,r.phase,r.paused,s.card,s.awarded_us,c.bonus_vote_seconds,m.player,
- u.not_after,EXISTS(SELECT FROM qwiz_round_stand.teams t WHERE t.room=r.id AND t.id<>s.winner) rival
- FROM qwiz_round_stand.rooms r JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id AND a.kind='secret'
- JOIN qwiz_round_stand.secret_runs s ON (s.room,s.card)=(a.room,a.card) AND s.bonus_pending
- JOIN qwiz_round_stand.secret_config c ON (c.room,c.card)=(s.room,s.card)
- JOIN qwiz_round_stand.access x ON x.room=r.id AND x.user_id=$2
- JOIN qwiz_round_stand.secret_members m ON (m.room,m.card,m.player)=(s.room,s.card,x.player) AND m.team=s.winner
- JOIN qwiz_geo_stand.auth_sessions u ON u.id=$1 AND u.user_id=$2
- WHERE r.id=$4::text::uuid AND s.stage='settled'
- FOR UPDATE OF r,s FOR SHARE OF c,x,m,u
-), wall AS MATERIALIZED(SELECT clock_timestamp() at FROM locked)
-SELECT l.phase,l.paused,l.card,l.awarded_us,l.bonus_vote_seconds,l.player,l.rival,(extract(epoch FROM w.at)*1000000)::bigint
-FROM locked l CROSS JOIN wall w WHERE (l.not_after IS NULL OR l.not_after>w.at) AND w.at<to_timestamp($3::bigint::double precision)
+  lock:db.prepare("SELECT id::text FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid FOR UPDATE")?,
+  authority:db.prepare(r#"
+WITH wall AS MATERIALIZED(SELECT clock_timestamp() at)
+SELECT r.phase,r.paused,s.card,s.awarded_us,s.bonus_vote_seconds,m.player,
+ EXISTS(SELECT FROM qwiz_round_stand.teams t WHERE t.room=r.id AND t.id<>s.winner),
+ (extract(epoch FROM w.at)*1000000)::bigint
+FROM qwiz_round_stand.rooms r JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id
+JOIN qwiz_round_stand.bonus_runs s ON (s.room,s.card,s.kind)=(a.room,a.card,a.kind) AND s.bonus_pending
+JOIN qwiz_round_stand.access x ON x.room=r.id AND x.user_id=$2
+JOIN qwiz_round_stand.bonus_members m ON (m.room,m.card,m.player)=(s.room,s.card,x.player) AND m.team=s.winner
+JOIN qwiz_geo_stand.auth_sessions u ON u.id=$1 AND u.user_id=$2
+CROSS JOIN wall w
+WHERE r.id=$4::text::uuid AND (u.not_after IS NULL OR u.not_after>w.at) AND w.at<to_timestamp($3::bigint::double precision)
+ AND (s.kind='secret' OR EXISTS(SELECT FROM qwiz_round_stand.blitz_runs b WHERE (b.room,b.card,b.generation)=(s.room,s.card,r.generation)))
+FOR SHARE OF x,u
 "#)?,
   tally:db.prepare(TALLY)?,
   save:db.prepare("INSERT INTO qwiz_round_stand.secret_ballots VALUES($1::text::uuid,$2,$3,$4,$5) ON CONFLICT(room,card,player,phase) DO UPDATE SET choice=excluded.choice")?,
@@ -98,24 +100,24 @@ FROM locked l CROSS JOIN wall w WHERE (l.not_after IS NULL OR l.not_after>w.at) 
   view:db.prepare(r#"
 WITH wall AS MATERIALIZED (SELECT clock_timestamp() at),
 scope AS MATERIALIZED (
- SELECT r.id,s.card,s.awarded_us AS start_us,c.bonus_vote_seconds AS seconds,s.ranking,
+ SELECT r.id,s.card,s.awarded_us AS start_us,s.bonus_vote_seconds AS seconds,s.ranking,
  t.public_id::text AS winner_team,m.player AS viewer_player,s.winner,
  (extract(epoch FROM w.at)*1000000)::bigint AS now_us
  FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room
- JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id AND a.kind='secret'
- JOIN qwiz_round_stand.secret_runs s ON (s.room,s.card)=(a.room,a.card) AND s.bonus_pending
- JOIN qwiz_round_stand.secret_config c ON (c.room,c.card)=(s.room,s.card)
+ JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id
+ JOIN qwiz_round_stand.bonus_runs s ON (s.room,s.card,s.kind)=(a.room,a.card,a.kind) AND s.bonus_pending
  JOIN qwiz_round_stand.team_display t ON (t.room,t.id)=(s.room,s.winner)
  CROSS JOIN wall w
  LEFT JOIN qwiz_geo_stand.auth_sessions u ON u.id=$2 AND u.user_id=$3 AND (u.not_after IS NULL OR u.not_after>w.at) AND w.at<to_timestamp($4::bigint::double precision)
  LEFT JOIN qwiz_geo_stand.host_admins h ON h.user_id=u.user_id
  LEFT JOIN qwiz_round_stand.access x ON x.room=r.id AND x.user_id=u.user_id
- LEFT JOIN qwiz_round_stand.secret_members m ON (m.room,m.card,m.player)=(s.room,s.card,x.player) AND m.team=s.winner
- WHERE d.code=$1 AND r.phase='intermission' AND s.stage='settled'
+ LEFT JOIN qwiz_round_stand.bonus_members m ON (m.room,m.card,m.player)=(s.room,s.card,x.player) AND m.team=s.winner
+ WHERE d.code=$1 AND r.phase='intermission'
+ AND (s.kind='secret' OR EXISTS(SELECT FROM qwiz_round_stand.blitz_runs b WHERE (b.room,b.card,b.generation)=(s.room,s.card,r.generation)))
  AND (($5::bool AND d.show_projector) OR (NOT $5 AND u.id IS NOT NULL
  AND (x.player IS NOT NULL OR (u.user_id=d.owner_id AND h.user_id IS NOT NULL))))
 ), electorate AS MATERIALIZED (
- SELECT m.room,m.card,m.player FROM scope s JOIN qwiz_round_stand.secret_members m
+ SELECT m.room,m.card,m.player FROM scope s JOIN qwiz_round_stand.bonus_members m
  ON (m.room,m.card,m.team)=(s.id,s.card,s.winner)
 ), ballots AS MATERIALIZED (
  SELECT b.player,b.phase,b.choice FROM qwiz_round_stand.secret_ballots b JOIN electorate e USING(room,card,player)
@@ -141,7 +143,8 @@ FROM scope s CROSS JOIN totals t
   let selected=choice(raw).ok_or(Error::InvalidInput)?;
   let expiry=i64::try_from(who.expiry).map_err(|_|Error::Denied)?;
   let mut tx=db.transaction()?;
-  let r=tx.query_opt(&self.lock,&[&who.sid,&who.sub,&expiry,&room])?.ok_or(Error::Denied)?;
+  tx.query_opt(&self.lock,&[&room])?.ok_or(Error::Denied)?;
+  let r=tx.query_opt(&self.authority,&[&who.sid,&who.sub,&expiry,&room])?.ok_or(Error::Denied)?;
   let card:i32=r.get(2);let start:i64=r.get(3);let window=i64::from(r.get::<_,i32>(4))*1_000_000;let player:i64=r.get(5);let now:i64=r.get(7);
   let elapsed=now.saturating_sub(start);
   if r.get::<_,&str>(0)!="intermission"||r.get::<_,bool>(1)||elapsed<0||elapsed>=window{return Err(Error::Conflict)}
@@ -175,7 +178,7 @@ FROM scope s CROSS JOIN totals t
   let full_end:Value=r.get(14);
   let stage_end:Value=if stage==VoteStage::Strategy{r.get(13)}else{full_end.clone()};
   Ok(json!({"winner_team":r.get::<_,&str>(3),"team_members":t.members,"counts":counts,"my_choice":picked,"stage":stage_name(stage),
-   "strategy":t.strategy().map(strategy_name),"target_name":rank.get(1).and_then(|v|v["name"].as_str()),
+   "strategy":t.strategy().map(strategy_name),"target_name":rank.as_array().and_then(|a|a.iter().find(|v|v["id"].as_str()!=Some(r.get::<_,&str>(3)))).and_then(|v|v["name"].as_str()),
    "can_vote":player.is_some()&&(stage==VoteStage::Strategy||t.strategy().is_some())&&!t.complete(elapsed,window),
    "open":true,"auto_vote_seconds":seconds,"vote_ends_at":stage_end,"full_vote_ends_at":full_end}))
  }
@@ -184,7 +187,7 @@ FROM scope s CROSS JOIN totals t
 pub(crate) struct Apply{pending:Statement,teams:Statement,score:Statement,mark:Statement,mark_timed:Statement,active:Statement,deck:Statement,projection:Statement}
 impl Apply{
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{Ok(Self{
-  pending:db.prepare("SELECT d.card,d.choice,d.target_team,s.winner FROM qwiz_round_stand.secret_boost_decisions d JOIN qwiz_round_stand.secret_runs s USING(room,card) WHERE d.room=$1::text::uuid AND d.target_round=$2 AND NOT d.applied ORDER BY d.card FOR UPDATE OF d")?,
+  pending:db.prepare("SELECT d.card,d.choice,d.target_team,s.winner FROM qwiz_round_stand.secret_boost_decisions d JOIN qwiz_round_stand.bonus_runs s USING(room,card) WHERE d.room=$1::text::uuid AND d.target_round=$2 AND NOT d.applied ORDER BY d.card FOR UPDATE OF d")?,
   teams:db.prepare("SELECT t.id,t.score,(SELECT count(*) FROM qwiz_round_stand.players p WHERE p.room=t.room AND p.team=t.id) FROM qwiz_round_stand.teams t WHERE t.room=$1::text::uuid AND t.id=ANY($2::bigint[]) ORDER BY t.id FOR UPDATE OF t")?,
   score:db.prepare("UPDATE qwiz_round_stand.teams SET score=$3 WHERE room=$1::text::uuid AND id=$2")?,
   mark:db.prepare("UPDATE qwiz_round_stand.secret_boost_decisions SET applied=true WHERE room=$1::text::uuid AND card=$2 AND NOT applied")?,

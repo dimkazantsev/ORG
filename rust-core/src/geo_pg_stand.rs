@@ -521,7 +521,10 @@ impl<'a> Adapter<'a> {
     pub(super) fn secret_read_rpc(&mut self,code:&str,viewer:Option<crate::ordinary_view::Viewer<'_>>,arcade:bool)->Result<Value,Error>{
         if arcade {
             if let Some(blitz)=self.blitz.as_ref(){
-                if let Some(result)=blitz.read(self.db,code,viewer.as_ref())?{return Ok(result)}
+                if let Some(mut result)=blitz.read(self.db,code,viewer.as_ref())?{
+                    if result["bonus_pending"]==true{result["vote"]=self.bonus.as_ref().ok_or(Error::LegacyDeck)?.view(self.db,code,viewer.as_ref())?;}
+                    return Ok(result)
+                }
             }
         }
         let identity=viewer.as_ref().map(|v|crate::ordinary_view::Viewer{sid:v.sid,sub:v.sub,expiry:v.expiry});

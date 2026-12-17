@@ -368,3 +368,49 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_awards(
  PRIMARY KEY(room,card,team,code),FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.blitz_runs(room,card),
  FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
 );
+
+-- Shared bonus authority for native mini-games. Keep existing receipt table
+-- names so the tested ordinary-question effect application is unchanged.
+-- The card and player foreign keys plus the trigger retain membership integrity.
+ALTER TABLE qwiz_round_stand.blitz_config ADD COLUMN IF NOT EXISTS bonus_vote_seconds int NOT NULL DEFAULT 60 CHECK(bonus_vote_seconds BETWEEN 2 AND 2147480000);
+ALTER TABLE qwiz_round_stand.blitz_runs ADD COLUMN IF NOT EXISTS bonus_vote_seconds int NOT NULL DEFAULT 60 CHECK(bonus_vote_seconds BETWEEN 2 AND 2147480000);
+CREATE OR REPLACE VIEW qwiz_round_stand.bonus_runs AS
+ SELECT s.room,s.card,'secret'::text kind,s.winner,s.awarded_us,s.bonus_pending,s.ranking,c.bonus_vote_seconds
+ FROM qwiz_round_stand.secret_runs s JOIN qwiz_round_stand.secret_config c USING(room,card)
+ WHERE s.stage='settled'
+ UNION ALL
+ SELECT b.room,b.card,'blitz'::text,b.winner,b.awarded_us,b.bonus_pending,b.ranking,b.bonus_vote_seconds
+ FROM qwiz_round_stand.blitz_runs b WHERE b.awarded_us IS NOT NULL;
+CREATE OR REPLACE VIEW qwiz_round_stand.bonus_members AS
+ SELECT room,card,player,team FROM qwiz_round_stand.secret_members
+ UNION ALL SELECT room,card,player,team FROM qwiz_round_stand.blitz_members;
+-- Stand fixture is disposable; named constraints make repeat initialization safe.
+ALTER TABLE qwiz_round_stand.secret_ballots DROP CONSTRAINT IF EXISTS secret_ballots_room_card_player_fkey;
+ALTER TABLE qwiz_round_stand.secret_boost_decisions DROP CONSTRAINT IF EXISTS secret_boost_decisions_room_card_fkey;
+ALTER TABLE qwiz_round_stand.secret_ballots DROP CONSTRAINT IF EXISTS bonus_ballot_card_fk;
+ALTER TABLE qwiz_round_stand.secret_ballots ADD CONSTRAINT bonus_ballot_card_fk FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card);
+ALTER TABLE qwiz_round_stand.secret_ballots DROP CONSTRAINT IF EXISTS bonus_ballot_player_fk;
+ALTER TABLE qwiz_round_stand.secret_ballots ADD CONSTRAINT bonus_ballot_player_fk FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id);
+ALTER TABLE qwiz_round_stand.secret_boost_decisions DROP CONSTRAINT IF EXISTS bonus_receipt_card_fk;
+ALTER TABLE qwiz_round_stand.secret_boost_decisions ADD CONSTRAINT bonus_receipt_card_fk FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card);
+CREATE OR REPLACE FUNCTION qwiz_round_stand.guard_bonus_source() RETURNS trigger
+LANGUAGE plpgsql SET search_path='' AS $fixture$
+BEGIN
+ IF NOT EXISTS(SELECT FROM qwiz_round_stand.bonus_runs s WHERE (s.room,s.card)=(NEW.room,NEW.card)) THEN
+  RAISE EXCEPTION 'Bonus source is not settled';
+ END IF;
+ IF TG_TABLE_NAME='secret_ballots' THEN
+  IF NOT EXISTS(SELECT FROM qwiz_round_stand.bonus_members m JOIN qwiz_round_stand.bonus_runs s USING(room,card)
+   WHERE (m.room,m.card,m.player)=(NEW.room,NEW.card,NEW.player) AND m.team=s.winner) THEN
+   RAISE EXCEPTION 'Ballot outside frozen winning roster';
+  END IF;
+ END IF;
+ RETURN NEW;
+END
+$fixture$;
+DROP TRIGGER IF EXISTS guard_bonus_ballot ON qwiz_round_stand.secret_ballots;
+CREATE TRIGGER guard_bonus_ballot BEFORE INSERT OR UPDATE ON qwiz_round_stand.secret_ballots
+FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.guard_bonus_source();
+DROP TRIGGER IF EXISTS guard_bonus_receipt ON qwiz_round_stand.secret_boost_decisions;
+CREATE TRIGGER guard_bonus_receipt BEFORE INSERT ON qwiz_round_stand.secret_boost_decisions
+FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.guard_bonus_source();
