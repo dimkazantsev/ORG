@@ -341,3 +341,46 @@ pub fn rank_teams(mode:Mode,adaptive:bool,teams:&[TeamScore])->Vec<Placement>{
  let adapt=adaptive&&matches!(mode,Mode::Tug|Mode::Secret|Mode::Captain|Mode::Blitz);
  rows.into_iter().enumerate().map(|(i,t)|Placement{team:t.team,place:i+1,points_tenths:t.score.display_tenths(adapt||mode==Mode::Secret)}).collect()
 }
+
+// Blitz's public rank and its actual reward winner are intentionally
+// distinct in the legacy contract. The latter breaks correct-answer ties
+// by support (fraction for adaptive rooms, raw count otherwise), earliest
+// vote, then team position. Never use floating-point fractions.
+pub fn blitz_score(correct:bool)->Score{Score::whole(if correct{10}else{0})}
+#[derive(Clone,Copy,Debug)]
+pub struct BlitzTeamResult{
+ pub team:u32,pub position:u32,pub decision:Option<i32>,pub correct:bool,
+ pub support:u32,pub roster:u32,pub active:u32,pub earliest:Option<i64>,
+}
+pub fn blitz_team_result(team:u32,position:u32,roster:u32,correct:i32,final_choice:Option<i32>,votes:&[(i32,i64)])->BlitzTeamResult{
+ let decision=consensus_choice(final_choice,votes);
+ BlitzTeamResult{team,position,decision,correct:decision==Some(correct),
+  support:votes.iter().filter(|v|Some(v.0)==decision).count() as u32,
+  roster,active:votes.len() as u32+u32::from(final_choice.is_some()),
+  earliest:votes.iter().map(|v|v.1).min()}
+}
+pub fn blitz_reward_winner(adaptive:bool,teams:&[BlitzTeamResult])->Option<u32>{
+ teams.iter().filter(|t|t.correct).min_by(|a,b|{
+  let score=|t:&BlitzTeamResult|Score::new(i128::from(t.support),if adaptive{i128::from(t.roster.max(1))}else{1});
+  score(b).compare(score(a)).then_with(||(a.earliest.is_none(),a.earliest).cmp(&(b.earliest.is_none(),b.earliest)))
+   .then_with(||a.position.cmp(&b.position))
+ }).map(|t|t.team)
+}
+#[cfg(test)]
+mod blitz_reward_tests{
+ use super::*;
+ #[test]
+ fn consensus_reward_separate_from_rank_and_rating_points(){
+  let a=blitz_team_result(0,1,4,1,Some(1),&[(1,20),(1,30),(0,10)]);
+  let b=blitz_team_result(1,2,1,1,None,&[(1,40)]);
+  assert_eq!(blitz_reward_winner(false,&[a,b]),Some(0));
+  assert_eq!(blitz_reward_winner(true,&[a,b]),Some(1));
+  let c=blitz_team_result(2,3,1,1,Some(1),&[]);
+  assert_eq!(blitz_reward_winner(false,&[c,b]),Some(1));
+  let wrong=blitz_team_result(3,4,1,1,Some(0),&[(1,0)]);
+  assert_eq!(blitz_reward_winner(true,&[wrong]),None);
+  assert_eq!(wrong.decision,Some(0));
+  let tied=blitz_team_result(4,5,2,1,None,&[(1,1),(0,2)]);
+  assert_eq!(tied.decision,Some(1));
+ }
+}

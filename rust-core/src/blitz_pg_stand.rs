@@ -82,7 +82,11 @@ SELECT s.card,s.started_us,s.duration_seconds,s.awarded_us,s.now_us,to_jsonb(s.a
  to_jsonb(to_timestamp((CASE WHEN (SELECT count(*)>0 AND count(choice)=count(*) FROM ballots)
   THEN least(s.started_us+greatest(7,(s.duration_seconds::bigint*65+99)/100)*1000000,
              greatest(s.started_us+3000000,(SELECT max(updated_us) FROM ballots)))
-  ELSE s.started_us+greatest(7,(s.duration_seconds::bigint*65+99)/100)*1000000 END)::double precision/1000000))
+  ELSE s.started_us+greatest(7,(s.duration_seconds::bigint*65+99)/100)*1000000 END)::double precision/1000000)),
+ s.ranking,(SELECT public_id::text FROM qwiz_round_stand.team_display d WHERE (d.room,d.id)=(s.room,s.winner)),s.bonus_pending,
+ coalesce((SELECT jsonb_agg(jsonb_build_object('team_id',d.public_id,'title',a.title,'credits',a.credits) ORDER BY a.team,a.code)
+ FROM qwiz_round_stand.blitz_awards a JOIN qwiz_round_stand.team_display d ON (d.room,d.id)=(a.room,a.team)
+ WHERE (a.room,a.card)=(s.room,s.card)),'[]'::jsonb)
 FROM scope s
 LEFT JOIN qwiz_round_stand.team_display td ON (td.room,td.id)=(s.room,s.team)
 LEFT JOIN qwiz_round_stand.player_display pd ON (pd.room,pd.id)=(s.room,s.player)
@@ -118,14 +122,18 @@ impl Rpc{
   let team_decision=if disclose{consensus_choice(own_final,&own_votes)}else{None};
   let question=if now>=window.reading_until_us||awarded.is_some(){json!({"prompt":r.get::<_,String>(6),"options":presented,
    "media_url":r.get::<_,String>(22),"explanation":if disclose{r.get::<_,Option<String>>(23)}else{None},"correct":if disclose{Some(correct_display)}else{None}})}else{Value::Null};
+  let progress:Value=r.get(11);
+  let teams=r.get::<_,Option<Value>>(26).unwrap_or_else(||json!(progress.as_array().into_iter().flatten().enumerate().map(|(i,t)|json!({
+   "id":t["team_id"],"name":t["name"],"points":0,"place":i+1,"active":t["votes"].as_i64().unwrap_or(0)+i64::from(t["submitted"]==true),"members":t["members"],"taps":0
+  })).collect::<Vec<_>>()));
   let consensus=json!({"stage":stage_name,"vote_ends_at":r.get::<_,Value>(25),"ends_at":r.get::<_,Value>(24),
    "team_progress":r.get::<_,Value>(11),"my_choice":r.get::<_,Option<i32>>(12),"final_choice":own_final,"captain":r.get::<_,bool>(14),
    "my_team_votes":r.get::<_,Option<Value>>(15),"my_team_count":if r.get::<_,Option<String>>(17).is_some(){Some(r.get::<_,i64>(16))}else{None},
    "my_team_id":r.get::<_,Option<String>>(17),"team_decision":team_decision});
   Ok(Some(json!({"mode":"blitz","running":true,"card_position":r.get::<_,i32>(0),"started_at":r.get::<_,Value>(20),
-   "ends_at":r.get::<_,Value>(24),"server_now":r.get::<_,Value>(5),"teams":[],"question":question,"consensus":consensus,
-   "secret_code":null,"winner_team":null,"awarded_at":r.get::<_,Option<Value>>(21),"awards":[],"mine":r.get::<_,Option<Value>>(18),
-   "vote":null,"extra":{},"bonus_pending":false})))
+   "ends_at":r.get::<_,Value>(24),"server_now":r.get::<_,Value>(5),"teams":teams,"question":question,"consensus":consensus,
+   "secret_code":null,"winner_team":r.get::<_,Option<String>>(27),"awarded_at":r.get::<_,Option<Value>>(21),"awards":r.get::<_,Value>(29),"mine":r.get::<_,Option<Value>>(18),
+   "vote":null,"extra":{},"bonus_pending":r.get::<_,bool>(28)})))
  }
  pub(crate) fn vote(&self,db:&mut Client,who:Viewer<'_>,room:&str,choice:i32,phase:&str)->Result<Value,Error>{
   let action=match phase{"vote"=>BlitzAction::Vote,"final"=>BlitzAction::Final,_=>return Err(Error::InvalidInput)};

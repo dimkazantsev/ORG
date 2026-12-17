@@ -345,3 +345,26 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_captains(
  FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id),
  FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id)
 );
+
+-- Freeze scoring settings at launch and persist settlement receipts.
+ALTER TABLE qwiz_round_stand.blitz_config ADD COLUMN IF NOT EXISTS rating_points int NOT NULL DEFAULT 10 CHECK(rating_points BETWEEN 0 AND 10);
+ALTER TABLE qwiz_round_stand.blitz_config ADD COLUMN IF NOT EXISTS adaptive bool NOT NULL DEFAULT false;
+ALTER TABLE qwiz_round_stand.blitz_config ADD COLUMN IF NOT EXISTS bonus_min_points int NOT NULL DEFAULT 1 CHECK(bonus_min_points BETWEEN 1 AND 200);
+ALTER TABLE qwiz_round_stand.blitz_runs ADD COLUMN IF NOT EXISTS rating_points int NOT NULL DEFAULT 10 CHECK(rating_points BETWEEN 0 AND 10);
+ALTER TABLE qwiz_round_stand.blitz_runs ADD COLUMN IF NOT EXISTS adaptive bool NOT NULL DEFAULT false;
+ALTER TABLE qwiz_round_stand.blitz_runs ADD COLUMN IF NOT EXISTS bonus_min_points int NOT NULL DEFAULT 1 CHECK(bonus_min_points BETWEEN 1 AND 200);
+ALTER TABLE qwiz_round_stand.blitz_runs ADD COLUMN IF NOT EXISTS ranking jsonb;
+ALTER TABLE qwiz_round_stand.blitz_runs ADD COLUMN IF NOT EXISTS winner bigint;
+ALTER TABLE qwiz_round_stand.blitz_runs ADD COLUMN IF NOT EXISTS bonus_pending bool NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_results(
+ room uuid NOT NULL,card int NOT NULL,team bigint NOT NULL,decision int CHECK(decision BETWEEN 0 AND 3),
+ correct bool NOT NULL,rating_points int NOT NULL CHECK(rating_points BETWEEN 0 AND 10),
+ votes int NOT NULL CHECK(votes>=0),members int NOT NULL CHECK(members>=0),
+ PRIMARY KEY(room,card,team),FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.blitz_runs(room,card),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_awards(
+ room uuid NOT NULL,card int NOT NULL,team bigint NOT NULL,code text NOT NULL,title text NOT NULL,credits int NOT NULL CHECK(credits BETWEEN 1 AND 40),
+ PRIMARY KEY(room,card,team,code),FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.blitz_runs(room,card),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
+);

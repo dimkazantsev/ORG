@@ -222,7 +222,9 @@ impl Boundary {
    (c,false)
   }};
   let card:i32=c.get(0);let total:i32=c.get(4);
-  if passive && c.get::<_,&str>(10)=="blitz" {return self.blitz.advance(tx,room,card,now)}
+  if passive && c.get::<_,&str>(10)=="blitz" {
+   if let Some(step)=self.blitz.advance(tx,room,card,now)?{return Ok(step)}
+  }
   if passive && c.get::<_,&str>(10)=="secret" {
    if let Some(step)=self.secret.advance(tx,room,card,now)? {return Ok(step)}
   }

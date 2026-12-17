@@ -2306,7 +2306,7 @@ async fn blitz_timeline_starts_once_and_freezes_configured_captain() {
         tx.execute("INSERT INTO qwiz_round_stand.rewind_questions VALUES($1::text::uuid,0,$2)",&[&r,&q]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title,first_index,last_index) VALUES($1::text::uuid,0,'round','Ordinary',0,0),($1::text::uuid,1,'blitz','Blitz',NULL,NULL),($1::text::uuid,2,'finale','Final',NULL,NULL)",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds,closed_us) VALUES($1::text::uuid,0,'ordinary-visit',0,30,30000000)",&[&r]).unwrap();
-        tx.execute("INSERT INTO qwiz_round_stand.blitz_config(room,card,duration_seconds,prompt,options,option_order,correct) VALUES($1::text::uuid,1,60,'Prepared',ARRAY['A','B','C','D'],ARRAY[1,0,3,2],0)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.blitz_config(room,card,duration_seconds,prompt,options,option_order,correct,rating_points,adaptive,bonus_min_points) VALUES($1::text::uuid,1,60,'Prepared',ARRAY['A','B','C','D'],ARRAY[1,0,3,2],0,7,true,11)",&[&r]).unwrap();
         for team in 1..=2_i64{
             tx.execute("INSERT INTO qwiz_round_stand.teams VALUES($1::text::uuid,$2,0)",&[&r,&team]).unwrap();
             tx.execute("INSERT INTO qwiz_round_stand.team_display VALUES($1::text::uuid,$2,gen_random_uuid(),$2::bigint::int,$3)",&[&r,&team,&format!("Team {team}")]).unwrap();
@@ -2347,9 +2347,40 @@ async fn blitz_timeline_starts_once_and_freezes_configured_captain() {
         let row=db.query_one("SELECT b.generation=r.generation,r.deadline_us-b.started_us,ARRAY(SELECT player FROM qwiz_round_stand.blitz_members WHERE room=b.room AND captain ORDER BY team),(SELECT count(*) FROM qwiz_round_stand.blitz_members WHERE room=b.room) FROM qwiz_round_stand.blitz_runs b JOIN qwiz_round_stand.rooms r ON r.id=b.room WHERE b.room=$1::text::uuid",&[&room]).unwrap();
         assert!(row.get::<_,bool>(0));assert_eq!(row.get::<_,i64>(1),60_000_000);
         assert_eq!(row.get::<_,Vec<i64>>(2),vec![2,3]);assert_eq!(row.get::<_,i64>(3),3);
-        assert_ne!(next().0,200); // settlement intentionally not admitted yet
+        assert_ne!(next().0,200); // no early settlement before the deadline
         assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.blitz_runs WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),1);
-        db.execute("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid",&[&room]).unwrap();
+        drop(clock);
+        db.execute("UPDATE qwiz_round_stand.blitz_runs SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-4000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
+        let vote=|i:usize,choice:i32,phase:&str|rpc_wire(addr,"qwiz_consensus_vote",Some(&tokens[i]),&[],json!({"p_room":room,"p_choice":choice,"p_phase":phase}));
+        assert_eq!(vote(0,0,"vote").0,200);
+        assert_eq!(vote(1,1,"vote").0,200);
+        assert_eq!(vote(2,1,"vote").0,200);
+        assert_eq!(vote(1,1,"final").0,200);
+        // Team 2 uses majority fallback; adaptive support 1/1 beats 1/2.
+        db.execute("UPDATE qwiz_round_stand.blitz_runs SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-61000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
+        db.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1 WHERE id=$1::text::uuid",&[&room]).unwrap();
+        db.batch_execute("ALTER TABLE qwiz_round_stand.rewind_wallets ADD CONSTRAINT blitz_test_fail CHECK(credits<>37) NOT VALID").unwrap();
+        {
+            let mut clock=Worker::attach(&mut l,&mut w).unwrap();
+            let started=Instant::now();loop{assert!(started.elapsed()<Duration::from_secs(3));if clock.step(Duration::from_millis(50)).is_err(){break}}
+        }
+        let before=db.query_one("SELECT awarded_us IS NULL,(SELECT sum(score)::bigint FROM qwiz_round_stand.teams WHERE room=b.room),(SELECT count(*) FROM qwiz_round_stand.blitz_results WHERE room=b.room),(SELECT count(*) FROM qwiz_round_stand.blitz_awards WHERE room=b.room) FROM qwiz_round_stand.blitz_runs b WHERE b.room=$1::text::uuid",&[&room]).unwrap();
+        assert!(before.get::<_,bool>(0));assert_eq!(before.get::<_,i64>(1),0);assert_eq!(before.get::<_,i64>(2),0);assert_eq!(before.get::<_,i64>(3),0);
+        db.batch_execute("ALTER TABLE qwiz_round_stand.rewind_wallets DROP CONSTRAINT blitz_test_fail").unwrap();
+        let mut clock=Worker::attach(&mut l,&mut w).unwrap();
+        let start=Instant::now();loop{assert!(start.elapsed()<Duration::from_secs(3));if clock.step(Duration::from_millis(50)).unwrap()==Step::Activity{break}}
+        let after=db.query_one("SELECT winner,bonus_pending,ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=b.room ORDER BY id),ARRAY(SELECT credits FROM qwiz_round_stand.rewind_wallets WHERE room=b.room ORDER BY team),(SELECT count(*) FROM qwiz_round_stand.blitz_results WHERE room=b.room) FROM qwiz_round_stand.blitz_runs b WHERE b.room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(after.get::<_,i64>(0),2);assert!(!after.get::<_,bool>(1));
+        assert_eq!(after.get::<_,Vec<i32>>(2),vec![7,7]);assert_eq!(after.get::<_,Vec<i32>>(3),vec![33,37]);assert_eq!(after.get::<_,i64>(4),2);
+        let view=rpc_wire(addr,"qwiz_party_arcade_read",Some(&tokens[1]),&[],json!({"p_code":code})).2;
+        assert_eq!(view["question"]["correct"],1);assert_eq!(view["consensus"]["stage"],"completed");
+        assert_eq!(view["teams"][0]["points"],10.0);assert_eq!(view["teams"][0]["id"],view["winner_team"]);
+        assert_eq!(view["mine"]["credits"],33);
+        let revision=read()["control_revision"].clone();
+        assert_eq!(next().0,200); // finale, no pending bonus for this synthetic threshold
+        assert_eq!(read()["phase"],"finished");
+        assert_ne!(rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[3]),&[],json!({"p_room":room,"p_action":"next","p_revision":revision})).0,200);
+        assert_eq!(db.query_one("SELECT sum(score)::bigint FROM qwiz_round_stand.teams WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),14);
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
 }
