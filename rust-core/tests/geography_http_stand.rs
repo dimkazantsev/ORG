@@ -3093,6 +3093,86 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
             assert_eq!(events.0,200);
             assert!(events.2["events"].as_array().unwrap().iter().any(|e|e["source"]=="geography"));
             assert!(events.2["events"].as_array().unwrap().iter().any(|e|e["source"]=="ordinary"));
+
+            // Journal authorization is evaluated on every read, not just the
+            // first subscription. Both linked authorities must grant access.
+            let journal=|i:Option<usize>,after:i64|rpc_wire(addr,"qwiz_room_events",i.map(|j|tokens[j].as_str()),&[],json!({"p_room":room,"p_after":after}));
+            let head=events.2["head"].as_i64().unwrap();
+            assert_eq!(journal(None,head).0,401);
+            assert_eq!(journal(Some(0),-1).0,400);
+            assert_eq!(journal(Some(0),9007199254740992).0,400);
+            assert_eq!(journal(Some(3),head).0,403); // ordinary host only
+            assert_eq!(rpc_wire(addr,"qwiz_room_events",Some(&tokens[0]),&[],json!({"p_room":run_sid(stamp,9999),"p_after":0})).0,403);
+            assert_eq!(journal(Some(0),0).2,events.2); // stable replay
+            db.execute("DELETE FROM qwiz_geo_stand.player_access WHERE room=$1 AND user_id=$2",&[&stamp,&roles[0].0]).unwrap();
+            assert_eq!(journal(Some(0),head).0,403);
+            assert_eq!(journal(Some(1),head).0,200);
+            db.execute("INSERT INTO qwiz_geo_stand.player_access VALUES($1,$2,11,'owner')",&[&stamp,&roles[0].0]).unwrap();
+            assert_eq!(journal(Some(0),head).0,200);
+            db.execute("DELETE FROM qwiz_round_stand.access WHERE room=$1::text::uuid AND user_id=$2",&[&room,&roles[0].0]).unwrap();
+            assert_eq!(journal(Some(0),head).0,403);
+            db.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,1)",&[&room,&roles[0].0]).unwrap();
+            assert_eq!(journal(Some(0),head).0,200);
+            db.execute("INSERT INTO qwiz_geo_stand.host_owners VALUES($1,$2)",&[&stamp,&roles[3].0]).unwrap();
+            assert_eq!(journal(Some(3),head).0,200);
+            db.execute("DELETE FROM qwiz_geo_stand.host_owners WHERE room=$1",&[&stamp]).unwrap();
+            assert_eq!(journal(Some(3),head).0,403);
+            db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1",&[&roles[0].1]).unwrap();
+            assert_eq!(journal(Some(0),head).0,403);
+            db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()+interval '5 minutes' WHERE id=$1",&[&roles[0].1]).unwrap();
+            assert_eq!(journal(Some(0),head).0,200);
+
+            // Transactional NOTIFY is a wake hint only. A rollback must not
+            // publish it or consume a sequence, and a commit must publish it.
+            use postgres::fallible_iterator::FallibleIterator;
+            let mut listener=config().connect(postgres::NoTls).unwrap();
+            listener.batch_execute("LISTEN qwiz_room_events_v1").unwrap();
+            let mut rolled=db.transaction().unwrap();
+            rolled.query_one("SELECT qwiz_round_stand.emit_room_event($1::text::uuid,'geography')",&[&room]).unwrap();
+            assert_eq!(journal(Some(0),head).2["head"],head);
+            rolled.rollback().unwrap();
+            assert!(listener.notifications().timeout_iter(Duration::from_millis(50)).next().unwrap().is_none());
+            assert_eq!(journal(Some(0),head).2["head"],head);
+            db.query_one("SELECT qwiz_round_stand.emit_room_event($1::text::uuid,'ordinary')",&[&room]).unwrap();
+            let notice=listener.notifications().timeout_iter(Duration::from_secs(2)).next().unwrap().unwrap();
+            assert_eq!(notice.channel(),"qwiz_room_events_v1");
+            assert_eq!(notice.payload(),room);
+            let committed=journal(Some(0),head);
+            assert_eq!(committed.0,200);
+            assert_eq!(committed.2["next"],head+1);
+
+            // Independent database sessions append both source types to a
+            // single monotonic cursor without lost or duplicate sequence IDs.
+            let barrier=std::sync::Barrier::new(2);
+            std::thread::scope(|s|{
+                let writes:Vec<_>=["ordinary","geography"].into_iter().map(|source|{
+                    let room=&room;let barrier=&barrier;
+                    s.spawn(move||{
+                        let mut connection=config().connect(postgres::NoTls).unwrap();
+                        barrier.wait();
+                        for _ in 0..8{
+                            connection.query_one("SELECT qwiz_round_stand.emit_room_event($1::text::uuid,$2)",&[room,&source]).unwrap();
+                        }
+                    })
+                }).collect();
+                for write in writes{write.join().unwrap();}
+            });
+            let batch=journal(Some(0),head+1);
+            assert_eq!(batch.0,200);
+            let entries=batch.2["events"].as_array().unwrap();
+            assert_eq!(entries.len(),16);
+            for (i,e) in entries.iter().enumerate(){
+                assert_eq!(e["seq"],head+2+i as i64);
+                assert_eq!(e["kind"],"state_changed");
+                assert_eq!(e.as_object().unwrap().len(),3);
+            }
+            assert_eq!(entries.iter().filter(|e|e["source"]=="ordinary").count(),8);
+            assert_eq!(entries.iter().filter(|e|e["source"]=="geography").count(),8);
+            assert_eq!(batch.2["next"],head+17);
+            assert_eq!(batch.2["more"],false);
+            assert_eq!(journal(Some(0),head+17).2["events"],json!([]));
+            println!("room journal: linked scope revocation, session expiry, committed NOTIFY and 16 concurrent appends passed");
+
             db.execute("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid",&[&room]).unwrap();
             db.execute("UPDATE qwiz_geo_stand.rooms SET accepting=false WHERE id=$1",&[&stamp]).unwrap();
             return;
