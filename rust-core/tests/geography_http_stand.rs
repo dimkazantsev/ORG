@@ -1997,6 +1997,25 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
                         assert_eq!(rpc_wire(addr,"qwiz_submit_answer",Some(&tokens[i]),&[],json!({"p_room":room,"p_payload":{"text":"ok","expected_question_generation":generation,"expected_question_index":idx}})).0,200);
                     }
                     rival_score+=10;
+                }else if idx==3 && bonus==Some("time_fog") {
+                    // Keep the shared deadline ~9s away, but the rival's
+                    // personal deadline ~1.5s away. Attach while both are
+                    // unanswered so the accepted answer must rearm the timer.
+                    db.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+9000000 WHERE id=$1::text::uuid",&[&room]).unwrap();
+                    let shared:i64=db.query_one("SELECT deadline_us FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get(0);
+                    let mut l=config().connect(postgres::NoTls).unwrap();let mut w=config().connect(postgres::NoTls).unwrap();
+                    let mut clock=Worker::attach(&mut l,&mut w).unwrap();
+                    assert_eq!(answer(1,generation,idx,0).0,200);
+                    assert_eq!(read(0).2["phase"],"question");
+                    let started=Instant::now();
+                    loop{
+                        assert!(started.elapsed()<Duration::from_secs(5),"native fog timer did not wake");
+                        clock.step(Duration::from_millis(100)).unwrap();
+                        if read(0).2["phase"]=="result"{break}
+                    }
+                    let closed:i64=db.query_one("SELECT closed_us FROM qwiz_round_stand.ordinary_runs WHERE room=$1::text::uuid AND question_index=$2",&[&room,&idx]).unwrap().get(0);
+                    assert!((shared-7500000..shared).contains(&closed));
+                    assert_ne!(answer(2,generation,idx,0).0,200);
                 }else{
                     let chosen=target["penalty"]["allowed_indices"].get(0).and_then(|v|v.as_i64()).unwrap_or(0) as i32;
                     assert_eq!(answer(2,generation,idx,chosen).0,200);
