@@ -2441,12 +2441,24 @@ async fn blitz_timeline(effect:Option<&'static str>) {
                 assert_eq!(next().0,200);
             }
             assert_eq!(read()["phase"],"countdown");
+            if effect=="resource_intercept"{
+                // Supply a nonzero target balance. Force failure of the
+                // second score update; the first debit must roll back.
+                db.execute("UPDATE qwiz_round_stand.teams SET score=50 WHERE room=$1::text::uuid AND id=1",&[&room]).unwrap();
+                db.batch_execute("ALTER TABLE qwiz_round_stand.teams ADD CONSTRAINT blitz_intercept_test_fail CHECK(score<>12) NOT VALID").unwrap();
+                assert_ne!(next().0,200);
+                assert_eq!(read()["phase"],"countdown");
+                let before=db.query_one("SELECT applied,ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=d.room ORDER BY id) FROM qwiz_round_stand.secret_boost_decisions d WHERE room=$1::text::uuid AND card=1",&[&room]).unwrap();
+                assert!(!before.get::<_,bool>(0));
+                assert_eq!(before.get::<_,Vec<i32>>(1),vec![50,7]);
+                db.batch_execute("ALTER TABLE qwiz_round_stand.teams DROP CONSTRAINT blitz_intercept_test_fail").unwrap();
+            }
             assert_eq!(next().0,200);
             assert_eq!(read()["phase"],"question");
             let row=db.query_one("SELECT applied,first_question FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid AND card=1",&[&room]).unwrap();
             assert_eq!(row.get::<_,bool>(0),!no_effect);
             let scores:Vec<i32>=db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get(0);
-            assert_eq!(scores,match effect{"headstart"=>vec![7,19],"teamwork"=>vec![7,10],"momentum"=>vec![7,12],_=>vec![7,7]});
+            assert_eq!(scores,match effect{"headstart"=>vec![7,19],"teamwork"=>vec![7,10],"momentum"=>vec![7,12],"resource_intercept"=>vec![45,12],_=>vec![7,7]});
             if effect=="time_fog"{
                 assert_eq!(row.get::<_,Option<i32>>(1),Some(1));
                 let cuts:Vec<Option<i64>>=db.query_one("SELECT ARRAY(SELECT cut_micros FROM qwiz_round_stand.ordinary_run_members WHERE room=$1::text::uuid AND question_index=1 ORDER BY player)",&[&room]).unwrap().get(0);
@@ -2732,6 +2744,13 @@ async fn captain_timeline_launch_freezes_captains_and_deals_private_pairs() {
         assert!(db.query_one("SELECT deadline_us<$2 FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room,&deadline]).unwrap().get::<_,bool>(0));
         // Stable ranking across slow CI runners: synthetic authoritative elapsed fixture.
         db.execute("UPDATE qwiz_round_stand.captain_boards m SET completed_us=b.started_us+CASE WHEN m.team=1 THEN 1000000 ELSE 3000000 END FROM qwiz_round_stand.captain_runs b WHERE m.room=b.room AND m.room=$1::text::uuid",&[&room]).unwrap();
+        db.batch_execute("ALTER TABLE qwiz_round_stand.rewind_wallets ADD CONSTRAINT captain_award_test_fail CHECK(credits<>20) NOT VALID").unwrap();
+        let start=Instant::now();loop{assert!(start.elapsed()<Duration::from_secs(3));if clock.step(Duration::from_millis(50)).is_err(){break}}
+        let rolled=db.query_one("SELECT awarded_us IS NULL,(SELECT sum(score)::bigint FROM qwiz_round_stand.teams WHERE room=b.room),(SELECT count(*) FROM qwiz_round_stand.captain_awards WHERE room=b.room) FROM qwiz_round_stand.captain_runs b WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert!(rolled.get::<_,bool>(0));assert_eq!(rolled.get::<_,i64>(1),0);assert_eq!(rolled.get::<_,i64>(2),0);
+        db.batch_execute("ALTER TABLE qwiz_round_stand.rewind_wallets DROP CONSTRAINT captain_award_test_fail").unwrap();
+        drop(clock);
+        let mut clock=Worker::attach(&mut l,&mut w).unwrap();
         let start=Instant::now();loop{assert!(start.elapsed()<Duration::from_secs(3));if clock.step(Duration::from_millis(50)).unwrap()==Step::Activity{break}}
         let result=db.query_one("SELECT winner,bonus_pending,ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=b.room ORDER BY id),ARRAY(SELECT credits FROM qwiz_round_stand.rewind_wallets WHERE room=b.room ORDER BY team) FROM qwiz_round_stand.captain_runs b WHERE room=$1::text::uuid",&[&room]).unwrap();
         assert_eq!(result.get::<_,i64>(0),1);assert!(result.get::<_,bool>(1));
