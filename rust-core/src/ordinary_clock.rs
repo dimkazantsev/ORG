@@ -106,7 +106,7 @@ fn ticket(row: &Row) -> (Ticket, Instant) {
     (t, Instant::now() + Duration::from_micros(remaining))
 }
 
-fn seconds(q: &Value, key: &str, default: i32, min: i32, max: i32) -> Option<i64> {
+pub(crate) fn seconds(q: &Value, key: &str, default: i32, min: i32, max: i32) -> Option<i64> {
     let parsed = match q.get(key) {
         None | Some(Value::Null) => default,
         Some(Value::String(s)) => s.trim().parse().ok()?,
@@ -183,6 +183,7 @@ impl Transitions {
             let Some(s) = seconds(&q, "duration", 30, 10, 120) else { return Ok(Step::Parked); };
             if !self.boost.on_open(tx,room,index,&q)?{return Ok(Step::Parked)}
             tx.execute(&self.open_countdown, &[&room, &(now + s * 1_000_000), &now, &(s as i32)])?;
+            self.boost.project(tx,room,index)?;
             return Ok(Step::NextQuestion);
         }
         if phase == "question" {
@@ -205,6 +206,7 @@ impl Transitions {
             &self.start,
             &[&room, &row.get::<_, String>(0), &q, &(now + s * 1_000_000), &now, &(s as i32)],
         )?;
+        self.boost.project(tx,room,index.checked_add(1).ok_or(Error::InvalidInput)?)?;
         Ok(Step::NextQuestion)
     }
 }
