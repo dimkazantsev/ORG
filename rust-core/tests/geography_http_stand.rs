@@ -4526,3 +4526,107 @@ async fn student_identity_credentials_and_pairing_are_atomic_and_session_scoped(
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
 }
+
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn student_account_room_membership_is_atomic_across_devices() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,1300);
+    let code=format!("{:08X}",stamp & 0xffff_ffff);
+    let roles:Vec<_>=(0..7u32).map(|i|(run_sid(stamp,1310+i),run_sid(stamp,1320+i))).collect();
+    let teams=[run_sid(stamp,1330),run_sid(stamp,1331)];
+    let (r,c,ids,team_ids)=(room.clone(),code.clone(),roles.clone(),teams.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut tx=db.transaction().unwrap();
+        for (sub,sid) in &ids {
+            tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();
+        }
+        tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[0].0]).unwrap();
+        let q=json!({"kind":"single","prompt":"Account fixture","options":["A","B"],"correct":1,"duration":60,"round_index":0});
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,question) VALUES($1::text::uuid,'lobby','account-visit',-1,$2)",&[&r,&q]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Account room',1,$3,true)",&[&r,&c,&ids[0].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.lobby_admission VALUES($1::text::uuid)",&[&r]).unwrap();
+        for i in [1usize,2,4,5]{
+            tx.execute("INSERT INTO qwiz_round_stand.lobby_guests VALUES($1::text::uuid,$2)",&[&r,&ids[i].0]).unwrap();
+        }
+        for (i,t) in team_ids.iter().enumerate(){
+            let slot=i as i64+1;
+            tx.execute("INSERT INTO qwiz_round_stand.teams(room,id,score) VALUES($1::text::uuid,$2,0)",&[&r,&slot]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.team_display VALUES($1::text::uuid,$2,$3::text::uuid,$4,$5)",&[&r,&slot,t,&(slot as i32),&format!("Team {slot}")]).unwrap();
+        }
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    tokio::task::spawn_blocking(move||{
+        let login=format!("e{:016x}",stamp);
+        let other_login=format!("f{:016x}",stamp);
+        let register=|i:usize,login:&str|rpc_wire(addr,"qwiz_student_identity",Some(&tokens[i]),&[],json!({"p_action":"register","p_data":{"login":login,"password":"fixture-account-123","full_name":"Test Student","nickname":"Tester","avatar":"fox"}}));
+        let profile=|i:usize,action:&str,data:Value|rpc_wire(addr,"qwiz_student_identity",Some(&tokens[i]),&[],json!({"p_action":action,"p_data":data}));
+        let join=|i:usize|rpc_wire(addr,"org_next_join",Some(&tokens[i]),&[],json!({"p_code":code,"p_name":"Test Player","p_group":"Group"}));
+        let read=|i:usize|rpc_wire(addr,"qwiz_party_state_read",Some(&tokens[i]),&[],json!({"p_code":code}));
+        let invite=|i:usize,team:&str,via:&str|rpc_wire(addr,"qwiz_join_team",Some(&tokens[i]),&[],json!({"p_code":code,"p_name":"Test Player","p_group":"Group","p_team":team,"p_inviter":via}));
+        let pair=|from:usize,to:usize|{
+            let p=profile(from,"pair_create",json!({}));assert_eq!(p.0,200);
+            profile(to,"pair_claim",json!({"token":p.2["token"]}))
+        };
+        assert_eq!(register(1,&login).2["ok"],true);
+        assert_eq!(pair(1,2).2["ok"],true);
+        let (a,b)=std::thread::scope(|scope|{
+            let x=scope.spawn(||join(1));let y=scope.spawn(||join(2));
+            (x.join().unwrap(),y.join().unwrap())
+        });
+        assert_eq!(a.0,200);assert_eq!(b.0,200);assert_eq!(a.2,b.2);
+        let player=a.2["player_id"].as_str().unwrap();
+        let team=a.2["team_id"].as_str().unwrap();
+        let other_team=teams.iter().find(|t|t.as_str()!=team).unwrap();
+        assert_eq!(read(1).2["me"],read(2).2["me"]);
+        assert_eq!(read(0).2["players"].as_array().unwrap().len(),1);
+        // Existing guest history must be adopted by a newly registered account.
+        let guest=join(4);assert_eq!(guest.0,200);assert_ne!(guest.2["player_id"],player);
+        assert_eq!(register(4,&other_login).2["ok"],true);
+        assert_eq!(join(4).2,guest.2);
+        assert_eq!(guest.2["team_id"],other_team.as_str());
+        // A guest with an existing different player must not merge two players
+        // or consume a pairing secret on a rejected link.
+        let conflict=join(5);assert_eq!(conflict.0,200);
+        let p=profile(1,"pair_create",json!({}));assert_eq!(p.0,200);
+        let token=p.2["token"].clone();
+        assert_eq!(profile(5,"pair_claim",json!({"token":token})).2["ok"],false);
+        assert_eq!(profile(5,"me",json!({})).2,json!({"registered":false}));
+        assert_eq!(profile(3,"pair_claim",json!({"token":token})).2["ok"],true);
+        assert_eq!(read(3).0,403);assert_eq!(join(6).0,403);
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        db.execute("UPDATE qwiz_round_stand.rooms SET phase='question',question_index=0,deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000 WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(invite(3,other_team,guest.2["player_id"].as_str().unwrap()).0,403);
+        assert_eq!(invite(3,team,player).2,a.2);assert_eq!(read(3).2["me"],read(1).2["me"]);
+        let answer=|i:usize|rpc_wire(addr,"qwiz_submit_answer",Some(&tokens[i]),&[],json!({"p_room":room,"p_payload":{"index":1,"expected_question_generation":"account-visit","expected_question_index":0}}));
+        let (x,y)=std::thread::scope(|scope|{
+            let x=scope.spawn(||answer(1).0);let y=scope.spawn(||answer(3).0);
+            (x.join().unwrap(),y.join().unwrap())
+        });
+        assert!(matches!((x,y),(200,409)|(409,200)));
+        let row=db.query_one("SELECT (SELECT count(*) FROM qwiz_round_stand.players WHERE room=$1::text::uuid),
+          (SELECT count(*) FROM qwiz_round_stand.access WHERE room=$1::text::uuid),
+          (SELECT count(*) FROM qwiz_round_stand.student_room_membership WHERE room=$1::text::uuid),
+          (SELECT count(*) FROM qwiz_round_stand.answers WHERE room=$1::text::uuid),
+          (SELECT sum(score)::bigint FROM qwiz_round_stand.teams WHERE room=$1::text::uuid)",&[&room]).unwrap();
+        assert_eq!(row.get::<_,i64>(0),3);assert_eq!(row.get::<_,i64>(1),5);
+        assert_eq!(row.get::<_,i64>(2),2);assert_eq!(row.get::<_,i64>(3),1);assert_eq!(row.get::<_,i64>(4),10);
+        db.execute("UPDATE qwiz_round_stand.rooms SET phase='result' WHERE id=$1::text::uuid",&[&room]).unwrap();
+        let stats=json!({"games":1,"answers":1,"correct":1,"points":10});
+        assert_eq!(profile(1,"me",json!({})).2["stats"],stats);
+        assert_eq!(profile(2,"me",json!({})).2["stats"],stats);
+        assert_eq!(profile(3,"me",json!({})).2["stats"],stats);
+        assert_eq!(profile(4,"me",json!({})).2["stats"],json!({"games":0,"answers":0,"correct":0,"points":0}));
+        db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1",&[&roles[3].1]).unwrap();
+        assert_eq!(join(3).0,403);assert_eq!(read(3).0,403);assert_eq!(join(1).2,a.2);
+        println!("nativeStudentRoomMembership: concurrent joins, guest adoption, conflict refusal, late paired reconnect, one answer and one award passed");
+    }).await.unwrap();
+    stop.send(()).unwrap();server.await.unwrap().unwrap();
+}

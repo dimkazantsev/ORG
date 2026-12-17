@@ -175,6 +175,12 @@ impl View {
         let group:String=group.trim().chars().take(50).collect();
         let expiry=i64::try_from(viewer.expiry).map_err(|_|Error::Denied)?;
         let mut tx=db.transaction()?;
+        // Same per-subject lock as profile linking. Lock room after verifying
+        // session; no credential hashing is performed while holding the room.
+        tx.query_one("SELECT pg_advisory_xact_lock(hashtextextended('qwiz-student:'||$1::text,0))",&[&viewer.sub])?;
+        if tx.query_opt("SELECT id FROM qwiz_geo_stand.auth_sessions WHERE id=$1 AND user_id=$2
+          AND (not_after IS NULL OR not_after>clock_timestamp()) AND clock_timestamp()<to_timestamp($3::bigint::double precision)
+          FOR SHARE",&[&viewer.sid,&viewer.sub,&expiry])?.is_none(){return Err(Error::Denied)}
         let room=tx.query_opt("SELECT r.id::text,r.phase,r.question_index,r.paused,r.deadline_us,d.owner_id
           FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room
           JOIN qwiz_round_stand.lobby_admission l ON l.room=r.id
@@ -197,12 +203,40 @@ impl View {
             }
             Some(t)
         }else{None};
-        if let Some(p)=tx.query_opt("SELECT d.public_id::text,t.public_id::text,p.team
-            FROM qwiz_round_stand.access a JOIN qwiz_round_stand.players p ON (p.room,p.id)=(a.room,a.player)
-            JOIN qwiz_round_stand.player_display d ON (d.room,d.id)=(p.room,p.id)
-            JOIN qwiz_round_stand.team_display t ON (t.room,t.id)=(p.room,p.team)
-            WHERE a.room=$1::text::uuid AND a.user_id=$2",&[&id,&viewer.sub])?{
+        let account:Option<String>=tx.query_opt("SELECT account_id::text FROM qwiz_round_stand.student_links WHERE user_id=$1",&[&viewer.sub])?.map(|r|r.get(0));
+        let direct:Option<i64>=tx.query_opt("SELECT player FROM qwiz_round_stand.access WHERE room=$1::text::uuid AND user_id=$2",&[&id,&viewer.sub])?.map(|r|r.get(0));
+        let existing=if let Some(ref account)=account{
+            // Canonical membership plus pre-existing linked-device history.
+            // Ambiguous historical rows are never merged or chosen arbitrarily.
+            let rows=tx.query("SELECT player FROM qwiz_round_stand.student_room_membership WHERE room=$1::text::uuid AND account_id=$2::text::uuid
+              UNION SELECT x.player FROM qwiz_round_stand.access x JOIN qwiz_round_stand.student_links l ON l.user_id=x.user_id
+               WHERE x.room=$1::text::uuid AND l.account_id=$2::text::uuid",&[&id,account])?;
+            if rows.len()>1{return Err(Error::Denied)}
+            let canonical:Option<i64>=rows.first().map(|r|r.get(0));
+            if direct.is_some()&&canonical.is_some()&&direct!=canonical{return Err(Error::Denied)}
+            direct.or(canonical)
+        }else{direct};
+        if let Some(player)=existing{
+            let p=tx.query_opt("SELECT d.public_id::text,t.public_id::text,p.team
+              FROM qwiz_round_stand.players p
+              JOIN qwiz_round_stand.player_display d ON (d.room,d.id)=(p.room,p.id)
+              JOIN qwiz_round_stand.team_display t ON (t.room,t.id)=(p.room,p.team)
+              WHERE p.room=$1::text::uuid AND p.id=$2",&[&id,&player])?.ok_or(Error::Denied)?;
             if requested.is_some_and(|t|t!=p.get::<_,i64>(2)){return Err(Error::Denied)}
+            if let Some(ref account)=account{
+                if owner==viewer.sub{return Err(Error::Denied)}
+                let foreign:bool=tx.query_one("SELECT EXISTS(
+                  SELECT FROM qwiz_round_stand.student_room_membership WHERE room=$1::text::uuid AND player=$2 AND account_id<>$3::text::uuid
+                  UNION ALL SELECT FROM qwiz_round_stand.access x JOIN qwiz_round_stand.student_links l ON l.user_id=x.user_id
+                    WHERE x.room=$1::text::uuid AND x.player=$2 AND l.account_id<>$3::text::uuid
+                  )",&[&id,&player,account])?.get(0);
+                if foreign{return Err(Error::Denied)}
+                tx.execute("INSERT INTO qwiz_round_stand.student_room_membership(room,account_id,player)
+                  VALUES($1::text::uuid,$2::text::uuid,$3) ON CONFLICT(room,account_id) DO NOTHING",&[&id,account,&player])?;
+                if direct.is_none(){
+                    tx.execute("INSERT INTO qwiz_round_stand.access(room,user_id,player) VALUES($1::text::uuid,$2,$3)",&[&id,&viewer.sub,&player])?;
+                }
+            }
             let result=json!({"code":code,"player_id":p.get::<_,String>(0),"team_id":p.get::<_,String>(1)});
             tx.commit()?;return Ok(result)
         }
@@ -223,6 +257,10 @@ impl View {
             VALUES($1::text::uuid,$2,gen_random_uuid(),$3,(extract(epoch FROM clock_timestamp())*1000000)::bigint,$4)
             RETURNING public_id::text",&[&id,&player,&name,&group])?.get(0);
         tx.execute("INSERT INTO qwiz_round_stand.access(room,user_id,player) VALUES($1::text::uuid,$2,$3)",&[&id,&viewer.sub,&player])?;
+        if let Some(ref account)=account{
+            tx.execute("INSERT INTO qwiz_round_stand.student_room_membership(room,account_id,player)
+              VALUES($1::text::uuid,$2::text::uuid,$3)",&[&id,account,&player])?;
+        }
         tx.commit()?;
         Ok(json!({"code":code,"player_id":public,"team_id":team_public}))
     }

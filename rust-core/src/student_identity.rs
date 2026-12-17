@@ -49,9 +49,14 @@ account AS MATERIALIZED(
  JOIN qwiz_round_stand.student_accounts a ON a.id=l.account_id
 ),
 members AS MATERIALIZED(
- SELECT DISTINCT x.room,x.player FROM account a
+ SELECT m.room,m.player FROM account a
+ JOIN qwiz_round_stand.student_room_membership m ON m.account_id=a.id
+ UNION
+ SELECT x.room,x.player FROM account a
  JOIN qwiz_round_stand.student_links l ON l.account_id=a.id
  JOIN qwiz_round_stand.access x ON x.user_id=l.user_id
+ WHERE NOT EXISTS(SELECT FROM qwiz_round_stand.student_room_membership m
+    WHERE (m.room,m.player)=(x.room,x.player) AND m.account_id<>a.id)
 ),
 disclosed AS(
  SELECT DISTINCT ON (ans.room,ans.question_index) ans.room,ans.question_index,ans.correct,ans.points
@@ -136,22 +141,42 @@ fn normalized_login(s:&str)->Option<String>{
     ((3..=25).contains(&s.len())&&s.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'.'|b'_'|b'-'))).then_some(s)
 }
 fn rejected(message:&str)->Value{json!({"ok":false,"message":message})}
-// A device may join the same account again, but not silently transfer its
-// old room access/history to another account. Cross-account switching needs
-// the canonical room/account migration and remains explicitly unsupported.
+// Credential mutations and room admission share the subject advisory lock.
+// Before attaching a device with history, lock its rooms in stable order.
+// Reject conflicting player claims, never merge scores or consume a QR.
+// Account row locks are NO KEY UPDATE, compatible with the membership FK.
 fn can_link(tx:&mut Transaction<'_>,sub:&str,id:&str)->Result<bool,Error>{
-    Ok(tx.query_opt("SELECT account_id=$2::text::uuid FROM qwiz_round_stand.student_links WHERE user_id=$1 FOR SHARE",&[&sub,&id])?
-        .is_none_or(|row|row.get::<_,bool>(0)))
+    if tx.query_opt("SELECT account_id=$2::text::uuid FROM qwiz_round_stand.student_links WHERE user_id=$1 FOR SHARE",&[&sub,&id])?
+        .is_some_and(|row|!row.get::<_,bool>(0)){return Ok(false)}
+    tx.query("SELECT r.id FROM qwiz_round_stand.rooms r
+      WHERE EXISTS(SELECT FROM qwiz_round_stand.access x WHERE x.room=r.id AND x.user_id=$1)
+      ORDER BY r.id FOR UPDATE OF r",&[&sub])?;
+    let conflict:bool=tx.query_one("WITH mine AS MATERIALIZED(
+        SELECT room,player FROM qwiz_round_stand.access WHERE user_id=$1
+      ), claims AS(
+        SELECT m.room,m.player,m.account_id FROM qwiz_round_stand.student_room_membership m
+          JOIN mine x ON x.room=m.room
+        UNION
+        SELECT x.room,x.player,l.account_id FROM qwiz_round_stand.access x
+          JOIN mine m ON m.room=x.room JOIN qwiz_round_stand.student_links l ON l.user_id=x.user_id
+      )
+      SELECT EXISTS(SELECT FROM mine m JOIN claims c ON c.room=m.room
+      WHERE (c.player=m.player AND c.account_id<>$2::text::uuid)
+         OR (c.player<>m.player AND c.account_id=$2::text::uuid))",&[&sub,&id])?.get(0);
+    Ok(!conflict)
 }
 fn link(tx:&mut Transaction<'_>,sub:&str,id:&str)->Result<(),Error>{
+    // can_link has already validated and locked the subject's prior rooms.
     tx.execute("INSERT INTO qwiz_round_stand.student_links(user_id,account_id) VALUES($1,$2::text::uuid)
       ON CONFLICT(user_id) DO NOTHING",&[&sub,&id])?;
-    if !can_link(tx,sub,id)?{return Err(Error::Denied)}
+    tx.execute("INSERT INTO qwiz_round_stand.student_room_membership(room,account_id,player)
+      SELECT room,$2::text::uuid,player FROM qwiz_round_stand.access WHERE user_id=$1
+      ON CONFLICT(room,account_id) DO NOTHING",&[&sub,&id])?;
     Ok(())
 }
 fn account(tx:&mut Transaction<'_>,sub:&str)->Result<String,Error>{
     Ok(tx.query_opt("SELECT a.id::text FROM qwiz_round_stand.student_links l
-      JOIN qwiz_round_stand.student_accounts a ON a.id=l.account_id WHERE l.user_id=$1 FOR UPDATE OF a",
+      JOIN qwiz_round_stand.student_accounts a ON a.id=l.account_id WHERE l.user_id=$1 FOR NO KEY UPDATE OF a",
       &[&sub])?.ok_or(Error::Denied)?.get(0))
 }
 fn register(tx:&mut Transaction<'_>,sub:&str,p:Registration)->Result<Value,Error>{
@@ -166,7 +191,9 @@ fn register(tx:&mut Transaction<'_>,sub:&str,p:Registration)->Result<Value,Error
       VALUES(gen_random_uuid(),$1,$2,$3,$4,public.crypt($5,public.gen_salt('bf',11)))
       ON CONFLICT(login) DO NOTHING RETURNING id::text",&[&login,&name,&nick,&p.avatar,&p.password])?;
     let Some(row)=row else{return Ok(rejected("Логин уже занят"))};
-    let id:String=row.get(0);link(tx,sub,&id)?;
+    let id:String=row.get(0);
+    if !can_link(tx,sub,&id)?{return Err(Error::Denied)}
+    link(tx,sub,&id)?;
     Ok(json!({"ok":true,"registered":true}))
 }
 // Never return or fetch password hashes into Rust. Lock the account before
@@ -174,7 +201,7 @@ fn register(tx:&mut Transaction<'_>,sub:&str,p:Registration)->Result<Value,Error
 fn verify(tx:&mut Transaction<'_>,id:&str,password:&str)->Result<bool,Error>{
     if !valid_password(password){return Ok(false)}
     let row=tx.query_one("SELECT coalesce(locked_until>clock_timestamp(),false),pass_hash IS NOT NULL
-       FROM qwiz_round_stand.student_accounts WHERE id=$1::text::uuid FOR UPDATE",&[&id])?;
+       FROM qwiz_round_stand.student_accounts WHERE id=$1::text::uuid FOR NO KEY UPDATE",&[&id])?;
     if row.get::<_,bool>(0)||!row.get::<_,bool>(1){return Ok(false)}
     let good:bool=tx.query_one("SELECT pass_hash=public.crypt($2,pass_hash)
        FROM qwiz_round_stand.student_accounts WHERE id=$1::text::uuid",&[&id,&password])?.get(0);
@@ -190,7 +217,7 @@ fn login(tx:&mut Transaction<'_>,sub:&str,p:Credentials)->Result<Value,Error>{
     let denied=||rejected("Проверьте логин и пароль");
     let Some(login)=normalized_login(&p.login) else{return Ok(denied())};
     if !valid_password(&p.password){return Ok(denied())}
-    let Some(row)=tx.query_opt("SELECT id::text FROM qwiz_round_stand.student_accounts WHERE login=$1 FOR UPDATE",&[&login])? else{return Ok(denied())};
+    let Some(row)=tx.query_opt("SELECT id::text FROM qwiz_round_stand.student_accounts WHERE login=$1 FOR NO KEY UPDATE",&[&login])? else{return Ok(denied())};
     let id:String=row.get(0);
     if !verify(tx,&id,&p.password)?{return Ok(denied())}
     if !can_link(tx,sub,&id)?{return Ok(rejected("На устройстве уже привязан другой профиль"))}
@@ -223,7 +250,7 @@ fn pair_claim(tx:&mut Transaction<'_>,sub:&str,p:PairClaim)->Result<Value,Error>
       WHERE token_hash=public.digest($1::text,'sha256') AND expires_at>clock_timestamp()",&[&token])? else{return Ok(denied())};
     let id:String=row.get(0);
     // All pairing mutations lock account first, then consume the token.
-    if tx.query_opt("SELECT id FROM qwiz_round_stand.student_accounts WHERE id=$1::text::uuid FOR UPDATE",&[&id])?.is_none(){return Ok(denied())}
+    if tx.query_opt("SELECT id FROM qwiz_round_stand.student_accounts WHERE id=$1::text::uuid FOR NO KEY UPDATE",&[&id])?.is_none(){return Ok(denied())}
     if !can_link(tx,sub,&id)?{return Ok(rejected("На устройстве уже привязан другой профиль"))}
     if tx.query_opt("DELETE FROM qwiz_round_stand.student_pairings WHERE account_id=$2::text::uuid
        AND token_hash=public.digest($1::text,'sha256') AND expires_at>clock_timestamp() RETURNING account_id",&[&token,&id])?.is_none(){return Ok(denied())}

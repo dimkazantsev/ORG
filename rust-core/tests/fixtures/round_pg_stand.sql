@@ -965,3 +965,13 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.student_pairings(
  account_id uuid NOT NULL UNIQUE REFERENCES qwiz_round_stand.student_accounts(id) ON DELETE CASCADE,
  expires_at timestamptz NOT NULL
 );
+
+
+-- One stable player per registered account and room. Only the disposable
+-- Rust authority creates these mappings, under the room row lock.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.student_room_membership(
+ room uuid NOT NULL,account_id uuid NOT NULL REFERENCES qwiz_round_stand.student_accounts(id),
+ player bigint NOT NULL,PRIMARY KEY(room,account_id),UNIQUE(room,player),
+ FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS student_room_membership_account_idx ON qwiz_round_stand.student_room_membership(account_id,room);
