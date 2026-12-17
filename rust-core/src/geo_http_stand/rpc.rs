@@ -121,6 +121,20 @@ pub(super) async fn handle(
         let call=if method=="qwiz_noise_snapshot"{Call::NoiseRead{code:p.p_code}}else{Call::SecretRead{code:p.p_code,arcade:method=="qwiz_party_arcade_read"}};
         return queue(&g,call,identity).await;
     }
+    if method=="qwiz_room_projector_ticket"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:Read=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room){return failure(Problem::Input)}
+        return queue(&g,Call::ProjectorTicket{room:p.p_room},Some(identity)).await;
+    }
+    if method=="qwiz_room_projector_events"{
+        let Some(ticket)=one(&parts.headers,header::AUTHORIZATION)
+            .and_then(|v|v.split_once(' ')).filter(|(s,_)|s.eq_ignore_ascii_case("Projector"))
+            .and_then(|(_,v)|jwt::hex::<32>(v))else{return failure(Problem::Token)};
+        let p:RoomEvents=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room)||!(0..=9007199254740991).contains(&p.p_after){return failure(Problem::Input)}
+        return queue(&g,Call::ProjectorEvents{room:p.p_room,ticket,after:p.p_after},None).await;
+    }
     if method=="qwiz_room_events"{
         let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
         let p:RoomEvents=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
