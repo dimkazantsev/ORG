@@ -1725,6 +1725,9 @@ async fn mixed_passive_cards_and_early_finish_are_serialized() {
 async fn secret_code_lifecycle_settlement_is_atomic_and_bonus_is_not_skipped() {
     secret_lifecycle(None).await;
     secret_lifecycle(Some("headstart")).await;
+    secret_lifecycle(Some("teamwork")).await;
+    secret_lifecycle(Some("momentum")).await;
+    secret_lifecycle(Some("resource_intercept")).await;
     secret_lifecycle(Some("time_fog")).await;
     secret_lifecycle(Some("blind_zone")).await;
 }
@@ -1869,7 +1872,7 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
             assert_eq!(vote(2,"support").0,403);
             assert_eq!(vote(1,"headstart").0,400);
             let selected=bonus.unwrap();
-            let strategy=if selected=="headstart"{"support"}else{"sabotage"};
+            let strategy=if matches!(selected,"headstart"|"teamwork"|"momentum"){"support"}else{"sabotage"};
             assert_eq!(vote(1,strategy).2["stage"],"strategy");
             let option=arcade(Some(1)).2["vote"].clone();
             assert_eq!(option["stage"],"option");
@@ -1877,7 +1880,7 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
             assert_eq!(option["counts"],json!({}));
             assert!(option["my_choice"].is_null());
             assert_eq!(option["vote_ends_at"],option["full_vote_ends_at"]);
-            assert_eq!(vote(1,if selected=="headstart"{"time_fog"}else{"headstart"}).0,400);
+            assert_eq!(vote(1,if strategy=="support"{"time_fog"}else{"headstart"}).0,400);
             assert_eq!(vote(1,selected).2["stage"],"option");
             let completed=arcade(Some(1)).2["vote"].clone();
             assert_eq!(completed["my_choice"],selected);
@@ -1914,9 +1917,21 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
             db.batch_execute("ALTER TABLE qwiz_round_stand.ordinary_run_members DROP CONSTRAINT timed_projection_fail").unwrap();
         }
         assert_eq!(next().0,200);
-        if bonus==Some("headstart") {assert_eq!(scores(&mut db),(vec![52,50],vec![1000,5],3,2));}
+        let (winner_base,rival_base)=match bonus{
+            Some("headstart")=>(52,50),
+            Some("teamwork")=>(43,50),
+            Some("momentum")=>(46,50),
+            Some("resource_intercept")=>(45,45),
+            _=>(40,50),
+        };
+        assert_eq!(scores(&mut db),(vec![winner_base,rival_base],vec![1000,5],3,2));
+        if eligible_bonus {
+            assert!(db.query_one("SELECT applied FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,bool>(0));
+            assert_ne!(control(0,"next",&rev).0,200);
+            assert_eq!(scores(&mut db),(vec![winner_base,rival_base],vec![1000,5],3,2));
+        }
         let generation=read(1).2["question_generation"].as_str().unwrap().to_owned();
-        let mut rival_score=60;
+        let mut rival_score=rival_base+10;
         if matches!(bonus,Some("time_fog"|"blind_zone")){
             let target=read(2).2;
             assert_eq!(target["penalty"]["kind"],bonus.unwrap());
@@ -1952,7 +1967,7 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
             assert_eq!(answer(1,&generation,1,0).0,200);
             assert_eq!(answer(2,&generation,1,0).0,200);
         }
-        let mut winner_score=if bonus==Some("headstart"){62}else{50};
+        let mut winner_score=winner_base+10;
         if timed {
             let seed:String=db.query_one("SELECT penalty_seed::text FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid",&[&room]).unwrap().get(0);
             let old_projection=db.query_one("SELECT cut_micros,blind_indices,penalty_remaining FROM qwiz_round_stand.ordinary_run_members WHERE room=$1::text::uuid AND question_index=1 AND team=2",&[&room]).unwrap();
@@ -2002,17 +2017,33 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
                     // personal deadline ~1.5s away. Attach while both are
                     // unanswered so the accepted answer must rearm the timer.
                     db.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+9000000 WHERE id=$1::text::uuid",&[&room]).unwrap();
-                    let shared:i64=db.query_one("SELECT deadline_us FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get(0);
                     let mut l=config().connect(postgres::NoTls).unwrap();let mut w=config().connect(postgres::NoTls).unwrap();
                     let mut clock=Worker::attach(&mut l,&mut w).unwrap();
                     assert_eq!(answer(1,generation,idx,0).0,200);
                     assert_eq!(read(0).2["phase"],"question");
+                    // Process the committed notification then pause. A
+                    // restarted worker must rebuild the effective deadline,
+                    // and two workers cannot reveal the same visit twice.
+                    clock.step(Duration::ZERO).unwrap();
+                    assert_eq!(control(0,"pause",&revision()).0,200);
+                    clock.step(Duration::ZERO).unwrap();
+                    assert_eq!(read(0).2["paused"],true);
+                    assert_ne!(answer(2,generation,idx,0).0,200);
+                    drop(clock);
+                    assert_eq!(control(0,"resume",&revision()).0,200);
+                    let shared:i64=db.query_one("SELECT deadline_us FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get(0);
+                    let mut clock=Worker::attach(&mut l,&mut w).unwrap();
+                    let mut l2=config().connect(postgres::NoTls).unwrap();let mut w2=config().connect(postgres::NoTls).unwrap();
+                    let mut competitor=Worker::attach(&mut l2,&mut w2).unwrap();
                     let started=Instant::now();
                     loop{
                         assert!(started.elapsed()<Duration::from_secs(5),"native fog timer did not wake");
                         clock.step(Duration::from_millis(100)).unwrap();
+                        competitor.step(Duration::ZERO).unwrap();
                         if read(0).2["phase"]=="result"{break}
                     }
+                    assert_ne!(competitor.step(Duration::ZERO).unwrap(),Step::Revealed);
+                    assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.phase_events WHERE room=$1::text::uuid AND question_index=$2 AND generation=$3",&[&room,&idx,&generation]).unwrap().get::<_,i64>(0),1);
                     let closed:i64=db.query_one("SELECT closed_us FROM qwiz_round_stand.ordinary_runs WHERE room=$1::text::uuid AND question_index=$2",&[&room,&idx]).unwrap().get(0);
                     assert!((shared-7500000..shared).contains(&closed));
                     assert_ne!(answer(2,generation,idx,0).0,200);
