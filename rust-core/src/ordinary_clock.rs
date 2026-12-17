@@ -165,10 +165,10 @@ pub enum Step {
 
 /// Shared ordinary-question transition authority. The caller must hold the
 /// room row lock and validate the current generation and authorization.
-pub(crate) struct Transitions { reveal: Statement, next: Statement, start: Statement, open_countdown: Statement, boundary: crate::ordinary_results::Boundary }
+pub(crate) struct Transitions { reveal: Statement, next: Statement, start: Statement, open_countdown: Statement, boundary: crate::ordinary_results::Boundary, boost:crate::bonus_pg_stand::Apply }
 impl Transitions {
     pub(crate) fn attach(db: &mut Client) -> Result<Self, Error> {
-        Ok(Self { reveal: db.prepare(REVEAL)?, next: db.prepare(NEXT)?, start: db.prepare(START)?, open_countdown: db.prepare(OPEN_COUNTDOWN)?, boundary: crate::ordinary_results::Boundary::attach(db)? })
+        Ok(Self { reveal: db.prepare(REVEAL)?, next: db.prepare(NEXT)?, start: db.prepare(START)?, open_countdown: db.prepare(OPEN_COUNTDOWN)?, boundary: crate::ordinary_results::Boundary::attach(db)?, boost:crate::bonus_pg_stand::Apply::attach(db)? })
     }
     pub(crate) fn finish_early(&self, tx: &mut postgres::Transaction<'_>, room:&str,phase:&str,index:i32,q:&Value,now:i64)->Result<(),Error>{
         self.boundary.finish_early(tx,room,phase,index,q,now)
@@ -181,6 +181,7 @@ impl Transitions {
         if phase == "intermission" { return self.boundary.apply(tx,room,phase,index,&q,now); }
         if phase == "countdown" {
             let Some(s) = seconds(&q, "duration", 30, 10, 120) else { return Ok(Step::Parked); };
+            if !self.boost.on_open(tx,room,index,&q)?{return Ok(Step::Parked)}
             tx.execute(&self.open_countdown, &[&room, &(now + s * 1_000_000), &now, &(s as i32)])?;
             return Ok(Step::NextQuestion);
         }
