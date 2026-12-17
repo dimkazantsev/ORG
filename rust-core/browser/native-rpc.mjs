@@ -1,12 +1,12 @@
 // Explicit disposable-stand transport. Never install on a live Supabase client.
 // A room binds to one authority; unsupported methods fail closed, never replay.
 const readMethods=Object.freeze({
- player:new Set(['qwiz_party_state_read','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot']),
+ player:new Set(['qwiz_party_state_read','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot','qwiz_geo_read']),
  host:new Set(['qwiz_party_state_read','qwiz_party_state','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot']),
  projector:new Set(['qwiz_party_projection_read','qwiz_geo_projection','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot'])
 });
 const writeMethods=Object.freeze({
- player:new Set(['qwiz_submit_answer','qwiz_secret_code_submit','qwiz_consensus_vote','qwiz_arcade_play','qwiz_roulette_pick','qwiz_vote_boost']),
+ player:new Set(['qwiz_submit_answer','qwiz_secret_code_submit','qwiz_consensus_vote','qwiz_arcade_play','qwiz_roulette_pick','qwiz_vote_boost','qwiz_geo_play']),
  host:new Set(['qwiz_party_control_checked','qwiz_room_projector_ticket']),
  projector:new Set()
 });
@@ -45,7 +45,40 @@ export function noiseAttemptBinding(role){
   close(){++sequence;binding=null;}
  });
 }
-export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,client,fetcher=globalThis.fetch,current=()=>true}={}){
+// The native room authority owns its geography phase context. A lost
+// response discards the tag; only a new authoritative read can reopen it.
+// A builder is single-start and a pending write cannot be overtaken by reads.
+export function geographyContext(room,newId=()=>crypto.randomUUID().replaceAll('-','')){
+ let tag=null,sequence=0,writing=null;
+ const validTag=value=>{
+  if(typeof value!=='string'||value.length>90||!value.startsWith('"qg:'+room+':')||!value.endsWith('"'))return false;
+  const parts=value.slice(4,-1).split(':');
+  return parts.length===4&&parts[0]===room&&/^[1-9][0-9]*$/.test(parts[1])&&parts.slice(2).every(p=>/^(0|[1-9][0-9]*)$/.test(p));
+ };
+ return Object.freeze({
+  begin(write){
+   if(writing)return {error:'geo_write_pending'};
+   if(write&&!tag)return {error:'phase_context_required'};
+   let id;
+   if(write){
+    try{id=newId();}catch{return {error:'invalid_request'};}
+    if(typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))return {error:'invalid_request'};
+   }
+   const ticket={seq:++sequence,headers:write?{'if-match':tag,'idempotency-key':id}:{}};
+   tag=null;if(write)writing=ticket;
+   return ticket;
+  },
+  current(ticket){return ticket.seq===sequence;},
+  finish(ticket,response){
+   if(writing===ticket)writing=null;
+   if(ticket.seq!==sequence)return false;
+   tag=response&&response.replayed!==true&&validTag(response.tag)?response.tag:null;
+   return true;
+  },
+  close(){++sequence;tag=null;writing=null;}
+ });
+}
+export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,client,fetcher=globalThis.fetch,current=()=>true,newGeoId}={}){
  if(!enabled)return client;
  const url=new URL(origin);
  if(!disposable||url.protocol!=='http:'||url.hostname!=='127.0.0.1'||url.username||url.password||url.pathname!=='/'||url.search||url.hash||
@@ -53,9 +86,12 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
     (role!=='projector'&&!uuid.test(room||'')))throw Error('invalid_stand_configuration');
  let closed=false;
  const active=()=>!closed&&current();
- const controllers=new Set(),noise=noiseAttemptBinding(role);
+ const controllers=new Set(),noise=noiseAttemptBinding(role),geo=geographyContext(room,newGeoId);
  function eligible(method,args){
   if(!args||typeof args!=='object'||Array.isArray(args))return false;
+  if(method==='qwiz_geo_read')return role==='player'&&args.p_room===room&&exact(args,['p_room']);
+  if(method==='qwiz_geo_play')return role==='player'&&args.p_room===room&&exact(args,['p_room','p_answer'])&&
+   (args.p_answer===null||typeof args.p_answer==='string'&&args.p_answer.length>0&&new TextEncoder().encode(args.p_answer).length<=800);
   if(readMethods[role].has(method))return args.p_code===code&&Object.keys(args).length===1;
   if(!writeMethods[role].has(method)||args.p_room!==room)return false;
   if(method==='qwiz_room_projector_ticket')return exact(args,['p_room']);
@@ -78,6 +114,10 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
    let body;
    try{body=JSON.stringify(args);}catch{if(readId!==null)noise.finishRead(readId,null);return fail('invalid_request');}
    if(typeof body!=='string'){if(readId!==null)noise.finishRead(readId,null);return fail('invalid_request');}
+   const isGeo=method==='qwiz_geo_read'||method==='qwiz_geo_play';
+   const geoTicket=isGeo?geo.begin(method==='qwiz_geo_play'):null;
+   if(geoTicket?.error)return fail(geoTicket.error);
+   let geoResponse=null;
    const controller=new AbortController();controllers.add(controller);
    let timer,onAbort;
    try{
@@ -90,7 +130,7 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
     });
     const request=(async()=>{
      try{
-      const headers={'content-type':'application/json'};
+      const headers={'content-type':'application/json',...geoTicket?.headers};
       if(role!=='projector'){
        const result=await client.auth.getSession();
        const token=result?.data?.session?.access_token;
@@ -99,20 +139,22 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
        headers.authorization='Bearer '+token;
       }
       if(!active()||controller.signal.aborted)return fail('aborted');
-      if(!validAttempt())return fail('obsolete_response');
+      if(!validAttempt()||geoTicket&&!geo.current(geoTicket))return fail('obsolete_response');
       const out=await fetcher(new URL('/rest/v1/rpc/'+method,url).href,{
        method:'POST',headers,body,signal:controller.signal,credentials:'omit',redirect:'error',cache:'no-store'
       });
       if(!active()||controller.signal.aborted)return fail('aborted');
       const data=await out.json();
       if(!active()||controller.signal.aborted)return fail('aborted');
-      if(!validAttempt())return fail('obsolete_response');
+      if(!validAttempt()||geoTicket&&!geo.current(geoTicket))return fail('obsolete_response');
+      if(geoTicket&&out.ok)geoResponse={tag:out.headers.get('etag'),replayed:out.headers.get('x-qwiz-replayed')==='true'};
       if(!out.ok)return fail(typeof data?.error==='string'&&/^[a-z_]{1,64}$/.test(data.error)?data.error:'stand_unavailable');
       return {data,error:null};
      }catch{return fail(controller.signal.aborted||!active()?'aborted':'stand_unavailable');}
     })();
     const result=await Promise.race([request,cancellation]);
     if(readId!==null&&!noise.finishRead(readId,active()&&!controller.signal.aborted&&!result.error?result.data:null))return fail('obsolete_response');
+    if(geoTicket&&!geo.finish(geoTicket,active()&&!controller.signal.aborted&&!result.error?geoResponse:null))return fail('obsolete_response');
     return result;
    }finally{
     clearTimeout(timer);signal?.removeEventListener('abort',onAbort);controllers.delete(controller);
@@ -121,5 +163,5 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
   const start=signal=>pending??=run(signal);
   return {then(resolve,reject){return start().then(resolve,reject)},abortSignal(signal){return start(signal)}};
  }
- return Object.freeze({rpc,close(){closed=true;noise.close();for(const c of controllers)c.abort();}});
+ return Object.freeze({rpc,close(){closed=true;noise.close();geo.close();for(const c of controllers)c.abort();}});
 }

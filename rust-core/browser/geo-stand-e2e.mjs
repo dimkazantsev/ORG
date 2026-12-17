@@ -14,7 +14,7 @@ assert.equal(rust.hostname,'127.0.0.1');
 const files=new Map([
  ['/next/russia-geo.js',[new URL('../../next/russia-geo.js',import.meta.url),'text/javascript']],
  ['/next/russia-geo.css',[new URL('../../next/russia-geo.css',import.meta.url),'text/css']],
- ['/adapter.mjs',[new URL('./geo-transport.mjs',import.meta.url),'text/javascript']]
+ ['/adapter.mjs',[new URL('./native-rpc.mjs',import.meta.url),'text/javascript']]
 ]);
 const workspace=await readFile(new URL('../../next/workspace.js',import.meta.url),'utf8');
 const first=workspace.indexOf('const pendingRoomControls=new Set();');
@@ -105,10 +105,10 @@ try{
  }
  async function adapter(p,role,token){
   await p.evaluate(async o=>{
-   const {geographyTransport}=await import('/adapter.mjs');
-   const fallback={data:'legacy-unchanged',error:null};
-   const legacy={rpc(name,args){window.legacyCall=[name,args];return fallback}};
-   window.client=geographyTransport({...o,legacy});
+   const {nativeRpc}=await import('/adapter.mjs');
+   window.legacyCalls=0;
+   const client={rpc(){legacyCalls++;throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:{access_token:o.token}}})}};
+   window.client=nativeRpc({enabled:true,disposable:true,origin:location.origin,room:o.room,code:o.code,role:o.role,client});
   },{room:fixture.room,code:fixture.code,role,token});
  }
  const awaitCommit=async generation=>{
@@ -168,8 +168,8 @@ try{
  assert.equal(await host.evaluate(()=>state.room.activity.type),'round');
  assert.equal(await host.evaluate(()=>phaseHint.event),'phase');
  const legacy=await host.evaluate(async()=>await client.rpc('ordinary_round',{p_code:'unchanged'}));
- assert.equal(legacy.data,'legacy-unchanged');
- assert.deepEqual(await host.evaluate(()=>legacyCall),['ordinary_round',{p_code:'unchanged'}]);
+ assert.equal(legacy.error.code,'unsupported_native_rpc');
+ assert.equal(await host.evaluate(()=>legacyCalls),0);
 
  await awaitCommit(2);
  const answer=p=>p.locator('[data-geo-answer]').filter({has:p.getByText('Верный',{exact:true})});
@@ -215,6 +215,7 @@ try{
  const reads=seen.filter(r=>r.name==='qwiz_geo_read').length;
  assert.ok(reads>=4&&reads<=9,'actual watchdog reads: '+reads);
  assert.deepEqual(networkLeaks,[]);
+ assert.deepEqual(await Promise.all([host,p1,p2,projector].map(p=>p.evaluate(()=>legacyCalls))),[0,0,0,0]);
  console.log(JSON.stringify({engine:process.env.QWIZ_BROWSER_ENGINE||'chromium',reads,plays:writes.length,hostControls:2,projectorRequests:0,droppedResponses:1,committedPhaseHints:durable.length,projectorChannelJoins:2}));
 }finally{
  await browser?.close();

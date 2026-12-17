@@ -145,3 +145,60 @@ test('noise aborted request never retries and missing snapshot clears binding',a
  assert.equal((await x.api.rpc('qwiz_noise_submit',sample)).error.code,'unsupported_native_rpc');
  assert.equal(writes,1);assert.equal(x.counts().legacy,0);
 });
+
+const geoTag=i=>'"qg:'+room+':1:6:'+i+'"';
+const geoRead={p_room:room},geoPlay={p_room:room,p_answer:'a'};
+const geoFrame=(index,tag=geoTag(index),replayed=false)=>new Response(JSON.stringify({active:true,index}),{headers:{etag:tag,'x-qwiz-replayed':String(replayed)}});
+test('native geography binds room and role, conditional writes and session rotation',async()=>{
+ const calls=[];let id=0;
+ const x=setup({newGeoId:()=>String(++id).padStart(32,'0'),fetcher:async(url,options)=>{calls.push({url,...options});return geoFrame(calls.length-1)}});
+ assert.equal((await x.api.rpc('qwiz_geo_play',geoPlay)).error.code,'phase_context_required');
+ assert.equal((await x.api.rpc('qwiz_geo_read',{p_room:'other'})).error.code,'unsupported_native_rpc');
+ const read=x.api.rpc('qwiz_geo_read',geoRead);await Promise.all([read,read]);
+ x.rotate('second');await x.api.rpc('qwiz_geo_play',geoPlay);
+ await x.api.rpc('qwiz_geo_play',{...geoPlay,p_answer:null});
+ assert.deepEqual(calls.map(c=>c.headers['if-match']),[undefined,geoTag(0),geoTag(1)]);
+ assert.deepEqual(calls.map(c=>c.headers['idempotency-key']),[undefined,'00000000000000000000000000000001','00000000000000000000000000000002']);
+ assert.deepEqual(calls.map(c=>c.headers.authorization),['Bearer first','Bearer second','Bearer second']);
+ assert.equal(x.counts().legacy,0);
+ for(const role of ['host','projector']){
+  const y=setup({role});assert.equal((await y.api.rpc('qwiz_geo_read',geoRead)).error.code,'unsupported_native_rpc');assert.equal((await y.api.rpc('qwiz_geo_play',geoPlay)).error.code,'unsupported_native_rpc');assert.equal(y.calls.length,0);
+ }
+});
+test('native geography rejects malformed and cross-room tags, replay headers and invalid answers',async()=>{
+ for(const tag of ['W/'+geoTag(0),geoTag(-1),geoTag(0).replace(':1:',':0:'),geoTag(0).replace(room,'other'),geoTag(0)+'junk']){
+  const x=setup({fetcher:async()=>geoFrame(0,tag)});
+  await x.api.rpc('qwiz_geo_read',geoRead);assert.equal((await x.api.rpc('qwiz_geo_play',geoPlay)).error.code,'phase_context_required');
+ }
+ const x=setup({fetcher:async()=>geoFrame(0,geoTag(0),true)});
+ await x.api.rpc('qwiz_geo_read',geoRead);assert.equal((await x.api.rpc('qwiz_geo_play',geoPlay)).error.code,'phase_context_required');
+ for(const p_answer of ['',{},'я'.repeat(401)])assert.equal((await x.api.rpc('qwiz_geo_play',{p_room:room,p_answer})).error.code,'unsupported_native_rpc');
+});
+test('native geography fences stale reads and serializes pending writes',async()=>{
+ const slow=wait(),slowStarted=wait(),write=wait(),writeStarted=wait();let reads=0,writes=0;
+ const x=setup({newGeoId:()=> '00000000000000000000000000000001',fetcher:async(url,options)=>{
+  if(url.endsWith('qwiz_geo_read')){if(++reads===1){slowStarted.resolve();return slow.promise;}return geoFrame(5);}
+  writes++;assert.equal(options.headers['if-match'],geoTag(5));writeStarted.resolve();return write.promise;
+ }});
+ const early=Promise.resolve(x.api.rpc('qwiz_geo_read',geoRead));await slowStarted.promise;
+ await x.api.rpc('qwiz_geo_read',geoRead);slow.resolve(geoFrame(4));assert.equal((await early).error.code,'obsolete_response');
+ const p=Promise.resolve(x.api.rpc('qwiz_geo_play',geoPlay));await writeStarted.promise;
+ assert.equal((await x.api.rpc('qwiz_geo_read',geoRead)).error.code,'geo_write_pending');
+ assert.equal((await x.api.rpc('qwiz_geo_play',geoPlay)).error.code,'geo_write_pending');
+ write.resolve(geoFrame(6));assert.equal((await p).data.index,6);assert.equal(writes,1);
+});
+test('native geography lost or aborted write requires fresh read, never automatically resends',async()=>{
+ for(const abort of [false,true]){
+  const started=wait(),reply=wait();let writes=0,reads=0;
+  const x=setup({newGeoId:()=> '00000000000000000000000000000001',fetcher:async url=>{
+   if(url.endsWith('qwiz_geo_read'))return geoFrame(reads++);
+   writes++;started.resolve();if(!abort)throw Error('lost');return reply.promise;
+  }});
+  await x.api.rpc('qwiz_geo_read',geoRead);
+  const ac=new AbortController(),p=x.api.rpc('qwiz_geo_play',geoPlay).abortSignal(ac.signal);
+  await started.promise;if(abort)ac.abort();
+  assert.equal((await p).error.code,abort?'aborted':'stand_unavailable');reply.resolve(geoFrame(1));
+  assert.equal((await x.api.rpc('qwiz_geo_play',geoPlay)).error.code,'phase_context_required');
+  await x.api.rpc('qwiz_geo_read',geoRead);assert.equal(reads,2);assert.equal(writes,1);assert.equal(x.counts().legacy,0);
+ }
+});
