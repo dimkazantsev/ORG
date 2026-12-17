@@ -50,18 +50,19 @@ pub(crate) struct Ordinary {
 
 const LOCK: &str = r#"
 WITH scope AS MATERIALIZED (
- SELECT r.*,p.id AS player,p.team,p.eligible,p.cut_seconds,p.blind_indices,s.not_after
+ SELECT r.*,p.id AS player,p.team,p.eligible,coalesce(m.cut_micros,p.cut_seconds::bigint*1000000) AS cut_micros,coalesce(m.blind_indices,p.blind_indices) AS blind_indices,s.not_after
  FROM qwiz_geo_stand.auth_sessions s
  JOIN qwiz_round_stand.access a ON a.user_id=s.user_id AND a.room=$3::text::uuid
  JOIN qwiz_round_stand.players p ON (p.room,p.id)=(a.room,a.player)
  JOIN qwiz_round_stand.rooms r ON r.id=a.room
+ LEFT JOIN qwiz_round_stand.ordinary_run_members m ON (m.room,m.question_index,m.player)=(r.id,r.question_index,p.id)
  WHERE s.id=$1 AND s.user_id=$2
  FOR UPDATE OF r FOR SHARE OF s,a,p
 ), clock AS MATERIALIZED (
  SELECT clock_timestamp() AS at FROM scope
 )
 SELECT phase,generation,question_index,paused,deadline_us,cinema_wait_us,flag_unlock_us,question,
- player,team,eligible,cut_seconds,blind_indices,
+ player,team,eligible,cut_micros,blind_indices,
  (extract(epoch FROM clock.at)*1000000)::bigint,
  pg_column_size($5::jsonb),
  (NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=scope.id)
@@ -85,10 +86,10 @@ WITH accepted AS (
 ), revealed AS (
  UPDATE qwiz_round_stand.rooms r SET phase='result',deadline_us=clk.at+$10::bigint*1000000
  FROM accepted a,clk WHERE r.id=a.room AND r.deadline_us IS NOT NULL AND NOT EXISTS(
-   SELECT FROM qwiz_round_stand.players p WHERE p.room=r.id AND p.id<>$2 AND p.eligible
+   SELECT FROM qwiz_round_stand.players p LEFT JOIN qwiz_round_stand.ordinary_run_members m ON (m.room,m.question_index,m.player)=(p.room,$3,p.id) WHERE p.room=r.id AND p.id<>$2 AND p.eligible
    AND (NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_runs v WHERE v.room=r.id AND v.question_index=$3)
     OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_run_members m WHERE m.room=r.id AND m.question_index=$3 AND m.player=p.id))
-   AND (p.cut_seconds=0 OR clk.at<r.deadline_us-p.cut_seconds::bigint*1000000)
+   AND (coalesce(m.cut_micros,p.cut_seconds::bigint*1000000)=0 OR clk.at<r.deadline_us-coalesce(m.cut_micros,p.cut_seconds::bigint*1000000))
    AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers x WHERE (x.room,x.player,x.question_index)=(r.id,p.id,$3))
  )
  RETURNING r.id,clk.at
@@ -180,8 +181,8 @@ impl Ordinary {
         if deadline.is_some() && row.get::<_, Option<i64>>(6).is_some_and(|f| now < f) {
             return Err(Error::FlagLocked);
         }
-        let cut: i32 = row.get(11);
-        if cut > 0 && deadline.is_some_and(|d| now >= d.saturating_sub(i64::from(cut) * 1_000_000))
+        let cut: i64 = row.get(11);
+        if cut > 0 && deadline.is_some_and(|d| now >= d.saturating_sub(cut))
         {
             return Err(Error::TimeFog);
         }
