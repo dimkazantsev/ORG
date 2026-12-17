@@ -177,11 +177,11 @@ impl Transitions {
         self.boundary.finish_early(tx,room,phase,index,q,now)
     }
     pub(crate) fn apply(&self, tx: &mut postgres::Transaction<'_>, room: &str, phase: &str,
-        generation: &str, index: i32, q: Value, now: i64) -> Result<Step, Error> {
+        generation: &str, index: i32, q: Value, now: i64, manual_next:bool) -> Result<Step, Error> {
         if !basic(&q) {
             return Ok(Step::Parked);
         }
-        if phase == "intermission" { return self.boundary.apply(tx,room,phase,index,&q,now); }
+        if phase == "intermission" { return self.boundary.apply(tx,room,phase,index,&q,now,manual_next); }
         if phase == "countdown" {
             let Some(s) = seconds(&q, "duration", 30, 10, 120) else { return Ok(Step::Parked); };
             if !self.boost.on_open(tx,room,index,&q)?{return Ok(Step::Parked)}
@@ -197,10 +197,10 @@ impl Transitions {
             return Ok(Step::Revealed);
         }
         let Some(row) = tx.query_opt(&self.next, &[&room, &generation, &index, &q])? else {
-            return self.boundary.apply(tx,room,phase,index,&q,now);
+            return self.boundary.apply(tx,room,phase,index,&q,now,manual_next);
         };
         let next: Value = row.get(1);
-        if q.get("round_index") != next.get("round_index") { return self.boundary.apply(tx,room,phase,index,&q,now); }
+        if q.get("round_index") != next.get("round_index") { return self.boundary.apply(tx,room,phase,index,&q,now,manual_next); }
         let q = next;
         let Some(s) = seconds(&q, "duration", 30, 10, 120).filter(|_| basic(&q)) else {
             return Ok(Step::Parked);
@@ -327,7 +327,7 @@ impl<'a> Worker<'a> {
             let current:i64=tx.query_one(&self.effective_deadline,&[&room,&t.index,&t.generation,&t.deadline,&t.phase])?.get(0);
             if now<current{return Ok(Step::Retry)}
         }
-        let step = self.transitions.apply(&mut tx, room, &t.phase, &t.generation, t.index, q, now)?;
+        let step = self.transitions.apply(&mut tx, room, &t.phase, &t.generation, t.index, q, now,false)?;
         if matches!(step, Step::Revealed | Step::NextQuestion | Step::RoundStats | Step::RoundIntro | Step::Activity | Step::Finished) { tx.commit()?; }
         Ok(step)
     }

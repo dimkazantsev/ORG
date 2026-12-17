@@ -52,9 +52,12 @@ impl Resolve{
  // Returns true only once the decision can be recorded. Unsupported penalties
  // are persisted, but their target-round entry must park until supported.
  pub(crate) fn resolve(&self,tx:&mut Transaction<'_>,room:&str,card:i32,now:i64,start:i64,seconds:i32,winner:i64,ranking:&Value)->Result<bool,Error>{
+  self.resolve_with_policy(tx,room,card,now,start,seconds,winner,ranking,false)
+ }
+ pub(crate) fn resolve_with_policy(&self,tx:&mut Transaction<'_>,room:&str,card:i32,now:i64,start:i64,seconds:i32,winner:i64,ranking:&Value,manual_next:bool)->Result<bool,Error>{
   let window=i64::from(seconds)*1_000_000;let elapsed=now.saturating_sub(start);
   let t=tally(tx,&self.tally,room,card)?;
-  if elapsed<window&&!t.complete(elapsed,window){
+  if !manual_next&&elapsed<window&&!t.complete(elapsed,window){
    // Keep the shared worker asleep until the real full-window deadline.
    return Ok(false)
   }

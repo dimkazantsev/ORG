@@ -2299,6 +2299,9 @@ async fn blitz_timeline_starts_once_and_freezes_configured_captain() {
     blitz_timeline(None).await;
     blitz_timeline(Some("headstart")).await;
     blitz_timeline(Some("time_fog")).await;
+    for effect in ["teamwork","momentum","resource_intercept","blind_zone","manual","timeout"] {
+        blitz_timeline(Some(effect)).await;
+    }
 }
 async fn blitz_timeline(effect:Option<&'static str>) {
     let bonus=effect.is_some();
@@ -2405,33 +2408,54 @@ async fn blitz_timeline(effect:Option<&'static str>) {
             assert_eq!(arcade(Some(1))["vote"]["can_vote"],false);
             assert_eq!(arcade(None)["vote"]["can_vote"],false);
             assert_eq!(boost(1,"support").0,403);
-            assert_ne!(next().0,200); // automatic/shared vote cannot be skipped in this stand
-            let strategy=if effect=="headstart"{"support"}else{"sabotage"};
+            let no_effect=matches!(effect,"manual"|"timeout");
+            let strategy=if matches!(effect,"headstart"|"teamwork"|"momentum"|"manual"|"timeout"){"support"}else{"sabotage"};
             assert_eq!(boost(2,strategy).0,200);
             assert_eq!(arcade(Some(2))["vote"]["stage"],"option");
-            assert_eq!(boost(2,effect).0,200);
-            assert_ne!(boost(2,effect).0,200);
-            let started=Instant::now();
-            loop{assert!(started.elapsed()<Duration::from_secs(3));if clock.step(Duration::from_millis(50)).unwrap()==Step::Activity{break}}
+            if effect=="manual" {
+                let revision=read()["control_revision"].clone();
+                assert_ne!(rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[1]),&[],json!({"p_room":room,"p_action":"next","p_revision":revision})).0,200);
+                assert_eq!(next().0,200);
+                assert_eq!(read()["phase"],"countdown");
+                assert_ne!(rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[3]),&[],json!({"p_room":room,"p_action":"next","p_revision":revision})).0,200);
+            }else{
+                if effect=="timeout"{
+                    db.execute("UPDATE qwiz_round_stand.blitz_runs SET awarded_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-61000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
+                    db.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1 WHERE id=$1::text::uuid",&[&room]).unwrap();
+                    assert_ne!(boost(2,"headstart").0,200);
+                }else{
+                    assert_eq!(boost(2,effect).0,200);
+                    assert_ne!(boost(2,effect).0,200);
+                }
+                let started=Instant::now();
+                loop{assert!(started.elapsed()<Duration::from_secs(3));if clock.step(Duration::from_millis(50)).unwrap()==Step::Activity{break}}
+            }
             let receipt=db.query_one("SELECT choice,target_team,target_round,applied FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid AND card=1",&[&room]).unwrap();
-            assert_eq!(receipt.get::<_,String>(0),effect);
-            let target=if effect=="headstart"{2_i64}else{1_i64};
-            assert_eq!(receipt.get::<_,i64>(1),target);
-            assert_eq!(receipt.get::<_,i32>(2),2);
+            assert_eq!(receipt.get::<_,Option<String>>(0).as_deref(),if no_effect{None}else{Some(effect)});
+            let target=if matches!(effect,"headstart"|"teamwork"|"momentum"){2_i64}else{1_i64};
+            assert_eq!(receipt.get::<_,Option<i64>>(1),if no_effect{None}else{Some(target)});
+            assert_eq!(receipt.get::<_,Option<i32>>(2),if no_effect{None}else{Some(2)});
             assert!(!receipt.get::<_,bool>(3));
-            assert_eq!(arcade(Some(2))["bonus_pending"],false);
-            assert_eq!(next().0,200);
+            if effect!="manual"{
+                assert_eq!(arcade(Some(2))["bonus_pending"],false);
+                assert_eq!(next().0,200);
+            }
             assert_eq!(read()["phase"],"countdown");
             assert_eq!(next().0,200);
             assert_eq!(read()["phase"],"question");
             let row=db.query_one("SELECT applied,first_question FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid AND card=1",&[&room]).unwrap();
-            assert!(row.get::<_,bool>(0));
+            assert_eq!(row.get::<_,bool>(0),!no_effect);
             let scores:Vec<i32>=db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get(0);
-            if effect=="headstart"{assert_eq!(scores,vec![7,19]);}
-            else{
-                assert_eq!(scores,vec![7,7]);assert_eq!(row.get::<_,Option<i32>>(1),Some(1));
+            assert_eq!(scores,match effect{"headstart"=>vec![7,19],"teamwork"=>vec![7,10],"momentum"=>vec![7,12],_=>vec![7,7]});
+            if effect=="time_fog"{
+                assert_eq!(row.get::<_,Option<i32>>(1),Some(1));
                 let cuts:Vec<Option<i64>>=db.query_one("SELECT ARRAY(SELECT cut_micros FROM qwiz_round_stand.ordinary_run_members WHERE room=$1::text::uuid AND question_index=1 ORDER BY player)",&[&room]).unwrap().get(0);
                 assert_eq!(cuts,vec![Some(7750000),Some(7750000),None]);
+            }else if effect=="blind_zone"{
+                assert_eq!(row.get::<_,Option<i32>>(1),Some(1));
+                let masked:Vec<bool>=db.query_one("SELECT ARRAY(SELECT cardinality(blind_indices)=2 AND penalty_remaining=3 FROM qwiz_round_stand.ordinary_run_members WHERE room=$1::text::uuid AND question_index=1 AND team=1 ORDER BY player)",&[&room]).unwrap().get(0);
+                assert_eq!(masked,vec![true,true]);
+                assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.ordinary_run_members WHERE room=$1::text::uuid AND question_index=1 AND team=2 AND blind_indices IS NOT NULL",&[&room]).unwrap().get::<_,i64>(0),0);
             }
             assert_ne!(boost(2,effect).0,200);
             // Finish this fixture without replaying the settled mini-game.

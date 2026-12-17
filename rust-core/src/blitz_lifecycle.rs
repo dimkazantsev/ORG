@@ -68,13 +68,16 @@ impl Lifecycle{
  pub(crate) fn admit(&self,tx:&mut Transaction<'_>,room:&str,card:i32)->Result<bool,Error>{
   Ok(tx.query_one(&self.admit,&[&room,&card])?.get(0))
  }
- pub(crate) fn advance(&self,tx:&mut Transaction<'_>,room:&str,card:i32,now:i64)->Result<Option<Step>,Error>{
+ pub(crate) fn advance(&self,tx:&mut Transaction<'_>,room:&str,card:i32,now:i64,manual_next:bool)->Result<Option<Step>,Error>{
   if let Some(run)=tx.query_opt(&self.run,&[&room,&card])? {
    if let Some(start)=run.get::<_,Option<i64>>(7){
     if !run.get::<_,bool>(8){return Ok(None)}
     let winner=run.get::<_,Option<i64>>(9).ok_or(Error::Conflict)?;
     let ranking:Value=run.get(10);
-    if !self.bonus.resolve(tx,room,card,now,start,run.get(11),winner,&ranking)?{return Ok(Some(Step::Parked))}
+    if !self.bonus.resolve_with_policy(tx,room,card,now,start,run.get(11),winner,&ranking,manual_next)?{return Ok(Some(Step::Parked))}
+    // Manual Next closes the current bonus ballot and crosses the boundary
+    // in the same room transaction. Automatic completion keeps result time.
+    if manual_next{return Ok(None)}
     tx.execute(&self.deadline,&[&room,&now.checked_add(7_000_000).ok_or(Error::InvalidInput)?])?;
     return Ok(Some(Step::Activity))
    }

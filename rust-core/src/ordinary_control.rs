@@ -93,7 +93,7 @@ impl Control {
             }
             "reveal"|"next"=>{
                 if action=="reveal"&&(paused||phase!="question"){return Err(Error::LegacyDeck)}
-                let step=self.transitions.apply(&mut tx,room,&phase,&generation,index,q,now)?;
+                let step=self.transitions.apply(&mut tx,room,&phase,&generation,index,q,now,action=="next")?;
                 let target=match step{Step::Revealed=>"result",Step::NextQuestion=>"question",Step::RoundStats|Step::Activity=>"intermission",Step::RoundIntro=>"countdown",Step::Finished=>"finished",_=>return Err(Error::LegacyDeck)};
                 if paused{
                     // Transition already installed its deadline; only remove pause.

@@ -214,7 +214,7 @@ impl Boundary {
   tx.execute(&self.finish,&[&room])?;
   Ok(())
  }
- pub(crate) fn apply(&self,tx:&mut Transaction<'_>,room:&str,phase:&str,index:i32,q:&Value,now:i64)->Result<Step,Error>{
+ pub(crate) fn apply(&self,tx:&mut Transaction<'_>,room:&str,phase:&str,index:i32,q:&Value,now:i64,manual_next:bool)->Result<Step,Error>{
   if !matches!(phase,"result"|"intermission"){return Ok(Step::Parked)}
   let active=if phase=="intermission"{tx.query_opt(&self.active,&[&room,&index,q])?}else{None};
   let (c,passive)=match active{Some(c)=>(c,true),None=>{
@@ -223,7 +223,7 @@ impl Boundary {
   }};
   let card:i32=c.get(0);let total:i32=c.get(4);
   if passive && c.get::<_,&str>(10)=="blitz" {
-   if let Some(step)=self.blitz.advance(tx,room,card,now)?{return Ok(step)}
+   if let Some(step)=self.blitz.advance(tx,room,card,now,manual_next)?{return Ok(step)}
   }
   if passive && c.get::<_,&str>(10)=="secret" {
    if let Some(step)=self.secret.advance(tx,room,card,now)? {return Ok(step)}
