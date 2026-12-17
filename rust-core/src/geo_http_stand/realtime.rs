@@ -29,8 +29,8 @@ pub(super) struct Hub{
 fn stopped(stop:&watch::Receiver<bool>)->bool{
     *stop.borrow()||stop.has_changed().is_err()
 }
-pub(super) fn start(mut cfg:Config,stop:watch::Receiver<bool>)->Result<Hub,StartError>{
-    cfg.application_name("qwiz-room-listen").connect_timeout(Duration::from_secs(5))
+pub(super) fn start(mut cfg:Config,stop:watch::Receiver<bool>,port:u16)->Result<Hub,StartError>{
+    cfg.application_name(&format!("qwiz-room-listen-{port}")).connect_timeout(Duration::from_secs(5))
         .options("-c statement_timeout=6000 -c lock_timeout=4000");
     let (hints,_)=broadcast::channel(256);
     let (sender,signal)=(hints.clone(),stop.clone());
