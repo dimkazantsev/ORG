@@ -1,3 +1,21 @@
+# Current checkpoint: Blitz PostgreSQL voting and captain authority
+
+Resumed actual PR #276 head d71c9a10e9736d42f2271ca147ef32a244b2f89c. Checked available Dot history; older checkpoints only. PR QA 49987709385 completed with both jobs successful. Job 154083737603 logs show both BlitzWindow boundary tests passed; job 154083738016 shows 16 HTTP/PG tests and one ordinary clock test passed. Repeat benchmark on 3,000-question synthetic deck (60 warm samples): old p50 6134 us, p95 6299 us; new p50 110 us, p95 204 us. Not a whole-game speed result. Do not repeat completed bonus or BlitzWindow work.
+
+## Implemented this slice
+- 6504f63ec70e9506aaa8c391692ed2823cee38cf, one atomic nine-file commit: new disposable blitz_runs, blitz_members, blitz_votes, blitz_decisions tables; private prepared four-option question/permutation; one visit per room, stored generation and frozen member/captain identities, unique per-player ballot and per-team decision, indexed team counts. A deliberately manually prepared test visit only; automatic timeline entry and freeze not yet implemented.
+- New blitz_pg_stand::Rpc and existing qwiz_consensus_vote HTTP shape (p_room, p_choice, p_phase) wired through authenticated adapter. Room and visit locks, session expiry and frozen/current membership check; fresh ballot timestamp read under lock; reuse BlitzWindow for reading/voting/captain/deadline authority. Upsert preserves legacy change-of-choice behavior. Current read projection and settlement not wired. A stale request cannot select a second Blitz visit because only one is admitted per room; generation must match stored visit. No client polling or UI change.
+- Park unimplemented Blitz lifecycle in ordinary_results; prevent host pause/finish/back bypass while active. Existing Secret Code behavior unchanged. No automatic launch or score/bonus writes yet.
+- Add real HTTP/PG test for auth, invalid choice/phase, reading lock, pre-cutoff captain rejection, changed ballot, concurrent voters, all-voted cutoff, captain-only final decision, pause, stale generation, timeout and unchanged scores. Synthetic prepared visit, not an end-to-end playable game. New push QA 49988511764: contract job succeeded; disposable-http job in progress at checkpoint. Do not claim new test passed before logs confirm.
+- UI/UX multiplayer-game-screens and visual-regression skills read; source diff shows only rust-core files, no frontend assets. No screenshot or physical-device test, no new timer benchmark. Production unchanged.
+
+## Resume here
+1. Verify final head CI and specifically blitz_votes_and_captain_decisions_are_generation_scoped_and_serialized; repair exact failures. Do not rewrite vote storage or authenticated RPC. Current one-visit restriction is intentional pending compatible protocol.
+2. Implement read-only role-filtered Blitz projection matching existing qwiz_party_arcade_read/consensus fields (hidden answer before settlement, own ballot and team-only counts, captain, vote_ends_at/ends_at), then automatic timeline entry/10s rules intro and prepared question/roster freeze. Wire worker and atomic settlement with score/rank/achievement/bonus receipts and rollback tests; reuse consensus_choice, rank_teams and existing bonus authority rather than duplicate it. Remove park only after verified. Review legacy adaptive ranking and exact rating point rules before scoring. No live UI routing until full parity.
+3. Benchmark native wake planner on disposable 100-member roster; review per-player timing metrics; then remaining minigames, multi-card identity, Secret Code pause/Finish, import, lobby/media, client and authenticated WebSocket. Whole-game parity, visual and physical-device checks, sustained 100-player load, native hosting and actual release remain open.
+
+---
+
 # Current checkpoint: verified bonuses and measured bounded SQL; start Blitz
 
 Resumed actual PR #276 head 6ef17221750ab7ca3c2b4072812252ea51006b11. Checked available Dot history; no later verified implementation for this branch. PR QA 49986897034 succeeded, 15 HTTP/PG tests and one ordinary clock test, both jobs passed. Previous bounded projection, all six effects and timer restart are verified.
