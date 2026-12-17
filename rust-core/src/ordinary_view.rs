@@ -244,7 +244,7 @@ impl View {
             })
             .collect();
         let ends: Option<Value> = row.get(24);
-        let base_duration = if phase == "countdown" { i64::from(row.get::<_,i32>(31)) } else if stats { int(&activity.as_ref().ok_or(Error::Legacy)?["settings"]["stats_seconds"],7) } else if let Some(a)=passive.as_ref(){if a["type"]=="break"{12}else if a["type"]=="card_intro"{10}else if a["settings"]["arcade_mode"]=="sequence_memory"{int(&a["settings"]["arcade_seconds"],45)+21}else if a["settings"]["arcade_mode"]=="captain"{int(&a["settings"]["arcade_seconds"],100)}else if a["settings"]["arcade_mode"]=="noise"{int(&a["settings"]["noise_duration"],53)}else{9}} else if finished { 0 } else if result {
+        let base_duration = if phase == "countdown" { i64::from(row.get::<_,i32>(31)) } else if stats { int(&activity.as_ref().ok_or(Error::Legacy)?["settings"]["stats_seconds"],7) } else if let Some(a)=passive.as_ref(){if a["type"]=="break"{12}else if a["type"]=="card_intro"{10}else if a["type"]=="round_stats"{int(&a["settings"]["stats_seconds"],7)}else if a["settings"]["arcade_mode"]=="russia_map"{int(&a["settings"]["arcade_seconds"],60)}else if a["settings"]["arcade_mode"]=="sequence_memory"{int(&a["settings"]["arcade_seconds"],45)+21}else if a["settings"]["arcade_mode"]=="captain"{int(&a["settings"]["arcade_seconds"],100)}else if a["settings"]["arcade_mode"]=="noise"{int(&a["settings"]["noise_duration"],53)}else{9}} else if finished { 0 } else if result {
             int(&q["answer_duration"], 8).clamp(5, 30)
         } else {
             int(&q["duration"], 30).clamp(10, 120)
