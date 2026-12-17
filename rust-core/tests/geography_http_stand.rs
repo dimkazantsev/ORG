@@ -2920,6 +2920,13 @@ async fn ordinary_geography_all_excluded_waits_for_deadline(){
 }
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires initialized disposable PostgreSQL"]
+async fn ordinary_geography_answer_host_and_clock_race_settles_once(){
+    for mode in ["geography_race_complete","geography_race_deadline"]{
+        roulette_prepared(false,false,false,Some(mode)).await;
+    }
+}
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
 async fn ordinary_geography_host_finish_preserves_only_earned_scores(){
     for mode in ["geography_finish_intro","geography_finish_play","geography_finish_stats"]{
         roulette_prepared(false,false,false,Some(mode)).await;
@@ -2931,7 +2938,8 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
     let manual_geo=noise==Some("geography_manual");
     let finish_geo=noise.is_some_and(|m|m.starts_with("geography_finish_"));
     let all_excluded=noise==Some("geography_all_empty");
-    let unified=multiple||manual_geo||finish_geo||all_excluded||noise==Some("geography_auto");
+    let race_geo=noise.is_some_and(|m|m.starts_with("geography_race_"));
+    let unified=multiple||manual_geo||finish_geo||all_excluded||race_geo||noise==Some("geography_auto");
     let geography=unified||noise==Some("geography");
     let empty_roster=noise.is_some_and(|m|m=="empty"||m.ends_with("_empty"));
     let native=noise.and_then(|m|match m.split('_').next(){Some(k @ ("secret"|"blitz"|"captain"))=>Some(k),_=>None});
@@ -3019,7 +3027,7 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
             }
         }
         if unified{tx.execute("INSERT INTO qwiz_round_stand.geography_timeline(room,card,geo_room,duration_seconds,task_count) VALUES($1::text::uuid,2,$2,60,2)",&[&r,&stamp]).unwrap();}
-        if finish_geo||multiple{
+        if finish_geo||multiple||race_geo{
             // Frozen first-round history accounts for the existing 20 team points.
             tx.execute("INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds,closed_us) VALUES($1::text::uuid,0,'first-visit',0,30,30000000)",&[&r]).unwrap();
             tx.execute("INSERT INTO qwiz_round_stand.ordinary_run_members(room,question_index,player,team) VALUES($1::text::uuid,0,2,1)",&[&r]).unwrap();
@@ -3265,12 +3273,78 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert!(!resumed.get::<_,bool>(4)&&!resumed.get::<_,bool>(5));
                 assert_eq!(geo(1).2["paused"],false);
                 println!("linked geography pause: frozen player clock, stale revision, denied award and exact resumed deadline passed");
-                for n in 0..if manual_geo||noise==Some("geography_finish_play"){1}else{2}{
+                for n in 0..if manual_geo||race_geo||noise==Some("geography_finish_play"){1}else{2}{
                     let snap=geo(1);
                     let id=format!("{:032x}",700+n);
                     let answer=rpc_wire(addr,"qwiz_geo_play",Some(&tokens[1]),&[("If-Match",read_etag(&snap.1)),("Idempotency-Key",&id)],json!({"p_room":room,"p_answer":"r_a"}));
                     assert_eq!(answer.0,200,"{}",answer.2);
                     assert_eq!(answer.2["last_award"],10);
+                }
+                if race_geo{
+                    // Four warm clients share the existing four-worker HTTP
+                    // stand. No test traffic is sent to the live application.
+                    let read_gate=std::sync::Barrier::new(4);
+                    let mut samples=std::thread::scope(|s|{
+                        let handles:Vec<_>=(0..4).map(|role|{
+                            let (gate,geo,ordinary,projector)=(&read_gate,&geo,&ordinary,&projector);
+                            s.spawn(move||{
+                                let read=||match role{
+                                    0|1=>{let r=geo(1);assert_eq!(r.0,200);assert_eq!(r.2["index"],1);},
+                                    2=>{assert_eq!(ordinary(3)["activity"]["settings"]["arcade_mode"],"russia_map");},
+                                    _=>{let r=projector();assert_eq!(r.0,200);assert_eq!(r.2["players"],1);}
+                                };
+                                read();gate.wait();
+                                (0..20).map(|_|{let start=Instant::now();read();start.elapsed().as_micros() as u64}).collect::<Vec<_>>()
+                            })
+                        }).collect();
+                        handles.into_iter().flat_map(|h|h.join().unwrap()).collect::<Vec<_>>()
+                    });
+                    samples.sort_unstable();
+                    assert_eq!(samples.len(),80);
+                    println!("linked geography warm mixed reads: 4 clients, {} successful, p50 {} us, p95 {} us, max {} us",samples.len(),samples[39],samples[75],samples[79]);
+                    if noise==Some("geography_race_deadline"){
+                        // Both authoritative deadlines are moved together.
+                        let mut t=db.transaction().unwrap();
+                        let end:i64=t.query_one("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint-1",&[]).unwrap().get(0);
+                        t.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid",&[&room,&end]).unwrap();
+                        t.execute("UPDATE qwiz_geo_stand.rooms SET deadline_us=$2 WHERE id=$1",&[&stamp,&end]).unwrap();
+                        t.commit().unwrap();
+                    }
+                    let last=read_etag(&geo(1).1).to_owned();
+                    let rev=ordinary(3)["control_revision"].clone();
+                    let gate=std::sync::Barrier::new(3);
+                    let race_start=Instant::now();
+                    let (answer,host)=std::thread::scope(|s|{
+                        let worker=s.spawn(||{
+                            let mut l=config().connect(postgres::NoTls).unwrap();
+                            let mut w=config().connect(postgres::NoTls).unwrap();
+                            let mut worker=Worker::attach(&mut l,&mut w).unwrap();
+                            gate.wait();
+                            worker.step(Duration::from_millis(250)).unwrap();
+                        });
+                        let a=s.spawn(||{
+                            gate.wait();
+                            rpc_wire(addr,"qwiz_geo_play",Some(&tokens[1]),&[("If-Match",&last),("Idempotency-Key","00000000000000000000000000000997")],json!({"p_room":room,"p_answer":"r_a"}))
+                        });
+                        let h=s.spawn(||{gate.wait();control("finish",rev.clone())});
+                        let result=(a.join().unwrap(),h.join().unwrap());
+                        worker.join().unwrap();result
+                    });
+                    assert!(matches!(answer.0,200|403|409|412),"{}",answer.2);
+                    assert!(matches!(host.0,200|409),"{}",host.2);
+                    if ordinary(3)["phase"]!="finished"{
+                        assert_eq!(control("finish",ordinary(3)["control_revision"].clone()).0,200);
+                    }
+                    let earned=db.query_one("SELECT score,correct,(SELECT count(*) FROM qwiz_geo_stand.receipts WHERE room=n.room AND card=n.card AND generation=n.generation AND jsonb_typeof(payload#>'{last_answer,correct}')='boolean') FROM qwiz_geo_stand.runs n WHERE room=$1 AND card=2 AND player=12",&[&stamp]).unwrap();
+                    let points:i32=earned.get(0);let correct:i32=earned.get(1);let answers:i64=earned.get(2);
+                    assert!(matches!(points,10|20));
+                    if noise==Some("geography_race_deadline"){assert_eq!(points,10);}
+                    assert_eq!(points,correct*10);assert_eq!(answers,i64::from(correct));
+                    check_final(&mut db,20+points,1+correct,"stats");
+                    assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.ordinary_round_results WHERE room=$1::text::uuid AND card=2",&[&room]).unwrap().get::<_,i64>(0),1);
+                    assert_eq!(db.query_one("SELECT (payload->'players'->0->>'score')::int FROM qwiz_round_stand.ordinary_round_results WHERE room=$1::text::uuid AND card=2",&[&room]).unwrap().get::<_,i32>(0),points);
+                    println!("linked geography settlement race: {:?}, answer {}, host {}, earned {}, elapsed {} us",noise,answer.0,host.0,points,race_start.elapsed().as_micros());
+                    return
                 }
                 if noise==Some("geography_finish_play"){
                     assert_eq!(control("pause",ordinary(3)["control_revision"].clone()).0,200);
