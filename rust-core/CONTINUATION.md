@@ -1,3 +1,47 @@
+# Current checkpoint: confirmed 100-client Noise burst and corrective aggregation optimization
+
+Resumed PR #276 head e906afedbef4b3443a94601ed8ed6598ca8a78e6. Dot history search yielded earlier work and the same checkpoint, no later independent SHA. Actual GitHub branch is authoritative.
+
+## Verified
+- Push Rust QA 50010624485 and PR Rust QA 50010631738 both succeeded, each 25 HTTP/PG tests and 1 standalone clock test. Push job 154159257445: 100 clients x4 synchronized bursts, 400/400 successful requests, zero 503 retries. Read waves p50/p95/max in us: 80577/97069/102624, 53060/63448/63677, 48887/68833/69914. Submit wave 71069/116590/119643. PR job 154159321639 repeated 400/400, zero retries, read p95 95095/68334/65667 us, submit p95 95466 us. 100 unique measurement receipts and all ten team scores 80.0 confirmed. Scope is prepared Noise, not whole game sustained load.
+- IMPORTANT measured aggregation regression: previous correlated SQL p50/p95 304/389 us vs batched SQL function 861/919 us; PR repeat 336/399 vs 891/915 us. Do not call this an acceleration. Native timer improvement same push run old 2141/2233 us vs new 1154/1272 us. Separate browser room recovery workflow 50010631791 failed 1 test in presenter-room-recovery.spec.mjs:35 clock.pauseAt(time+50) cannot fast-forward to past. Existing UI code unchanged; investigate virtual-clock setup flake, not a confirmed gameplay regression. Not all workflows green.
+
+## Implemented this slice
+- e0fab885383dde57839d797cd4e0aacd1a027e44: keep previous batched SQL as noise_totals_reference for measured comparison. Remove per-call SET configuration from SECURITY INVOKER SQL table function, qualify source relations and aggregates, enable planner inlining. Noise read now skips measurement/member aggregation entirely before rating deadline or with stored final rating, while returning same team list. Compare old correlated, previous batched and new inline in same 100-sample rotating-order benchmark, exact row parity and EXPLAIN ANALYZE BUFFERS. Actual new speed not confirmed yet. Allow empty frozen Blitz/Captain rosters to finish normally with zero scores/awards rather than reject launch; Captain still rejects nonempty roster without boards. Configured captain skipped by roulette falls back to eligible teammate using existing order.
+- 8f8eabd3753fdb127369cfb0da0c82ca8f9d39f4: reuse full roulette timeline fixture for six new scenarios (Secret, Blitz, Captain with one eligible or nobody eligible); check frozen member ids, elected eliminated captain fallback, denied submissions, zero awards/scores on unanswered timeout and all players return next ordinary card. These are newly authored integration scenarios, not yet verified unless logs below confirm. Native contract job succeeded. Push QA 50014262243 jobs [{"id":154171491212,"name":"contract","status":"completed","conclusion":"success"},{"id":154171491728,"name":"disposable-http","status":"completed","conclusion":"failure"}].
+2026-12-17T08:53:26.8451113Z thread '<unnamed>' (8407) panicked at tests/geography_http_stand.rs:3210:29:
+2026-12-17T08:53:26.8451490Z assertion `left == right` failed
+2026-12-17T08:53:26.8469276Z thread '<unnamed>' (8399) panicked at tests/geography_http_stand.rs:3210:29:
+2026-12-17T08:53:26.8470147Z assertion `left == right` failed
+2026-12-17T08:53:26.8484293Z thread '<unnamed>' (8409) panicked at tests/geography_http_stand.rs:3210:29:
+2026-12-17T08:53:26.8484733Z assertion `left == right` failed
+2026-12-17T08:53:26.8491163Z thread '<unnamed>' (8401) panicked at tests/geography_http_stand.rs:3210:29:
+2026-12-17T08:53:26.8491655Z assertion `left == right` failed
+2026-12-17T08:53:26.8503599Z thread '<unnamed>' (8403) panicked at tests/geography_http_stand.rs:3210:29:
+2026-12-17T08:53:26.8504162Z assertion `left == right` failed
+2026-12-17T08:53:26.8507922Z thread '<unnamed>' (8414) panicked at tests/geography_http_stand.rs:3210:29:
+2026-12-17T08:53:26.8508370Z assertion `left == right` failed
+2026-12-17T08:53:28.5888365Z thread 'tokio-rt-worker' (8002) panicked at tests/geography_http_stand.rs:3220:53:
+2026-12-17T08:53:28.5889217Z called `Result::unwrap()` on an `Err` value: Any { .. }
+2026-12-17T08:53:28.5920506Z thread 'noise_hundred_clients_burst_and_aggregate_benchmark' (8001) panicked at tests/geography_http_stand.rs:3265:14:
+2026-12-17T08:53:28.5922315Z called `Result::unwrap()` on an `Err` value: JoinError::Panic(Id(1136), "called `Result::unwrap()` on an `Err` value: Any { .. }", ...)
+2026-12-17T08:53:28.5937665Z FAILED
+2026-12-17T08:53:31.4071576Z thread 'tokio-rt-worker' (8620) panicked at tests/geography_http_stand.rs:2982:17:
+2026-12-17T08:53:31.4072443Z assertion `left == right` failed
+2026-12-17T08:53:31.4074615Z thread 'roulette_exclusion_other_native_games' (8619) panicked at tests/geography_http_stand.rs:3056:14:
+2026-12-17T08:53:31.4075769Z called `Result::unwrap()` on an `Err` value: JoinError::Panic(Id(2105), "assertion `left == right` failed\n  left: 400\n right: 200", ...)
+2026-12-17T08:53:31.4088939Z test roulette_exclusion_other_native_games ... FAILED
+2026-12-17T08:53:38.6217611Z     roulette_exclusion_other_native_games
+2026-12-17T08:53:38.6218084Z test result: FAILED. 24 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.46s
+- Five source/test files changed plus checkpoint, no frontend source/assets or production schema changed. Three studios read and applied. No real screenshot/device verification, no production deployment. Draft PR #276 remains unmerged.
+
+## Resume here
+1. Verify final head CI, NOISE_AGG_COMPARE, NOISE_AGG_PLAN, NOISE_100_CLIENT_BURST and roulette_exclusion_other_native_games. Fix exact failure. If inline path still slower than old correlated, use proven faster path and retain pre-result gating; measure same-run and EXPLAIN, do not claim unsupported speed. Check that empty roster path has no unintended rewards and no new blocked transitions. Browser recovery test clock setup remains an independent blocker.
+2. Geography still separate stand model; design common card-scoped eligibility bridge and tests without globally disabling players. Roulette rollback/cross-rewind coverage, Secret manual Next/pause, Noise pause/cancellation parity, per-player stats. Optimize actual arcade routing (existing narrow lookup reduces Secret/Roulette queries but adds one Blitz query); measure before changing. No routing optimization performed this slice.
+3. Remaining legacy modes/multi-card identity, production import/lobby/media, client Rust and authenticated WebSocket, sustained mixed whole-game 100-client staging load, visual/physical-device validation, hosting and actual release remain open. Do not merge disposable stand to live.
+
+---
+
 # Current checkpoint: verified Noise timeline and roulette exclusion, 100-client benchmark
 
 Resumed actual PR #276 head 253f0b87bcb08c56dd43ba6f20701ddea36c2c6a. Dot context search found no newer independently verifiable checkpoint. GitHub branch is authoritative.
