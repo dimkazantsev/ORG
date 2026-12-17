@@ -100,6 +100,7 @@ struct Gate {
     verifier: Arc<KeyCache>,
     queue: mpsc::SyncSender<Job>,
     realtime:realtime::Hub,
+    event_queue:mpsc::SyncSender<Job>,
 }
 #[derive(Clone, Copy)]
 enum Problem {
@@ -449,8 +450,11 @@ async fn body_json<T: serde::de::DeserializeOwned>(
 }
 
 async fn enqueue(g: &Gate, call: Call, identity: Option<jwt::Verified>) -> Result<Reply,Problem> {
+    enqueue_on(&g.queue,call,identity).await
+}
+async fn enqueue_on(queue:&mpsc::SyncSender<Job>,call:Call,identity:Option<jwt::Verified>)->Result<Reply,Problem>{
     let (done, rx) = oneshot::channel();
-    if g.queue
+    if queue
         .try_send(Job {
             queued: Instant::now(),
             call,
@@ -547,12 +551,14 @@ pub async fn bind_with_queue(
         .await
         .map_err(|_| StartError::Listener)?;
     let queue = start_workers(cfg.clone(), workers, queue_slots)?;
+    // Separate bounded read admission: socket fanout cannot occupy mutation slots.
+    let event_queue=start_workers(cfg.clone(),2,4)?;
     let (stop,signal)=tokio::sync::watch::channel(false);
     let realtime=realtime::start(cfg,signal)?;
     let router = Router::new()
         .route("/stand/geography/answer", post(answer))
         .route("/rest/v1/rpc/{method}", post(rpc::handle))
         .route("/stand/room-events/ws",get(realtime::upgrade))
-        .with_state(Gate { verifier, queue, realtime });
+        .with_state(Gate { verifier, queue, realtime, event_queue });
     Ok(Bound { listener, router, stop })
 }
