@@ -159,13 +159,16 @@ export async function projectorPopup(fixture){
  const start=presenter.indexOf('function subscribe(){');
  const finish=presenter.indexOf('async function init(){',start);
  assert(start>=0&&finish>start);
+ const nativeSource=await readFile(new URL('./native-rpc.mjs',import.meta.url),'utf8');
  let issued=0;
  const upstream=new URL(fixture.ws);upstream.protocol='http:';upstream.pathname='/rest/v1/rpc/qwiz_room_projector_ticket';
  const server=createServer(async(req,res)=>{
   try{
-   if(req.method==='POST'&&req.url==='/ticket'){
+   if(req.url==='/native-rpc.mjs')return res.writeHead(200,{'content-type':'text/javascript; charset=utf-8'}).end(nativeSource);
+   if(req.method==='POST'&&req.url==='/rest/v1/rpc/qwiz_room_projector_ticket'){
     let body='';for await(const chunk of req){body+=chunk;if(body.length>2048)throw Error('body limit')}
-    const upstreamReply=await fetch(upstream,{method:'POST',headers:{authorization:'Bearer '+fixture.host,'content-type':'application/json'},body});
+    if(req.headers.authorization!=='Bearer '+fixture.host)return res.writeHead(401).end();
+    const upstreamReply=await fetch(upstream,{method:'POST',headers:{authorization:req.headers.authorization,'content-type':'application/json'},body,redirect:'error'});
     if(upstreamReply.ok)issued++;
     res.writeHead(upstreamReply.status,{'content-type':'application/json','cache-control':'no-store'}).end(await upstreamReply.text());return;
    }
@@ -177,7 +180,7 @@ export async function projectorPopup(fixture){
    if(req.url?.startsWith('/presenter.html')){
     res.writeHead(200,{'content-type':'text/html'}).end('<!doctype html><script src="/room-read.js"></script><script>window.QwizRustRealtime='+configuration+';let room="'+code+'";let count=0,legacy=0;const ctx={client:{channel(code){legacy++;return {topic:"realtime:"+code,on(){return this},subscribe(){return this}}},removeChannel(){return Promise.resolve()}}};function scheduleProjectionRefresh(){count++}</script><script src="/presenter.js"></script><script>subscribe()</script>');return;
    }
-   res.writeHead(200,{'content-type':'text/html'}).end('<!doctype html><script src="/room-read.js"></script><script>window.QwizRustRealtime='+configuration+';const state={roomCode:"'+code+'",room:{room_id:'+JSON.stringify(fixture.room)+'},db:{}};async function rpc(name,args){if(name!=="qwiz_room_projector_ticket")throw Error("unexpected rpc");const r=await fetch("/ticket",{method:"POST",body:JSON.stringify(args)});if(!r.ok)throw Error("ticket denied");return r.json()} function msg(){throw Error("popup failed")}</script><script src="/host.js"></script><button onclick="projection()">open</button>');
+   res.writeHead(200,{'content-type':'text/html'}).end('<!doctype html><script src="/room-read.js"></script><script>window.QwizRustRealtime='+configuration+';const state={roomCode:"'+code+'",room:{room_id:'+JSON.stringify(fixture.room)+'},db:{}};let transport;async function rpc(name,args){transport??=import("/native-rpc.mjs").then(({nativeRpc})=>nativeRpc({enabled:true,disposable:true,origin:location.origin,role:"host",room:state.room.room_id,code:state.roomCode,client:{auth:{getSession:async()=>({data:{session:{access_token:'+JSON.stringify(fixture.host)+'}}})}}}));const r=await (await transport).rpc(name,args);if(r.error)throw Error(r.error.code);return r.data} function msg(){throw Error("popup failed")}</script><script src="/host.js"></script><button onclick="projection()">open</button>');
   }catch{if(!res.headersSent)res.writeHead(502);res.end()}
  });
  server.listen(0,'127.0.0.1');await once(server,'listening');
