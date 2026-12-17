@@ -751,6 +751,8 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.geography_timeline(
  stage text NOT NULL DEFAULT 'prepared' CHECK(stage IN ('prepared','intro','playing','stats')),
  ordinary_generation text,
  geo_generation bigint,
+ paused_at_us bigint,
+ CHECK(paused_at_us IS NULL OR stage='playing'),
  PRIMARY KEY(room,card), UNIQUE(geo_room,card), UNIQUE(room,ordinary_generation), UNIQUE(geo_room,geo_generation),
  FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card),
  CHECK((stage='prepared' AND ordinary_generation IS NULL AND geo_generation IS NULL)
