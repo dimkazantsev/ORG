@@ -1,3 +1,19 @@
+# Current checkpoint: authorized single-query bonus snapshot
+
+Resumed actual PR #276 head e23ae0033d2955146aaa3c40180689c8fa7a2b8c. No rewrite of the durable ballot or score-effect path.
+
+## Implemented in this slice (verification pending)
+- 0ce0825d6f98d8661e06a67893d5765bd6a94e79: rust-core/src/bonus_pg_stand.rs. Bonus view now uses one prepared PostgreSQL statement rather than four (metadata, tally, personal choice, timestamps). A materialized scope rechecks the existing projector/host/member access policy and one wall-clock instant; counts and personal ballots come from the same SQL snapshot. Existing public JSON fields and 46% stage cutoff retained. The enclosing arcade read remains a separate statement (two reads total on this path instead of five). No measured latency claim.
+- 4fa68e438828d213274785de0ed28514406da083: rust-core/tests/geography_http_stand.rs. Extended existing Secret Code TCP/PostgreSQL test to verify empty and populated stage totals, private choice visibility, public/loser projection, can_vote, and the two deadline fields. No new test count claimed.
+- No changes to HTML, CSS, JS, assets, production database or routing. No visual screenshot test, local Rust/PostgreSQL runner or benchmark executed: local git remote DNS failed and Cargo/PostgreSQL tools were not available. GitHub Actions on test commit were queued/pending when inspected (push 49983794833, PR 49983801049); must verify actual final head before marking verified. No merge or release.
+
+## Resume here
+1. Check actual branch head and QWIZ Rust migration QA on final head. Inspect failed steps, if any, and fix only the failure. Confirm the PostgreSQL snapshot test passes; then measure bonus read p95 and query count under concurrent load. Do not repeat the snapshot implementation.
+2. Continue with Time Fog and Blind Zone: integrate penalty::QuizPenalties into ordinary open, answer, view, early completion and rewind, with exact microseconds, three eligible questions and deterministic option restrictions. Existing guard remains fail-closed until full integration. Add parity and real PG/HTTP tests for timed penalties, remaining score effects, tie/timeout and rollback.
+3. Continue remaining tasks in the prior checkpoint below. Do not merge or publish until whole-game parity, authenticated WebSocket and 100-player staging test and native server hosting are verified.
+
+---
+
 # Rust checkpoint: Secret Code durable bonus voting and score effects
 
 Draft PR #276, branch rust/migration-core-20261216. Resumed actual head 49ba824; previous CI 49980293094 passed 52 Rust, 12 JS, 15 HTTP/PG and one clock test. No newer Dot implementation found in available conversation context or this branch.
