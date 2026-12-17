@@ -339,3 +339,60 @@ test('Separate public feature flags and arcade fallback DOM preserve ordinary ma
  expect(requests).toBe(2);
  console.log(JSON.stringify({publicRankDom:'passed',requests}));
 });
+
+test('Secret Code trusted native decision preserves stale symbol, submission and fresh card DOM',async({page})=>{
+ const bytes=await readFile(new URL('./target/wasm32-unknown-unknown/release/qwiz_core.wasm',import.meta.url));
+ const digest=await import('node:crypto').then(({createHash})=>createHash('sha256').update(bytes).digest('hex'));
+ await page.route('**/next/rust-secret-fixture.html',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><main id="root"><div data-arcade-root><div data-secret-stage><span data-secret-phase></span><span data-secret-symbol></span><span data-secret-progress></span></div><section data-secret-panel></section><p data-arcade-alert></p></div></main>'}));
+ let requests=0;
+ await page.route('**/next/qwiz_core.wasm',r=>{requests++;return r.fulfill({contentType:'application/wasm',body:bytes});});
+ async function scenario(native){
+  await page.goto(origin+'/next/rust-secret-fixture.html');
+  await page.addScriptTag({url:origin+'/next/secret-code.js'});
+  await page.evaluate(({native,digest})=>{
+   const secret=QwizSecretCode;window.secretNativeCalls=0;
+   window.QwizSecretCode={...secret,configureSecretState(module){const ok=secret.configureSecretState(module);if(ok)secretNativeCalls++;return ok;}};
+   window.QwizRustClient={enabled:native,secretEnabled:true,noiseSha256:digest};
+  },{native,digest});
+  await page.addScriptTag({url:origin+'/next/noise-round.js'});
+  if(native)await expect.poll(()=>page.evaluate(()=>secretNativeCalls)).toBe(1);
+  const result=await page.evaluate(async()=>{
+   const root=document.querySelector('#root'),secret=QwizSecretCode;
+   let submissions=0;
+   const tr={root,mode:'sequence_memory',kind:'player',roomId:'fixture',view:{card_position:1},secretAnswer:[],client:{rpc:async(name,args)=>{
+    if(name!=='qwiz_secret_code_submit'||args.p_answer.join(',')!=='red,blue')throw Error('wrong submission');
+    submissions++;return {data:{ok:true},error:null};
+   }}};
+   const stamp=i=>new Date(1700000000000+i*1000).toISOString();
+   const show={phase:'show',index:2,symbol:'blue',length:2,server_now:stamp(2)};
+   const answer={phase:'answer',length:2,choices:['red','blue'],submitted:false,server_now:stamp(3)};
+   const capture=()=>({phase:root.querySelector('[data-secret-stage]').dataset.secretState,symbol:root.querySelector('[data-secret-symbol]').textContent,progress:root.querySelector('[data-secret-progress]').textContent,panel:root.querySelector('[data-secret-panel]').innerHTML});
+   secret.render(tr,show);const current=capture();
+   secret.render(tr,{...show,index:1,symbol:'red',server_now:stamp(1)});const staleTime=capture();
+   secret.render(tr,{...show,index:1,symbol:'red',server_now:stamp(3)});const staleIndex=capture();
+   secret.render(tr,answer);const open=capture();
+   secret.render(tr,{...show,server_now:stamp(4)});const stalePhase=capture();
+   for(const c of ['red','blue'])secret.click(tr,{target:root.querySelector('[data-secret-choice="'+c+'"]')});
+   secret.click(tr,{target:root.querySelector('[data-secret-submit]')});
+   await new Promise(resolve=>setTimeout(resolve,0));
+   const ack=capture();
+   secret.render(tr,{...answer,server_now:stamp(5)});const retained=capture();
+   // Use the same new-card reset contract as arcade.js; this fixture tests
+   // the Secret Code adapter, not actual network/card transition authority.
+   tr.view={card_position:2};tr.secretState=null;tr.secretAnswer=[];tr.secretPanelKey=null;
+   secret.render(tr,{...answer,server_now:stamp(6)});const fresh=capture();
+   return {current,staleTime,staleIndex,open,stalePhase,ack,retained,fresh,submissions,nativeCalls:secretNativeCalls};
+  });
+  return result;
+ }
+ const js=await scenario(false),native=await scenario(true);
+ expect(native.nativeCalls).toBe(1);expect(js.nativeCalls).toBe(0);
+ expect(requests).toBe(1);
+ const {nativeCalls:ignored,...actual}=native,{nativeCalls:ignored2,...expected}=js;
+ expect(actual).toEqual(expected);
+ expect(native.current).toEqual(native.staleTime);expect(native.current).toEqual(native.staleIndex);
+ expect(native.open).toEqual(native.stalePhase);expect(native.ack).toEqual(native.retained);
+ expect(native.ack.panel).toContain('Ответ принят сервером');
+ expect(native.fresh.panel).toContain('data-secret-submit');expect(native.submissions).toBe(1);
+ console.log(JSON.stringify({publicSecretBrowser:'passed',requests,submissions:native.submissions}));
+});

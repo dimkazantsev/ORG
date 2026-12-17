@@ -4,6 +4,32 @@ use std::collections::{HashMap, HashSet};
 
 pub const FRAME_MS: u32 = 200;
 
+// Client display ordering only. The server still owns symbols and submission.
+// 0 reject, 1 accept, 2 accept while preserving the acknowledged submission.
+pub fn secret_decision(old_phase:u32,new_phase:u32,previous:f64,incoming:f64,
+                       old_index:f64,new_index:f64,submitted:bool,new_submitted:bool)->u32{
+    if old_phase>4||new_phase>4{return 3} // unsupported, use legacy adapter
+    if previous.is_finite()&&incoming.is_finite()&&incoming<previous{return 0}
+    if new_phase<old_phase{return 0}
+    if old_phase==2&&new_phase==2&&new_index<old_index{return 0}
+    if submitted&&!new_submitted&&new_phase==3{return 2}
+    1
+}
+#[cfg(test)]
+mod secret_display_tests {
+    use super::*;
+    #[test]
+    fn stale_states_and_acknowledgements(){
+        assert_eq!(secret_decision(2,2,10.0,9.0,1.0,2.0,false,false),0);
+        assert_eq!(secret_decision(3,2,10.0,11.0,0.0,2.0,true,false),0);
+        assert_eq!(secret_decision(2,2,10.0,10.0,2.0,1.0,false,false),0);
+        assert_eq!(secret_decision(2,2,f64::NAN,10.0,2.0,f64::NAN,false,false),1);
+        assert_eq!(secret_decision(3,3,10.0,11.0,0.0,0.0,true,false),2);
+        assert_eq!(secret_decision(3,4,10.0,11.0,0.0,0.0,true,false),1);
+        assert_eq!(secret_decision(5,3,10.0,11.0,0.0,0.0,true,false),3);
+    }
+}
+
 // Public TopoJSON geometry; preserve the original JS arithmetic order.
 pub fn project_arc_chunk(points:&mut [f64],carry:&mut [f64;2],scale:[f64;2],translate:[f64;2]){
     for p in points.chunks_exact_mut(2){

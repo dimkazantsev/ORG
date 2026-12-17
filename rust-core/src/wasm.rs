@@ -185,3 +185,10 @@ pub extern "C" fn qwiz_geo_bounds(count:usize)->u32{
         f[..4].copy_from_slice(&bounds);
     });1
 }
+
+ // No state, no private answer data, no authorization at this boundary.
+#[no_mangle]
+pub extern "C" fn qwiz_secret_decision(old_phase:u32,new_phase:u32,previous:f64,incoming:f64,
+                                       old_index:f64,new_index:f64,submitted:u32,new_submitted:u32)->u32{
+    crate::secret_decision(old_phase,new_phase,previous,incoming,old_index,new_index,submitted!=0,new_submitted!=0)
+}

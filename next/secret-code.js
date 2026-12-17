@@ -18,6 +18,19 @@ window.QwizSecretCode=(()=>{
   const value=ms>0?Math.ceil(ms/1000)+' с':'…';
   if(center.textContent!==value)center.textContent=value;
  }
+ // Optional pure display decision. Legacy coercion and unknown phase handling
+ // remain in JS. Card identity, network operations and submission stay here.
+ const phaseCodes=new Map([['ready',0],['prepare',1],['show',2],['answer',3],['result',4]]);
+ let secretKernel=null;
+ function configureSecretState(module){
+  secretKernel=null;
+  try{
+   if(!(module instanceof WebAssembly.Module))return false;
+   const w=new WebAssembly.Instance(module,{}).exports;
+   if(typeof w.qwiz_secret_decision!=='function')return false;
+   secretKernel=w.qwiz_secret_decision;return true;
+  }catch{return false;}
+ }
  // Both room snapshots and symbol reads can arrive out of order.
  function accept(tr,data){
   if(!data?.phase||tr.closed||tr.mode!=='sequence_memory')return false;
@@ -25,10 +38,22 @@ window.QwizSecretCode=(()=>{
   const previous=Date.parse(old?.server_now||''), incoming=Date.parse(data.server_now||'');
   const order={ready:0,prepare:1,show:2,answer:3,result:4};
   if(old){
-   if(Number.isFinite(previous)&&Number.isFinite(incoming)&&incoming<previous)return false;
-   if(order[data.phase]<order[old.phase])return false;
-   if(data.phase==='show'&&old.phase==='show'&&Number(data.index)<Number(old.index))return false;
-   if(old.submitted&&!data.submitted&&data.phase==='answer')data={...data,submitted:true};
+   let decision=3;
+   if(secretKernel&&phaseCodes.has(old.phase)&&phaseCodes.has(data.phase)){
+    const bothShow=old.phase==='show'&&data.phase==='show';
+    try{
+     decision=secretKernel(phaseCodes.get(old.phase),phaseCodes.get(data.phase),previous,incoming,
+      bothShow?Number(old.index):NaN,bothShow?Number(data.index):NaN,Boolean(old.submitted),Boolean(data.submitted));
+    }catch{secretKernel=null;}
+   }
+   if(decision===0)return false;
+   if(decision===2)data={...data,submitted:true};
+   else if(decision!==1){
+    if(Number.isFinite(previous)&&Number.isFinite(incoming)&&incoming<previous)return false;
+    if(order[data.phase]<order[old.phase])return false;
+    if(data.phase==='show'&&old.phase==='show'&&Number(data.index)<Number(old.index))return false;
+    if(old.submitted&&!data.submitted&&data.phase==='answer')data={...data,submitted:true};
+   }
   }
   tr.secretState=data;return true;
  }
@@ -156,5 +181,5 @@ window.QwizSecretCode=(()=>{
   if(event.target.closest('[data-secret-submit]')){void submit(tr);return true}
   return false;
  }
- return {start,stop,accept,render,click,refresh,tick};
+ return {start,stop,accept,render,click,refresh,tick,configureSecretState};
 })();

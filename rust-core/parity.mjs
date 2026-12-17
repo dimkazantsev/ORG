@@ -357,3 +357,44 @@ for(let i=0;i<7;i++){
  geoRuns.push(i%2===0?{wasm:a.ms,js:b.ms}:{js:a.ms,wasm:b.ms});
 }
 console.log(JSON.stringify({publicGeo:'passed',regions:geoJs.value.length,points:geoFixture.arcs.reduce((n,a)=>n+a.length,0),geoRuns,jsMedianMs:median(geoRuns.map(r=>r.js)),wasmMedianMs:median(geoRuns.map(r=>r.wasm)),bufferBytes:4096*8,wasmBytes:bytes.byteLength}));
+
+ // Compare actual production adapters (same V8 realm) with a real WASM module.
+const makeSecret=new Function('window',source('secret-code.js')+'\nreturn window.QwizSecretCode;');
+const legacySecret=makeSecret({}),nativeSecret=makeSecret({});
+assert.equal(nativeSecret.configureSecretState(module),true);
+const phases=['ready','prepare','show','answer','result','future',null];
+const stamps=['2026-12-17T12:00:00Z','2026-12-17T12:00:01Z',null,'invalid'];
+const indices=[0,1,'2',null,undefined,'bad'];
+let secretCases=0;
+for(const p of phases)for(const q of phases)for(const t of stamps)for(const u of stamps)
+for(const i of indices)for(const j of indices)for(const a of [false,true])for(const b of [false,true]){
+ const previous={phase:p,server_now:t,index:i,submitted:a},incoming={phase:q,server_now:u,index:j,submitted:b};
+ const x={mode:'sequence_memory',secretState:previous},y={...x};
+ assert.equal(nativeSecret.accept(y,incoming),legacySecret.accept(x,incoming));
+ assert.deepEqual(y.secretState,x.secretState);secretCases++;
+}
+for(const previous of [{closed:true,mode:'sequence_memory'},{mode:'tug'},{mode:'sequence_memory'}]){
+ const x={...previous},y={...previous},incoming={phase:'answer',submitted:true};
+ assert.equal(nativeSecret.accept(y,incoming),legacySecret.accept(x,incoming));
+ assert.deepEqual(x,y);secretCases++;
+}
+assert.equal(w.qwiz_secret_decision(5,3,0,1,0,0,1,0),3);
+const secretInput=Array.from({length:20000},(_,i)=>[
+ {phase:phases[i%5],server_now:stamps[i%4],index:i%6,submitted:i%2===0},
+ {phase:phases[(i+1)%5],server_now:stamps[(i+1)%4],index:i%7,submitted:false}
+]);
+function secretBench(adapter){
+ const tr={mode:'sequence_memory'},start=performance.now();let checksum=0;
+ for(const [old,next] of secretInput){
+  tr.secretState=old;checksum+=Number(adapter.accept(tr,next));checksum+=Number(Boolean(tr.secretState.submitted));
+ }
+ return {ms:performance.now()-start,checksum};
+}
+for(let i=0;i<4;i++){secretBench(legacySecret);secretBench(nativeSecret);}
+const secretRuns=[];
+for(let i=0;i<7;i++){
+ const a=secretBench(i%2===0?nativeSecret:legacySecret),b=secretBench(i%2===0?legacySecret:nativeSecret);
+ assert.equal(a.checksum,b.checksum);
+ secretRuns.push(i%2===0?{wasm:a.ms,js:b.ms}:{js:a.ms,wasm:b.ms});
+}
+console.log(JSON.stringify({publicSecret:'passed',secretCases,secretRuns,jsMedianMs:median(secretRuns.map(r=>r.js)),wasmMedianMs:median(secretRuns.map(r=>r.wasm))}));
