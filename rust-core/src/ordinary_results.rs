@@ -256,6 +256,10 @@ impl Boundary {
    tx.execute(&self.activate,&[&room,&(now+duration*1_000_000)])?;
    return Ok(Step::Activity)
   }
+  if let Some((_,ref q))=next {
+   let target=q["round_index"].as_i64().and_then(|n|i32::try_from(n).ok()).ok_or(Error::LegacyDeck)?;
+   if tx.query_one("SELECT EXISTS(SELECT FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid AND target_round=$2 AND NOT applied AND choice IN ('time_fog','blind_zone'))",&[&room,&target])?.get::<_,bool>(0){return Ok(Step::Parked)}
+  }
   tx.execute(&self.clear_activity,&[&room])?;
   if let Some((i,q))=next{
    let lead:i32=c.get(7);
