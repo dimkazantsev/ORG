@@ -123,7 +123,7 @@ CREATE INDEX IF NOT EXISTS rewind_answers_range ON qwiz_round_stand.answers(room
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  room uuid NOT NULL REFERENCES qwiz_round_stand.rewind_rooms(room),
  card int NOT NULL CHECK(card BETWEEN 0 AND 100000),
- kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats')),
+ kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats','secret')),
  title text NOT NULL, icon text NOT NULL DEFAULT 'round',
  first_index int, last_index int,
  stats_seconds int NOT NULL DEFAULT 7 CHECK(stats_seconds BETWEEN 5 AND 10),
@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  sound text NOT NULL DEFAULT 'fanfare',
  PRIMARY KEY(room,card),
  CHECK((kind='round' AND first_index IS NOT NULL AND last_index IS NOT NULL AND first_index>=0 AND last_index>=first_index)
- OR (kind IN ('finale','break','intro','team_stats','player_stats') AND first_index IS NULL AND last_index IS NULL))
+ OR (kind IN ('finale','break','intro','team_stats','player_stats','secret') AND first_index IS NULL AND last_index IS NULL))
 );
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_round_results(
  room uuid NOT NULL,card int NOT NULL,payload jsonb NOT NULL,
@@ -169,6 +169,49 @@ ALTER TABLE qwiz_round_stand.player_display ADD COLUMN IF NOT EXISTS joined_us b
 -- generation/revision. No new browser RPC is introduced.
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_activity(
  room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rewind_rooms(room),
- card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats')),
+ card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats','secret')),
  FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
+
+-- Prepared Secret Code, one card per admitted room. The legacy submit RPC has
+-- no card/generation field, so multiple visits cannot safely share this route.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.secret_config(
+ room uuid PRIMARY KEY, card int NOT NULL, template text NOT NULL, level int NOT NULL CHECK(level BETWEEN 1 AND 10),
+ code text[] NOT NULL CHECK(cardinality(code) BETWEEN 2 AND 12),
+ choices text[] NOT NULL CHECK(cardinality(choices) BETWEEN 2 AND 32 AND code <@ choices),
+ answer_seconds int NOT NULL CHECK(answer_seconds BETWEEN 5 AND 600),
+ rating_points int NOT NULL CHECK(rating_points BETWEEN 0 AND 10),
+ bonus_percent int NOT NULL DEFAULT 70 CHECK(bonus_percent BETWEEN 5 AND 100),
+ bonus_lead int NOT NULL DEFAULT 15 CHECK(bonus_lead BETWEEN 0 AND 200),
+ bonus_min_points int NOT NULL DEFAULT 1 CHECK(bonus_min_points BETWEEN 1 AND 200),
+ UNIQUE(room,card), FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.secret_runs(
+ room uuid PRIMARY KEY,card int NOT NULL,stage text NOT NULL CHECK(stage IN ('intro','playing','settled')),
+ started_us bigint,awarded_us bigint,winner bigint,bonus_pending bool NOT NULL DEFAULT false,
+ ranking jsonb, UNIQUE(room,card),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.secret_config(room,card),
+ CHECK((stage='intro' AND started_us IS NULL AND awarded_us IS NULL)
+ OR (stage='playing' AND started_us IS NOT NULL AND awarded_us IS NULL)
+ OR (stage='settled' AND started_us IS NOT NULL AND awarded_us IS NOT NULL AND ranking IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.secret_members(
+ room uuid NOT NULL,card int NOT NULL,player bigint NOT NULL,team bigint NOT NULL,
+ PRIMARY KEY(room,card,player),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.secret_runs(room,card),
+ FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.secret_answers(
+ room uuid NOT NULL,card int NOT NULL,player bigint NOT NULL,answer text[] NOT NULL,
+ exact int NOT NULL CHECK(exact>=0),points int NOT NULL CHECK(points IN (0,3,6,10)),
+ PRIMARY KEY(room,card,player),
+ FOREIGN KEY(room,card,player) REFERENCES qwiz_round_stand.secret_members(room,card,player)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.secret_awards(
+ room uuid NOT NULL,card int NOT NULL,team bigint NOT NULL,code text NOT NULL,title text NOT NULL,
+ credits int NOT NULL CHECK(credits BETWEEN 1 AND 40),
+ PRIMARY KEY(room,card,team,code),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.secret_runs(room,card),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
 );
