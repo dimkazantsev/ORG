@@ -1061,7 +1061,7 @@ async fn ordinary_rpc_preserves_acceptance_roles_and_one_atomic_reveal() {
             (json!({"kind":"text","solution":{"answer":"other","alternatives":["  ПЕРВЫЙ  вариант "]}}),json!({"text":"Первый  ВАРИАНТ"}),10),
             (json!({"kind":"number","solution":{"answer":"12.300","tolerance":"0.001"}}),json!({"text":"12,301"}),10),
             (json!({"kind":"match","options":["A","B"],"solution":{"matches":[" one ","TWO"]}}),json!({"items":["ONE","two"]}),10),
-            (json!({"kind":"sequence","options":["A","B"],"flag_assembly":{"colors":{"a1":"blue","b1":"red","a2":"blue","b2":"red"}},
+            (json!({"kind":"sequence","options":["A","B"],"flag_assembly":{"orientation":"horizontal","colors":{"A":"#0000ff","B":"#ff0000","a1":"#0000ff","b1":"#ff0000","a2":"#0000FF","b2":"#FF0000"}},
                 "solution":{"order":["a1","b1"]}}),json!({"items":["a2","b2"]}),10),
         ].into_iter().enumerate(){
             let r=seed(&mut db,100+i as u32,question);
@@ -4837,6 +4837,115 @@ async fn host_directory_is_owner_scoped_and_archive_preview_is_nonmutating() {
         db.execute("DELETE FROM qwiz_geo_stand.host_admins WHERE user_id=$1",&[&roles[0].0]).unwrap();
         assert_eq!(listing(0).0,403);assert_eq!(preview(0,json!({})).0,403);
         println!("nativeHostDirectory: capped stable ordering, owner isolation, exact uncapped archive preview, revoked authorization and no deletion passed");
+    }).await;
+    stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn flag_assembly_reveals_only_display_palette_then_correct_order_and_awards_once() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,1710);let generation=run_sid(stamp,1711);let code=format!("{:08X}",stamp&0xffff_ffff);
+    let roles:Vec<_>=(0..5u32).map(|i|(run_sid(stamp,1720+i),run_sid(stamp,1730+i))).collect();
+    let (r,g,c,ids)=(room.clone(),generation.clone(),code.clone(),roles.clone());
+    let q=json!({"kind":"sequence","prompt":"Assemble the flag","options":["Blue","White","Red"],
+       "duration":60,"answer_duration":8,"flag_assembly":{"orientation":"vertical","colors":{
+         "Blue":"#0000FF","White":"#FFFFFF","Red":"#FF0000",
+         "secret-white":"#FFFFFF","secret-blue":"#0000ff","secret-red":"#ff0000"},"secret":"never-visible"},
+       "solution":{"order":["secret-white","secret-blue","secret-red"],"secret":"never-visible"}});
+    let fixture=q.clone();
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut tx=db.transaction().unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question)
+         VALUES($1::text::uuid,'question',$2,0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,$3)",&[&r,&g,&fixture]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector)
+          VALUES($1::text::uuid,$2,'Assembly',2,$3,true)",&[&r,&c,&ids[3].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[3].0]).unwrap();
+        for (i,(sub,sid)) in ids.iter().enumerate(){
+            tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();
+            if i<2{
+                let n=i as i64+1;
+                tx.execute("INSERT INTO qwiz_round_stand.teams(room,id) VALUES($1::text::uuid,$2)",&[&r,&n]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.team_display(room,id,public_id,position,name)
+                  VALUES($1::text::uuid,$2,$3::text::uuid,$4,$5)",&[&r,&n,&run_sid(stamp,1740+i as u32),&(n as i32),&format!("Team {n}")]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,$2,$2,true)",&[&r,&n]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.player_display(room,id,public_id,nickname)
+                  VALUES($1::text::uuid,$2,$3::text::uuid,$4)",&[&r,&n,&run_sid(stamp,1750+i as u32),&format!("Player {n}")]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,$3)",&[&r,sub,&n]).unwrap();
+            }else if i==2{
+                tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,1)",&[&r,sub]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    let result=tokio::task::spawn_blocking(move||{
+        let private=|i:usize|rpc_wire(addr,"qwiz_party_state_read",Some(&tokens[i]),&[],json!({"p_code":code}));
+        let public=||rpc_wire(addr,"qwiz_party_projection_read",None,&[],json!({"p_code":code}));
+        let post=|i:usize,items:Value|rpc_wire(addr,"qwiz_submit_answer",Some(&tokens[i]),&[],json!({"p_room":room,
+          "p_payload":{"items":items,"expected_question_generation":generation,"expected_question_index":0}}));
+        let palette=json!({"orientation":"vertical","colors":{"Blue":"#0000ff","White":"#ffffff","Red":"#ff0000"}});
+        for frame in [private(0),private(2),private(3),public()]{
+            assert_eq!(frame.0,200);
+            assert_eq!(frame.2["question"]["flag_assembly"],palette);
+            assert_eq!(frame.2["question"]["options"],json!(["Blue","White","Red"]));
+            assert!(frame.2["question"].get("solution").is_none());
+            assert!(!frame.2["question"].to_string().contains("secret-"));
+        }
+        assert_eq!(private(4).0,403);
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut invalid=q.clone();invalid["flag_assembly"]["colors"]["Blue"]=json!("url(unsafe)");
+        db.execute("UPDATE qwiz_round_stand.rooms SET question=$2 WHERE id=$1::text::uuid",&[&room,&invalid]).unwrap();
+        assert_eq!(public().0,409);
+        assert_eq!(post(0,json!(["White","Blue","Red"])).0,409);
+        db.execute("UPDATE qwiz_round_stand.rooms SET question=$2 WHERE id=$1::text::uuid",&[&room,&q]).unwrap();
+        assert_eq!(post(0,json!(["White","Blue"])).0,400);
+        let (a,b)=std::thread::scope(|s|{
+            let a=s.spawn(||post(0,json!(["White","Blue","Red"])));
+            let b=s.spawn(||post(2,json!(["White","Blue","Red"])));
+            (a.join().unwrap(),b.join().unwrap())
+        });
+        assert_eq!([a.0,b.0].iter().filter(|&&s|s==200).count(),1);
+        assert_eq!([a.0,b.0].iter().filter(|&&s|s==409).count(),1);
+        assert_eq!(private(2).2["has_answer"],true);
+        assert_eq!(public().2["phase"],"question");
+        assert!(public().2["question"].get("solution").is_none());
+        assert_eq!(post(1,json!(["Red","Blue","White"])).0,200);
+        let revealed=public();assert_eq!(revealed.0,200);
+        assert_eq!(revealed.2["phase"],"result");
+        assert_eq!(revealed.2["question"]["solution"],json!({"order":["White","Blue","Red"]}));
+        assert_eq!(revealed.2["question"]["flag_assembly"],palette);
+        assert_eq!(revealed.2["teams"][0]["score"],10);
+        assert_eq!(revealed.2["teams"][1]["score"],0);
+        for (i,correct) in [(0,true),(1,false),(2,true)]{
+            let v=rpc_wire(addr,"qwiz_my_question_result",Some(&tokens[i]),&[],json!({"p_room":room,"p_index":0}));
+            assert_eq!(v.0,200);assert_eq!(v.2,json!({"answered":true,"correct":correct}));
+        }
+        let count:i64=db.query_one("SELECT count(*) FROM qwiz_round_stand.answers WHERE room=$1::text::uuid",&[&room]).unwrap().get(0);
+        assert_eq!(count,2);
+        // Verify that the standalone clock can enter and reveal the next
+        // assembly, rather than parking it as an unsupported legacy card.
+        let mut listen=config().connect(postgres::NoTls).unwrap();let mut writer=config().connect(postgres::NoTls).unwrap();
+        let mut clock=qwiz_core::ordinary_clock::Worker::attach(&mut listen,&mut writer).unwrap();
+        let next=run_sid(stamp,1712);
+        let mut tx=db.transaction().unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&room]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.clock_next VALUES($1::text::uuid,$2,0,$3,$4)",&[&room,&generation,&next,&q]).unwrap();
+        tx.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1 WHERE id=$1::text::uuid",&[&room]).unwrap();
+        tx.commit().unwrap();
+        let until=Instant::now()+Duration::from_secs(3);
+        loop{assert!(Instant::now()<until,"assembly next timer did not advance");if clock.step(Duration::from_millis(50)).unwrap()==qwiz_core::ordinary_clock::Step::NextQuestion{break}}
+        let frame=private(0);assert_eq!(frame.0,200);assert_eq!(frame.2["question_generation"],next);assert!(frame.2["question"].get("solution").is_none());
+        db.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1 WHERE id=$1::text::uuid",&[&room]).unwrap();
+        let until=Instant::now()+Duration::from_secs(3);
+        loop{assert!(Instant::now()<until,"assembly reveal timer did not advance");if clock.step(Duration::from_millis(50)).unwrap()==qwiz_core::ordinary_clock::Step::Revealed{break}}
+        assert_eq!(public().2["question"]["solution"],json!({"order":["White","Blue","Red"]}));
+        println!("nativeFlagAssembly: safe palette, alias grading, linked retry, private verdict, timed next and reveal passed");
     }).await;
     stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
 }

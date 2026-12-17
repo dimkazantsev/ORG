@@ -414,7 +414,6 @@ impl View {
             || cinema.is_some()
             || memory.is_some()
             || !q["flag_memory"].is_null()
-            || !q["flag_assembly"].is_null()
         {
             // Never wake the legacy mutating tick for a Rust-owned room.
             // The standalone clock is separately opted in; reads never advance it.
@@ -446,6 +445,15 @@ impl View {
             activity=Some(json!({"type":"round_intro","title":q["topic"].as_str().unwrap_or("Раунд")}));
         }
         let mut safe_question = question_view(&q, kind);
+        if !q["flag_assembly"].is_null(){
+            let (palette,order)=crate::ordinary_clock::assembly_view(&q,kind).ok_or(Error::Legacy)?;
+            if matches!(phase,"question"|"result"){
+                safe_question["flag_assembly"]=palette;
+                // The original artwork renderer reads solution.order only
+                // after reveal. Never serialize any other solution fields.
+                if result{safe_question["solution"]=json!({"order":order});}
+            }
+        }
         if phase == "countdown" {
             // Keep only already sanitized intro metadata, no prompt or options.
             if let Some(obj) = safe_question.as_object_mut() {
@@ -670,6 +678,8 @@ fn answer_view(q: &Value, kind: &str) -> Result<Value, Error> {
                 .collect::<Result<Vec<_>, Error>>()?
                 .join("; ")
         }
+        "order" | "sequence" if !q["flag_assembly"].is_null() =>
+            crate::ordinary_clock::assembly_view(q,kind).ok_or(Error::Legacy)?.1.join(" → "),
         "order" | "sequence" => sol["order"]
             .as_array()
             .ok_or(Error::Legacy)?

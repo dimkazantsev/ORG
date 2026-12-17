@@ -1,7 +1,7 @@
 //! One-shot ordinary-round timer on disposable PostgreSQL. Never polls from a browser.
 use crate::geo_pg_stand::{guard_database, Error};
 use postgres::{fallible_iterator::FallibleIterator, Client, Row, Statement};
-use serde_json::Value;
+use serde_json::{json,Map,Value};
 use std::{
     collections::{BTreeSet, HashMap},
     time::{Duration, Instant},
@@ -121,11 +121,48 @@ pub(crate) fn seconds(q: &Value, key: &str, default: i32, min: i32, max: i32) ->
     Some(i64::from(parsed.clamp(min, max)))
 }
 
+// Whitelist the original assembly renderer's ABI. Validate a complete
+// palette/order permutation by displayed colour, including legacy aliases.
+// A malformed imported question remains fail-closed instead of rendering a
+// misleading grey stripe or disclosing arbitrary solution metadata.
+pub(crate) fn assembly_view(q:&Value,kind:&str)->Option<(Value,Vec<String>)>{
+    if !matches!(kind,"order"|"sequence"){return None}
+    let assembly=q["flag_assembly"].as_object()?;
+    let orientation=assembly.get("orientation").and_then(Value::as_str)
+        .filter(|s|matches!(*s,"horizontal"|"vertical"))?;
+    let colors=assembly.get("colors").and_then(Value::as_object)?;
+    let hex=|name:&str|->Option<String>{
+        let raw=colors.get(name).and_then(Value::as_str).unwrap_or(name);
+        let value=raw.trim();
+        if value.len()!=7||!value.starts_with('#')||!value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit){
+            return None
+        }
+        Some(value.to_ascii_lowercase())
+    };
+    let options=q["options"].as_array().filter(|v|(2..=8).contains(&v.len()))?;
+    let expected=q["solution"]["order"].as_array().filter(|v|v.len()==options.len())?;
+    let mut palette=Map::new();
+    let mut available=Vec::new();
+    for option in options{
+        let name=option.as_str().filter(|n|!n.is_empty()&&n.chars().count()<=100)?;
+        let value=hex(name)?;
+        palette.insert(name.to_owned(),json!(value));
+        available.push((name,value));
+    }
+    let mut order=Vec::new();
+    for key in expected{
+        let value=hex(key.as_str()?)?;
+        let i=available.iter().position(|(_,color)|*color==value)?;
+        order.push(available.remove(i).0.to_owned());
+    }
+    Some((json!({"orientation":orientation,"colors":palette}),order))
+}
+
 // Only basic prepared cards are driven here; media gates and bonus effects stay outside.
 pub(crate) fn basic(q: &Value) -> bool {
     q.is_object()
         && q["flag_memory"].is_null()
-        && q["flag_assembly"].is_null()
+        && (q["flag_assembly"].is_null()||assembly_view(q,q["kind"].as_str().unwrap_or("single")).is_some())
         && match q.get("kind") {
             None => true,
             Some(kind) => matches!(

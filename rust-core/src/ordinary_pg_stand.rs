@@ -245,6 +245,9 @@ impl Ordinary {
     ) -> Result<Verdict, Error> {
         let kind = q["kind"].as_str().unwrap_or("single");
         let sol = &q["solution"];
+        if !q["flag_assembly"].is_null()&&crate::ordinary_clock::assembly_view(q,kind).is_none(){
+            return Err(Error::Legacy)
+        }
         let count = || {
             q["options"]
                 .as_array()
