@@ -19,7 +19,7 @@ WITH opened AS (
 )
 INSERT INTO qwiz_round_stand.secret_members(room,card,player,team)
 SELECT o.room,o.card,p.id,p.team FROM opened o
-JOIN qwiz_round_stand.players p ON p.room=o.room WHERE p.eligible
+JOIN qwiz_round_stand.players p ON p.room=o.room WHERE p.eligible AND NOT qwiz_round_stand.roulette_skipped(o.room,p.id,o.card)
 "#;
 const RANK:&str=r#"
 SELECT t.id,d.public_id::text,d.name,d.position,

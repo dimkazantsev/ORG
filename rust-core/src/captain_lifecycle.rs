@@ -25,14 +25,14 @@ impl Lifecycle{
       (k.player IS NOT NULL AND k.player=p.id) DESC,d.joined_us,p.id) place
      FROM qwiz_round_stand.players p JOIN qwiz_round_stand.player_display d ON (d.room,d.id)=(p.room,p.id)
      LEFT JOIN qwiz_round_stand.captain_selection k ON (k.room,k.team)=(p.room,p.team)
-     WHERE p.room=$1::text::uuid AND p.eligible
+     WHERE p.room=$1::text::uuid AND p.eligible AND NOT qwiz_round_stand.roulette_skipped(p.room,p.id,$2)
     )
     INSERT INTO qwiz_round_stand.captain_boards(room,card,team,player,deck)
     SELECT $1::text::uuid,$2,r.team,r.id,array_agg(i/2 ORDER BY random())
     FROM roster r CROSS JOIN generate_series(0,11) i WHERE r.place=1 GROUP BY r.team,r.id
    "#)?,
    deadline:db.prepare("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid")?,
-   members:db.prepare("INSERT INTO qwiz_round_stand.captain_members(room,card,player,team) SELECT room,$2,id,team FROM qwiz_round_stand.players WHERE room=$1::text::uuid AND eligible")?,
+   members:db.prepare("INSERT INTO qwiz_round_stand.captain_members(room,card,player,team) SELECT room,$2,id,team FROM qwiz_round_stand.players WHERE room=$1::text::uuid AND eligible AND NOT qwiz_round_stand.roulette_skipped(room,id,$2)")?,
    rank:db.prepare(r#"
     SELECT d.id,d.public_id::text,d.name,d.position,m.player,
      coalesce(bit_count(m.matched::bit(12))::int/2,0),coalesce(m.moves,0),m.completed_us,

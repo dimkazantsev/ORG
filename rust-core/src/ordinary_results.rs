@@ -227,7 +227,7 @@ impl Boundary {
   }};
   let card:i32=c.get(0);let total:i32=c.get(4);
   if passive && c.get::<_,&str>(10)=="roulette" {
-   return self.roulette.advance(tx,room,card,now)
+   if let Some(step)=self.roulette.advance(tx,room,card,now,manual_next)?{return Ok(step)}
   }
   if passive && c.get::<_,&str>(10)=="captain" {
    if let Some(step)=self.captain.advance(tx,room,card,now,manual_next)?{return Ok(step)}
@@ -248,7 +248,7 @@ impl Boundary {
    let q:Value=row.get(0);
    if !basic(&q)||q["round_index"].as_i64()!=Some(i64::from(next_card)){return Ok(Step::Parked)}
    Some((i,q))
-  }else if (next_kind=="finale"&&index.checked_add(1)==Some(total))||passive_seconds(next_kind).is_some()||matches!(next_kind,"secret"|"blitz"|"captain"){None}
+  }else if (next_kind=="finale"&&index.checked_add(1)==Some(total))||passive_seconds(next_kind).is_some()||matches!(next_kind,"secret"|"blitz"|"captain"|"roulette"){None}
   else{return Ok(Step::Parked)};
   if !passive && (phase=="intermission") != c.get::<_,bool>(9){return Ok(Step::Parked)}
   if phase=="result"{
@@ -259,6 +259,12 @@ impl Boundary {
    tx.execute(&self.round_save,&[&room,&card,&payload,&metrics])?;
    tx.execute(&self.stats,&[&room,&(now+i64::from(duration)*1_000_000)])?;
    return Ok(Step::RoundStats)
+  }
+  if next_kind=="roulette" {
+   tx.execute(&self.set_activity,&[&room,&next_card,&next_kind])?;
+   tx.execute(&self.activate,&[&room,&now])?;
+   self.roulette.enter(tx,room,next_card,now)?;
+   return Ok(Step::Activity)
   }
   if next_kind=="captain" {
    if !self.captain.admit(tx,room,next_card)?{return Ok(Step::Parked)}

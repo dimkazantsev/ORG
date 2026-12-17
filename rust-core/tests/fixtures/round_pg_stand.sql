@@ -562,3 +562,27 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.roulette_members(
  CHECK(skip_card IS NULL OR (outcome='eliminated' AND skip_card>card))
 );
 CREATE INDEX IF NOT EXISTS roulette_pending_members ON qwiz_round_stand.roulette_members(room,card) WHERE slot IS NULL;
+
+-- Native roulette eligibility is scoped to a card, never a global player flag.
+CREATE INDEX IF NOT EXISTS roulette_skip_lookup ON qwiz_round_stand.roulette_members(room,player,skip_card) WHERE skip_card IS NOT NULL;
+CREATE OR REPLACE FUNCTION qwiz_round_stand.roulette_skipped(p_room uuid,p_player bigint,p_card int)
+RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $fixture$
+ SELECT EXISTS(SELECT FROM qwiz_round_stand.roulette_members m WHERE (m.room,m.player,m.skip_card)=(p_room,p_player,p_card))
+$fixture$;
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.roulette_config(
+ room uuid PRIMARY KEY,card int NOT NULL,bet_seconds int NOT NULL DEFAULT 60 CHECK(bet_seconds BETWEEN 1 AND 120),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
+-- UUID v4 first byte is uniformly random. Reject 252..255 before mod 7.
+CREATE OR REPLACE FUNCTION qwiz_round_stand.roulette_draw()
+RETURNS int[] LANGUAGE plpgsql VOLATILE SET search_path='' AS $fixture$
+DECLARE b int; n int; slots int[];
+BEGIN
+ LOOP b:=pg_catalog.get_byte(pg_catalog.uuid_send(pg_catalog.gen_random_uuid()),0); EXIT WHEN b<252; END LOOP;
+ n:=1+b%7;
+ SELECT array_agg(i ORDER BY i) INTO slots FROM
+  (SELECT i FROM pg_catalog.generate_series(1,8) i ORDER BY pg_catalog.gen_random_uuid() LIMIT n) selected;
+ RETURN slots;
+END
+$fixture$;
+ALTER TABLE qwiz_round_stand.roulette_runs ADD COLUMN IF NOT EXISTS round_results jsonb;

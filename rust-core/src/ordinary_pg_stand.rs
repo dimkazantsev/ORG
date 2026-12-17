@@ -62,7 +62,7 @@ WITH scope AS MATERIALIZED (
  SELECT clock_timestamp() AS at FROM scope
 )
 SELECT phase,generation,question_index,paused,deadline_us,cinema_wait_us,flag_unlock_us,question,
- player,team,eligible,cut_micros,blind_indices,
+ player,team,eligible AND NOT qwiz_round_stand.roulette_skipped(scope.id,scope.player,(scope.question->>'round_index')::int),cut_micros,blind_indices,
  (extract(epoch FROM clock.at)*1000000)::bigint,
  pg_column_size($5::jsonb),
  (NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=scope.id)

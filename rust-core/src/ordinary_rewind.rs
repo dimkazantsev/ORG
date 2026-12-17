@@ -10,6 +10,7 @@ FROM qwiz_round_stand.rewind_rooms w
 JOIN qwiz_round_stand.rewind_questions cur ON cur.room=w.room AND cur.question_index=$2
 JOIN qwiz_round_stand.rewind_questions prev ON prev.room=w.room AND prev.question_index=$2-1
 WHERE w.room=$1::text::uuid AND w.external_effects_absent AND cur.question=$3
+ AND NOT EXISTS(SELECT FROM qwiz_round_stand.roulette_runs b WHERE b.room=w.room AND b.card>(prev.question->>'round_index')::int AND b.card<(cur.question->>'round_index')::int AND b.settled_us IS NOT NULL)
  AND NOT EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=w.room
                  AND (p.cut_seconds<>0 OR p.blind_indices IS NOT NULL))
 FOR SHARE OF w,cur,prev

@@ -28,7 +28,7 @@ impl Lifecycle{
      FROM qwiz_round_stand.players p
      JOIN qwiz_round_stand.player_display d ON (d.room,d.id)=(p.room,p.id)
      LEFT JOIN qwiz_round_stand.blitz_captains k ON (k.room,k.team)=(p.room,p.team)
-     WHERE p.room=$1::text::uuid AND p.eligible
+     WHERE p.room=$1::text::uuid AND p.eligible AND NOT qwiz_round_stand.roulette_skipped(p.room,p.id,$2)
     ) roster"#)?,
    deadline:db.prepare("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid")?,
    rank:db.prepare(r#"

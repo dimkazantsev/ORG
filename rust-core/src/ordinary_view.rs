@@ -17,7 +17,9 @@ WITH wall AS MATERIALIZED (SELECT clock_timestamp() AS at),
   SELECT r.*,d.code,d.title,d.total,d.pause_remaining_us,d.control_epoch,w.at,
      (extract(epoch FROM w.at)*1000000)::bigint AS at_us,
      coalesce(s.user_id=d.owner_id AND a_admin.user_id IS NOT NULL,false) AS host,
-     a.player,p.eligible,coalesce(m.cut_micros,p.cut_seconds::bigint*1000000,0) AS cut,coalesce(m.blind_indices,p.blind_indices) AS blind_indices,m.penalty_remaining
+     a.player,p.eligible,
+     qwiz_round_stand.roulette_skipped(r.id,p.id,coalesce((SELECT ca.card FROM qwiz_round_stand.ordinary_activity ca WHERE ca.room=r.id),(r.question->>'round_index')::int)) AS roulette_skip,
+     coalesce(m.cut_micros,p.cut_seconds::bigint*1000000,0) AS cut,coalesce(m.blind_indices,p.blind_indices) AS blind_indices,m.penalty_remaining
   FROM qwiz_round_stand.display d
   JOIN qwiz_round_stand.rooms r ON r.id=d.room
   CROSS JOIN wall w
@@ -51,7 +53,7 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        (SELECT coalesce(sum(c.answered),0)::bigint FROM answer_counts c),
        EXISTS(SELECT FROM qwiz_round_stand.answers a
           WHERE (a.room,a.player,a.question_index,a.generation)=(r.id,r.player,r.question_index,r.generation)),
-       coalesce(r.eligible,true),
+       coalesce(r.eligible,true) AND NOT r.roulette_skip,
        (SELECT jsonb_build_object('id',pd.public_id,'team_id',td.public_id)
         FROM qwiz_round_stand.players p
         JOIN qwiz_round_stand.player_display pd ON (pd.room,pd.id)=(p.room,p.id)
@@ -81,7 +83,8 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
            'icon',c.icon,'settings',jsonb_build_object('stats_seconds',c.stats_seconds,'round_card',c.card,'lead_seconds',c.lead_seconds))
         FROM qwiz_round_stand.ordinary_cards c WHERE c.room=r.id AND c.kind='round'
           AND r.question->'round_index'=to_jsonb(c.card)),
-       coalesce((SELECT cp.round_results FROM qwiz_round_stand.ordinary_activity a
+       coalesce((SELECT rr.round_results FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.roulette_runs rr USING(room,card) WHERE a.room=r.id AND a.kind='roulette' AND rr.generation=r.generation AND rr.settled_us IS NOT NULL),
+          (SELECT cp.round_results FROM qwiz_round_stand.ordinary_activity a
           JOIN qwiz_round_stand.captain_runs cp USING(room,card)
           WHERE a.room=r.id AND a.kind='captain' AND cp.generation=r.generation AND cp.awarded_us IS NOT NULL),
           (SELECT rr.payload FROM qwiz_round_stand.ordinary_round_results rr
@@ -108,7 +111,8 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
         LEFT JOIN qwiz_round_stand.roulette_runs rr ON (rr.room,rr.card,rr.generation)=(a.room,a.card,r.generation) WHERE a.room=r.id),
        (EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.secret_runs s USING(room,card) WHERE a.room=r.id AND s.stage='settled')
        OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.blitz_runs b USING(room,card) WHERE a.room=r.id AND b.awarded_us IS NOT NULL)
-       OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.captain_runs cp USING(room,card) WHERE a.room=r.id AND cp.awarded_us IS NOT NULL)),r.penalty_remaining
+       OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.captain_runs cp USING(room,card) WHERE a.room=r.id AND cp.awarded_us IS NOT NULL)),r.penalty_remaining,r.roulette_skip,
+       EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.roulette_runs b USING(room,card) WHERE a.room=r.id AND a.kind='roulette' AND b.settled_us IS NOT NULL)
 FROM scope r CROSS JOIN team_rows
 "#;
 
@@ -168,7 +172,8 @@ impl View {
         let finished = phase == "finished";
         let mut activity: Option<Value> = if finished { row.get(29) } else if passive.is_some() {passive.clone()} else if stats || phase == "countdown" { row.get(27) } else { None };
         let captain_results=passive.as_ref().is_some_and(|a|a["settings"]["arcade_mode"]=="captain")&&row.get::<_,bool>(34);
-        let mut round_results: Option<Value> = if stats || captain_results { row.get(28) } else { None };
+        let roulette_results=passive.as_ref().is_some_and(|a|a["settings"]["arcade_mode"]=="blitz")&&row.get::<_,bool>(37);
+        let mut round_results: Option<Value> = if stats || captain_results || roulette_results { row.get(28) } else { None };
         let final_results: Option<Value> = if finished { row.get(30) } else if stats || passive.as_ref().is_some_and(|p|matches!(p["type"].as_str(),Some("team_stats"|"player_stats"))) { row.get(32) } else { None };
         if (stats && (activity.is_none() || round_results.is_none() || final_results.is_none())) ||
             (finished && (activity.is_none() || final_results.is_none())) {
@@ -251,7 +256,7 @@ impl View {
             }
         } else {
             let private = json!({"room_id":row.get::<_,&str>(0),"host":host,"answer":reveal,
-              "eligible":row.get::<_,bool>(19),"me":row.get::<_,Option<Value>>(20),
+              "eligible":row.get::<_,bool>(19),"roulette_skip":row.get::<_,bool>(36),"me":row.get::<_,Option<Value>>(20),
               "teams":teams,"players":row.get::<_,Value>(22),
               "answers_count":row.get::<_,i64>(17),"has_answer":row.get::<_,bool>(18),
               "public_stats":{"teams":metrics,"players":final_results.as_ref().map(|f|f["players"].clone()).unwrap_or(json!([])),"question_stats":final_results.as_ref().map(|f|f["question_stats"].clone()).unwrap_or(json!([]))}});
