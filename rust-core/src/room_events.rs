@@ -24,6 +24,10 @@ WITH wall AS MATERIALIZED (SELECT clock_timestamp() at),
        EXISTS(SELECT FROM qwiz_geo_stand.player_access a WHERE a.room=z.room AND a.user_id=i.user_id)
        OR EXISTS(SELECT FROM qwiz_geo_stand.host_owners o JOIN qwiz_geo_stand.host_admins h ON h.user_id=o.owner_id
          WHERE o.room=z.room AND o.owner_id=i.user_id)
+       OR EXISTS(SELECT FROM qwiz_round_stand.geography_timeline t
+         JOIN qwiz_round_stand.display d ON d.room=t.room
+         JOIN qwiz_geo_stand.host_admins h ON h.user_id=d.owner_id
+         WHERE t.room=z.public_id AND t.geo_room=z.room AND d.owner_id=i.user_id)
      )) geo_ok
  ), authorized AS MATERIALIZED (
   SELECT coalesce(h.head,0) head FROM scopes s LEFT JOIN qwiz_round_stand.event_heads h ON h.room=$4::text::uuid
