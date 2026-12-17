@@ -283,3 +283,13 @@ $fixture$;
 DROP TRIGGER IF EXISTS wake_native_fog_answer ON qwiz_round_stand.answers;
 CREATE TRIGGER wake_native_fog_answer AFTER INSERT ON qwiz_round_stand.answers
 FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.wake_native_fog_answer();
+
+-- Disposable stand: index only the option-based questions that advance
+-- Blind Zone. Keep the predicate in lockstep with penalty::Question.
+CREATE OR REPLACE FUNCTION qwiz_round_stand.blind_eligible(q jsonb)
+RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path='' AS $fixture$
+ SELECT coalesce(q->>'kind','single') IN ('single','boolean','flag','portrait','image','audio','video','map','poll','multi')
+ AND CASE WHEN jsonb_typeof(q->'options')='array' THEN jsonb_array_length(q->'options')>=2 ELSE false END
+$fixture$;
+CREATE INDEX IF NOT EXISTS rewind_blind_recent ON qwiz_round_stand.rewind_questions(room,question_index DESC)
+ WHERE qwiz_round_stand.blind_eligible(question);
