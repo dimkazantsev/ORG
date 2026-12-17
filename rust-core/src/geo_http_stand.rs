@@ -46,6 +46,7 @@ enum Call {
     CaptainFlip {room:String,tile:u8},
     RoulettePick {room:String,card:i32,slot:i32},
     NoiseRead {code:String},
+    RoomEvents {room:String,after:i64},
     NoiseClaim {attempt:String,instance:String},
     NoiseSubmit {attempt:String,slot:i32,quiet:i32,observed:i32,instance:Option<String>},
     SecretRead {code:String,arcade:bool},
@@ -281,6 +282,7 @@ fn dispatch(
     }
     let ok = match call {
         Call::NoiseRead{..}=>unreachable!("handled before auth"),
+        Call::RoomEvents{room,after}=>return Ok(Reply{value:api.room_events_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,after)?,replayed:None,tag:None}),
         Call::NoiseClaim{attempt,instance}=>return Ok(Reply{value:api.noise_claim_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&attempt,&instance)?,replayed:None,tag:None}),
         Call::NoiseSubmit{attempt,slot,quiet,observed,instance}=>return Ok(Reply{value:api.noise_submit_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&attempt,slot,quiet,observed,instance.as_deref())?,replayed:None,tag:None}),
         Call::RoulettePick{room,card,slot}=>return Ok(Reply{value:api.roulette_pick_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,card,slot)?,replayed:None,tag:None}),

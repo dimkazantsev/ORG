@@ -231,3 +231,6 @@ mod noise_pg_stand;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
 mod noise_lifecycle;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
+mod room_events;

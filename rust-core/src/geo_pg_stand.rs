@@ -86,6 +86,8 @@ pub struct Adapter<'a> {
     arcade_kind: Option<Statement>,
     #[cfg(feature = "http-stand")]
     arcade_hints: ArcadeHints,
+    #[cfg(feature = "http-stand")]
+    room_events: Option<crate::room_events::Events>,
     write: Statement,
     write_finish: Statement,
     close_stage: Statement,
@@ -447,6 +449,8 @@ impl<'a> Adapter<'a> {
         #[cfg(feature = "http-stand")]
         let noise = crate::noise_pg_stand::Rpc::attach(db)?;
         #[cfg(feature = "http-stand")]
+        let room_events=crate::room_events::Events::attach(db)?;
+        #[cfg(feature = "http-stand")]
         let arcade_kind=if secret.is_some(){Some(db.prepare("SELECT a.kind FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room JOIN qwiz_round_stand.ordinary_activity a ON a.room=r.id WHERE d.code=$1 AND r.phase='intermission'")?)}else{None};
         let write = db.prepare(WRITE)?;
         let write_finish = db.prepare(&format!(
@@ -489,6 +493,8 @@ impl<'a> Adapter<'a> {
             arcade_kind,
             #[cfg(feature = "http-stand")]
             arcade_hints: ArcadeHints::default(),
+            #[cfg(feature = "http-stand")]
+            room_events,
         })
     }
 
@@ -615,6 +621,10 @@ impl<'a> Adapter<'a> {
             if result["mode"]=="sequence_memory"{self.arcade_hints.remember(code,ArcadeKind::Secret);}
             self.arcade_add_bonus(code,identity.as_ref(),result)
         }else{Ok(result)}
+    }
+    #[cfg(feature = "http-stand")]
+    pub(super) fn room_events_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,room:&str,after:i64)->Result<Value,Error>{
+        self.room_events.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,who,room,after)
     }
     #[cfg(feature = "http-stand")]
     pub(super) fn noise_read_rpc(&mut self,code:&str,viewer:Option<crate::ordinary_view::Viewer<'_>>)->Result<Value,Error>{

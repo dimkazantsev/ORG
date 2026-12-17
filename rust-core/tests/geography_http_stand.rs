@@ -1250,6 +1250,30 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
         assert!(projector.2.get("answer").is_none());
         let count:i64=db.query_one("SELECT count(*) FROM qwiz_round_stand.answers WHERE room=$1::text::uuid",&[&room]).unwrap().get(0);
         assert_eq!(count,2);
+        // Durable hint cursor: authorized only, no private payload, no event
+        // from a rolled-back room mutation, bounded history and gap recovery.
+        let events=|i:Option<usize>,after:i64|rpc_wire(addr,"qwiz_room_events",i.map(|i|tokens[i].as_str()),&[],json!({"p_room":room,"p_after":after}));
+        assert_eq!(events(None,0).0,401);assert_eq!(events(Some(4),0).0,403);
+        let initial=events(Some(0),0);assert_eq!(initial.0,200);
+        let head=initial.2["head"].as_i64().unwrap();assert!(head>0);
+        assert_eq!(initial.2["events"][0]["kind"],"state_changed");
+        assert!(initial.2["events"].as_array().unwrap().iter().all(|e|e.as_object().unwrap().len()==3));
+        assert_eq!(events(Some(3),head).2["events"],json!([]));
+        let mut rolled=db.transaction().unwrap();
+        rolled.execute("UPDATE qwiz_round_stand.rooms SET paused=true WHERE id=$1::text::uuid",&[&room]).unwrap();
+        rolled.rollback().unwrap();
+        assert_eq!(events(Some(0),head).2["head"],head);
+        db.execute("UPDATE qwiz_round_stand.rooms SET paused=true WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(events(Some(0),head).2["next"],head+1);
+        db.execute("UPDATE qwiz_round_stand.rooms SET paused=false WHERE id=$1::text::uuid",&[&room]).unwrap();
+        db.query("SELECT qwiz_round_stand.emit_room_event($1::text::uuid,'ordinary') FROM generate_series(1,260)",&[&room]).unwrap();
+        let reset=events(Some(0),head).2;assert_eq!(reset["reset"],true);
+        assert_eq!(reset["events"],json!([]));assert_eq!(reset["next"],reset["head"]);
+        let latest=reset["head"].as_i64().unwrap();
+        let page=events(Some(0),latest-256).2;assert_eq!(page["events"].as_array().unwrap().len(),32);
+        assert_eq!(page["next"],latest-224);assert_eq!(page["more"],true);
+        assert_eq!(events(Some(0),latest+1).2["reset"],true);
+        assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.room_events WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),256);
         db.execute("DELETE FROM qwiz_round_stand.clock_next WHERE room=$1::text::uuid",&[&room]).unwrap();
         db.execute("DELETE FROM qwiz_round_stand.clock_rooms WHERE room=$1::text::uuid",&[&room]).unwrap();
 

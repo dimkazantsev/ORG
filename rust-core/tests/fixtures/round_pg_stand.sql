@@ -683,3 +683,53 @@ BEGIN
  RETURN copied=n;
 END
 $stand$;
+
+-- Bounded, commit-ordered per-room invalidations, shared by the two stand
+-- authorities. No question, answer, player, token or private state payload.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.event_heads(
+ room uuid PRIMARY KEY,head bigint NOT NULL CHECK(head BETWEEN 1 AND 9007199254740991)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.room_events(
+ room uuid NOT NULL REFERENCES qwiz_round_stand.event_heads(room) ON DELETE CASCADE,
+ seq bigint NOT NULL,source text NOT NULL CHECK(source IN ('ordinary','geography')),
+ PRIMARY KEY(room,seq)
+);
+CREATE OR REPLACE FUNCTION qwiz_round_stand.emit_room_event(p_room uuid,p_source text)
+RETURNS void LANGUAGE plpgsql SET search_path='' AS $events$
+DECLARE n bigint;
+BEGIN
+ INSERT INTO qwiz_round_stand.event_heads AS h(room,head) VALUES(p_room,1)
+ ON CONFLICT(room) DO UPDATE SET head=h.head+1 RETURNING head INTO n;
+ INSERT INTO qwiz_round_stand.room_events VALUES(p_room,n,p_source);
+ DELETE FROM qwiz_round_stand.room_events WHERE room=p_room AND seq<=n-256;
+ PERFORM pg_catalog.pg_notify('qwiz_room_events_v1',p_room::text);
+END
+$events$;
+CREATE OR REPLACE FUNCTION qwiz_round_stand.ordinary_event_trigger()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $events$
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF (OLD.phase,OLD.generation,OLD.question_index,OLD.paused,OLD.deadline_us) IS NOT DISTINCT FROM
+     (NEW.phase,NEW.generation,NEW.question_index,NEW.paused,NEW.deadline_us) THEN RETURN NULL; END IF;
+ END IF;
+ PERFORM qwiz_round_stand.emit_room_event(NEW.id,'ordinary');
+ RETURN NULL;
+END
+$events$;
+CREATE OR REPLACE TRIGGER ordinary_event_trigger AFTER INSERT OR UPDATE OF phase,generation,question_index,paused,deadline_us
+ON qwiz_round_stand.rooms FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.ordinary_event_trigger();
+CREATE OR REPLACE FUNCTION qwiz_round_stand.geography_event_trigger()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $events$
+DECLARE u uuid;
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF (OLD.generation,OLD.phase,OLD.paused,OLD.deadline_us) IS NOT DISTINCT FROM
+     (NEW.generation,NEW.phase,NEW.paused,NEW.deadline_us) THEN RETURN NULL; END IF;
+ END IF;
+ SELECT public_id INTO u FROM qwiz_geo_stand.room_alias WHERE room=NEW.id;
+ IF u IS NOT NULL THEN PERFORM qwiz_round_stand.emit_room_event(u,'geography'); END IF;
+ RETURN NULL;
+END
+$events$;
+CREATE OR REPLACE TRIGGER geography_event_trigger AFTER INSERT OR UPDATE OF generation,phase,paused,deadline_us
+ON qwiz_geo_stand.runtime_rooms FOR EACH ROW EXECUTE FUNCTION qwiz_round_stand.geography_event_trigger();

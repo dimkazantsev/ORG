@@ -49,6 +49,9 @@ struct RoulettePick {p_room:String,p_card:i32,p_slot:i32}
 struct NoiseClaim {p_attempt:String,p_instance:String}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RoomEvents {p_room:String,p_after:i64}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NoiseSubmit {p_attempt:String,p_slot:i32,p_quiet:i32,p_observed:i32,p_instance:Option<String>}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -117,6 +120,12 @@ pub(super) async fn handle(
         if p.p_code.len()!=8||!p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')){return failure(Problem::Input)}
         let call=if method=="qwiz_noise_snapshot"{Call::NoiseRead{code:p.p_code}}else{Call::SecretRead{code:p.p_code,arcade:method=="qwiz_party_arcade_read"}};
         return queue(&g,call,identity).await;
+    }
+    if method=="qwiz_room_events"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:RoomEvents=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room)||!(0..=9007199254740991).contains(&p.p_after){return failure(Problem::Input)}
+        return queue(&g,Call::RoomEvents{room:p.p_room,after:p.p_after},Some(identity)).await;
     }
     if method=="qwiz_noise_claim"{
         let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
