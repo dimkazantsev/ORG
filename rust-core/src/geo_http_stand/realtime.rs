@@ -1,6 +1,6 @@
 //! Stand-only WebSocket invalidations. No gameplay mutations or private state
 //! on this transport. Every delivered cursor page rechecks authorization.
-use super::{enqueue, failure, jwt, Call, Gate, Problem, StartError};
+use super::{enqueue_on, failure, jwt, Call, Gate, Problem, StartError};
 use axum::{
     extract::{State, ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade}},
     http::{header, HeaderMap, Uri},
@@ -23,13 +23,14 @@ const HEARTBEAT:Duration=Duration::from_secs(15);
 pub(super) struct Hub{
     hints:broadcast::Sender<Option<String>>,
     slots:Arc<Semaphore>,
+    reads:Arc<Semaphore>,
     stop:watch::Receiver<bool>,
 }
 fn stopped(stop:&watch::Receiver<bool>)->bool{
     *stop.borrow()||stop.has_changed().is_err()
 }
 pub(super) fn start(mut cfg:Config,stop:watch::Receiver<bool>)->Result<Hub,StartError>{
-    cfg.connect_timeout(Duration::from_secs(5))
+    cfg.application_name("qwiz-room-listen").connect_timeout(Duration::from_secs(5))
         .options("-c statement_timeout=6000 -c lock_timeout=4000");
     let (hints,_)=broadcast::channel(256);
     let (sender,signal)=(hints.clone(),stop.clone());
@@ -67,7 +68,7 @@ pub(super) fn start(mut cfg:Config,stop:watch::Receiver<bool>)->Result<Hub,Start
         }
     }).map_err(|_|StartError::Database)?;
     if started.recv_timeout(Duration::from_secs(10))!=Ok(true){return Err(StartError::Database)}
-    Ok(Hub{hints,slots:Arc::new(Semaphore::new(CONNECTIONS)),stop})
+    Ok(Hub{hints,slots:Arc::new(Semaphore::new(CONNECTIONS)),reads:Arc::new(Semaphore::new(2)),stop})
 }
 
 #[derive(Deserialize)]
@@ -121,7 +122,12 @@ async fn close(socket:&mut WebSocket,code:u16,reason:&'static str){
 async fn refresh(g:&Gate,socket:&mut WebSocket,credential:&Credential,room:&str,cursor:&mut i64,initial:bool)->Result<(),Problem>{
     for index in 0..8{
         let (call,identity)=credential.call(room,*cursor);
-        let page=enqueue(g,call,identity).await?.value;
+        // Fair asynchronous admission, release before writing to the socket.
+        // A slow client must never hold a DB permit while sending a frame.
+        let page={
+            let _permit=g.realtime.reads.acquire().await.map_err(|_|Problem::Busy)?;
+            enqueue_on(&g.event_queue,call,identity).await?.value
+        };
         let next=page["next"].as_i64().filter(|v|(0..=MAX_CURSOR).contains(v)).ok_or(Problem::Database)?;
         let more=page["more"].as_bool().ok_or(Problem::Database)?;
         let reset=page["reset"].as_bool().ok_or(Problem::Database)?;
