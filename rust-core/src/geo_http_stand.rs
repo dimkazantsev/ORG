@@ -41,6 +41,8 @@ struct Input {
     answer: String,
 }
 enum Call {
+    SecretRead {code:String,arcade:bool},
+    SecretSubmit {room:String,answer:Vec<String>},
     Legacy {
         input: Input,
         id: [u8; 16],
@@ -240,6 +242,10 @@ fn dispatch(
     identity: Option<&jwt::Verified>,
     call: Call,
 ) -> Result<Reply, Problem> {
+    if let Call::SecretRead {ref code,arcade}=call {
+        if identity.is_some_and(|who|jwt::clock().is_none_or(|t|t>=who.exp)){return Err(Problem::Token)}
+        return Ok(Reply{value:api.secret_read_rpc(code,identity.map(|who|crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp}),arcade)?,replayed:None,tag:None});
+    }
     if let Call::Projection { code } = call {
         return Ok(Reply {
             value: api.projection_rpc(&code)?,
@@ -263,6 +269,8 @@ fn dispatch(
         return Err(Problem::Token);
     }
     let ok = match call {
+        Call::SecretRead{..}=>unreachable!("handled before auth"),
+        Call::SecretSubmit{room,answer}=>return Ok(Reply{value:api.secret_submit_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,&answer)?,replayed:None,tag:None}),
         Call::Legacy { input, id } => api.submit_authenticated(
             &who.sub,
             &who.session_id,
