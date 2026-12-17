@@ -136,7 +136,7 @@
     "qwiz_secret_code_submit": "native_stand",
     "qwiz_student_identity": "partial_native_stand",
     "qwiz_studio": "uncovered",
-    "qwiz_submit_answer": "partial_native_stand",
+    "qwiz_submit_answer": "native_stand",
     "qwiz_teacher_stats": "uncovered",
     "qwiz_team_admin": "uncovered",
     "qwiz_tick": "uncovered",

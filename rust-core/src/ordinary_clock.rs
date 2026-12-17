@@ -165,12 +165,12 @@ pub(crate) fn assembly_view(q:&Value,kind:&str)->Option<(Value,Vec<String>)>{
 // Preserve the exact decimal wire representation. The JSON parser has
 // arbitrary_precision enabled, so neither SQL keys nor browser coordinates
 // are rounded through a binary float before fixed-point grading.
-pub(crate) fn json_decimal(v:&Value)->Result<crate::round::Decimal,crate::round::GradeError>{
-    use crate::round::{Decimal,GradeError};
+pub(crate) fn plain_json_decimal(v:&Value)->Result<String,crate::round::GradeError>{
+    use crate::round::GradeError;
     let text=v.as_number().ok_or(GradeError::InvalidNumber)?.to_string();
-    let Some((mantissa,exponent))=text.split_once(['e','E']) else{return Decimal::parse(&text)};
+    let Some((mantissa,exponent))=text.split_once(['e','E']) else{return Ok(text)};
     let exponent:i32=exponent.parse().map_err(|_|GradeError::NeedsSqlNumeric)?;
-    if !(-100..=100).contains(&exponent){return Err(GradeError::NeedsSqlNumeric)}
+    if !(-16383..=16383).contains(&exponent){return Err(GradeError::NeedsSqlNumeric)}
     let (sign,body)=if let Some(s)=mantissa.strip_prefix('-'){("-",s)}else{("",mantissa)};
     let (whole,fraction)=body.split_once('.').unwrap_or((body,""));
     let digits=format!("{whole}{fraction}");
@@ -178,20 +178,37 @@ pub(crate) fn json_decimal(v:&Value)->Result<crate::round::Decimal,crate::round:
     let plain=if point<=0{format!("{sign}0.{}{digits}","0".repeat((-point) as usize))}
     else if point as usize>=digits.len(){format!("{sign}{digits}{}","0".repeat(point as usize-digits.len()))}
     else{format!("{sign}{}.{}",&digits[..point as usize],&digits[point as usize..])};
-    Decimal::parse(&plain)
+    Ok(plain)
+}
+#[cfg(test)]
+pub(crate) fn json_decimal(v:&Value)->Result<crate::round::Decimal,crate::round::GradeError>{
+    crate::round::Decimal::parse(&plain_json_decimal(v)?)
 }
 
 // A hotspot is an ordinary timed question, but its solution coordinates
 // belong exclusively to the server until the result phase.
-pub(crate) fn hotspot_key(q:&Value)->Option<(crate::round::Decimal,crate::round::Decimal,crate::round::Decimal)>{
-    use crate::round::Decimal;
-    let url=q["media_url"].as_str()?;
-    if !url.starts_with("https://")||url.len()<=8||url.chars().any(|c|c.is_whitespace()||c.is_control()){return None}
+pub(crate) fn coordinate(v:&Value,radius:bool)->Option<String>{
+    let s=plain_json_decimal(v).ok()?;
+    // Exact lexical bound check: no rounding at 0, 0.1 or 100.
+    let (negative,body)=s.strip_prefix('-').map_or((false,s.as_str()),|x|(true,x));
+    let (whole,frac)=body.split_once('.').unwrap_or((body,""));
+    let whole=whole.trim_start_matches('0');
+    let fraction_nonzero=frac.bytes().any(|b|b!=b'0');
+    if negative&&(!whole.is_empty()||fraction_nonzero){return None}
+    if whole.len()>3||whole.len()==3&&(whole!="100"||fraction_nonzero){return None}
+    if radius&&whole.is_empty()&&frac.as_bytes().first().is_none_or(|&b|b<b'1'){return None}
+    Some(s)
+}
+pub(crate) fn hotspot_values(q:&Value)->Option<[String;3]>{
+    cinema_url(&q["media_url"])?;
     let s=&q["solution"];
-    let (x,y,r)=(json_decimal(&s["x"]).ok()?,json_decimal(&s["y"]).ok()?,json_decimal(&s["radius"]).ok()?);
-    let zero=Decimal::parse("0").ok()?;let max=Decimal::parse("100").ok()?;let min=Decimal::parse("0.1").ok()?;
-    if !(zero..=max).contains(&x)||!(zero..=max).contains(&y)||!(min..=max).contains(&r){return None}
-    Some((x,y,r))
+    Some([coordinate(&s["x"],false)?,coordinate(&s["y"],false)?,coordinate(&s["radius"],true)?])
+}
+#[cfg(test)]
+fn hotspot_key(q:&Value)->Option<(crate::round::Decimal,crate::round::Decimal,crate::round::Decimal)>{
+    let [x,y,r]=hotspot_values(q)?;
+    use crate::round::Decimal;
+    Some((Decimal::parse(&x).ok()?,Decimal::parse(&y).ok()?,Decimal::parse(&r).ok()?))
 }
 
 // The original projector plays the clip; players receive only the still.
@@ -287,12 +304,37 @@ pub(crate) fn cinema_ready(db:&mut Client,code:&str,index:i32,expected:&str,mode
     tx.commit()?;Ok(true)
 }
 
+// Visual flag metadata is public presentation data, not a solution.
+pub(crate) fn stripe_option(v:&Value)->Option<Value>{
+    let orientation=v["orientation"].as_str().filter(|x|matches!(*x,"horizontal"|"vertical"))?;
+    let stripes=v["stripes"].as_array().filter(|v|(2..=4).contains(&v.len()))?;
+    if !stripes.iter().all(|v|v.as_str().is_some_and(|s|s.len()==7&&s.starts_with('#')&&s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit))){return None}
+    Some(json!({"orientation":orientation,"stripes":stripes}))
+}
+pub(crate) fn flag_visual(q:&Value)->Option<Value>{
+    if q["kind"]!="flag"||cinema_url(&q["media_url"]).is_none(){return None}
+    let v=&q["flag_visual"];
+    let mode=v["type"].as_str().filter(|x|matches!(*x,"symbol"|"crop"|"pixel"))?;
+    let x=v["x"].as_i64().filter(|x|(10..=90).contains(x))?;
+    let y=v["y"].as_i64().filter(|x|(10..=90).contains(x))?;
+    let zoom=v["zoom"].as_f64().filter(|x|(1.5..=4.0).contains(x))?;
+    let mut result=json!({"type":mode,"x":x,"y":y,"zoom":zoom});
+    if mode!="symbol"{result["pixels"]=json!(v["pixels"].as_i64().filter(|x|(14..=48).contains(x))?);}
+    Some(result)
+}
+pub(crate) fn active_flag_shape(q:&Value)->bool{
+    q["flag_memory"].is_null()&&q["solution"]["flag_mode"]!="memory"&&q["flag_mode"]!="memory"
+      &&(q["flag_visual"].is_null()||flag_visual(q).is_some())
+      &&q["options"].as_array().is_none_or(|a|a.iter().all(|v|
+        v["stripes"].is_null()&&v["orientation"].is_null()||stripe_option(v).is_some()))
+}
+
 // Only basic prepared cards are driven here; media gates and bonus effects stay outside.
 pub(crate) fn basic(q: &Value) -> bool {
     q.is_object()
-        && q["flag_memory"].is_null()
+        && active_flag_shape(q)
         && (q["kind"]!="video"||cinema_question(q))
-        && (q["kind"]!="hotspot"||hotspot_key(q).is_some())
+        && (q["kind"]!="hotspot"||hotspot_values(q).is_some())
         && (q["flag_assembly"].is_null()||assembly_view(q,q["kind"].as_str().unwrap_or("single")).is_some())
         && match q.get("kind") {
             None => true,
@@ -317,6 +359,8 @@ pub(crate) fn basic(q: &Value) -> bool {
                         | "riddle"
                         | "blitz"
                         | "number"
+                        | "estimate"
+                        | "puzzle"
                         | "hotspot"
                 )
             ),

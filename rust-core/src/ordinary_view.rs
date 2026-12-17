@@ -415,13 +415,13 @@ impl View {
         let cinema_active=kind=="video"&&phase=="question"&&cinema.is_some()&&matches!(cinema_mode,Some("waiting"|"video"|"frame"));
         if !supported(kind)
             || kind=="video"&&(!crate::ordinary_clock::cinema_question(&q)||phase=="question"&&!cinema_active)
-            || kind=="hotspot"&&crate::ordinary_clock::hotspot_key(&q).is_none()
+            || kind=="hotspot"&&crate::ordinary_clock::hotspot_values(&q).is_none()
             || !matches!(phase, "question" | "result" | "countdown" | "intermission" | "finished")
             || paused && row.get::<_, Option<i64>>(25).is_none()
             || phase != "finished" && !paused && deadline.is_none_or(|d| d <= now) && !row.get::<_,bool>(34) && !(cinema_active&&cinema_mode==Some("waiting"))
             || cinema.is_some()&&!cinema_active
             || memory.is_some()
-            || !q["flag_memory"].is_null()
+            || !crate::ordinary_clock::active_flag_shape(&q)
         {
             // Never wake the legacy mutating tick for a Rust-owned room.
             // The standalone clock is separately opted in; reads never advance it.
@@ -630,10 +630,21 @@ fn question_view(q: &Value, kind: &str) -> Value {
             out.insert(key.into(), json!(url));
         }
     }
+    if let Some(visual)=crate::ordinary_clock::flag_visual(q){
+        out.insert("flag_visual".into(),visual);
+    }
     if let Some(options) = q["options"].as_array() {
         out.insert("options".into(),json!(options.iter().map(|v|match v{
             Value::String(_)=>v.clone(),
-            Value::Object(_)=>json!({"label":option_label(v).unwrap_or(""),"image_url":safe_url(&v["image_url"])}),
+            Value::Object(_)=>{
+                if let Some(stripes)=crate::ordinary_clock::stripe_option(v){stripes}
+                else{
+                    let mut o=Map::new();
+                    if let Some(label)=option_label(v){o.insert("label".into(),json!(label));}
+                    if let Some(url)=safe_url(&v["image_url"]){o.insert("image_url".into(),json!(url));}
+                    Value::Object(o)
+                }
+            },
             _=>Value::Null
         }).collect::<Vec<_>>()));
     }
@@ -660,9 +671,9 @@ fn answer_view(q: &Value, kind: &str) -> Result<Value, Error> {
     };
     let text = match kind {
         "hotspot" => {
-            crate::ordinary_clock::hotspot_key(q).ok_or(Error::Legacy)?;
+            crate::ordinary_clock::hotspot_values(q).ok_or(Error::Legacy)?;
             hotspot=json!({"x":sol["x"],"y":sol["y"],"radius":sol["radius"]});
-            "Верная область отмечена ведущим.".to_owned()
+            "Правильная область отмечена на иллюстрации".to_owned()
         }
         "poll" => "Голосование завершено".to_owned(),
         "multi" => {

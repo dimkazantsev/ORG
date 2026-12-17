@@ -5200,3 +5200,129 @@ async fn cinema_readiness_controls_and_timeout_are_authoritative() {
     }).await;
     stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL and Chromium"]
+async fn active_answer_kinds_use_original_browser_controls_and_rust_authority() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,2010);let code=format!("{:08X}",stamp&0xffff_ffff);
+    let roles:Vec<_>=(0..2u32).map(|i|(run_sid(stamp,2020+i),run_sid(stamp,2030+i))).collect();
+    let mut cases:Vec<(Value,Value,bool)>=Vec::new();
+    for kind in ["single","boolean","flag","portrait","image","audio","map","poll","video"]{
+        let mut q=json!({"kind":kind,"options":["A","B"],"correct":1});
+        if kind=="audio"{q["media_url"]=json!("https://example.invalid/fixture.mp3");}
+        if kind=="video"{q["media_url"]=json!("https://rutube.ru/play/embed/0123456789abcdef0123456789abcdef?t=100");q["illustration_url"]=json!("https://example.invalid/still.png");}
+        cases.push((q,json!({"index":1}),kind!="poll"));
+    }
+    for kind in ["text","riddle","puzzle","blitz","date"]{
+        cases.push((json!({"kind":kind,"solution":{"answer":"Expected","alternatives":["  ПЕРВЫЙ  вариант "]}}),
+          json!({"text":"Первый  ВАРИАНТ"}),true));
+    }
+    cases.extend([
+        (json!({"kind":"multi","options":["A","B","C"],"solution":{"correct_indices":[0,2]}}),json!({"indices":[0,2]}),true),
+        (json!({"kind":"match","options":["A","B"],"match_choices":["two","one"],"solution":{"matches":["one","two"]}}),json!({"items":["one","two"]}),true),
+        (json!({"kind":"order","options":["A","B","C"],"solution":{"order":["C","A","B"]}}),json!({"items":["C","A","B"]}),true),
+        (json!({"kind":"sequence","options":["A","B"],"solution":{"order":["B","A"]}}),json!({"items":["B","A"]}),true),
+        (json!({"kind":"number","solution":{"answer":"12.300","tolerance":0.001}}),json!({"text":"12,301"}),true),
+        (json!({"kind":"estimate","solution":{"answer":"1.000000000000000000001","tolerance":"0"}}),json!({"text":"1.000000000000000000001"}),true),
+        (json!({"kind":"number","solution":{"answer":"1","tolerance":"0.000000000000000000001"}}),json!({"text":"1.000000000000000000002"}),false),
+        (json!({"kind":"hotspot","media_url":"https://example.invalid/fixture.png","solution":{"x":50,"y":50,"radius":5}}),json!({"x":55,"y":50}),true),
+        (json!({"kind":"hotspot","media_url":"https://example.invalid/fixture.png","solution":{"x":50,"y":50,"radius":serde_json::from_str::<Value>("4.999999999999999999999").unwrap()}}),json!({"x":55,"y":50}),false),
+    ]);
+    for visual in ["symbol","crop","pixel"]{
+        cases.push((json!({"kind":"flag","options":["A","B"],"correct":1,
+          "media_url":"https://example.invalid/flag.svg","flag_visual":{"type":visual,"x":50,"y":40,"zoom":2.5,"pixels":24,"private":"secret-only"}}),
+          json!({"index":1}),true));
+    }
+    cases.extend([
+        (json!({"kind":"flag","options":[
+          {"stripes":["#000000","#ffffff","#ff0000"],"orientation":"horizontal","private":"secret-only"},
+          {"stripes":["#ffffff","#0000ff","#ff0000"],"orientation":"horizontal"}],
+          "correct":1,"solution":{"option_labels":["Wrong palette","Correct palette"]}}),json!({"index":1}),true),
+        (json!({"kind":"flag","options":[{"image_url":"https://example.invalid/a.svg","private":"secret-only"},{"image_url":"https://example.invalid/b.svg"}],
+          "correct":1,"solution":{"option_labels":["A","B"]}}),json!({"index":1}),true),
+        (json!({"kind":"multi","options":[{"image_url":"https://example.invalid/a.svg"},{"image_url":"https://example.invalid/b.svg"},{"image_url":"https://example.invalid/c.svg"}],
+          "solution":{"correct_indices":[0,2],"option_labels":["A","B","C"]}}),json!({"indices":[0,2]}),true),
+        (json!({"kind":"order","options":["Blue","White","Red"],"flag_assembly":{"orientation":"vertical","colors":{"Blue":"#0000FF","White":"#FFFFFF","Red":"#FF0000"},"private":"secret-only"},
+          "solution":{"order":["White","Blue","Red"]}}),json!({"items":["White","Blue","Red"]}),true),
+    ]);
+    for (i,(q,_,_)) in cases.iter_mut().enumerate(){
+        q["prompt"]=json!(format!("Prepared question {i}"));q["duration"]=json!(60);q["answer_duration"]=json!(30);
+        q["solution"]["private"]=json!("secret-only");
+    }
+    let count=cases.len() as i32;
+    let expected_score=cases.iter().filter(|(_,_,correct)|*correct).count() as i64*10;
+    let generations:Vec<_>=(0..cases.len()).map(|i|run_sid(stamp,2100+i as u32)).collect();
+    let generation=generations[0].clone();
+    let browser_cases:Vec<_>=cases.iter().map(|(q,a,correct)|json!({
+        "kind":q["kind"],"answer":a,"correct":correct,
+        "visual":q["flag_visual"]["type"],
+        "stripes":q["options"].get(0).is_some_and(|o|o["stripes"].is_array()),
+        "images":q["options"].get(0).is_some_and(|o|o["image_url"].is_string())
+    })).collect();
+    let (r,c,ids,gs,qs)=(room.clone(),code.clone(),roles.clone(),generations.clone(),cases.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut tx=db.transaction().unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question)
+         VALUES($1::text::uuid,'question',$2,0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,$3)",&[&r,&gs[0],&qs[0].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector)
+          VALUES($1::text::uuid,$2,'Active answers',$3,$4,true)",&[&r,&c,&count,&ids[1].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[1].0]).unwrap();
+        for (sub,sid) in &ids{
+            tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();
+        }
+        tx.execute("INSERT INTO qwiz_round_stand.teams(room,id) VALUES($1::text::uuid,1)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.team_display(room,id,public_id,position,name)
+          VALUES($1::text::uuid,1,$2::text::uuid,1,'Team')",&[&r,&run_sid(stamp,2040)]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,1,1,true)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.player_display(room,id,public_id,nickname)
+          VALUES($1::text::uuid,1,$2::text::uuid,'Player')",&[&r,&run_sid(stamp,2050)]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,1)",&[&r,&ids[0].0]).unwrap();
+        for i in 1..qs.len(){
+            tx.execute("INSERT INTO qwiz_round_stand.clock_next VALUES($1::text::uuid,$2,$3,$4,$5)",&[&r,&gs[i-1],&((i-1) as i32),&gs[i],&qs[i].0]).unwrap();
+        }
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    let result=tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        // Retired flag-memory and invalid imported presentation data must not
+        // open a usable room or accept an answer. Preserve the active fixture.
+        for invalid in [
+            json!({"kind":"flag","options":["A","B"],"correct":1,"solution":{"flag_mode":"memory"}}),
+            json!({"kind":"flag","options":["A","B"],"correct":1,"media_url":"https://example.invalid/flag.svg","flag_visual":{"type":"pixel","x":100,"y":50,"zoom":2,"pixels":20}}),
+            json!({"kind":"flag","options":[{"orientation":"horizontal","stripes":["#ffffff","url(unsafe)"]},"B"],"correct":1})
+        ]{
+            db.execute("UPDATE qwiz_round_stand.rooms SET question=$2 WHERE id=$1::text::uuid",&[&room,&invalid]).unwrap();
+            assert_eq!(rpc_wire(addr,"qwiz_party_projection_read",None,&[],json!({"p_code":code})).0,409);
+            assert_eq!(rpc_wire(addr,"qwiz_submit_answer",Some(&tokens[0]),&[],json!({"p_room":room,
+              "p_payload":{"index":1,"expected_question_generation":generation,"expected_question_index":0}})).0,409);
+        }
+        db.execute("UPDATE qwiz_round_stand.rooms SET question=$2 WHERE id=$1::text::uuid",&[&room,&cases[0].0]).unwrap();
+        let fixture=json!({"rust":format!("http://{addr}"),"room":room,"code":code,
+          "player":tokens[0],"host":tokens[1],"cases":browser_cases});
+        let output=std::process::Command::new("node")
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/active-answer-native-rpc-e2e.mjs"))
+            .env_remove(URL).env("QWIZ_BROWSER_FIXTURE",fixture.to_string())
+            .output().unwrap();
+        assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+        println!("{}",String::from_utf8_lossy(&output.stdout));
+        let row=db.query_one("SELECT (SELECT count(*) FROM qwiz_round_stand.answers WHERE room=$1::text::uuid),
+          (SELECT coalesce(sum(points),0) FROM qwiz_round_stand.answers WHERE room=$1::text::uuid),
+          (SELECT coalesce(sum(score),0) FROM qwiz_round_stand.teams WHERE room=$1::text::uuid)",&[&room]).unwrap();
+        assert_eq!((row.get::<_,i64>(0),row.get::<_,i64>(1),row.get::<_,i64>(2)),(i64::from(count),expected_score,expected_score));
+        for (i,(_,answer,correct)) in cases.iter().enumerate(){
+            let row=db.query_one("SELECT response,correct,points FROM qwiz_round_stand.answers WHERE room=$1::text::uuid AND question_index=$2",&[&room,&(i as i32)]).unwrap();
+            assert_eq!(row.get::<_,Value>(0),*answer);
+            assert_eq!(row.get::<_,bool>(1),*correct);
+            assert_eq!(row.get::<_,i32>(2),if *correct{10}else{0});
+        }
+    }).await;
+    stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
+}

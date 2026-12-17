@@ -246,7 +246,7 @@ impl Ordinary {
     ) -> Result<Verdict, Error> {
         let kind = q["kind"].as_str().unwrap_or("single");
         let sol = &q["solution"];
-        if !q["flag_assembly"].is_null()&&crate::ordinary_clock::assembly_view(q,kind).is_none(){
+        if !crate::ordinary_clock::active_flag_shape(q)||!q["flag_assembly"].is_null()&&crate::ordinary_clock::assembly_view(q,kind).is_none(){
             return Err(Error::Legacy)
         }
         let count = || {
@@ -269,6 +269,7 @@ impl Ordinary {
                 } else {
                     Some(index(&q["correct"]).map_err(|_| Error::Legacy)?)
                 };
+                if correct.is_some_and(|i|i>=count().unwrap_or(0)){return Err(Error::Legacy)}
                 Ok(grade(
                     &Key::Choice {
                         count: count()?,
@@ -292,6 +293,7 @@ impl Ordinary {
                     .map(index)
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|_| Error::Legacy)?;
+                if wanted.is_empty()||wanted.iter().any(|&i|i>=count().unwrap_or(0)){return Err(Error::Legacy)}
                 Ok(grade(
                     &Key::Multi {
                         count: count()?,
@@ -366,29 +368,41 @@ impl Ordinary {
                 )?)
             }
             "number" | "estimate" => {
-                let target = Decimal::parse(sol["answer"].as_str().ok_or(Error::Legacy)?)
-                    .map_err(|_| Error::Legacy)?;
+                let target_text=sol["answer"].as_str().ok_or(Error::Legacy)?;
                 let t = &sol["tolerance"];
                 let tol = if t.is_null() || t == "" {
                     "0".to_owned()
                 } else {
-                    t.as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| t.to_string())
+                    if t.is_number(){crate::ordinary_clock::plain_json_decimal(t).map_err(|_|Error::Legacy)?}
+                    else{t.as_str().ok_or(Error::Legacy)?.to_owned()}
                 };
-                let tolerance = Decimal::parse(&tol).map_err(|_| Error::Legacy)?;
-                let actual = Decimal::parse(p["text"].as_str().ok_or(Error::Invalid)?)?;
-                Ok(grade(
-                    &Key::Numeric { target, tolerance },
-                    Answer::Numeric(actual),
-                    None,
-                )?)
+                let actual_text=p["text"].as_str().ok_or(Error::Invalid)?;
+                let actual=Decimal::parse(actual_text);
+                let target=Decimal::parse(target_text);
+                let tolerance=Decimal::parse(&tol);
+                if matches!(actual,Err(GradeError::InvalidNumber)){return Err(Error::Invalid)}
+                if matches!(target,Err(GradeError::InvalidNumber))||matches!(tolerance,Err(GradeError::InvalidNumber)){return Err(Error::Legacy)}
+                if let (Ok(actual),Ok(target),Ok(tolerance))=(actual,target,tolerance){
+                    return Ok(grade(&Key::Numeric{target,tolerance},Answer::Numeric(actual),None)?)
+                }
+                // The original API accepts long exact decimals. Use native
+                // PostgreSQL NUMERIC only for values outside the Rust fast
+                // fixed-point range, never a legacy RPC or floating point.
+                let correct:bool=tx.query_one("SELECT abs(replace($1::text,',','.')::numeric-replace($2::text,',','.')::numeric)<=greatest(0,least(1000000,replace($3::text,',','.')::numeric))",
+                    &[&actual_text,&target_text,&tol])?.get(0);
+                Ok(Verdict{correct,points:if correct{10}else{0},choice:0})
             }
             "hotspot" => {
-                let (x,y,radius)=crate::ordinary_clock::hotspot_key(q).ok_or(Error::Legacy)?;
-                let a=crate::ordinary_clock::json_decimal(&p["x"])?;
-                let b=crate::ordinary_clock::json_decimal(&p["y"])?;
-                Ok(grade(&Key::Hotspot{x,y,radius},Answer::Hotspot(a,b),None)?)
+                let [x,y,r]=crate::ordinary_clock::hotspot_values(q).ok_or(Error::Legacy)?;
+                let a=crate::ordinary_clock::coordinate(&p["x"],false).ok_or(Error::Invalid)?;
+                let b=crate::ordinary_clock::coordinate(&p["y"],false).ok_or(Error::Invalid)?;
+                if let (Ok(x),Ok(y),Ok(radius),Ok(a),Ok(b))=(Decimal::parse(&x),Decimal::parse(&y),Decimal::parse(&r),Decimal::parse(&a),Decimal::parse(&b)){
+                    return Ok(grade(&Key::Hotspot{x,y,radius},Answer::Hotspot(a,b),None)?)
+                }
+                // Exact NUMERIC multiplication on the exceptional long-decimal path.
+                let correct:bool=tx.query_one("SELECT dx*dx+dy*dy<=radius*radius FROM (SELECT $1::text::numeric-$3::text::numeric AS dx,$2::text::numeric-$4::text::numeric AS dy,$5::text::numeric AS radius) q",
+                    &[&a,&b,&x,&y,&r])?.get(0);
+                Ok(Verdict{correct,points:if correct{10}else{0},choice:0})
             }
             _ => Err(Error::Legacy),
         }
