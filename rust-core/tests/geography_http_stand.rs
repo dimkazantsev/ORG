@@ -1368,7 +1368,7 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                 .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/room-events-ws.mjs"))
                 .env_remove(URL).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
             let mut input=child.stdin.take().unwrap();
-            let fixture=json!({"ws":format!("ws://{addr}/stand/room-events/ws"),"room":room,"other":run_sid(stamp,9999),
+            let fixture=json!({"ws":format!("ws://{addr}/stand/room-events/ws"),"room":room,"code":code,"other":run_sid(stamp,9999),
                 "head":latest,"member":tokens[0],"host":tokens[3],"idle":tokens[2],"ticket":issued.2["ticket"]});
             writeln!(input,"{fixture}").unwrap();input.flush().unwrap();
             let mut output=BufReader::new(child.stdout.take().unwrap()).lines();
@@ -1428,6 +1428,14 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                         },
                         "projector_popup_pass"=>{
                             println!("room WebSocket projector popup: actual host-issued ticket, unrelated window denied, expiry renewal and reload without opener or storage passed");
+                        },
+                        "browser_burst"=>{
+                            db.query("SELECT qwiz_round_stand.emit_room_event($1::text::uuid,'ordinary') FROM generate_series(1,64)",&[&room]).unwrap();
+                        },
+                        "browser_budget_pass"=>{
+                            assert_eq!(request["events"],64);
+                            assert_eq!(request["reads"],json!({"host":1,"player":1,"projector":1}));
+                            println!("room WebSocket browser request budget: 64 events, two pages, exactly one real snapshot HTTP request per role (3 total)");
                         },
                         "browser_pass"=>{
                             println!("room WebSocket browser: real Chromium host/player/projector subscriptions, safe endpoint, legacy fallback, reconnect and cleanup passed");
