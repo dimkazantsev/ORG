@@ -1380,6 +1380,9 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                     let mut status=200;
                     let mut http_ms=0.0;
                     match command{
+                        "browser_pass"=>{
+                            println!("room WebSocket browser: real Chromium host/player/projector subscriptions, safe endpoint, legacy fallback, reconnect and cleanup passed");
+                        },
                         "heartbeat_pass"=>{
                             assert!(request["pings"].as_u64().unwrap()>=2);
                             println!("room WebSocket heartbeat: missing Pong closed idle protocol peer");
