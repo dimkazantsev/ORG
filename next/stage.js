@@ -775,6 +775,28 @@ window.QwizStage=(()=>{
  const jsCountdownMs=(end,now,offset)=>Math.max(0,end-now-offset);
  const jsCountdownSeconds=(end,now,offset)=>Math.max(0,Math.ceil((end-now-offset)/1000));
  let countdownMs=jsCountdownMs,countdownSeconds=jsCountdownSeconds;
+ let rankKernel=null;
+ function configureRankProgress(module){
+  rankKernel=null;
+  try{
+   if(!(module instanceof WebAssembly.Module))return false;
+   const w=new WebAssembly.Instance(module,{}).exports;
+   if(typeof w.qwiz_rank_percentages!=='function'||typeof w.qwiz_frame_ptr!=='function'||!(w.memory instanceof WebAssembly.Memory))return false;
+   rankKernel={w,ptr:w.qwiz_frame_ptr(),view:null};return true;
+  }catch{return false;}
+ }
+ function rankPercentages(points){
+  if(rankKernel&&points.length<=15){
+   const k=rankKernel;
+   try{
+    if(!k.view||k.view.buffer!==k.w.memory.buffer)k.view=new Float64Array(k.w.memory.buffer,k.ptr,15);
+    k.view.set(points,0);
+    if(k.w.qwiz_rank_percentages(points.length)===1)return Array.from(k.view.subarray(0,points.length));
+   }catch{rankKernel=null;}
+  }
+  const max=Math.max(1,...points);
+  return points.map(p=>Math.max(0,100*p/max));
+ }
  function configureCountdown(module){
   countdownMs=jsCountdownMs;countdownSeconds=jsCountdownSeconds;
   try{
@@ -1067,5 +1089,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{miniGameRules,miniRulesMarkup,miniRulesList,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,roundTopicCover,roundPresentation,teamTile,teams,matrixCols,teamMatrix,rankingList,explicitRank,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,remainingSeconds,configureCountdown,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{miniGameRules,miniRulesMarkup,miniRulesList,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,roundTopicCover,roundPresentation,teamTile,teams,matrixCols,teamMatrix,rankingList,explicitRank,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,remainingSeconds,configureCountdown,rankPercentages,configureRankProgress,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();

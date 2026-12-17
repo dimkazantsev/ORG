@@ -68,11 +68,12 @@ window.QwizArcade=(()=>{
    }).join('');
    return '<div class="captain-team-list" aria-label="Прогресс команд">'+(rows||'<p class="captain-empty">Ожидаем данные команд</p>')+'</div>';
   }
-  const teams=v?.teams||[],max=Math.max(1,...teams.map(t=>Number(t.points)||0));
+  const teams=v?.teams||[],points=teams.map(t=>Number(t.points)||0);
+  const percentages=globalThis.QwizStage?.rankPercentages?.(points)??(()=>{const max=Math.max(1,...points);return points.map(p=>Math.max(0,100*p/max));})();
   return teams.map((t,i)=>{const d=(v.extra?.players||[]).find(p=>p.team_id===t.id);
    const score=v.mode==='sequence_memory'?Number(t.points||0).toFixed(1).replace(/\.0$/,'')+' / 10':v.mode==='captain'?(d?.completed_ms!=null?Math.ceil(d.completed_ms/1000)+' сек.':(d?.pairs||0)+'/6 пар'):
     v.mode==='rocket'?(d?.cleared||0)+' препятствий':v.mode==='tug'?(Number(t.points)!==Number(t.taps)?Number(t.points||0).toLocaleString('ru-RU')+' на игрока · ':'')+Number(t.taps||0).toLocaleString('ru-RU')+' тапов':Math.round(Number(t.points)||0).toLocaleString('ru-RU');
-   return '<div class="arcade-rank"><span class="arcade-rank-name" title="'+escape(t.name)+'">'+escape(t.name)+'</span><div class="arcade-rank-track"><div class="arcade-rank-fill" style="--arcade-value:'+Math.max(0,100*(Number(t.points)||0)/max).toFixed(2)+'%;--arcade-team-color:'+COLORS[i%COLORS.length]+'"></div></div><span class="arcade-rank-score">'+score+'</span></div>';}).join('');
+   return '<div class="arcade-rank"><span class="arcade-rank-name" title="'+escape(t.name)+'">'+escape(t.name)+'</span><div class="arcade-rank-track"><div class="arcade-rank-fill" style="--arcade-value:'+percentages[i].toFixed(2)+'%;--arcade-team-color:'+COLORS[i%COLORS.length]+'"></div></div><span class="arcade-rank-score">'+score+'</span></div>';}).join('');
  }
  function rootMarkup(mode,kind='player'){const m=META[mode];return '<div class="arcade-shell arcade-'+kind+(kind==='screen'?' arcade-projection':'')+'" data-arcade-root="'+mode+'">'+
   '<div class="arcade-head"><div><span class="arcade-kicker">КВИЗ-ПРИЗ · КОМАНДНОЕ ИСПЫТАНИЕ</span><h2>'+escape(m.title)+'</h2></div><span class="arcade-countdown" data-arcade-clock>—</span></div>'+

@@ -4,6 +4,31 @@ use std::collections::{HashMap, HashSet};
 
 pub const FRAME_MS: u32 = 200;
 
+// Display-only rank bars. Scores and ordering remain server-owned.
+// Input is the existing JS-normalized points array (Number(points) || 0).
+pub fn rank_percentages(points:&mut [f64]){
+    let max=points.iter().copied().fold(1.0_f64,|a,b|if a.is_nan()||b.is_nan(){f64::NAN}else{a.max(b)});
+    for p in points{
+        let value=100.0 * *p / max;
+        *p=if value.is_nan(){f64::NAN}else{value.max(0.0)+0.0};
+    }
+}
+#[cfg(test)]
+mod rank_display_tests {
+    use super::*;
+    #[test]
+    fn rank_bars_keep_server_order_and_clamp_negative_points(){
+        let mut values=[-2.0,0.0,2.5,5.0,1.0,5.0];
+        rank_percentages(&mut values);
+        assert_eq!(values,[0.0,0.0,50.0,100.0,20.0,100.0]);
+        let mut fractional=[0.5,0.25];rank_percentages(&mut fractional);
+        assert_eq!(fractional,[50.0,25.0]);
+        let mut inf=[f64::INFINITY,3.0];rank_percentages(&mut inf);
+        assert!(inf[0].is_nan());assert_eq!(inf[1],0.0);
+        rank_percentages(&mut []);
+    }
+}
+
 // Public display arithmetic only: never authorizes an answer or transition.
 // Match JS Math.max(0, end - now - offset), including NaN and positive zero.
 pub fn countdown_ms(end:f64, now:f64, offset:f64)->f64 {

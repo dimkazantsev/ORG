@@ -299,3 +299,37 @@ for(let i=0;i<4;i++){countdownBench(false);countdownBench(true);}
 const countdownRuns=[];
 for(let i=0;i<7;i++){const x=countdownBench(i%2===0),y=countdownBench(i%2!==0);assert.equal(x.checksum,y.checksum);countdownRuns.push(i%2===0?{wasm:x.ms,js:y.ms}:{js:x.ms,wasm:y.ms});}
 console.log(JSON.stringify({publicCountdown:'passed',countdownCases,countdownRuns,jsMedianMs:median(countdownRuns.map(r=>r.js)),wasmMedianMs:median(countdownRuns.map(r=>r.wasm))}));
+
+ // Public rank bars: one bounded WASM call, no answers or authority.
+const rankEdges=[-Infinity,-100,-0,0,.01,.5,1,10,100,Infinity];
+let rankCases=0;
+function expectedRanks(points){const max=Math.max(1,...points);return points.map(p=>Math.max(0,100*p/max));}
+function nativeRanks(points){
+ const buf=new Float64Array(w.memory.buffer,w.qwiz_frame_ptr(),15);
+ buf.set(points);assert.equal(w.qwiz_rank_percentages(points.length),1);
+ return Array.from(buf.subarray(0,points.length));
+}
+for(const a of rankEdges)for(const b of rankEdges)for(const c of rankEdges){
+ const points=[a,b,c];assert.deepEqual(nativeRanks(points),expectedRanks(points));rankCases++;
+}
+for(let i=0;i<2000;i++){
+ const points=Array.from({length:i%16},()=>Math.round((random()-.25)*10000)/10);
+ assert.deepEqual(nativeRanks(points),expectedRanks(points));rankCases++;
+}
+assert.equal(w.qwiz_rank_percentages(16),0);
+const rankInputs=Array.from({length:10000},()=>Array.from({length:15},()=>Math.round(random()*1000)/10));
+const rankView=new Float64Array(w.memory.buffer,w.qwiz_frame_ptr(),15);
+function rankBench(native){
+ const start=performance.now();let checksum=0;
+ for(const points of rankInputs){
+  let result;
+  if(native){rankView.set(points);w.qwiz_rank_percentages(points.length);result=Array.from(rankView);}
+  else result=expectedRanks(points);
+  for(const p of result)checksum+=p;
+ }
+ return {ms:performance.now()-start,checksum};
+}
+for(let i=0;i<4;i++){rankBench(false);rankBench(true);}
+const rankRuns=[];
+for(let i=0;i<7;i++){const a=rankBench(i%2===0),b=rankBench(i%2!==0);assert.equal(a.checksum,b.checksum);rankRuns.push(i%2===0?{wasm:a.ms,js:b.ms}:{js:a.ms,wasm:b.ms});}
+console.log(JSON.stringify({publicRank:'passed',rankCases,rankRuns,jsMedianMs:median(rankRuns.map(r=>r.js)),wasmMedianMs:median(rankRuns.map(r=>r.wasm))}));

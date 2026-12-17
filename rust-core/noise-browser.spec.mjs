@@ -236,3 +236,31 @@ test('Ordinary countdown native opt-in preserves display, cinema and invalid-dat
  expect(result.native).toEqual(result.legacy);expect(result.fallback).toEqual(result.legacy);
  console.log(JSON.stringify({publicCountdownBrowser:'passed',cases:result.native.length}));
 });
+
+test('Trusted startup enables only explicitly requested public WASM kernels',async({page})=>{
+ const bytes=await readFile(new URL('./target/wasm32-unknown-unknown/release/qwiz_core.wasm',import.meta.url));
+ const digest=await import('node:crypto').then(({createHash})=>createHash('sha256').update(bytes).digest('hex'));
+ let requests=0;
+ await page.route('**/next/rust-public-fixture.html',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8">'}));
+ await page.route('**/next/qwiz_core.wasm',r=>{requests++;return r.fulfill({contentType:'application/wasm',body:bytes});});
+ await page.goto(origin+'/next/rust-public-fixture.html');
+ await page.addScriptTag({url:origin+'/next/stage.js'});
+ await page.evaluate(digest=>{
+  const stage=QwizStage;window.publicCalls={clock:0,rank:0};
+  window.QwizStage={...stage,configureCountdown(module){const ok=stage.configureCountdown(module);if(ok)publicCalls.clock++;return ok;},configureRankProgress(module){const ok=stage.configureRankProgress(module);if(ok)publicCalls.rank++;return ok;}};
+  window.QwizRustClient={enabled:true,clockEnabled:true,rankEnabled:true,noiseSha256:digest};
+ },digest);
+ await page.addScriptTag({url:origin+'/next/noise-round.js'});
+ await expect.poll(()=>page.evaluate(()=>publicCalls)).toEqual({clock:1,rank:1});
+ expect(requests).toBe(1);
+ const result=await page.evaluate(()=>{
+  const points=[-3,0,.5,2,5,5],native=QwizStage.rankPercentages(points);
+  const large=QwizStage.rankPercentages(Array.from({length:16},(_,i)=>i));
+  const remaining=QwizStage.remainingSeconds('2026-12-17T00:00:10Z',0,Date.parse('2026-12-17T00:00:00Z'));
+  QwizStage.configureRankProgress(null);QwizStage.configureCountdown(null);
+  return {native,js:QwizStage.rankPercentages(points),large,remaining};
+ });
+ expect(result.native).toEqual([0,0,10,40,100,100]);expect(result.js).toEqual(result.native);
+ expect(result.large).toEqual(Array.from({length:16},(_,i)=>100*i/15));expect(result.remaining).toBe(10);
+ console.log(JSON.stringify({publicStartup:'passed',requests,cases:22}));
+});

@@ -152,3 +152,12 @@ pub extern "C" fn qwiz_countdown_ms(end:f64,now:f64,offset:f64)->f64{
 pub extern "C" fn qwiz_countdown_seconds(end:f64,now:f64,offset:f64)->f64{
     crate::countdown_seconds(end,now,offset)
 }
+
+ // One bounded in-place call per visible leaderboard rather than one
+ // JS/WASM crossing per team. Only public scores enter linear memory.
+#[no_mangle]
+pub extern "C" fn qwiz_rank_percentages(count:usize)->u32{
+    if count>15{return 0}
+    FRAME.with(|f|crate::rank_percentages(&mut f.borrow_mut()[..count]));
+    1
+}
