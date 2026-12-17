@@ -1702,9 +1702,9 @@ function refreshHostDeadline(s){
 }
 function subscribeRoom(code){if(state.channel?.topic==='realtime:org-next-'+code)return;const generation=state.roomChannelGeneration=(state.roomChannelGeneration||0)+1;
  const current=()=>state.roomCode===code&&state.roomChannelGeneration===generation;
- if(state.channel){state.db.removeChannel(state.channel);state.channel=null}
+ if(state.channel){(globalThis.QwizRoomEvents?QwizRoomEvents.remove(state.db,state.channel):state.db.removeChannel(state.channel));state.channel=null}
  if(roomEventTimer){clearTimeout(roomEventTimer);roomEventTimer=null;}
- state.channel=state.db.channel('org-next-'+code,{config:{broadcast:{ack:false}}})
+ state.channel=(globalThis.QwizRoomEvents?.channel(state.db,code,state.room?.room_id,'host')??state.db.channel('org-next-'+code,{config:{broadcast:{ack:false}}}))
  .on('broadcast',{event:'phase'},()=>{if(current())scheduleRoomRefresh()})
  .on('broadcast',{event:'team'},()=>{if(current())scheduleRoomRefresh()})
  .subscribe(status=>{
@@ -1733,7 +1733,7 @@ function showRoomDirectory({deliberate=false}={}){
  state.roomChannelGeneration=(state.roomChannelGeneration||0)+1;
  state.hostSnapshotController?.abort();
  state.roomCode=null;state.room=null;state.hostRoomError=null;state.deadlineReadKey=null;state.hostRoomVerifiedAt=null;
- if(state.channel)state.db?.removeChannel?.(state.channel);
+ if(state.channel)(globalThis.QwizRoomEvents?QwizRoomEvents.remove(state.db,state.channel):state.db?.removeChannel?.(state.channel));
  state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
  window.QwizArcade?.stop('host');window.QwizNoiseRound?.stop('host');
  try{sessionStorage.removeItem('qwiz-host-room')}catch{}
@@ -1751,7 +1751,7 @@ async function openHostRoom(code){
  if(state.roomCode===code&&state.room)return state.room;
  if(state.roomCode!==code){
   state.roomChannelGeneration=(state.roomChannelGeneration||0)+1;state.hostRoomVerifiedAt=null;state.deadlineReadKey=null;state.hostSnapshotController?.abort();
-  if(state.channel)state.db.removeChannel(state.channel);
+  if(state.channel)(globalThis.QwizRoomEvents?QwizRoomEvents.remove(state.db,state.channel):state.db.removeChannel(state.channel));
   state.channel=null;clearTimeout(roomEventTimer);roomEventTimer=null;
   if($('hostRanksDialog').open)$('hostRanksDialog').close();
   $('hostRankSearch').value='';
