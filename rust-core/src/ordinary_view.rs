@@ -89,12 +89,13 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        r.countdown_seconds,
        (SELECT rr.public_metrics FROM qwiz_round_stand.ordinary_round_results rr
           WHERE rr.room=r.id AND r.question->'round_index'=to_jsonb(rr.card)),
-       (SELECT jsonb_build_object('type',CASE WHEN a.kind='secret' AND s.stage='intro' THEN 'card_intro' WHEN a.kind='secret' THEN 'round' ELSE a.kind END,'title',c.title,'icon',c.icon,
-          'settings',CASE WHEN a.kind='secret' AND s.stage='intro' THEN jsonb_build_object('queued_kind','round','queued_settings',jsonb_build_object('arcade_mode','sequence_memory'),'queued_icon',c.icon,'lead_seconds',10) WHEN a.kind='secret' THEN jsonb_build_object('arcade_mode','sequence_memory','arcade_seconds',sc.answer_seconds,'stats_seconds',7) ELSE '{}'::jsonb END,'sound',c.sound)
+       (SELECT jsonb_build_object('type',CASE WHEN a.kind='secret' AND s.stage='intro' THEN 'card_intro' WHEN a.kind IN ('secret','blitz') THEN 'round' ELSE a.kind END,'title',c.title,'icon',c.icon,
+          'settings',CASE WHEN a.kind='secret' AND s.stage='intro' THEN jsonb_build_object('queued_kind','round','queued_settings',jsonb_build_object('arcade_mode','sequence_memory'),'queued_icon',c.icon,'lead_seconds',10) WHEN a.kind='secret' THEN jsonb_build_object('arcade_mode','sequence_memory','arcade_seconds',sc.answer_seconds,'stats_seconds',7) WHEN a.kind='blitz' THEN jsonb_build_object('arcade_mode','blitz','arcade_seconds',b.duration_seconds,'stats_seconds',7) ELSE '{}'::jsonb END,'sound',c.sound)
         FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.ordinary_cards c
           ON (c.room,c.card,c.kind)=(a.room,a.card,a.kind)
         LEFT JOIN qwiz_round_stand.secret_runs s ON (s.room,s.card)=(a.room,a.card)
-        LEFT JOIN qwiz_round_stand.secret_config sc ON (sc.room,sc.card)=(a.room,a.card) WHERE a.room=r.id),
+        LEFT JOIN qwiz_round_stand.secret_config sc ON (sc.room,sc.card)=(a.room,a.card)
+        LEFT JOIN qwiz_round_stand.blitz_runs b ON (b.room,b.card,b.generation)=(a.room,a.card,r.generation) WHERE a.room=r.id),
        EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.secret_runs s USING(room,card) WHERE a.room=r.id AND s.stage='settled'),r.penalty_remaining
 FROM scope r CROSS JOIN team_rows
 "#;

@@ -327,3 +327,6 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_decisions(
  PRIMARY KEY(room,card,team),
  FOREIGN KEY(room,card,captain,team) REFERENCES qwiz_round_stand.blitz_members(room,card,player,team)
 );
+
+ALTER TABLE qwiz_round_stand.blitz_runs ADD COLUMN IF NOT EXISTS media_url text NOT NULL DEFAULT '';
+ALTER TABLE qwiz_round_stand.blitz_runs ADD COLUMN IF NOT EXISTS explanation text;
