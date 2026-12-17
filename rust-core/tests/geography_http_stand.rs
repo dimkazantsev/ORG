@@ -2908,10 +2908,16 @@ async fn ordinary_geography_roundtrip_uses_one_timeline(){
 async fn ordinary_geography_multiple_visits_keep_scores_and_generations_separate(){
     roulette_prepared(false,false,false,Some("geography_multi")).await;
 }
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn ordinary_geography_host_next_while_paused_settles_last_task_once(){
+    roulette_prepared(false,false,false,Some("geography_manual")).await;
+}
 async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<&'static str>){
     use qwiz_core::ordinary_clock::{Step,Worker};
     let multiple=noise==Some("geography_multi");
-    let unified=multiple||noise==Some("geography_auto");
+    let manual_geo=noise==Some("geography_manual");
+    let unified=multiple||manual_geo||noise==Some("geography_auto");
     let geography=unified||noise==Some("geography");
     let empty_roster=noise.is_some_and(|m|m=="empty"||m.ends_with("_empty"));
     let native=noise.and_then(|m|match m.split('_').next(){Some(k @ ("secret"|"blitz"|"captain"))=>Some(k),_=>None});
@@ -3166,12 +3172,26 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert!(!resumed.get::<_,bool>(4)&&!resumed.get::<_,bool>(5));
                 assert_eq!(geo(1).2["paused"],false);
                 println!("linked geography pause: frozen player clock, stale revision, denied award and exact resumed deadline passed");
-                for n in 0..2{
+                for n in 0..if manual_geo{1}else{2}{
                     let snap=geo(1);
                     let id=format!("{:032x}",700+n);
                     let answer=rpc_wire(addr,"qwiz_geo_play",Some(&tokens[1]),&[("If-Match",read_etag(&snap.1)),("Idempotency-Key",&id)],json!({"p_room":room,"p_answer":"r_a"}));
                     assert_eq!(answer.0,200,"{}",answer.2);
                     assert_eq!(answer.2["last_award"],10);
+                }
+                if manual_geo{
+                    assert_eq!(control("pause",ordinary(3)["control_revision"].clone()).0,200);
+                    let rev=ordinary(3)["control_revision"].clone();
+                    assert_eq!(control("next",rev.clone()).0,200);
+                    assert_eq!(control("next",rev).0,409);
+                    assert_eq!(ordinary(3)["activity"]["type"],"round_stats");
+                    assert_eq!(ordinary(3)["paused"],false);
+                    let state=db.query_one("SELECT t.stage,t.paused_at_us,g.paused,g.accepting,n.current_index,n.score,n.correct FROM qwiz_round_stand.geography_timeline t JOIN qwiz_geo_stand.rooms g ON g.id=t.geo_room JOIN qwiz_geo_stand.runs n ON (n.room,n.card,n.generation)=(g.id,g.card,g.generation) WHERE t.room=$1::text::uuid AND t.card=2",&[&room]).unwrap();
+                    assert_eq!(state.get::<_,String>(0),"stats");
+                    assert!(state.get::<_,Option<i64>>(1).is_none());
+                    assert!(!state.get::<_,bool>(2)&&!state.get::<_,bool>(3));
+                    assert_eq!((state.get::<_,i32>(4),state.get::<_,i32>(5),state.get::<_,i32>(6)),(2,10,1));
+                    println!("linked geography manual Next: paused last task skipped, one settlement, stale control denied");
                 }
                 let started=Instant::now();
                 loop{
@@ -3184,12 +3204,12 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert_eq!(projector().2,json!({"active":false}));
                 assert_eq!(ordinary(3)["activity"]["type"],"round_stats");
                 assert_eq!(ordinary(3)["round_results"]["players"].as_array().unwrap().len(),1);
-                assert_eq!(ordinary(3)["round_results"]["players"][0]["score"],20);
+                assert_eq!(ordinary(3)["round_results"]["players"][0]["score"],if manual_geo{10}else{20});
                 assert_eq!(control("pause",ordinary(3)["control_revision"].clone()).0,200);
                 assert_eq!(ordinary(3)["paused"],true);
                 assert_eq!(control("resume",ordinary(3)["control_revision"].clone()).0,200);
                 assert_eq!(ordinary(3)["paused"],false);
-                assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),vec![40,30]);
+                assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),if manual_geo{vec![30,30]}else{vec![40,30]});
                 if multiple {
                     assert_eq!(next().0,200);
                     assert_eq!(ordinary(3)["activity"]["type"],"card_intro");
@@ -3232,7 +3252,7 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert_eq!(ordinary(2)["roulette_skip"],false);
                 assert_eq!(next().0,200);
                 assert_eq!(ordinary(0)["phase"],"question");
-                assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),if multiple{vec![40,40]}else{vec![40,30]});
+                assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),if multiple{vec![40,40]}else if manual_geo{vec![30,30]}else{vec![40,30]});
                 println!("ordinary geography roundtrip: roulette exclusions, missing deck rollback, scope, early timer settlement and return passed");
                 return
             }
