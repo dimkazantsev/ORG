@@ -620,13 +620,29 @@ CREATE INDEX IF NOT EXISTS noise_results_team ON qwiz_round_stand.noise_results(
 CREATE INDEX IF NOT EXISTS noise_members_team ON qwiz_round_stand.noise_members(attempt,team);
 -- Shared batched aggregate. No correlated rescan per team; one row per
 -- frozen team in its initial order. Raw counts never leave private server.
-CREATE OR REPLACE FUNCTION qwiz_round_stand.noise_totals(p_attempt uuid)
+CREATE OR REPLACE FUNCTION qwiz_round_stand.noise_totals_reference(p_attempt uuid)
 RETURNS TABLE(id text,name text,slot int,members bigint,valid bigint,quiet_sum bigint)
 LANGUAGE sql STABLE SET search_path='' AS $fixture$
  WITH members AS (
   SELECT m.team,count(*) n FROM qwiz_round_stand.noise_members m WHERE m.attempt=p_attempt GROUP BY m.team
  ), results AS (
   SELECT z.team,count(*) n,sum(z.quiet)::bigint quiet FROM qwiz_round_stand.noise_results z WHERE z.attempt=p_attempt GROUP BY z.team
+ )
+ SELECT d.public_id::text,d.name,t.slot,coalesce(m.n,0),coalesce(z.n,0),coalesce(z.quiet,0)
+ FROM qwiz_round_stand.noise_attempts a JOIN qwiz_round_stand.noise_teams t ON t.attempt=a.id
+ JOIN qwiz_round_stand.team_display d ON (d.room,d.id)=(a.room,t.team)
+ LEFT JOIN members m ON m.team=t.team LEFT JOIN results z ON z.team=t.team
+ WHERE a.id=p_attempt ORDER BY t.slot
+$fixture$;
+
+-- All relations and aggregates qualified; no per-call SET prevents SQL table-function inlining.
+CREATE OR REPLACE FUNCTION qwiz_round_stand.noise_totals(p_attempt uuid)
+RETURNS TABLE(id text,name text,slot int,members bigint,valid bigint,quiet_sum bigint)
+LANGUAGE sql STABLE SECURITY INVOKER AS $fixture$
+ WITH members AS (
+  SELECT m.team,pg_catalog.count(*) n FROM qwiz_round_stand.noise_members m WHERE m.attempt=p_attempt GROUP BY m.team
+ ), results AS (
+  SELECT z.team,pg_catalog.count(*) n,pg_catalog.sum(z.quiet)::bigint quiet FROM qwiz_round_stand.noise_results z WHERE z.attempt=p_attempt GROUP BY z.team
  )
  SELECT d.public_id::text,d.name,t.slot,coalesce(m.n,0),coalesce(z.n,0),coalesce(z.quiet,0)
  FROM qwiz_round_stand.noise_attempts a JOIN qwiz_round_stand.noise_teams t ON t.attempt=a.id

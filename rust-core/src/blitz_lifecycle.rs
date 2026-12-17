@@ -125,7 +125,9 @@ impl Lifecycle{
   if !self.admit(tx,room,card)?{return Ok(Some(Step::Parked))}
   let Some(row)=tx.query_opt(&self.open,&[&room,&card,&now])? else{return Ok(Some(Step::Parked))};
   let duration:i32=row.get(0);
-  if tx.execute(&self.members,&[&room,&card])?==0{return Err(Error::LegacyDeck)}
+  // Roulette can exclude every member of this card. Keep an empty
+  // roster and settle zero scores normally rather than deadlocking the room.
+  tx.execute(&self.members,&[&room,&card])?;
   let end=now.checked_add(i64::from(duration)*1_000_000).ok_or(Error::InvalidInput)?;
   tx.execute(&self.deadline,&[&room,&end])?;
   Ok(Some(Step::Activity))

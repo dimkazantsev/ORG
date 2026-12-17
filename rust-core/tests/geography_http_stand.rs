@@ -3181,12 +3181,15 @@ async fn noise_hundred_clients_burst_and_aggregate_benchmark(){
             WHERE a.id=$1::text::uuid GROUP BY d.public_id,d.name,t.slot,t.attempt,t.team ORDER BY t.slot
         "#).unwrap();
         let new=db.prepare("SELECT * FROM qwiz_round_stand.noise_totals($1::text::uuid) ORDER BY slot").unwrap();
-        let mut times:[Vec<u128>;2]=Default::default();
+        let reference=db.prepare("SELECT * FROM qwiz_round_stand.noise_totals_reference($1::text::uuid) ORDER BY slot").unwrap();
+        let plan=db.query("EXPLAIN (ANALYZE,BUFFERS) SELECT * FROM qwiz_round_stand.noise_totals($1::text::uuid) ORDER BY slot",&[&attempt]).unwrap();
+        println!("NOISE_AGG_PLAN {}",plan.iter().map(|r|r.get::<_,String>(0)).collect::<Vec<_>>().join(" | "));
+        let mut times:[Vec<u128>;3]=Default::default();
         for i in 0..110{
             let mut observed=Vec::new();
-            for j in [i%2,1-i%2]{
+            for j in [i%3,(i+1)%3,(i+2)%3]{
                 let at=Instant::now();
-                let rows=db.query(if j==0{&old}else{&new},&[&attempt]).unwrap();
+                let rows=db.query(match j{0=>&old,1=>&new,_=>&reference},&[&attempt]).unwrap();
                 let us=at.elapsed().as_micros();
                 let normalized:Vec<_>=rows.iter().map(|r|(r.get::<_,String>(0),r.get::<_,String>(1),r.get::<_,i32>(2),r.get::<_,i64>(3),r.get::<_,i64>(4),r.get::<_,i64>(5))).collect();
                 assert_eq!(normalized.len(),10);
@@ -3194,10 +3197,10 @@ async fn noise_hundred_clients_burst_and_aggregate_benchmark(){
                 observed.push(normalized);
                 if i>=10{times[j].push(us);}
             }
-            assert_eq!(observed[0],observed[1]);
+            assert_eq!(observed[0],observed[1]);assert_eq!(observed[1],observed[2]);
         }
         for t in &mut times{t.sort_unstable();}
-        println!("NOISE_AGG_COMPARE samples=100 members=100 teams=10 old_p50_us={} old_p95_us={} new_p50_us={} new_p95_us={}",times[0][49],times[0][94],times[1][49],times[1][94]);
+        println!("NOISE_AGG_COMPARE samples=100 members=100 teams=10 old_p50_us={} old_p95_us={} new_p50_us={} new_p95_us={} previous_batched_p50_us={} previous_batched_p95_us={}",times[0][49],times[0][94],times[1][49],times[1][94],times[2][49],times[2][94]);
         db.execute("UPDATE qwiz_round_stand.noise_attempts SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-31000000 WHERE id=$1::text::uuid",&[&attempt]).unwrap();
         let (status,_,result)=rpc_wire(addr,"qwiz_noise_snapshot",None,&[],json!({"p_code":code}));
         assert_eq!(status,200);

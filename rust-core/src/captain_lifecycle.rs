@@ -128,7 +128,9 @@ UPDATE qwiz_round_stand.captain_runs b SET round_results=jsonb_build_object(
   }
   if !self.admit(tx,room,card)?{return Ok(Some(Step::Parked))}
   let Some(row)=tx.query_opt(&self.open,&[&room,&card,&now])? else{return Ok(Some(Step::Parked))};
-  if tx.execute(&self.members,&[&room,&card])?==0||tx.execute(&self.boards,&[&room,&card])?==0{return Err(Error::LegacyDeck)}
+  let members=tx.execute(&self.members,&[&room,&card])?;
+  let boards=tx.execute(&self.boards,&[&room,&card])?;
+  if members>0&&boards==0{return Err(Error::LegacyDeck)}
   let end=now.checked_add(i64::from(row.get::<_,i32>(0))*1_000_000).ok_or(Error::InvalidInput)?;
   tx.execute(&self.deadline,&[&room,&end])?;
   Ok(Some(Step::Activity))

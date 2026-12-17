@@ -32,8 +32,19 @@ scope AS MATERIALIZED(
  LEFT JOIN qwiz_round_stand.access z ON z.room=r.id AND z.user_id=s.user_id
  WHERE d.code=$1 AND r.phase='intermission'
  AND (($5::bool AND d.show_projector) OR (NOT $5 AND s.id IS NOT NULL AND (z.player IS NOT NULL OR (s.user_id=d.owner_id AND h.user_id IS NOT NULL))))
+), slots AS MATERIALIZED(
+ SELECT s.id,t.slot,d.public_id::text id_text,d.name
+ FROM scope s JOIN qwiz_round_stand.noise_teams t ON t.attempt=s.id
+ JOIN qwiz_round_stand.team_display d ON (d.room,d.id)=(s.room,t.team)
+), ready AS MATERIALIZED(
+ SELECT s.id FROM scope s WHERE s.rating IS NULL
+ AND s.now_us>s.started_us+(25+s.seconds::bigint*CASE WHEN s.mode='hall' THEN (SELECT count(*) FROM slots) ELSE 1 END
+ +CASE WHEN s.mode='hall' THEN greatest(0,(SELECT count(*) FROM slots)-1)*2 ELSE 0 END)*1000000
 ), roster AS(
- SELECT t.* FROM scope s CROSS JOIN LATERAL qwiz_round_stand.noise_totals(s.id) t
+ SELECT t.* FROM ready s CROSS JOIN LATERAL qwiz_round_stand.noise_totals(s.id) t
+ UNION ALL
+ SELECT l.id_text,l.name,l.slot,0::bigint,0::bigint,0::bigint FROM slots l
+ WHERE NOT EXISTS(SELECT FROM ready)
 )
 SELECT s.id::text,s.mode,s.seconds,s.started_us,s.now_us,s.paused,s.cancelled,to_jsonb(s.at),
  to_jsonb(to_timestamp(s.started_us::double precision/1000000)),
