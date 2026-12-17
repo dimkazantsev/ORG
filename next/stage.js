@@ -775,7 +775,33 @@ window.QwizStage=(()=>{
  const jsCountdownMs=(end,now,offset)=>Math.max(0,end-now-offset);
  const jsCountdownSeconds=(end,now,offset)=>Math.max(0,Math.ceil((end-now-offset)/1000));
  let countdownMs=jsCountdownMs,countdownSeconds=jsCountdownSeconds;
- let rankKernel=null;
+ let rankKernel=null,roomKernel=null;
+ function configureRoomReconciliation(module){
+  roomKernel=null;
+  try{
+   if(!(module instanceof WebAssembly.Module))return false;
+   const w=new WebAssembly.Instance(module,{}).exports;
+   if(typeof w.qwiz_room_reconcile_flags!=='function')return false;
+   roomKernel=w.qwiz_room_reconcile_flags;return true;
+  }catch{return false;}
+ }
+ // Return undefined to keep the original fast JS path when not opted in.
+ // Never pass IDs, tokens, answer contents or mutable claims into WASM.
+ function roomReconcileFlags(previous,next,ack,generation){
+  if(!roomKernel)return undefined;
+  try{
+   const sameRoom=Boolean(previous&&next&&next.room_id===previous.room_id);
+   const sameIndex=sameRoom&&next.index===previous.index;
+   const code=r=>r?.phase==='question'?1:r?.phase==='countdown'?2:0;
+   const oldPhase=code(previous),newPhase=code(next);
+   const changed=sameIndex&&oldPhase===1&&newPhase===1&&generation(next)!==generation(previous);
+   const ackMatches=Boolean(ack&&next&&next.room_id===ack.room_id&&next.index===ack.index);
+   const flags=roomKernel(sameRoom,sameIndex,changed,oldPhase,newPhase,
+    sameRoom?Number(previous.index):NaN,sameRoom?Number(next.index):NaN,ackMatches);
+   if(Number.isInteger(flags)&&flags>=0&&flags<=7)return flags;
+  }catch{roomKernel=null;}
+  return undefined;
+ }
  function configureRankProgress(module){
   rankKernel=null;
   try{
@@ -1089,5 +1115,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{miniGameRules,miniRulesMarkup,miniRulesList,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,roundTopicCover,roundPresentation,teamTile,teams,matrixCols,teamMatrix,rankingList,explicitRank,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,remainingSeconds,configureCountdown,rankPercentages,configureRankProgress,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{miniGameRules,miniRulesMarkup,miniRulesList,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,roundTopicCover,roundPresentation,teamTile,teams,matrixCols,teamMatrix,rankingList,explicitRank,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,remainingSeconds,configureCountdown,rankPercentages,configureRankProgress,roomReconcileFlags,configureRoomReconciliation,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();

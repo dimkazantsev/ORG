@@ -398,3 +398,58 @@ test('Secret Code trusted native decision preserves stale symbol, submission and
  expect(native.fresh.panel).toContain('data-secret-submit');expect(native.submissions).toBe(1);
  console.log(JSON.stringify({publicSecretBrowser:'passed',requests,submissions:native.submissions}));
 });
+
+test('Native room reconciliation keeps actual player answer ownership across generation changes',async({page})=>{
+ const bytes=await readFile(new URL('./target/wasm32-unknown-unknown/release/qwiz_core.wasm',import.meta.url));
+ const digest=await import('node:crypto').then(({createHash})=>createHash('sha256').update(bytes).digest('hex'));
+ await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ await page.route('https://cdn.jsdelivr.net/**',r=>r.fulfill({contentType:'application/javascript',
+  body:'window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:null}})},rpc:async()=>({data:null,error:null}),channel:name=>({topic:"realtime:"+name,on(){return this},subscribe(){return this}}),removeChannel(){}})};'}));
+ let requests=0;
+ await page.route('**/next/qwiz_core.wasm',r=>{requests++;return r.fulfill({contentType:'application/wasm',body:bytes});});
+ await page.addInitScript(digest=>{window.QwizRustClient={enabled:true,roomStateEnabled:true,noiseSha256:digest};},digest);
+ const now=new Date('2026-12-09T12:00:00Z');
+ await page.clock.install({time:now});
+ await page.clock.pauseAt(new Date(+now+1000));
+ await page.goto(origin+'/next/');
+ await page.waitForFunction(()=>!!ctx.client);
+ await expect.poll(()=>page.evaluate(()=>QwizStage.roomReconcileFlags(null,null,null,questionGeneration))).toBe(0);
+ expect(requests).toBe(1);
+ await page.evaluate(()=>{
+  const a='33333333-3333-4333-8333-333333333333',b='55555555-5555-4555-8555-555555555555';
+  const lab=window.roomNativeLab={writes:[],a,b};
+  QwizStage.audio.play=()=>{};
+  lab.snapshot={code:'ABCDEF12',room_id:'room-ABCDEF12',phase:'question',index:0,total:3,duration:90,
+   ends_at:new Date(Date.now()+90000).toISOString(),title:'Проверка',has_answer:false,
+   question_generation:a,question:{kind:'single',prompt:'Вопрос',options:['А','Б']},
+   public_stats:{teams:[]},teams:[],me:{id:'p',team_id:'t'},eligible:true,_transition:{action:'none'}};
+  lab.set=(g,extra={})=>{lab.snapshot={...lab.snapshot,question_generation:g,has_answer:false,...extra};dataState({...lab.snapshot});};
+  ctx.client.rpc=(name,args)=>{
+   if(['org_next_answer','qwiz_submit_answer'].includes(name)){
+    const write={name,args,aborted:false};const pending=new Promise(resolve=>{write.resolve=resolve;});lab.writes.push(write);
+    return {abortSignal(signal){signal.addEventListener('abort',()=>{write.aborted=true;},{once:true});return pending;}};
+   }
+   if(['qwiz_party_state_read','qwiz_party_state'].includes(name))return Promise.resolve({data:{...lab.snapshot},error:null});
+   return Promise.resolve({data:null,error:null});
+  };
+  ctx.roomCode=lab.snapshot.code;showScreen('game');lab.set(a);ctx.lastRealtimeStatus='SUBSCRIBED';
+ });
+ const answer=page.locator('[data-answer="0"]'),receipt=page.locator('.player-answer-confirmation');
+ await answer.click();await expect(answer).toBeDisabled();
+ await page.evaluate(()=>{const l=roomNativeLab;l.set(l.a,{ends_at:new Date(Date.now()+100000).toISOString()});});
+ await expect(answer).toBeDisabled();expect(await page.evaluate(()=>roomNativeLab.writes[0].aborted)).toBe(false);
+ await page.evaluate(()=>{const l=roomNativeLab;l.set(l.b);});
+ await expect(answer).toBeEnabled();expect(await page.evaluate(()=>roomNativeLab.writes[0].aborted)).toBe(true);
+ await answer.click();
+ await page.evaluate(()=>roomNativeLab.writes[0].resolve({data:{accepted:true},error:null}));
+ await expect(receipt).not.toContainText('Ответ принят');
+ await page.evaluate(()=>roomNativeLab.writes[1].resolve({data:{accepted:true},error:null}));
+ await expect(receipt).toContainText('Ответ принят');
+ await page.evaluate(()=>{const l=roomNativeLab;l.set(l.b);});
+ await expect(answer).toBeDisabled();await expect(receipt).toContainText('Ответ принят');
+ await page.evaluate(()=>{const l=roomNativeLab;l.set(l.a);});
+ await expect(answer).toBeEnabled();await expect(receipt).not.toContainText('Ответ принят');
+ expect(await page.evaluate(()=>roomNativeLab.writes.map(w=>w.args.p_payload.expected_question_generation))).toEqual([
+  '33333333-3333-4333-8333-333333333333','55555555-5555-4555-8555-555555555555']);
+ console.log(JSON.stringify({publicRoomStateBrowser:'passed',requests,writes:2}));
+});

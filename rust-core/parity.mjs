@@ -398,3 +398,39 @@ for(let i=0;i<7;i++){
  secretRuns.push(i%2===0?{wasm:a.ms,js:b.ms}:{js:a.ms,wasm:b.ms});
 }
 console.log(JSON.stringify({publicSecret:'passed',secretCases,secretRuns,jsMedianMs:median(secretRuns.map(r=>r.js)),wasmMedianMs:median(secretRuns.map(r=>r.wasm))}));
+
+ // Actual stage adapter, strict JS identities and independent legacy oracle.
+const stageWindow={},stageDocument={addEventListener(){}};
+const roomStage=new Function('window','document',source('stage.js')+'\nreturn window.QwizStage;')(stageWindow,stageDocument);
+const generation=s=>typeof s?.question_generation==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s.question_generation)?s.question_generation:null;
+function legacyRoomFlags(old,next,ack){
+ let flags=0;
+ if(next?.phase==='question'&&old?.phase==='question'&&next.room_id===old.room_id&&next.index===old.index&&generation(next)!==generation(old))flags|=1;
+ if(next&&old&&next.room_id===old.room_id&&(Number(next.index)<Number(old.index)||(next.phase==='countdown'&&old.phase!=='countdown')))flags|=2;
+ if(next&&ack&&next.room_id===ack.room_id&&next.index===ack.index&&next.phase==='question')flags|=4;
+ return flags;
+}
+assert.equal(roomStage.roomReconcileFlags(null,null,null,generation),undefined);
+assert.equal(roomStage.configureRoomReconciliation(module),true);
+const roomFixtures=[null];
+for(const room_id of ['a','b'])for(const phase of ['question','countdown','result','lobby'])
+for(const index of [0,1,'1',null,undefined,'bad'])for(const question_generation of [null,'invalid','33333333-3333-4333-8333-333333333333','55555555-5555-4555-8555-555555555555'])
+ roomFixtures.push({room_id,phase,index,question_generation});
+const ackFixtures=[null,{room_id:'a',index:1},{room_id:'a',index:'1'},{room_id:'b',index:0}];
+let roomCases=0;
+for(const old of roomFixtures)for(const next of roomFixtures)for(const ack of ackFixtures){
+ assert.equal(roomStage.roomReconcileFlags(old,next,ack,generation),legacyRoomFlags(old,next,ack));roomCases++;
+}
+const roomInputs=Array.from({length:20000},(_,i)=>[roomFixtures[i%roomFixtures.length],roomFixtures[(i*17+3)%roomFixtures.length],ackFixtures[i%ackFixtures.length]]);
+function roomBench(native){
+ const start=performance.now();let checksum=0;
+ for(const [old,next,ack] of roomInputs)checksum+=native?roomStage.roomReconcileFlags(old,next,ack,generation):legacyRoomFlags(old,next,ack);
+ return {ms:performance.now()-start,checksum};
+}
+for(let i=0;i<4;i++){roomBench(false);roomBench(true);}
+const roomRuns=[];
+for(let i=0;i<7;i++){
+ const a=roomBench(i%2===0),b=roomBench(i%2!==0);assert.equal(a.checksum,b.checksum);
+ roomRuns.push(i%2===0?{wasm:a.ms,js:b.ms}:{js:a.ms,wasm:b.ms});
+}
+console.log(JSON.stringify({publicRoomState:'passed',roomCases,roomRuns,jsMedianMs:median(roomRuns.map(r=>r.js)),wasmMedianMs:median(roomRuns.map(r=>r.wasm))}));

@@ -192,3 +192,10 @@ pub extern "C" fn qwiz_secret_decision(old_phase:u32,new_phase:u32,previous:f64,
                                        old_index:f64,new_index:f64,submitted:u32,new_submitted:u32)->u32{
     crate::secret_decision(old_phase,new_phase,previous,incoming,old_index,new_index,submitted!=0,new_submitted!=0)
 }
+
+#[no_mangle]
+pub extern "C" fn qwiz_room_reconcile_flags(same_room:u32,same_index:u32,generation_changed:u32,
+    old_phase:u32,new_phase:u32,old_index:f64,new_index:f64,ack_matches:u32)->u32{
+    crate::room_reconcile_flags(same_room!=0,same_index!=0,generation_changed!=0,
+        old_phase,new_phase,old_index,new_index,ack_matches!=0)
+}

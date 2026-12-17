@@ -4,6 +4,33 @@ use std::collections::{HashMap, HashSet};
 
 pub const FRAME_MS: u32 = 200;
 
+// Public client snapshot reconciliation. IDs and generation equality are
+// checked exactly by JS; the server remains the sole answer authority.
+// bit 0 = new question generation; bit 1 = rewind/countdown; bit 2 = ACK
+// belongs to this question (caller must independently verify full scope).
+pub fn room_reconcile_flags(same_room:bool,same_index:bool,generation_changed:bool,
+                            old_phase:u32,new_phase:u32,old_index:f64,new_index:f64,
+                            ack_matches:bool)->u32{
+    let mut flags=0;
+    if same_room&&same_index&&generation_changed&&old_phase==1&&new_phase==1{flags|=1;}
+    if same_room&&(new_index<old_index||(new_phase==2&&old_phase!=2)){flags|=2;}
+    if ack_matches&&new_phase==1{flags|=4;}
+    flags
+}
+#[cfg(test)]
+mod room_client_tests {
+    use super::*;
+    #[test]
+    fn generation_rewind_and_ack_are_independent(){
+        assert_eq!(room_reconcile_flags(true,true,true,1,1,2.0,2.0,true),5);
+        assert_eq!(room_reconcile_flags(true,true,false,1,1,2.0,2.0,true),4);
+        assert_eq!(room_reconcile_flags(true,false,false,1,1,2.0,1.0,false),2);
+        assert_eq!(room_reconcile_flags(true,false,false,1,2,f64::NAN,f64::NAN,true),2);
+        assert_eq!(room_reconcile_flags(false,true,true,1,1,2.0,1.0,false),0);
+        assert_eq!(room_reconcile_flags(true,true,false,2,2,2.0,2.0,false),0);
+    }
+}
+
 // Client display ordering only. The server still owns symbols and submission.
 // 0 reject, 1 accept, 2 accept while preserving the acknowledged submission.
 pub fn secret_decision(old_phase:u32,new_phase:u32,previous:f64,incoming:f64,

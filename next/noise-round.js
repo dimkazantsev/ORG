@@ -383,7 +383,7 @@ globalThis.QwizNoiseRound=(()=>{
  // The ordinary clock opt-in is separate from the noise round. Preload
  // once after scripts are available; do not await or alter any timer/scene.
  const publicConfig=globalThis.QwizRustClient;
- if(publicConfig?.enabled===true&&(publicConfig.clockEnabled===true||publicConfig.rankEnabled===true||publicConfig.geoEnabled===true||publicConfig.secretEnabled===true)){
+ if(publicConfig?.enabled===true&&(publicConfig.clockEnabled===true||publicConfig.rankEnabled===true||publicConfig.geoEnabled===true||publicConfig.secretEnabled===true||publicConfig.roomStateEnabled===true)){
   void prepareRust().then(module=>{
    // Only the original trusted configuration may enable a late result.
    if(globalThis.QwizRustClient!==publicConfig||publicConfig.enabled!==true)return;
@@ -391,6 +391,7 @@ globalThis.QwizNoiseRound=(()=>{
    if(publicConfig.rankEnabled===true)globalThis.QwizStage?.configureRankProgress?.(module);
    if(publicConfig.geoEnabled===true)globalThis.QwizGeo?.configureGeometry?.(module);
    if(publicConfig.secretEnabled===true)globalThis.QwizSecretCode?.configureSecretState?.(module);
+   if(publicConfig.roomStateEnabled===true)globalThis.QwizStage?.configureRoomReconciliation?.(module);
   });
  }
  return Object.freeze({isNoise,mount,stop,markup,presentation,rankRows,canConsent,meterMode,signalLevel,pollDelay,healthy,prepareRust});

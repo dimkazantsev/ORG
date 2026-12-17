@@ -181,15 +181,16 @@ function dataState(room,answerCheck=null){
  // The answer RPC already returned accepted:true. A slower, pre-commit state
  // snapshot must not make that confirmed answer appear unsent on this phone.
  const ack=ctx.answerAck;
- if(room?.phase==='question'&&ctx.room?.phase==='question'&&room.room_id===ctx.room.room_id&&room.index===ctx.room.index&&questionGeneration(room)!==questionGeneration(ctx.room)){
+ const flags=globalThis.QwizStage?.roomReconcileFlags?.(ctx.room,room,ack,questionGeneration);
+ if(flags===undefined?(room?.phase==='question'&&ctx.room?.phase==='question'&&room.room_id===ctx.room.room_id&&room.index===ctx.room.index&&questionGeneration(room)!==questionGeneration(ctx.room)):(flags&1)){
   ctx.answerAck=null;ctx.pickedAnswer=null;ctx.hotspotPoint=null;ctx.hotspotQuestion=null;ctx.gameRenderKey='';
  }
- if(room&&ctx.room&&room.room_id===ctx.room.room_id&&(Number(room.index)<Number(ctx.room.index)||(room.phase==='countdown'&&ctx.room.phase!=='countdown'))){ctx.answerAck=null;ctx.pickedAnswer=null;ctx.gameRenderKey='';}
+ if(flags===undefined?(room&&ctx.room&&room.room_id===ctx.room.room_id&&(Number(room.index)<Number(ctx.room.index)||(room.phase==='countdown'&&ctx.room.phase!=='countdown'))):(flags&2)){ctx.answerAck=null;ctx.pickedAnswer=null;ctx.gameRenderKey='';}
  if(ctx.answerAck&&ack?.scope&&!matchesAnswerQuestion(ack.scope,room))ctx.answerAck=null;
  if(ctx.answerAck&&room&&ack){
-  if(room.room_id===ack.room_id&&room.index===ack.index&&room.phase==='question')
+  if(flags===undefined?(room.room_id===ack.room_id&&room.index===ack.index&&room.phase==='question'):(flags&4))
    room={...room,has_answer:true};
-  else if(room.room_id!==ack.room_id||room.index!==ack.index||room.phase!=='question')
+  else
    ctx.answerAck=null;
  }
  const claim=ctx.answerClaim;
