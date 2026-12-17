@@ -554,7 +554,7 @@ pub async fn bind_with_queue(
     // Separate bounded read admission: socket fanout cannot occupy mutation slots.
     let event_queue=start_workers(cfg.clone(),2,4)?;
     let (stop,signal)=tokio::sync::watch::channel(false);
-    let realtime=realtime::start(cfg,signal)?;
+    let realtime=realtime::start(cfg,signal,listener.local_addr().map_err(|_|StartError::Listener)?.port())?;
     let router = Router::new()
         .route("/stand/geography/answer", post(answer))
         .route("/rest/v1/rpc/{method}", post(rpc::handle))
