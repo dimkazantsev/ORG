@@ -1372,6 +1372,10 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                 "head":latest,"member":tokens[0],"host":tokens[3],"idle":tokens[2],"ticket":issued.2["ticket"]});
             writeln!(input,"{fixture}").unwrap();input.flush().unwrap();
             let mut output=BufReader::new(child.stdout.take().unwrap()).lines();
+            let mut blocker=config().connect(postgres::NoTls).unwrap();
+            let mut held=None;
+            let readers=format!("qwiz-room-read-{}",addr.port());
+            let mut blocked_reads:Vec<(i32,String)>=Vec::new();
             let result=(||->Result<(),String>{
                 for line in &mut output{
                     let request:Value=serde_json::from_str(&line.map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
@@ -1380,6 +1384,39 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                     let mut status=200;
                     let mut http_ms=0.0;
                     match command{
+                        "read_lock"=>{
+                            let mut tx=blocker.transaction().unwrap();
+                            tx.batch_execute("LOCK TABLE qwiz_round_stand.room_events IN ACCESS EXCLUSIVE MODE").unwrap();
+                            held=Some(tx);
+                        },
+                        "read_blocked"=>{
+                            let start=Instant::now();
+                            loop{
+                                blocked_reads=db.query("SELECT pid,query_start::text FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' ORDER BY pid",&[&readers]).unwrap().into_iter().map(|r|(r.get(0),r.get(1))).collect();
+                                if blocked_reads.len()==2{break}
+                                assert!(start.elapsed()<Duration::from_secs(2),"expected both dedicated readers blocked");
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                        },
+                        "read_release"=>{
+                            // Allow EOF processing on the separate async server,
+                            // then let the two already-started SQL reads finish.
+                            std::thread::sleep(Duration::from_millis(300));
+                            held.take().unwrap().commit().unwrap();
+                            let start=Instant::now();
+                            loop{
+                                let idle:i64=db.query_one("SELECT count(*) FROM pg_stat_activity WHERE application_name=$1 AND state='idle'",&[&readers]).unwrap().get(0);
+                                if idle==2{break}
+                                assert!(start.elapsed()<Duration::from_secs(2),"dedicated read pool did not recover");
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            std::thread::sleep(Duration::from_millis(250));
+                            let after:Vec<(i32,String)>=db.query("SELECT pid,query_start::text FROM pg_stat_activity WHERE application_name=$1 ORDER BY pid",&[&readers]).unwrap().into_iter().map(|r|(r.get(0),r.get(1))).collect();
+                            assert_eq!(after,blocked_reads,"disconnected peers must not dispatch further SQL");
+                        },
+                        "cancel_pass"=>{
+                            println!("room WebSocket cancellation: 20 disconnected readers, only two already-started SQL reads, no queued stale work, fresh read recovered");
+                        },
                         "projector_enable"=>{
                             db.execute("UPDATE qwiz_round_stand.display SET show_projector=true WHERE room=$1::text::uuid",&[&room]).unwrap();
                         },
