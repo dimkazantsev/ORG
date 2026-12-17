@@ -43,7 +43,7 @@ scope AS MATERIALIZED(
 ), progress AS MATERIALIZED(
  SELECT d.public_id id,d.name,d.position,p.nickname,
  bit_count(m.matched::bit(12))::int/2 pairs,m.moves,m.completed_us,
- (SELECT count(*) FROM qwiz_round_stand.players p WHERE p.room=s.room AND p.team=d.id AND p.eligible) members,
+ (SELECT count(*) FROM qwiz_round_stand.captain_members p WHERE (p.room,p.card,p.team)=(s.room,s.card,d.id)) members,
  CASE WHEN m.completed_us IS NOT NULL THEN greatest(0,round((m.completed_us-s.started_us)::numeric/1000)) END completed_ms
  FROM scope s JOIN qwiz_round_stand.team_display d ON d.room=s.room
  JOIN qwiz_round_stand.captain_boards m ON (m.room,m.card,m.team)=(s.room,s.card,d.id)
@@ -70,18 +70,22 @@ SELECT s.card,to_jsonb(to_timestamp(s.started_us::double precision/1000000)),
  'place',place,'active',CASE WHEN moves>0 THEN 1 ELSE 0 END,'members',members,'taps',0) ORDER BY place)
  FROM (SELECT *,row_number() OVER(ORDER BY pairs DESC,moves,position) place FROM progress) ranked),'[]'::jsonb),
  CASE WHEN s.player IS NOT NULL THEN jsonb_build_object('team_id',td.public_id,'player_id',pd.public_id,
- 'captain',m.player IS NOT NULL,'credits',coalesce(wallet.credits,0),'turbo',0,'grip',0,'navigator',0,'achievements','[]'::jsonb) END
+ 'captain',m.player IS NOT NULL,'credits',coalesce(wallet.credits,0),'turbo',0,'grip',0,'navigator',0,'achievements','[]'::jsonb) END,
+ s.ranking,(SELECT public_id::text FROM qwiz_round_stand.team_display d WHERE (d.room,d.id)=(s.room,s.winner)),s.bonus_pending,
+ coalesce((SELECT jsonb_agg(jsonb_build_object('team_id',d.public_id,'title',a.title,'credits',a.credits) ORDER BY a.team,a.code)
+ FROM qwiz_round_stand.captain_awards a JOIN qwiz_round_stand.team_display d ON (d.room,d.id)=(a.room,a.team)
+ WHERE (a.room,a.card)=(s.room,s.card)),'[]'::jsonb)
 FROM scope s
 LEFT JOIN qwiz_round_stand.captain_boards m ON (m.room,m.card,m.player,m.team)=(s.room,s.card,s.player,s.team)
 LEFT JOIN qwiz_round_stand.team_display td ON (td.room,td.id)=(s.room,s.team)
 LEFT JOIN qwiz_round_stand.player_display pd ON (pd.room,pd.id)=(s.room,s.player)
 LEFT JOIN qwiz_round_stand.rewind_wallets wallet ON (wallet.room,wallet.team)=(s.room,s.team)
 "#;
-pub(crate) struct Rpc{lock:Statement,save:Statement,read:Statement}
+pub(crate) struct Rpc{lock:Statement,save:Statement,read:Statement,complete:Statement}
 impl Rpc{
  pub(crate) fn attach(db:&mut Client)->Result<Option<Self>,Error>{
   if !db.query_one("SELECT to_regclass('qwiz_round_stand.captain_runs') IS NOT NULL",&[])?.get::<_,bool>(0){return Ok(None)}
-  Ok(Some(Self{lock:db.prepare(LOCK)?,read:db.prepare(READ)?,save:db.prepare("UPDATE qwiz_round_stand.captain_boards SET matched=$4,first_tile=$5,second_tile=$6,hide_until_us=$7,moves=$8,completed_us=$9 WHERE room=$1::text::uuid AND card=$2 AND player=$3")?}))
+  Ok(Some(Self{lock:db.prepare(LOCK)?,read:db.prepare(READ)?,complete:db.prepare("UPDATE qwiz_round_stand.rooms r SET deadline_us=least(r.deadline_us,$3) WHERE r.id=$1::text::uuid AND r.phase='intermission' AND NOT r.paused AND EXISTS(SELECT FROM qwiz_round_stand.captain_members m WHERE m.room=r.id AND m.card=$2) AND NOT EXISTS(SELECT FROM qwiz_round_stand.captain_boards m WHERE m.room=r.id AND m.card=$2 AND m.completed_us IS NULL)")?,save:db.prepare("UPDATE qwiz_round_stand.captain_boards SET matched=$4,first_tile=$5,second_tile=$6,hide_until_us=$7,moves=$8,completed_us=$9 WHERE room=$1::text::uuid AND card=$2 AND player=$3")?}))
  }
  pub(crate) fn read(&self,db:&mut Client,code:&str,viewer:Option<&Viewer<'_>>)->Result<Option<Value>,Error>{
   let public=viewer.is_none();
@@ -92,8 +96,8 @@ impl Rpc{
    "completed_ms":r.get::<_,Option<i64>>(9),"locked_until":r.get::<_,Option<Value>>(10),"players":r.get::<_,Value>(11)});
   Ok(Some(json!({"mode":"captain","running":true,"card_position":r.get::<_,i32>(0),
    "started_at":r.get::<_,Value>(1),"ends_at":r.get::<_,Value>(2),"server_now":r.get::<_,Value>(3),
-   "awarded_at":r.get::<_,Option<Value>>(4),"teams":r.get::<_,Value>(12),"mine":r.get::<_,Option<Value>>(13),
-   "extra":extra,"winner_team":null,"awards":[],"bonus_pending":false,"vote":null,"question":null,"consensus":null,"secret_code":null})))
+   "awarded_at":r.get::<_,Option<Value>>(4),"teams":r.get::<_,Option<Value>>(14).unwrap_or_else(||r.get(12)),"mine":r.get::<_,Option<Value>>(13),
+   "extra":extra,"winner_team":r.get::<_,Option<String>>(15),"awards":r.get::<_,Value>(17),"bonus_pending":r.get::<_,bool>(16),"vote":null,"question":null,"consensus":null,"secret_code":null})))
  }
  pub(crate) fn flip(&self,db:&mut Client,who:Viewer<'_>,room:&str,tile:u8)->Result<Value,Error>{
   if tile>=12{return Err(Error::InvalidInput)}
@@ -127,6 +131,9 @@ impl Rpc{
   if after!=before{
    let card:i32=r.get(2);let player:i64=r.get(6);
    if tx.execute(&self.save,&[&room,&card,&player,&i32::from(after.matched),&after.first.map(i32::from),&after.second.map(i32::from),&after.hide_until,&i32::try_from(after.moves).map_err(|_|Error::InvalidInput)?,&completed])?!=1{return Err(Error::Conflict)}
+  }
+  if before.matched!=4095&&after.matched==4095{
+   tx.execute(&self.complete,&[&room,&r.get::<_,i32>(2),&now])?;
   }
   tx.commit()?;Ok(reply)
  }

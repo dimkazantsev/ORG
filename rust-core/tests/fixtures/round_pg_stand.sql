@@ -499,3 +499,38 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.captain_selection(
  FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id),
  FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id)
 );
+
+-- Captain settlement and the shared bonus electorate (whole winning team).
+ALTER TABLE qwiz_round_stand.captain_config ADD COLUMN IF NOT EXISTS rating_points int NOT NULL DEFAULT 0 CHECK(rating_points BETWEEN 0 AND 200);
+ALTER TABLE qwiz_round_stand.captain_config ADD COLUMN IF NOT EXISTS bonus_gap int NOT NULL DEFAULT 15 CHECK(bonus_gap BETWEEN 0 AND 200);
+ALTER TABLE qwiz_round_stand.captain_config ADD COLUMN IF NOT EXISTS bonus_min_points int NOT NULL DEFAULT 1 CHECK(bonus_min_points BETWEEN 1 AND 200);
+ALTER TABLE qwiz_round_stand.captain_config ADD COLUMN IF NOT EXISTS bonus_vote_seconds int NOT NULL DEFAULT 60 CHECK(bonus_vote_seconds BETWEEN 2 AND 2147480000);
+ALTER TABLE qwiz_round_stand.captain_runs ADD COLUMN IF NOT EXISTS rating_points int NOT NULL DEFAULT 0 CHECK(rating_points BETWEEN 0 AND 200);
+ALTER TABLE qwiz_round_stand.captain_runs ADD COLUMN IF NOT EXISTS bonus_gap int NOT NULL DEFAULT 15 CHECK(bonus_gap BETWEEN 0 AND 200);
+ALTER TABLE qwiz_round_stand.captain_runs ADD COLUMN IF NOT EXISTS bonus_min_points int NOT NULL DEFAULT 1 CHECK(bonus_min_points BETWEEN 1 AND 200);
+ALTER TABLE qwiz_round_stand.captain_runs ADD COLUMN IF NOT EXISTS bonus_vote_seconds int NOT NULL DEFAULT 60 CHECK(bonus_vote_seconds BETWEEN 2 AND 2147480000);
+ALTER TABLE qwiz_round_stand.captain_runs ADD COLUMN IF NOT EXISTS winner bigint;
+ALTER TABLE qwiz_round_stand.captain_runs ADD COLUMN IF NOT EXISTS ranking jsonb;
+ALTER TABLE qwiz_round_stand.captain_runs ADD COLUMN IF NOT EXISTS bonus_pending bool NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.captain_members(
+ room uuid NOT NULL,card int NOT NULL,player bigint NOT NULL,team bigint NOT NULL,
+ PRIMARY KEY(room,card,player),FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.captain_runs(room,card),
+ FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.captain_awards(
+ room uuid NOT NULL,card int NOT NULL,team bigint NOT NULL,code text NOT NULL,title text NOT NULL,credits int NOT NULL CHECK(credits BETWEEN 1 AND 40),
+ PRIMARY KEY(room,card,team,code),FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.captain_runs(room,card),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
+);
+CREATE OR REPLACE VIEW qwiz_round_stand.bonus_runs AS
+ SELECT s.room,s.card,'secret'::text kind,s.winner,s.awarded_us,s.bonus_pending,s.ranking,c.bonus_vote_seconds
+ FROM qwiz_round_stand.secret_runs s JOIN qwiz_round_stand.secret_config c USING(room,card) WHERE s.stage='settled'
+ UNION ALL SELECT b.room,b.card,'blitz'::text,b.winner,b.awarded_us,b.bonus_pending,b.ranking,b.bonus_vote_seconds
+ FROM qwiz_round_stand.blitz_runs b WHERE b.awarded_us IS NOT NULL
+ UNION ALL SELECT b.room,b.card,'captain'::text,b.winner,b.awarded_us,b.bonus_pending,b.ranking,b.bonus_vote_seconds
+ FROM qwiz_round_stand.captain_runs b WHERE b.awarded_us IS NOT NULL;
+CREATE OR REPLACE VIEW qwiz_round_stand.bonus_members AS
+ SELECT room,card,player,team FROM qwiz_round_stand.secret_members
+ UNION ALL SELECT room,card,player,team FROM qwiz_round_stand.blitz_members
+ UNION ALL SELECT room,card,player,team FROM qwiz_round_stand.captain_members;

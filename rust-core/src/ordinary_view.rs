@@ -102,7 +102,8 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
         LEFT JOIN qwiz_round_stand.captain_runs cp ON (cp.room,cp.card,cp.generation)=(a.room,a.card,r.generation)
         LEFT JOIN qwiz_round_stand.captain_config cc ON (cc.room,cc.card)=(a.room,a.card) WHERE a.room=r.id),
        (EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.secret_runs s USING(room,card) WHERE a.room=r.id AND s.stage='settled')
-       OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.blitz_runs b USING(room,card) WHERE a.room=r.id AND b.awarded_us IS NOT NULL)),r.penalty_remaining
+       OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.blitz_runs b USING(room,card) WHERE a.room=r.id AND b.awarded_us IS NOT NULL)
+       OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.captain_runs cp USING(room,card) WHERE a.room=r.id AND cp.awarded_us IS NOT NULL)),r.penalty_remaining
 FROM scope r CROSS JOIN team_rows
 "#;
 

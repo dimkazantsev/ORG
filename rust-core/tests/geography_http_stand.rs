@@ -2545,6 +2545,7 @@ async fn captain_flip_persists_private_board_and_rejects_stale_or_foreign_reques
         tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question) VALUES($1::text::uuid,'intermission','captain-visit',0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,'{}')",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Captain read',1,$3,true)",&[&r,&c,&ids[3].0]).unwrap();
         tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[3].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.rewind_rooms VALUES($1::text::uuid,true)",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title) VALUES($1::text::uuid,1,'captain','Prepared Duel')",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_activity VALUES($1::text::uuid,1,'captain')",&[&r]).unwrap();
@@ -2667,7 +2668,7 @@ async fn captain_timeline_launch_freezes_captains_and_deals_private_pairs() {
         tx.execute("INSERT INTO qwiz_round_stand.rewind_questions VALUES($1::text::uuid,0,$2)",&[&r,&q]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title,first_index,last_index) VALUES($1::text::uuid,0,'round','Ordinary',0,0),($1::text::uuid,1,'captain','Captain',NULL,NULL),($1::text::uuid,2,'finale','Final',NULL,NULL)",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds,closed_us) VALUES($1::text::uuid,0,'ordinary-visit',0,30,30000000)",&[&r]).unwrap();
-        tx.execute("INSERT INTO qwiz_round_stand.captain_config(room,card,duration_seconds) VALUES($1::text::uuid,1,60)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.captain_config(room,card,duration_seconds,rating_points,bonus_gap,bonus_min_points) VALUES($1::text::uuid,1,60,15,0,1)",&[&r]).unwrap();
         for team in 1..=2_i64{
             tx.execute("INSERT INTO qwiz_round_stand.teams VALUES($1::text::uuid,$2,0)",&[&r,&team]).unwrap();
             tx.execute("INSERT INTO qwiz_round_stand.team_display VALUES($1::text::uuid,$2,gen_random_uuid(),$2::bigint::int,$3)",&[&r,&team,&format!("Team {team}")]).unwrap();
@@ -2715,8 +2716,31 @@ async fn captain_timeline_launch_freezes_captains_and_deals_private_pairs() {
         let spectator=rpc_wire(addr,"qwiz_party_arcade_read",Some(&tokens[0]),&[],json!({"p_code":code})).2;
         assert_eq!(spectator["extra"]["captain"],false);assert_eq!(spectator["extra"]["tiles"],json!([]));
         assert_ne!(next().0,200);
-        drop(clock);
-        db.execute("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid",&[&room]).unwrap();
+        let flip=|i:usize,tile:i32|rpc_wire(addr,"qwiz_arcade_play",Some(&tokens[i]),&[],json!({"p_room":room,"p_action":"flip","p_tile":tile}));
+        let arcade=|i:usize|rpc_wire(addr,"qwiz_party_arcade_read",Some(&tokens[i]),&[],json!({"p_code":code})).2;
+        let deadline:i64=db.query_one("SELECT deadline_us FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get(0);
+        for (team,i) in [(1_i64,1_usize),(2,2)]{
+            let deck:Vec<i32>=db.query_one("SELECT deck FROM qwiz_round_stand.captain_boards WHERE room=$1::text::uuid AND team=$2",&[&room,&team]).unwrap().get(0);
+            for pair in 0..6{
+                for (tile,&icon) in deck.iter().enumerate(){if icon==pair{assert_eq!(flip(i,tile as i32).0,200);}}
+            }
+            if team==1{
+                assert_eq!(db.query_one("SELECT deadline_us FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),deadline);
+                assert!(arcade(i)["awarded_at"].is_null());
+            }
+        }
+        assert!(db.query_one("SELECT deadline_us<$2 FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room,&deadline]).unwrap().get::<_,bool>(0));
+        // Stable ranking across slow CI runners: synthetic authoritative elapsed fixture.
+        db.execute("UPDATE qwiz_round_stand.captain_boards m SET completed_us=b.started_us+CASE WHEN m.team=1 THEN 1000000 ELSE 3000000 END FROM qwiz_round_stand.captain_runs b WHERE m.room=b.room AND m.room=$1::text::uuid",&[&room]).unwrap();
+        let start=Instant::now();loop{assert!(start.elapsed()<Duration::from_secs(3));if clock.step(Duration::from_millis(50)).unwrap()==Step::Activity{break}}
+        let result=db.query_one("SELECT winner,bonus_pending,ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=b.room ORDER BY id),ARRAY(SELECT credits FROM qwiz_round_stand.rewind_wallets WHERE room=b.room ORDER BY team) FROM qwiz_round_stand.captain_runs b WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(result.get::<_,i64>(0),1);assert!(result.get::<_,bool>(1));
+        assert_eq!(result.get::<_,Vec<i32>>(2),vec![15,0]);assert_eq!(result.get::<_,Vec<i32>>(3),vec![20,5]);
+        assert_eq!(arcade(0)["vote"]["can_vote"],true);assert_eq!(arcade(1)["vote"]["can_vote"],true);assert_eq!(arcade(2)["vote"]["can_vote"],false);
+        assert_eq!(flip(1,0).0,409);
+        assert_eq!(next().0,200); // close pending vote with no effect and advance
+        assert_eq!(read()["phase"],"finished");
+        assert_eq!(db.query_one("SELECT sum(score)::bigint FROM qwiz_round_stand.teams WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),15);
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
 }

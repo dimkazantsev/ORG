@@ -40,7 +40,7 @@ fn tally(db:&mut impl postgres::GenericClient,stmt:&Statement,room:&str,card:i32
  let r=db.query_one(stmt,&[&room,&card])?;
  Ok(Tally{members:r.get(0),support:r.get(1),sabotage:r.get(2),options:r.get(3),counts:r.get(4)})
 }
-pub(crate) struct Resolve{tally:Statement,target:Statement,save:Statement,clear:Statement,clear_blitz:Statement}
+pub(crate) struct Resolve{tally:Statement,target:Statement,save:Statement,clear:Statement,clear_blitz:Statement,clear_captain:Statement}
 impl Resolve{
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{Ok(Self{
   tally:db.prepare(TALLY)?,
@@ -48,6 +48,7 @@ impl Resolve{
   save:db.prepare("INSERT INTO qwiz_round_stand.secret_boost_decisions(room,card,choice,target_team,target_round) VALUES($1::text::uuid,$2,$3,$4,$5)")?,
   clear:db.prepare("UPDATE qwiz_round_stand.secret_runs SET bonus_pending=false WHERE room=$1::text::uuid AND card=$2 AND bonus_pending")?,
   clear_blitz:db.prepare("UPDATE qwiz_round_stand.blitz_runs SET bonus_pending=false WHERE room=$1::text::uuid AND card=$2 AND bonus_pending")?,
+  clear_captain:db.prepare("UPDATE qwiz_round_stand.captain_runs SET bonus_pending=false WHERE room=$1::text::uuid AND card=$2 AND bonus_pending")?,
  })}
  // Returns true only once the decision can be recorded. Unsupported penalties
  // are persisted, but their target-round entry must park until supported.
@@ -72,7 +73,7 @@ impl Resolve{
   }
   if recipient.is_none(){effect=None;}
   tx.execute(&self.save,&[&room,&card,&effect,&recipient.filter(|_|effect.is_some()),&target_round.filter(|_|effect.is_some())])?;
-  if tx.execute(&self.clear,&[&room,&card])?+tx.execute(&self.clear_blitz,&[&room,&card])?!=1{return Err(Error::Conflict)}
+  if tx.execute(&self.clear,&[&room,&card])?+tx.execute(&self.clear_blitz,&[&room,&card])?+tx.execute(&self.clear_captain,&[&room,&card])?!=1{return Err(Error::Conflict)}
   Ok(true)
  }
 }
@@ -94,7 +95,7 @@ JOIN qwiz_round_stand.bonus_members m ON (m.room,m.card,m.player)=(s.room,s.card
 JOIN qwiz_geo_stand.auth_sessions u ON u.id=$1 AND u.user_id=$2
 CROSS JOIN wall w
 WHERE r.id=$4::text::uuid AND (u.not_after IS NULL OR u.not_after>w.at) AND w.at<to_timestamp($3::bigint::double precision)
- AND (s.kind='secret' OR EXISTS(SELECT FROM qwiz_round_stand.blitz_runs b WHERE (b.room,b.card,b.generation)=(s.room,s.card,r.generation)))
+ AND (s.kind='secret' OR (s.kind='blitz' AND EXISTS(SELECT FROM qwiz_round_stand.blitz_runs b WHERE (b.room,b.card,b.generation)=(s.room,s.card,r.generation))) OR (s.kind='captain' AND EXISTS(SELECT FROM qwiz_round_stand.captain_runs b WHERE (b.room,b.card,b.generation)=(s.room,s.card,r.generation))))
 FOR SHARE OF x,u
 "#)?,
   tally:db.prepare(TALLY)?,
@@ -116,7 +117,7 @@ scope AS MATERIALIZED (
  LEFT JOIN qwiz_round_stand.access x ON x.room=r.id AND x.user_id=u.user_id
  LEFT JOIN qwiz_round_stand.bonus_members m ON (m.room,m.card,m.player)=(s.room,s.card,x.player) AND m.team=s.winner
  WHERE d.code=$1 AND r.phase='intermission'
- AND (s.kind='secret' OR EXISTS(SELECT FROM qwiz_round_stand.blitz_runs b WHERE (b.room,b.card,b.generation)=(s.room,s.card,r.generation)))
+ AND (s.kind='secret' OR (s.kind='blitz' AND EXISTS(SELECT FROM qwiz_round_stand.blitz_runs b WHERE (b.room,b.card,b.generation)=(s.room,s.card,r.generation))) OR (s.kind='captain' AND EXISTS(SELECT FROM qwiz_round_stand.captain_runs b WHERE (b.room,b.card,b.generation)=(s.room,s.card,r.generation))))
  AND (($5::bool AND d.show_projector) OR (NOT $5 AND u.id IS NOT NULL
  AND (x.player IS NOT NULL OR (u.user_id=d.owner_id AND h.user_id IS NOT NULL))))
 ), electorate AS MATERIALIZED (
