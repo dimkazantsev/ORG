@@ -3309,16 +3309,24 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                     samples.sort_unstable();
                     assert_eq!(samples.len(),80);
                     println!("linked geography warm mixed reads: 4 clients, {} successful, p50 {} us, p95 {} us, max {} us",samples.len(),samples[39],samples[75],samples[79]);
-                    if noise==Some("geography_race_deadline"){
-                        // Both authoritative deadlines are moved together.
+                    let race_deadline=if noise==Some("geography_race_deadline"){
+                        // Obtain a genuine checked-control revision while the
+                        // deadline is still open. Expired ordinary reads are
+                        // intentionally fail-closed until the server tick.
                         let mut t=db.transaction().unwrap();
-                        let end:i64=t.query_one("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint-1",&[]).unwrap().get(0);
+                        let end:i64=t.query_one("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint+2000000",&[]).unwrap().get(0);
                         t.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid",&[&room,&end]).unwrap();
                         t.execute("UPDATE qwiz_geo_stand.rooms SET deadline_us=$2 WHERE id=$1",&[&stamp,&end]).unwrap();
                         t.commit().unwrap();
-                    }
+                        Some(end)
+                    }else{None};
                     let last=read_etag(&geo(1).1).to_owned();
                     let rev=ordinary(3)["control_revision"].clone();
+                    assert_eq!(rev.as_str().map(str::len),Some(32));
+                    if let Some(end)=race_deadline{
+                        db.query_one("SELECT pg_sleep(greatest(0,($1::bigint-(extract(epoch FROM clock_timestamp())*1000000)::bigint)::double precision/1000000))",&[&end]).unwrap();
+                        assert!(db.query_one("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint >= $1",&[&end]).unwrap().get::<_,bool>(0));
+                    }
                     let gate=std::sync::Barrier::new(3);
                     let race_start=Instant::now();
                     let (answer,host)=std::thread::scope(|s|{
