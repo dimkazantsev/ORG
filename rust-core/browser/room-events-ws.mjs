@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createInterface} from 'node:readline';
 import {createRequire} from 'node:module';
-import {browserRoomEvents} from './room-realtime-client.mjs';
+import {browserRoomEvents,projectorPopup} from './room-realtime-client.mjs';
 const RawSocket=createRequire(import.meta.url)(process.env.QWIZ_WS_MODULE||'ws');
 const lines=createInterface({input:process.stdin,crlfDelay:Infinity})[Symbol.asyncIterator]();
 const nextLine=async()=>JSON.parse((await lines.next()).value);
@@ -27,7 +27,7 @@ const member={kind:'member',token:fixture.member};
 const projector={kind:'projector',ticket:fixture.ticket};
 const page=async s=>{const m=await s.next();assert(m.page,'expected page, got close '+m.close);return m.page};
 const command=async name=>{console.log(JSON.stringify({command:name}));return await nextLine()};
-let browserTest;
+let browserTest,popupTest;
 try{
   let invalid=open({kind:'member',token:'invalid'},0);
   assert.equal((await invalid.next()).close,1008);
@@ -149,6 +149,13 @@ try{
   const readonly=open({kind:'member',token:fixture.host},retained.head);
   await page(readonly);readonly.ws.send('{"action":"finish"}');
   assert.equal((await readonly.next()).close,1008);
+  await command('projector_enable');
+  popupTest=await projectorPopup(fixture);
+  const rotated=await command('projector_expire');
+  await popupTest.renewed();
+  await popupTest.close();popupTest=null;
+  console.log(JSON.stringify({command:'projector_popup_pass'}));
+  await nextLine();
   const silentResult=await deadline(silentClosed,48000);
   assert.equal(silentResult.code,1001);
   assert.equal(silentResult.reason,'heartbeat timeout');
@@ -156,13 +163,14 @@ try{
   console.log(JSON.stringify({command:'heartbeat_pass',pings}));
   await nextLine();
   // Keep a fresh connection open during the actual server stop.
-  const final=open({kind:'member',token:fixture.host},retained.head);
+  const final=open({kind:'member',token:fixture.host},rotated.head);
   await page(final);
   const closing=final.next();
   await command('shutdown');
   assert.equal((await closing).close,1001);
   console.log(JSON.stringify({command:'done'}));
 }finally{
+  await popupTest?.close();
   await browserTest?.close();
   for(const ws of sockets)ws.close();
   process.stdin.destroy();
