@@ -1719,3 +1719,135 @@ async fn mixed_passive_cards_and_early_finish_are_serialized() {
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn secret_code_lifecycle_settlement_is_atomic_and_bonus_is_not_skipped() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,1100);
+    let code=format!("{:08X}",stamp & 0xffff_ffff);
+    let roles:Vec<_>=(1..=3u32).map(|i|(run_sid(stamp,1100+i),run_sid(stamp,1200+i))).collect();
+    let (r,c,ids)=(room.clone(),code.clone(),roles.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let q0=json!({"kind":"single","prompt":"First card","options":["A","B"],"correct":1,"round_index":0});
+        let q1=json!({"kind":"single","prompt":"Second card","options":["C","D"],"correct":0,"round_index":2});
+        let mut tx=db.transaction().unwrap();
+        for (sub,sid) in &ids {tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();}
+        tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[0].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question) VALUES($1::text::uuid,'question','first-visit',0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,$2)",&[&r,&q0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Stats fixture',2,$3,true)",&[&r,&c,&ids[0].0]).unwrap();
+        for (team,score,name) in [(1_i64,20_i32,"Alpha"),(2,50,"Beta")] {
+            tx.execute("INSERT INTO qwiz_round_stand.teams VALUES($1::text::uuid,$2,$3)",&[&r,&team,&score]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.team_display VALUES($1::text::uuid,$2,gen_random_uuid(),$2::bigint::int,$3)",&[&r,&team,&name]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,$2,$2,true)",&[&r,&team]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.player_display VALUES($1::text::uuid,$2,gen_random_uuid(),$3)",&[&r,&team,&name]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,$3)",&[&r,&ids[team as usize].0,&team]).unwrap();
+        }
+        tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rewind_rooms VALUES($1::text::uuid,true)",&[&r]).unwrap();
+        for(i,q)in [q0,q1].iter().enumerate(){
+            tx.execute("INSERT INTO qwiz_round_stand.rewind_questions VALUES($1::text::uuid,$2,$3)",&[&r,&(i as i32),q]).unwrap();
+        }
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title,first_index,last_index,stats_seconds,lead_seconds) VALUES($1::text::uuid,0,'round','First round',0,0,6,5),($1::text::uuid,1,'secret','Secret Code',NULL,NULL,7,5),($1::text::uuid,2,'round','Second round',1,1,9,3),($1::text::uuid,3,'finale','Final screen',NULL,NULL,7,5)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.secret_config(room,card,template,level,code,choices,answer_seconds,rating_points,bonus_lead) VALUES($1::text::uuid,1,'Fixture code',1,ARRAY['red','blue','red','green'],ARRAY['red','blue','green'],30,10,15)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rewind_wallets VALUES($1::text::uuid,1,995)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds) SELECT id,0,generation,deadline_us-60000000,60 FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_run_members SELECT room,0,id,team FROM qwiz_round_stand.players WHERE room=$1::text::uuid",&[&r]).unwrap();
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    tokio::task::spawn_blocking(move||{
+        use qwiz_core::ordinary_clock::{Step,Worker};
+        let read=|i:usize|rpc_wire(addr,"qwiz_party_state_read",Some(&tokens[i]),&[],json!({"p_code":code}));
+        let public=||rpc_wire(addr,"qwiz_party_projection_read",None,&[],json!({"p_code":code}));
+        let revision=||read(0).2["control_revision"].as_str().unwrap().to_owned();
+        let control=|i:usize,action:&str,rev:&str|rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[i]),&[],json!({"p_room":room,"p_action":action,"p_revision":rev}));
+        let answer=|i:usize,generation:&str,index:i32,choice:i32|rpc_wire(addr,"qwiz_submit_answer",Some(&tokens[i]),&[],json!({"p_room":room,"p_payload":{"index":choice,"expected_question_generation":generation,"expected_question_index":index}}));
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        assert_eq!(answer(1,"first-visit",0,1).0,200);
+        assert_eq!(answer(2,"first-visit",0,0).0,200);
+        assert_eq!(read(0).2["phase"],"result");
+        let secret=|i:Option<usize>|rpc_wire(addr,"qwiz_secret_code_state",i.map(|i|tokens[i].as_str()),&[],json!({"p_code":code}));
+        let arcade=|i:Option<usize>|rpc_wire(addr,"qwiz_party_arcade_read",i.map(|i|tokens[i].as_str()),&[],json!({"p_code":code}));
+        let submit=|i:Option<usize>,v:serde_json::Value|rpc_wire(addr,"qwiz_secret_code_submit",i.map(|i|tokens[i].as_str()),&[],json!({"p_room":room,"p_answer":v}));
+        let next=||control(0,"next",&revision());
+        assert_eq!(next().0,200); // round stats
+        assert_eq!(next().0,200); // rules intro
+        assert_eq!(read(0).2["activity"]["type"],"card_intro");
+        assert_eq!(secret(Some(1)).2["phase"],"ready");
+        assert!(secret(None).2["solution"].is_null());
+        assert_eq!(next().0,200); // playing
+        assert_eq!(read(0).2["activity"]["settings"]["arcade_mode"],"sequence_memory");
+        let correct=json!(["red","blue","red","green"]);
+        assert_ne!(submit(Some(1),correct.clone()).0,200);
+        assert!(secret(Some(1)).2["solution"].is_null());
+        assert_eq!(submit(None,correct.clone()).0,401);
+        // Set synthetic elapsed time without sleeping; no live DB.
+        db.execute("UPDATE qwiz_round_stand.secret_runs SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-22000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(secret(Some(1)).2["phase"],"answer");
+        assert!(secret(None).2["solution"].is_null());
+        assert!(arcade(None).2["mine"].is_null());
+        assert_eq!(submit(Some(1),json!(["red","unknown","red","green"])).0,400);
+        let barrier=std::sync::Barrier::new(2);
+        let results=std::thread::scope(|s|{
+            let a=s.spawn(||{barrier.wait();submit(Some(1),correct.clone())});
+            let b=s.spawn(||{barrier.wait();submit(Some(1),correct.clone())});
+            [a.join().unwrap(),b.join().unwrap()]
+        });
+        assert!(results.iter().all(|r|r.0==200));
+        assert_eq!(results.iter().filter(|r|r.2["already_submitted"]==true).count(),1);
+        assert!(secret(Some(1)).2["my_points"].is_null());
+        assert_eq!(submit(Some(2),json!(["blue","blue","blue","blue"])).0,200);
+        // Last eligible answer schedules the shared clock immediately.
+        let remaining:i64=db.query_one("SELECT deadline_us-(extract(epoch FROM clock_timestamp())*1000000)::bigint FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get(0);
+        assert!(remaining<=0);
+        let mut listen=config().connect(postgres::NoTls).unwrap();let mut writer=config().connect(postgres::NoTls).unwrap();
+        let mut worker=Worker::attach(&mut listen,&mut writer).unwrap();
+        let started=Instant::now();
+        loop{assert!(started.elapsed()<Duration::from_secs(3));if worker.step(Duration::from_millis(50)).unwrap()==Step::Activity{break;}}
+        let state=arcade(Some(1)).2;
+        assert_eq!(state["secret_code"]["phase"],"result");
+        assert_eq!(state["secret_code"]["my_points"],10);
+        assert_eq!(state["secret_code"]["solution"],correct);
+        assert_eq!(state["teams"][0]["points"],10.0);
+        assert_eq!(state["mine"]["credits"],1000);
+        assert_eq!(state["bonus_pending"],false);
+        assert!(arcade(None).2["secret_code"]["my_points"].is_null());
+        let rev=revision();
+        let scores=|db:&mut postgres::Client|{
+            let r=db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id),ARRAY(SELECT credits FROM qwiz_round_stand.rewind_wallets WHERE room=$1::text::uuid ORDER BY team),(SELECT count(*) FROM qwiz_round_stand.secret_awards WHERE room=$1::text::uuid),(SELECT count(*) FROM qwiz_round_stand.secret_answers WHERE room=$1::text::uuid)",&[&room]).unwrap();
+            (r.get::<_,Vec<i32>>(0),r.get::<_,Vec<i32>>(1),r.get::<_,i64>(2),r.get::<_,i64>(3))
+        };
+        assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
+        // An unresolved bonus blocks the next card. Do not manufacture an effect.
+        db.execute("UPDATE qwiz_round_stand.secret_runs SET bonus_pending=true WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(control(0,"next",&rev).0,409);
+        assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
+        db.execute("UPDATE qwiz_round_stand.secret_runs SET bonus_pending=false WHERE room=$1::text::uuid",&[&room]).unwrap();
+        let barrier=std::sync::Barrier::new(2);
+        let outcomes=std::thread::scope(|s|{
+            let a=s.spawn(||{barrier.wait();control(0,"next",&rev).0});
+            let b=s.spawn(||{barrier.wait();control(0,"next",&rev).0});
+            [a.join().unwrap(),b.join().unwrap()]
+        });
+        assert!(outcomes==[200,409]||outcomes==[409,200],"{outcomes:?}");
+        assert_eq!(read(0).2["phase"],"countdown");
+        assert_eq!(read(0).2["index"],1);
+        assert_ne!(submit(Some(1),correct.clone()).0,200);
+        assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
+        assert_eq!(next().0,200);
+        let generation=read(1).2["question_generation"].as_str().unwrap().to_owned();
+        assert_eq!(answer(1,&generation,1,0).0,200);
+        assert_eq!(answer(2,&generation,1,0).0,200);
+        assert_eq!(next().0,200); // stats
+        assert_eq!(next().0,200); // finale
+        assert_eq!(read(0).2["phase"],"finished");
+        assert_eq!(scores(&mut db),(vec![50,60],vec![1000,5],3,2));
+    }).await.unwrap();
+    stop.send(()).unwrap();server.await.unwrap().unwrap();
+}
