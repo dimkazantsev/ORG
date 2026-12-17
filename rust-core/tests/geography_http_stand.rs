@@ -2803,8 +2803,17 @@ async fn noise_timeline_after_roulette_freezes_eligible_roster_and_finishes(){
         roulette_prepared(false,true,false,Some(mode)).await;
     }
 }
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn roulette_exclusion_other_native_games(){
+    for mode in ["secret","secret_empty","blitz","blitz_empty","captain","captain_empty"]{
+        roulette_prepared(false,true,false,Some(mode)).await;
+    }
+}
 async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<&'static str>){
     use qwiz_core::ordinary_clock::{Step,Worker};
+    let empty_roster=noise.is_some_and(|m|m=="empty"||m.ends_with("_empty"));
+    let native=noise.and_then(|m|match m.split('_').next(){Some(k @ ("secret"|"blitz"|"captain"))=>Some(k),_=>None});
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
     let room=run_sid(stamp,2200);let code=format!("{:08X}",stamp & 0xffff_ffff);
     let roles:Vec<_>=(1..=4u32).map(|i|(run_sid(stamp,2200+i),run_sid(stamp,2300+i))).collect();
@@ -2823,8 +2832,14 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
         if let Some(mode)=noise{
             tx.execute("DELETE FROM qwiz_round_stand.ordinary_cards WHERE room=$1::text::uuid AND card=2",&[&r]).unwrap();
             tx.execute("UPDATE qwiz_round_stand.ordinary_cards SET first_index=1,last_index=1 WHERE room=$1::text::uuid AND card=3",&[&r]).unwrap();
-            tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title) VALUES($1::text::uuid,2,'noise','Noise')",&[&r]).unwrap();
-            tx.execute("INSERT INTO qwiz_round_stand.noise_config VALUES($1::text::uuid,2,$2,5)",&[&r,&if mode=="hall"||mode=="empty"{"hall"}else{"devices"}]).unwrap();
+            let kind=native.unwrap_or("noise");
+            tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title) VALUES($1::text::uuid,2,$2,$2)",&[&r,&kind]).unwrap();
+            match kind{
+                "secret"=>{tx.execute("INSERT INTO qwiz_round_stand.secret_config(room,card,template,level,code,choices,answer_seconds,rating_points,bonus_lead) VALUES($1::text::uuid,2,'Fixture code',1,ARRAY['red','blue','red','green'],ARRAY['red','blue','green'],30,10,15)",&[&r]).unwrap();},
+                "blitz"=>{tx.execute("INSERT INTO qwiz_round_stand.blitz_config(room,card,duration_seconds,prompt,options,option_order,correct,rating_points,adaptive,bonus_min_points) VALUES($1::text::uuid,2,60,'Prepared',ARRAY['A','B','C','D'],ARRAY[1,0,3,2],0,7,true,11)",&[&r]).unwrap();},
+                "captain"=>{tx.execute("INSERT INTO qwiz_round_stand.captain_config(room,card,duration_seconds,rating_points,bonus_gap,bonus_min_points) VALUES($1::text::uuid,2,60,15,0,1)",&[&r]).unwrap();},
+                _=>{tx.execute("INSERT INTO qwiz_round_stand.noise_config VALUES($1::text::uuid,2,$2,5)",&[&r,&if mode=="hall"||mode=="empty"{"hall"}else{"devices"}]).unwrap();}
+            }
         }
         let questions=if noise.is_some(){vec![(1_i32,3_i32)]}else{vec![(1_i32,2_i32),(2,3)]};
         for (index,card) in questions{
@@ -2854,6 +2869,9 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 tx.execute("INSERT INTO qwiz_round_stand.roulette_members(room,card,player,team) VALUES($1::text::uuid,1,$2,$3)",&[&r,&i,&team]).unwrap();
             }
         }
+        // The elected captain is player 1, who will lose roulette.
+        if native==Some("captain"){tx.execute("INSERT INTO qwiz_round_stand.captain_selection VALUES($1::text::uuid,1,1)",&[&r]).unwrap();}
+        if native==Some("blitz"){tx.execute("INSERT INTO qwiz_round_stand.blitz_captains VALUES($1::text::uuid,1,1)",&[&r]).unwrap();}
         tx.commit().unwrap();
     }).await.unwrap();
     let k=key();let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
@@ -2912,20 +2930,20 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
         }else{
             let barrier=std::sync::Barrier::new(2);
             let outcomes=std::thread::scope(|s|{
-                let a=s.spawn(||{barrier.wait();pick(Some(1),1,if noise==Some("empty"){2}else{1}).0});
+                let a=s.spawn(||{barrier.wait();pick(Some(1),1,if empty_roster{2}else{1}).0});
                 let b=s.spawn(||{barrier.wait();pick(Some(2),1,5).0});
                 [a.join().unwrap(),b.join().unwrap()]
             });
             assert_eq!(outcomes,[200,200]);
         }
         let state=read(None).2;assert_eq!(state["roulette"]["stage"],"result");
-        assert_eq!(state["roulette"]["blocked_slots"],json!([2,5]));assert_eq!(state["roulette"]["survived"],if noise==Some("empty"){0}else{1});
-        assert_eq!(state["roulette"]["eliminated"],if noise==Some("empty"){3}else if timeout{1}else{2});
+        assert_eq!(state["roulette"]["blocked_slots"],json!([2,5]));assert_eq!(state["roulette"]["survived"],if empty_roster{0}else{1});
+        assert_eq!(state["roulette"]["eliminated"],if empty_roster{3}else if timeout{1}else{2});
         assert_eq!(read(Some(0)).2["roulette"]["my_result"],"eliminated");
-        assert_eq!(read(Some(1)).2["roulette"]["my_result"],if noise==Some("empty"){"eliminated"}else{"survived"});
+        assert_eq!(read(Some(1)).2["roulette"]["my_result"],if empty_roster{"eliminated"}else{"survived"});
         assert_eq!(read(Some(2)).2["roulette"]["my_result"],if timeout{"no_pick"}else{"eliminated"});
         let r=db.query_one("SELECT ARRAY(SELECT skip_card FROM qwiz_round_stand.roulette_members WHERE room=b.room ORDER BY player),ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=b.room ORDER BY id),result_ends_us-betting_ends_us,settled_us FROM qwiz_round_stand.roulette_runs b WHERE room=$1::text::uuid",&[&room]).unwrap();
-        assert_eq!(r.get::<_,Vec<Option<i32>>>(0),vec![Some(2),if noise==Some("empty"){Some(2)}else{None},if timeout{None}else{Some(2)}]);
+        assert_eq!(r.get::<_,Vec<Option<i32>>>(0),vec![Some(2),if empty_roster{Some(2)}else{None},if timeout{None}else{Some(2)}]);
         assert_eq!(r.get::<_,Vec<i32>>(1),vec![20,30]);if !timeout{assert_eq!(r.get::<_,i64>(2),6000000);}
         assert!(r.get::<_,Option<i64>>(3).is_some());assert_eq!(pick(Some(0),1,3).0,409);
         db.execute("UPDATE qwiz_round_stand.display SET show_projector=false WHERE room=$1::text::uuid",&[&room]).unwrap();assert_eq!(read(None).0,403);
@@ -2935,7 +2953,44 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
             assert_eq!(results["players"].as_array().unwrap().len(),3);
             assert_eq!(next().0,200);
             assert_eq!(ordinary(0)["roulette_skip"],true);
-            assert_eq!(ordinary(1)["roulette_skip"],noise==Some("empty"));
+            assert_eq!(ordinary(1)["roulette_skip"],empty_roster);
+            if let Some(kind)=native{
+                assert_eq!(ordinary(3)["activity"]["type"],"card_intro");
+                assert_eq!(next().0,200);
+                let mode=if kind=="secret"{"sequence_memory"}else{kind};
+                assert_eq!(ordinary(3)["activity"]["settings"]["arcade_mode"],mode);
+                let member_sql=format!("SELECT player FROM qwiz_round_stand.{kind}_members WHERE room=$1::text::uuid ORDER BY player");
+                let members:Vec<i64>=db.query(&member_sql,&[&room]).unwrap().iter().map(|r|r.get(0)).collect();
+                assert_eq!(members,if empty_roster{vec![]}else{vec![2]});
+                if kind!="secret"{
+                    let sql=if kind=="blitz"{"SELECT player FROM qwiz_round_stand.blitz_members WHERE room=$1::text::uuid AND captain"}else{"SELECT player FROM qwiz_round_stand.captain_boards WHERE room=$1::text::uuid"};
+                    let captains:Vec<i64>=db.query(sql,&[&room]).unwrap().iter().map(|r|r.get(0)).collect();
+                    assert_eq!(captains,members);
+                }
+                let submit=|i:usize|match kind{
+                    "secret"=>rpc_wire(addr,"qwiz_secret_code_submit",Some(&tokens[i]),&[],json!({"p_room":room,"p_answer":["red","blue","red","green"]})),
+                    "blitz"=>rpc_wire(addr,"qwiz_consensus_vote",Some(&tokens[i]),&[],json!({"p_room":room,"p_choice":0,"p_phase":"vote"})),
+                    _=>rpc_wire(addr,"qwiz_arcade_play",Some(&tokens[i]),&[],json!({"p_room":room,"p_action":"flip","p_tile":0}))
+                };
+                let shift=format!("UPDATE qwiz_round_stand.{kind}_runs SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-$2 WHERE room=$1::text::uuid");
+                db.execute(&shift,&[&room,&if kind=="secret"{22_000_000_i64}else{4_000_000_i64}]).unwrap();
+                assert_eq!(submit(0).0,403);assert_eq!(submit(2).0,403);
+                if empty_roster{assert_eq!(submit(1).0,403);}
+                // Let the card expire without a valid response; no points or awards.
+                db.execute(&shift,&[&room,&61_000_000_i64]).unwrap();
+                db.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1 WHERE id=$1::text::uuid",&[&room]).unwrap();
+                assert_eq!(next().0,200);
+                let award_sql=format!("SELECT count(*) FROM qwiz_round_stand.{kind}_awards WHERE room=$1::text::uuid");
+                assert_eq!(db.query_one(&award_sql,&[&room]).unwrap().get::<_,i64>(0),0);
+                assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),vec![20,30]);
+                assert_eq!(next().0,200);
+                assert_eq!(ordinary(0)["phase"],"countdown");
+                assert_eq!(ordinary(0)["roulette_skip"],false);
+                assert_eq!(next().0,200);
+                assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.ordinary_run_members WHERE room=$1::text::uuid AND question_index=1",&[&room]).unwrap().get::<_,i64>(0),3);
+                assert_eq!(rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[3]),&[],json!({"p_room":room,"p_action":"finish","p_revision":ordinary(3)["control_revision"]})).0,200);
+                return;
+            }
             if let Some(mode)=noise{
                 let hall=mode=="hall"||mode=="empty";let empty=mode=="empty";
                 let state=ordinary(3);assert_eq!(state["phase"],"intermission");
