@@ -1361,6 +1361,7 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
         assert_eq!(events(Some(0),latest+1).2["reset"],true);
         assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.room_events WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),256);
         {
+            let mut shutdown=Some(stop);
             use std::{io::{BufRead,BufReader},process::{Command,Stdio}};
             let issued=issue(Some(3));assert_eq!(issued.0,200);
             let mut child=Command::new("node")
@@ -1379,6 +1380,13 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
                     let mut status=200;
                     let mut http_ms=0.0;
                     match command{
+                        "heartbeat_pass"=>{
+                            assert!(request["pings"].as_u64().unwrap()>=2);
+                            println!("room WebSocket heartbeat: missing Pong closed idle protocol peer");
+                        },
+                        "shutdown"=>{
+                            shutdown.take().unwrap().send(()).unwrap();
+                        },
                         "capacity_pass"=>{
                             assert_eq!(request["count"],128);
                             println!("room WebSocket capacity: 128 admitted, excess denied, released permit reused");
@@ -1438,12 +1446,13 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
             let status=child.wait().unwrap();assert!(status.success());result.unwrap();
             println!("room WebSocket: real authentication, rollback silence, committed fanout, 12 concurrent reconnects, revocation, cursor reset and read-only passed");
             println!("room WebSocket extended: 100 concurrent connections, HTTP answer during fanout, 100 reconnects, listener recovery and idle expiry passed");
+            assert!(shutdown.is_none());
+            println!("room WebSocket lifecycle: active peer received server shutdown close");
         }
         db.execute("DELETE FROM qwiz_round_stand.clock_next WHERE room=$1::text::uuid",&[&room]).unwrap();
         db.execute("DELETE FROM qwiz_round_stand.clock_rooms WHERE room=$1::text::uuid",&[&room]).unwrap();
 
     }).await.unwrap();
-    stop.send(()).unwrap();
     server.await.unwrap().unwrap();
 }
 
