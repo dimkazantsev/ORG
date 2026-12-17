@@ -1723,6 +1723,10 @@ async fn mixed_passive_cards_and_early_finish_are_serialized() {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires initialized disposable PostgreSQL"]
 async fn secret_code_lifecycle_settlement_is_atomic_and_bonus_is_not_skipped() {
+    secret_lifecycle(false).await;
+    secret_lifecycle(true).await;
+}
+async fn secret_lifecycle(eligible_bonus:bool) {
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
     let room=run_sid(stamp,1100);
     let code=format!("{:08X}",stamp & 0xffff_ffff);
@@ -1750,7 +1754,7 @@ async fn secret_code_lifecycle_settlement_is_atomic_and_bonus_is_not_skipped() {
             tx.execute("INSERT INTO qwiz_round_stand.rewind_questions VALUES($1::text::uuid,$2,$3)",&[&r,&(i as i32),q]).unwrap();
         }
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title,first_index,last_index,stats_seconds,lead_seconds) VALUES($1::text::uuid,0,'round','First round',0,0,6,5),($1::text::uuid,1,'secret','Secret Code',NULL,NULL,7,5),($1::text::uuid,2,'round','Second round',1,1,9,3),($1::text::uuid,3,'finale','Final screen',NULL,NULL,7,5)",&[&r]).unwrap();
-        tx.execute("INSERT INTO qwiz_round_stand.secret_config(room,card,template,level,code,choices,answer_seconds,rating_points,bonus_lead) VALUES($1::text::uuid,1,'Fixture code',1,ARRAY['red','blue','red','green'],ARRAY['red','blue','green'],30,10,15)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.secret_config(room,card,template,level,code,choices,answer_seconds,rating_points,bonus_lead) VALUES($1::text::uuid,1,'Fixture code',1,ARRAY['red','blue','red','green'],ARRAY['red','blue','green'],30,10,$2)",&[&r,&if eligible_bonus{0_i32}else{15_i32}]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.rewind_wallets VALUES($1::text::uuid,1,995)",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds) SELECT id,0,generation,deadline_us-60000000,60 FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_run_members SELECT room,0,id,team FROM qwiz_round_stand.players WHERE room=$1::text::uuid",&[&r]).unwrap();
@@ -1807,6 +1811,16 @@ async fn secret_code_lifecycle_settlement_is_atomic_and_bonus_is_not_skipped() {
         let remaining:i64=db.query_one("SELECT deadline_us-(extract(epoch FROM clock_timestamp())*1000000)::bigint FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get(0);
         assert!(remaining<=0);
         let mut listen=config().connect(postgres::NoTls).unwrap();let mut writer=config().connect(postgres::NoTls).unwrap();
+        // Fail one wallet update after ranking/score writes; all must roll back.
+        db.batch_execute("ALTER TABLE qwiz_round_stand.rewind_wallets ADD CONSTRAINT secret_test_fail CHECK(credits<1000) NOT VALID").unwrap();
+        {
+            let mut worker=Worker::attach(&mut listen,&mut writer).unwrap();
+            let started=Instant::now();
+            loop{assert!(started.elapsed()<Duration::from_secs(3));if worker.step(Duration::from_millis(50)).is_err(){break;}}
+        }
+        let rollback=db.query_one("SELECT s.stage,t.score,w.credits,(SELECT count(*) FROM qwiz_round_stand.secret_awards z WHERE z.room=s.room) FROM qwiz_round_stand.secret_runs s JOIN qwiz_round_stand.teams t ON t.room=s.room AND t.id=1 JOIN qwiz_round_stand.rewind_wallets w ON w.room=s.room AND w.team=1 WHERE s.room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(rollback.get::<_,String>(0),"playing");assert_eq!(rollback.get::<_,i32>(1),30);assert_eq!(rollback.get::<_,i32>(2),995);assert_eq!(rollback.get::<_,i64>(3),0);
+        db.batch_execute("ALTER TABLE qwiz_round_stand.rewind_wallets DROP CONSTRAINT secret_test_fail").unwrap();
         let mut worker=Worker::attach(&mut listen,&mut writer).unwrap();
         let started=Instant::now();
         loop{assert!(started.elapsed()<Duration::from_secs(3));if worker.step(Duration::from_millis(50)).unwrap()==Step::Activity{break;}}
@@ -1816,7 +1830,7 @@ async fn secret_code_lifecycle_settlement_is_atomic_and_bonus_is_not_skipped() {
         assert_eq!(state["secret_code"]["solution"],correct);
         assert_eq!(state["teams"][0]["points"],10.0);
         assert_eq!(state["mine"]["credits"],1000);
-        assert_eq!(state["bonus_pending"],false);
+        assert_eq!(state["bonus_pending"],eligible_bonus);
         assert!(arcade(None).2["secret_code"]["my_points"].is_null());
         let rev=revision();
         let scores=|db:&mut postgres::Client|{
@@ -1824,11 +1838,13 @@ async fn secret_code_lifecycle_settlement_is_atomic_and_bonus_is_not_skipped() {
             (r.get::<_,Vec<i32>>(0),r.get::<_,Vec<i32>>(1),r.get::<_,i64>(2),r.get::<_,i64>(3))
         };
         assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
-        // An unresolved bonus blocks the next card. Do not manufacture an effect.
-        db.execute("UPDATE qwiz_round_stand.secret_runs SET bonus_pending=true WHERE room=$1::text::uuid",&[&room]).unwrap();
-        assert_eq!(control(0,"next",&rev).0,409);
-        assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
-        db.execute("UPDATE qwiz_round_stand.secret_runs SET bonus_pending=false WHERE room=$1::text::uuid",&[&room]).unwrap();
+        if eligible_bonus{
+            // Genuine eligibility: preserve the award and park rather than inventing a vote.
+            assert_eq!(control(0,"next",&rev).0,409);
+            assert_eq!(scores(&mut db),(vec![40,50],vec![1000,5],3,2));
+            assert_eq!(read(0).2["phase"],"intermission");
+            return;
+        }
         let barrier=std::sync::Barrier::new(2);
         let outcomes=std::thread::scope(|s|{
             let a=s.spawn(||{barrier.wait();control(0,"next",&rev).0});
