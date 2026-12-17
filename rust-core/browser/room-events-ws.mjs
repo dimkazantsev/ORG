@@ -43,6 +43,7 @@ try{
   }
   player.ws.close();
   const later=await command('commit');
+  assert.equal((await page(screen)).next,later.head);
   const replay=open(member,committed.head);
   assert.equal((await page(replay)).next,later.head);
   // Concurrent connections all recover from the same retained cursor.
@@ -50,6 +51,8 @@ try{
   await Promise.all(burst.map(async s=>assert.equal((await page(s)).next,later.head)));
   const fanout=await command('commit');
   await Promise.all(burst.map(async s=>assert.equal((await page(s)).next,fanout.head)));
+  assert.equal((await page(screen)).next,fanout.head);
+  assert.equal((await page(replay)).next,fanout.head);
   burst.forEach(s=>s.ws.close());
   const revoked=await command('revoke');
   assert.equal(revoked.ok,true);
