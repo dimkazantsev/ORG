@@ -26,6 +26,9 @@ pub(super) struct Hub{
     reads:Arc<Semaphore>,
     stop:watch::Receiver<bool>,
 }
+impl Hub{
+    pub(super) fn connection_slots(&self)->Arc<Semaphore>{self.slots.clone()}
+}
 fn stopped(stop:&watch::Receiver<bool>)->bool{
     *stop.borrow()||stop.has_changed().is_err()
 }
