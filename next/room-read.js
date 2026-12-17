@@ -118,7 +118,7 @@
   const origin=root.location.origin;
   let closed=false,port=null,busy=false,last=0,serial=0,timer;
   const active=()=>!closed&&!target.closed&&current();
-  function release(){serial++;port?.close();port=null;busy=false;}
+  function release(){serial++;port?.close();port=null;}
   function stop(){if(closed)return;closed=true;clearInterval(timer);root.removeEventListener('message',connect);release();}
   function connect(e){
    if(!active()||e.origin!==origin||e.source!==target||e.data?.type!=='qwiz-projector-connect'||e.data.code!==code||e.ports.length!==1)return;
@@ -134,7 +134,7 @@
      if(value?.room!==room||!/^[0-9a-f]{64}$/.test(value.ticket||'')||!safe(value.expires_at)||value.expires_at<=Date.now()/1000)throw Error('invalid ticket');
      p.postMessage({id,room,ticket:value.ticket,expires_at:value.expires_at});
     }catch{if(active()&&port===p&&epoch===serial)p.postMessage({id,error:true});}
-    finally{if(port===p&&epoch===serial)busy=false;}
+    finally{busy=false;}
    };
    p.start();
    p.postMessage({type:'ready'});
