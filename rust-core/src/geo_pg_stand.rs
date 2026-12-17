@@ -651,6 +651,14 @@ impl<'a> Adapter<'a> {
         self.room_events.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,who,room,after)
     }
     #[cfg(feature = "http-stand")]
+    pub(super) fn projector_ticket_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,room:&str)->Result<Value,Error>{
+        self.room_events.as_ref().ok_or(Error::LegacyDeck)?.issue(self.db,who,room)
+    }
+    #[cfg(feature = "http-stand")]
+    pub(super) fn projector_events_rpc(&mut self,room:&str,ticket:&[u8;32],after:i64)->Result<Value,Error>{
+        self.room_events.as_ref().ok_or(Error::LegacyDeck)?.read_projector(self.db,room,ticket,after)
+    }
+    #[cfg(feature = "http-stand")]
     pub(super) fn noise_read_rpc(&mut self,code:&str,viewer:Option<crate::ordinary_view::Viewer<'_>>)->Result<Value,Error>{
         self.noise.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer.as_ref())
     }
