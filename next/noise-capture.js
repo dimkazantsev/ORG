@@ -13,19 +13,24 @@ globalThis.QwizNoiseCapture=(()=>{
    const buffer=new Float64Array(w.memory.buffer,w.qwiz_frame_ptr(),slots.length*3);
    slots.forEach((s,i)=>buffer.set([s.start,s.end,s.expected],i*3));
    if(w.qwiz_capture_init(schedule.calibration,schedule.measurement,slots.length)!==1)return null;
-   let failed=false;
+   let failed=false,base=NaN;
    const valid=index=>Number.isInteger(index)&&index>=0&&index<slots.length;
    return Object.freeze({
     rustModule:module,
     add(data,now){
      if(failed)return;
      const {power,peak}=data||{};
-     if(![power,peak,now].every(Number.isFinite))return;
+     if(!Number.isFinite(power)||!Number.isFinite(peak)||!Number.isFinite(now)||power<0||peak<0)return;
      try{
       const kind=w.qwiz_capture_add(power,peak,now);
       if(!kind)return;
-      const base=w.qwiz_capture_base();
-      if(![1,2].includes(kind)||!Number.isFinite(base)||base<=0)throw Error('invalid capture');
+      if(kind!==1&&kind!==2)throw Error('invalid capture');
+      // Calibration is frozen before the first accepted frame. Reuse its
+      // validated base, avoiding an additional WASM call for every bin.
+      if(!Number.isFinite(base)){
+       base=w.qwiz_capture_base();
+       if(!Number.isFinite(base)||base<=0)throw Error('invalid capture');
+      }
       return {relativeDb:10*Math.log10(Math.max(1e-10,power)/base),loud:kind===2};
      }catch{failed=true;}
     },
@@ -46,7 +51,7 @@ globalThis.QwizNoiseCapture=(()=>{
       return ['Замер прерван','Не удалось определить тихий фон','Недостаточно измерений: '+(packed>>>2)+' из '+slots[index].expected,'Замер готов к отправке'][packed&3];
      }catch{failed=true;return 'Замер прерван'}
     },
-    invalidate(now){try{if(!failed)w.qwiz_capture_invalidate(now)}catch{failed=true}}
+    invalidate(now){try{if(!failed){w.qwiz_capture_invalidate(now);if(now<schedule.measurement)base=NaN;}}catch{failed=true}}
    });
   }catch{return null}
  }

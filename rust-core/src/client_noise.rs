@@ -15,6 +15,7 @@ struct Total{bins:[u64;10],quiet:u32,observed:u32,invalid:bool}
 pub struct Capture{
     calibration:f64,measurement:f64,windows:Vec<Window>,totals:Vec<Total>,
     samples:[Option<f64>;CALIBRATION],baseline:Option<f64>,frozen:bool,
+    last_window:usize,
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Diagnostic{Interrupted,NoBaseline,Insufficient,Ready}
@@ -29,7 +30,7 @@ impl Capture{
             next=w.end+2000.0;
         }
         let totals=(0..windows.len()).map(|_|Total::default()).collect();
-        Some(Self{calibration,measurement,windows,totals,samples:[None;CALIBRATION],baseline:None,frozen:false})
+        Some(Self{calibration,measurement,windows,totals,samples:[None;CALIBRATION],baseline:None,frozen:false,last_window:0})
     }
     /// None for a non-counted frame; Some(loud) for exactly one counted bin.
     pub fn add(&mut self,power:f64,peak:f64,now:f64)->Option<bool>{
@@ -49,7 +50,15 @@ impl Capture{
             self.samples.fill(None);self.frozen=true;
         }
         let base=self.baseline?;
-        let i=self.windows.iter().position(|w|mid>=w.start&&mid<w.end)?;
+        // Most frames stay inside the same window. The hint is never an
+        // authority: gaps, jumps and backwards clock corrections still use
+        // the original complete search and the same half-open boundaries.
+        let i=if self.windows.get(self.last_window).is_some_and(|w|mid>=w.start&&mid<w.end){
+            self.last_window
+        }else{
+            let i=self.windows.iter().position(|w|mid>=w.start&&mid<w.end)?;
+            self.last_window=i;i
+        };
         let window=self.windows[i];let total=&mut self.totals[i];
         let bin=((mid-window.start)/FRAME).floor() as usize;
         if total.invalid||bin>=window.expected as usize{return None}
@@ -101,6 +110,31 @@ mod tests{
         assert_eq!(c.snapshot(1),None);
         assert_eq!(c.diagnostic(1).0,Diagnostic::Interrupted);
         assert_eq!(c.snapshot(0),Some((20,25)));
+    }
+    #[test]
+    fn window_hint_preserves_backwards_jumps_gaps_and_invalidation(){
+        let mut c=fixture();
+        for i in 0..15{c.add(0.0001,0.04,17200.0+200.0*f64::from(i));}
+        assert_eq!(c.add(0.0001,0.04,27200.0),Some(false));
+        assert_eq!(c.add(0.0004,0.04,20200.0),Some(true));
+        assert_eq!(c.add(0.0001,0.04,27200.0),None);
+        assert_eq!(c.add(0.0001,0.04,25100.0),None);
+        assert_eq!(c.add(0.0001,0.04,27099.0),None);
+        assert_eq!(c.add(0.0001,0.04,27000.0),None);
+        // At exactly the second window's start midpoint this is the same bin.
+        assert_eq!(c.add(0.0001,0.04,27100.0),None);
+        assert_eq!(c.add(f64::NAN,0.04,20400.0),None);
+        assert_eq!(c.add(0.0001,-0.04,20400.0),None);
+        assert_eq!(c.add(0.0001,0.04,20400.0),Some(false));
+        assert_eq!(c.diagnostic(0),(Diagnostic::Insufficient,2));
+        assert_eq!(c.diagnostic(1),(Diagnostic::Insufficient,1));
+        c.invalidate(26000.0);
+        assert_eq!(c.add(0.0001,0.04,27400.0),None);
+        assert_eq!(c.add(0.0001,0.04,20600.0),Some(false));
+        c.invalidate(19000.0);
+        assert_eq!(c.baseline(),None);
+        assert_eq!(c.add(0.0001,0.04,20800.0),None);
+        assert_eq!(c.diagnostic(0).0,Diagnostic::Interrupted);
     }
     #[test]
     fn blank_or_interrupted_calibration_never_scores(){

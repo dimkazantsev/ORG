@@ -218,6 +218,39 @@ console.log(JSON.stringify({noiseClockCadence:'250ms synthetic UI ticks, wraps s
 // Benchmark the actual capture adapter in the same realm, including its
 // per-frame calls and snapshot reads; allocation/initialization is separate.
 const captureSameRealm=new Function(source('noise-capture.js')+';return globalThis.QwizNoiseCapture.create')();
+// Actual WASM against JS with reverse-order frames, gaps, invalid samples,
+ // duplicate bins and a backwards correction that clears calibration.
+const scrambled=score.timeline(1700000000000,'hall',ids,5,2000);
+const oldCapture=captureSameRealm(scrambled,score),newCapture=captureSameRealm(scrambled,score,module);
+assert.equal(newCapture.rustModule,module);
+function compareCaptureFrame(power,peak,at){
+ const x=oldCapture.add({power,peak},at),y=newCapture.add({power,peak},at);
+ assert.equal(!!x,!!y);
+ if(x){near(x.relativeDb,y.relativeDb);assert.equal(x.loud,y.loud);}
+}
+for(let i=0;i<15;i++)compareCaptureFrame(.0001,.04,scrambled.calibration+(i+1)*200);
+let scrambledFrames=0;
+for(let bin=24;bin>=0;bin--){
+ for(let j=14;j>=0;j--){
+  const slot=scrambled.slots[(j+bin)%15],at=slot.start+(bin+1)*200;
+  for(const [power,peak,time] of [[NaN,.04,at],[.0001,-1,at],[.0001,.04,NaN],[bin%5?.0001:.0004,.04,at],[.0001,.04,at],[.0001,.04,slot.end+100]]){
+   compareCaptureFrame(power,peak,time);scrambledFrames++;
+  }
+ }
+}
+for(const slot of scrambled.slots){
+ assert.deepEqual(newCapture.snapshot(slot.index),oldCapture.snapshot(slot.index));
+ assert.equal(newCapture.diagnostic(slot.index),oldCapture.diagnostic(slot.index));
+}
+for(const at of [scrambled.slots[7].end+500,scrambled.calibration]){
+ for(const c of [oldCapture,newCapture])c.invalidate(at);
+ for(const slot of scrambled.slots){
+  compareCaptureFrame(.0001,.04,slot.start+200);
+  assert.deepEqual(newCapture.snapshot(slot.index),oldCapture.snapshot(slot.index));
+  assert.equal(newCapture.diagnostic(slot.index),oldCapture.diagnostic(slot.index));
+ }
+}
+console.log(JSON.stringify({noiseCaptureScrambled:'passed',scrambledFrames,slots:15}));
 const fixture=[];
 for(let i=0;i<15;i++)fixture.push([{power:.0001,peak:.04},maxSchedule.calibration+(i+1)*200]);
 for(const slot of maxSchedule.slots)for(let i=0;i<slot.expected;i++)fixture.push([{power:i%5?.0001:.0004,peak:.04},slot.start+(i+1)*200]);
