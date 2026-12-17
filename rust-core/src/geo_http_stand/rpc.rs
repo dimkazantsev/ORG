@@ -34,6 +34,12 @@ struct Control {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SecretSubmit {
+    p_room:String,
+    p_answer:Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Ordinary {
     p_room: String,
     p_payload: serde_json::Value,
@@ -84,6 +90,20 @@ pub(super) async fn handle(
     let (parts, body) = r.into_parts();
     if parts.uri.query().is_some() {
         return failure(Problem::Input);
+    }
+    if matches!(method.as_str(),"qwiz_secret_code_state"|"qwiz_party_arcade_read"){
+        let identity=if parts.headers.contains_key(header::AUTHORIZATION){
+            match authenticate(&g,&parts.headers){Ok(who)=>Some(who),Err(e)=>return failure(e)}
+        }else{None};
+        let p:Projection=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if p.p_code.len()!=8||!p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')){return failure(Problem::Input)}
+        return queue(&g,Call::SecretRead{code:p.p_code,arcade:method=="qwiz_party_arcade_read"},identity).await;
+    }
+    if method=="qwiz_secret_code_submit"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:SecretSubmit=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room)||p.p_answer.len()>12||p.p_answer.iter().any(|s|s.is_empty()||s.len()>64){return failure(Problem::Input)}
+        return queue(&g,Call::SecretSubmit{room:p.p_room,answer:p.p_answer},Some(identity)).await;
     }
     if method == "qwiz_geo_projection" {
         let v: Projection = match body_json(&parts.headers, body).await {
