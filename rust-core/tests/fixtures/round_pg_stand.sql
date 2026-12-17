@@ -123,7 +123,7 @@ CREATE INDEX IF NOT EXISTS rewind_answers_range ON qwiz_round_stand.answers(room
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  room uuid NOT NULL REFERENCES qwiz_round_stand.rewind_rooms(room),
  card int NOT NULL CHECK(card BETWEEN 0 AND 100000),
- kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats','secret')),
+ kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats','secret','blitz')),
  title text NOT NULL, icon text NOT NULL DEFAULT 'round',
  first_index int, last_index int,
  stats_seconds int NOT NULL DEFAULT 7 CHECK(stats_seconds BETWEEN 5 AND 10),
@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  sound text NOT NULL DEFAULT 'fanfare',
  PRIMARY KEY(room,card),
  CHECK((kind='round' AND first_index IS NOT NULL AND last_index IS NOT NULL AND first_index>=0 AND last_index>=first_index)
- OR (kind IN ('finale','break','intro','team_stats','player_stats','secret') AND first_index IS NULL AND last_index IS NULL))
+ OR (kind IN ('finale','break','intro','team_stats','player_stats','secret','blitz') AND first_index IS NULL AND last_index IS NULL))
 );
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_round_results(
  room uuid NOT NULL,card int NOT NULL,payload jsonb NOT NULL,
@@ -169,7 +169,7 @@ ALTER TABLE qwiz_round_stand.player_display ADD COLUMN IF NOT EXISTS joined_us b
 -- generation/revision. No new browser RPC is introduced.
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_activity(
  room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rewind_rooms(room),
- card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats','secret')),
+ card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats','secret','blitz')),
  FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
 );
 
@@ -293,3 +293,37 @@ RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path='' AS $fixt
 $fixture$;
 CREATE INDEX IF NOT EXISTS rewind_blind_recent ON qwiz_round_stand.rewind_questions(room,question_index DESC)
  WHERE qwiz_round_stand.blind_eligible(question);
+
+-- Disposable Blitz write-authority slice. One prepared visit per room:
+-- the existing consensus RPC carries no card/generation precondition.
+-- Timeline entry and settlement remain deliberately unadmitted.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_runs(
+ room uuid PRIMARY KEY,card int NOT NULL,generation text NOT NULL,
+ started_us bigint NOT NULL,duration_seconds int NOT NULL CHECK(duration_seconds BETWEEN 5 AND 2147480000),
+ prompt text NOT NULL, options text[] NOT NULL CHECK(cardinality(options)=4 AND array_position(options,NULL) IS NULL),
+ option_order int[] NOT NULL CHECK(cardinality(option_order)=4 AND option_order @> ARRAY[0,1,2,3]),
+ correct int NOT NULL CHECK(correct BETWEEN 0 AND 3),
+ awarded_us bigint CHECK(awarded_us>=started_us),
+ UNIQUE(room,card),FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_members(
+ room uuid NOT NULL,card int NOT NULL,player bigint NOT NULL,team bigint NOT NULL,captain bool NOT NULL,
+ PRIMARY KEY(room,card,player),UNIQUE(room,card,player,team),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.blitz_runs(room,card),
+ FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id),
+ FOREIGN KEY(room,team) REFERENCES qwiz_round_stand.teams(room,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS blitz_one_captain ON qwiz_round_stand.blitz_members(room,card,team) WHERE captain;
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_votes(
+ room uuid NOT NULL,card int NOT NULL,player bigint NOT NULL,team bigint NOT NULL,
+ choice int NOT NULL CHECK(choice BETWEEN 0 AND 3),updated_us bigint NOT NULL,
+ PRIMARY KEY(room,card,player),
+ FOREIGN KEY(room,card,player,team) REFERENCES qwiz_round_stand.blitz_members(room,card,player,team)
+);
+CREATE INDEX IF NOT EXISTS blitz_votes_team ON qwiz_round_stand.blitz_votes(room,card,team);
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.blitz_decisions(
+ room uuid NOT NULL,card int NOT NULL,team bigint NOT NULL,captain bigint NOT NULL,
+ choice int NOT NULL CHECK(choice BETWEEN 0 AND 3),submitted_us bigint NOT NULL,
+ PRIMARY KEY(room,card,team),
+ FOREIGN KEY(room,card,captain,team) REFERENCES qwiz_round_stand.blitz_members(room,card,player,team)
+);

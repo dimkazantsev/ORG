@@ -206,3 +206,6 @@ mod secret_pg_stand;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "pg-stand"))]
 mod bonus_pg_stand;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
+mod blitz_pg_stand;

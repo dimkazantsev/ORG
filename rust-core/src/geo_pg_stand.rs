@@ -51,6 +51,8 @@ pub struct Adapter<'a> {
     secret: Option<crate::secret_pg_stand::Rpc>,
     #[cfg(feature = "http-stand")]
     bonus: Option<crate::bonus_pg_stand::Rpc>,
+    #[cfg(feature = "http-stand")]
+    blitz: Option<crate::blitz_pg_stand::Rpc>,
     write: Statement,
     write_finish: Statement,
     close_stage: Statement,
@@ -402,6 +404,8 @@ impl<'a> Adapter<'a> {
         let secret = crate::secret_pg_stand::Rpc::attach(db)?;
         #[cfg(feature = "http-stand")]
         let bonus = if secret.is_some(){Some(crate::bonus_pg_stand::Rpc::attach(db)?)}else{None};
+        #[cfg(feature = "http-stand")]
+        let blitz = crate::blitz_pg_stand::Rpc::attach(db)?;
         let write = db.prepare(WRITE)?;
         let write_finish = db.prepare(&format!(
             "{}{FINISH_WRITE_TAIL}",
@@ -431,6 +435,8 @@ impl<'a> Adapter<'a> {
             secret,
             #[cfg(feature = "http-stand")]
             bonus,
+            #[cfg(feature = "http-stand")]
+            blitz,
         })
     }
 
@@ -517,6 +523,10 @@ impl<'a> Adapter<'a> {
         let mut result=self.secret.as_ref().ok_or(Error::LegacyDeck)?.read(self.db,code,viewer,arcade)?;
         if arcade && result["bonus_pending"]==true {result["vote"]=self.bonus.as_ref().ok_or(Error::LegacyDeck)?.view(self.db,code,identity.as_ref())?;}
         Ok(result)
+    }
+    #[cfg(feature = "http-stand")]
+    pub(super) fn blitz_vote_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,room:&str,choice:i32,phase:&str)->Result<Value,Error>{
+        self.blitz.as_ref().ok_or(Error::LegacyDeck)?.vote(self.db,who,room,choice,phase)
     }
     #[cfg(feature = "http-stand")]
     pub(super) fn bonus_vote_rpc(&mut self,who:crate::ordinary_view::Viewer<'_>,room:&str,choice:&str)->Result<Value,Error>{self.bonus.as_ref().ok_or(Error::LegacyDeck)?.vote(self.db,who,room,choice)}

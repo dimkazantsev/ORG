@@ -37,6 +37,9 @@ struct Control {
 struct BonusVote {p_room:String,p_choice:String}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BlitzVote {p_room:String,p_choice:i32,p_phase:String}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SecretSubmit {
     p_room:String,
     p_answer:Vec<String>,
@@ -101,6 +104,12 @@ pub(super) async fn handle(
         let p:Projection=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
         if p.p_code.len()!=8||!p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')){return failure(Problem::Input)}
         return queue(&g,Call::SecretRead{code:p.p_code,arcade:method=="qwiz_party_arcade_read"},identity).await;
+    }
+    if method=="qwiz_consensus_vote"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:BlitzVote=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room)||!(0..=3).contains(&p.p_choice)||!matches!(p.p_phase.as_str(),"vote"|"final"){return failure(Problem::Input)}
+        return queue(&g,Call::BlitzVote{room:p.p_room,choice:p.p_choice,phase:p.p_phase},Some(identity)).await;
     }
     if method=="qwiz_vote_boost"{
         let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};

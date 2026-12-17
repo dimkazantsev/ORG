@@ -2168,3 +2168,76 @@ fn bounded_penalty_query_parity_and_latency() {
         old_us[29],old_us[56],new_us[29],new_us[56]);
     tx.rollback().unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn blitz_votes_and_captain_decisions_are_generation_scoped_and_serialized() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let room=run_sid(stamp,1400);
+    let roles:Vec<_>=(1..=4u32).map(|i|(run_sid(stamp,1400+i),run_sid(stamp,1500+i))).collect();
+    let (r,ids)=(room.clone(),roles.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut tx=db.transaction().unwrap();
+        for(sub,sid)in &ids{tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();}
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question) VALUES($1::text::uuid,'intermission','blitz-visit',0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000,'{}')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rewind_rooms VALUES($1::text::uuid,true)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title) VALUES($1::text::uuid,1,'blitz','Blitz fixture')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_activity VALUES($1::text::uuid,1,'blitz')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.teams VALUES($1::text::uuid,1,20),($1::text::uuid,2,30)",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.blitz_runs(room,card,generation,started_us,duration_seconds,prompt,options,option_order,correct) VALUES($1::text::uuid,1,'blitz-visit',(extract(epoch FROM clock_timestamp())*1000000)::bigint+1000000,60,'Private fixture',ARRAY['A','B','C','D'],ARRAY[2,0,3,1],0)",&[&r]).unwrap();
+        for i in 1..=3_i64 {
+            let team=if i<3{1_i64}else{2_i64};
+            tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,$2,$3,true)",&[&r,&i,&team]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,$3)",&[&r,&ids[(i-1) as usize].0,&i]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.blitz_members VALUES($1::text::uuid,1,$2,$3,$4)",&[&r,&i,&team,&(i!=2)]).unwrap();
+        }
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    tokio::task::spawn_blocking(move||{
+        let vote=|i:Option<usize>,choice:i32,phase:&str|rpc_wire(addr,"qwiz_consensus_vote",i.map(|j|tokens[j].as_str()),&[],json!({"p_room":room,"p_choice":choice,"p_phase":phase}));
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        assert_eq!(vote(None,0,"vote").0,401);
+        assert_eq!(vote(Some(3),0,"vote").0,403);
+        assert_eq!(vote(Some(0),4,"vote").0,400);
+        assert_eq!(vote(Some(0),0,"other").0,400);
+        assert_eq!(vote(Some(0),0,"vote").0,409);
+        db.execute("UPDATE qwiz_round_stand.blitz_runs SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-4000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(vote(Some(0),0,"final").0,409);
+        assert_eq!(vote(Some(0),0,"vote").0,200);
+        assert_eq!(vote(Some(0),1,"vote").0,200);
+        let barrier=std::sync::Barrier::new(2);
+        let outcomes=std::thread::scope(|s|{
+            let a=s.spawn(||{barrier.wait();vote(Some(1),1,"vote").0});
+            let b=s.spawn(||{barrier.wait();vote(Some(2),2,"vote").0});
+            [a.join().unwrap(),b.join().unwrap()]
+        });
+        assert_eq!(outcomes,[200,200]);
+        assert_eq!(vote(Some(1),0,"vote").0,409);
+        assert_eq!(vote(Some(1),0,"final").0,403);
+        assert_eq!(vote(Some(0),3,"final").2,json!({"ok":true,"phase":"final","choice":3}));
+        assert_eq!(vote(Some(0),2,"final").0,200);
+        assert_eq!(vote(Some(2),1,"final").0,200);
+        let saved=db.query_one("SELECT ARRAY(SELECT choice FROM qwiz_round_stand.blitz_votes WHERE room=$1::text::uuid ORDER BY player),ARRAY(SELECT choice FROM qwiz_round_stand.blitz_decisions WHERE room=$1::text::uuid ORDER BY team),ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap();
+        assert_eq!(saved.get::<_,Vec<i32>>(0),vec![1,1,2]);
+        assert_eq!(saved.get::<_,Vec<i32>>(1),vec![2,1]);
+        assert_eq!(saved.get::<_,Vec<i32>>(2),vec![20,30]);
+        db.execute("UPDATE qwiz_round_stand.rooms SET paused=true WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(vote(Some(0),0,"final").0,409);
+        db.execute("UPDATE qwiz_round_stand.rooms SET paused=false,generation='other-visit' WHERE id=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(vote(Some(0),0,"final").0,403);
+        db.execute("UPDATE qwiz_round_stand.rooms SET generation='blitz-visit' WHERE id=$1::text::uuid",&[&room]).unwrap();
+        db.execute("UPDATE qwiz_round_stand.blitz_runs SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-61000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(vote(Some(0),0,"final").0,409);
+        let saved:Vec<i32>=db.query_one("SELECT ARRAY(SELECT choice FROM qwiz_round_stand.blitz_decisions WHERE room=$1::text::uuid ORDER BY team)",&[&room]).unwrap().get(0);
+        assert_eq!(saved,vec![2,1]);
+        db.execute("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid",&[&room]).unwrap();
+    }).await.unwrap();
+    stop.send(()).unwrap();server.await.unwrap().unwrap();
+}
