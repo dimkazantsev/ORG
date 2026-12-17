@@ -53,7 +53,7 @@ try{
  browser=await chromium.launch({headless:true,timeout:15000});
  const base='http://127.0.0.1:'+server.address().port;
  const pageUrl=base+'/next/profile.html';
- const errors=[],blocked=[];
+ const errors=[],blocked=[],modules=[];
  // Actual deferred Supabase script is replaced with an isolated fixture
  // adapter. All original profile DOM, CSS, QR and event handlers run unchanged.
  const shim=`window.supabase={createClient(_url,_key,options){
@@ -69,7 +69,10 @@ try{
   let transport;
   return {auth,async rpc(method,args){
    if(host){window.__profileTrace.hostCalls++;throw Error('wrong auth context')}
-   transport??=import('/native-rpc.mjs').then(({nativeRpc})=>nativeRpc({enabled:true,disposable:true,origin:location.origin,role:'profile',client:{auth,rpc(){window.__profileTrace.legacy++;throw Error('legacy replay')}}}));
+   // This classic script is fulfilled at the CDN URL, not at pageUrl.
+   // A root-relative dynamic import resolves against the script's origin.
+   // Pin the module to the page's disposable loopback authority explicitly.
+   transport??=import(new URL('/native-rpc.mjs',location.origin).href).then(({nativeRpc})=>nativeRpc({enabled:true,disposable:true,origin:location.origin,role:'profile',client:{auth,rpc(){window.__profileTrace.legacy++;throw Error('legacy replay')}}}));
    return (await transport).rpc(method,args);
   }};
  }};`;
@@ -82,6 +85,10 @@ try{
   },{token:f.devices[device],host,fresh});
   await context.route('**/*',route=>{
    const url=new URL(route.request().url());
+   if(url.pathname==='/native-rpc.mjs'){
+    modules.push({device,local:url.origin===base});
+    if(url.origin!==base)return route.abort();
+   }
    if(url.origin===base)return route.continue();
    if(url.origin==='https://cdn.jsdelivr.net'&&url.pathname==='/npm/@supabase/supabase-js@2')
     return route.fulfill({contentType:'text/javascript',body:shim});
@@ -141,7 +148,10 @@ try{
  }
  const desktop=await open('owner',{width:1280,height:900},{host:true,fresh:true});
  await panel(desktop,'authPanel');
- assert.deepEqual(seen.filter(x=>x.device==='owner'),[{device:'owner',action:'me',status:200,registered:false}],'initial native identity read must succeed');
+ assert.deepEqual(modules.filter(x=>x.device==='owner'),[{device:'owner',local:true}],
+  'auth adapter must import the module from loopback, not CDN '+JSON.stringify({modules,state:await snapshot(desktop),rpc:seen,proxyErrors:badRequests,pageErrors:errors}));
+ assert.deepEqual(seen.filter(x=>x.device==='owner'),[{device:'owner',action:'me',status:200,registered:false}],
+  'initial native identity read must succeed '+JSON.stringify({state:await snapshot(desktop),rpc:seen,proxyErrors:badRequests,pageErrors:errors}));
  assert.equal(await desktop.locator('#authMessage').textContent(),'');
  assert.deepEqual(await desktop.evaluate(()=>window.__profileTrace),{clients:['default','isolated'],anonymous:1,hostCalls:0,legacy:0});
  await desktop.locator('#authRegisterTab').click();
@@ -217,6 +227,8 @@ try{
  assert.equal(seen.filter(x=>x.action==='pair_claim').length,2);
  assert.equal(seen.filter(x=>x.action==='pair_create').length,1);
  assert.equal(badRequests,0);assert.equal(errors.length,0);
+ assert.deepEqual(modules.map(x=>x.device).sort(),['login','malformed','owner','paired','replay']);
+ assert.ok(modules.every(x=>x.local));
  console.log(JSON.stringify({nativeStudentProfileBrowser:'passed',viewports:widths,register:1,login:2,passwordChange:2,pairClaim:2,legacyReplays:0,hostRpc:0,pageErrors:0,blockedExternalResources:blocked.length}));
 }finally{
  for(const context of contexts)await context.close();
