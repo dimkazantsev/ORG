@@ -1302,12 +1302,55 @@ async fn ordinary_snapshot_recovers_an_unread_reply_and_keeps_roles_separate() {
         assert_eq!(initial.2["events"][0]["kind"],"state_changed");
         assert!(initial.2["events"].as_array().unwrap().iter().all(|e|e.as_object().unwrap().len()==3));
         assert_eq!(events(Some(3),head).2["events"],json!([]));
+        let issue=|i:Option<usize>|rpc_wire(addr,"qwiz_room_projector_ticket",i.map(|i|tokens[i].as_str()),&[],json!({"p_room":room}));
+        let projection_events=|ticket:Option<&str>,target:&str,after:i64|{
+            let header=ticket.map(|t|format!("Projector {t}"));
+            let headers:Vec<_>=header.as_ref().map(|s|vec![("Authorization",s.as_str())]).unwrap_or_default();
+            rpc_wire(addr,"qwiz_room_projector_events",None,&headers,json!({"p_room":target,"p_after":after}))
+        };
+        assert_eq!(issue(None).0,401);assert_eq!(issue(Some(0)).0,403);assert_eq!(issue(Some(4)).0,403);
+        assert_eq!(projection_events(None,&room,0).0,401);
+        let issued=issue(Some(3));assert_eq!(issued.0,200);
+        let ticket=issued.2["ticket"].as_str().unwrap();
+        assert_eq!(ticket.len(),64);assert!(issued.2["expires_at"].as_i64().unwrap()>now() as i64);
+        assert_eq!(projection_events(Some(ticket),&room,0).2,initial.2);
+        assert_eq!(projection_events(Some(ticket),&run_sid(stamp,9999),0).0,403);
+        assert_eq!(projection_events(Some(ticket),&room,-1).0,400);
+        assert_eq!(rpc_wire(addr,"qwiz_room_events",None,&[("Authorization",&format!("Projector {ticket}"))],json!({"p_room":room,"p_after":0})).0,401);
+        let rotated=issue(Some(3));assert_eq!(rotated.0,200);
+        let second=rotated.2["ticket"].as_str().unwrap();assert_ne!(ticket,second);
+        assert_eq!(projection_events(Some(ticket),&room,head).0,403);
+        assert_eq!(projection_events(Some(second),&room,head).0,200);
+        db.execute("UPDATE qwiz_round_stand.projector_tickets SET expires_at=clock_timestamp()-interval '1 second' WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(projection_events(Some(second),&room,head).0,403);
+        let third=issue(Some(3));assert_eq!(third.0,200);let third=third.2["ticket"].as_str().unwrap();
+        db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1",&[&roles[3].1]).unwrap();
+        assert_eq!(projection_events(Some(third),&room,head).0,403);
+        assert_eq!(issue(Some(3)).0,403);
+        db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()+interval '5 minutes' WHERE id=$1",&[&roles[3].1]).unwrap();
+        let fourth=issue(Some(3));assert_eq!(fourth.0,200);let fourth=fourth.2["ticket"].as_str().unwrap();
+        db.execute("UPDATE qwiz_round_stand.display SET show_projector=false WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(projection_events(Some(fourth),&room,head).0,403);
+        assert_eq!(issue(Some(3)).0,403);
+        db.execute("UPDATE qwiz_round_stand.display SET show_projector=true WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(projection_events(Some(fourth),&room,head).0,403);
+        println!("projector journal: host-only issuance, rotation, room isolation, expiry and visibility revocation passed");
         let mut rolled=db.transaction().unwrap();
         rolled.execute("UPDATE qwiz_round_stand.rooms SET paused=true WHERE id=$1::text::uuid",&[&room]).unwrap();
         rolled.rollback().unwrap();
         assert_eq!(events(Some(0),head).2["head"],head);
-        db.execute("UPDATE qwiz_round_stand.rooms SET paused=true WHERE id=$1::text::uuid",&[&room]).unwrap();
+        // Many committed changes in one transaction publish only one hint.
+        let mut batch=db.transaction().unwrap();
+        batch.execute("UPDATE qwiz_round_stand.rooms SET paused=true WHERE id=$1::text::uuid",&[&room]).unwrap();
+        batch.execute("UPDATE qwiz_round_stand.teams SET score=score+1 WHERE room=$1::text::uuid",&[&room]).unwrap();
+        batch.execute("UPDATE qwiz_round_stand.teams SET score=score-1 WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(events(Some(0),head).2["head"],head);
+        batch.commit().unwrap();
         assert_eq!(events(Some(0),head).2["next"],head+1);
+        db.execute("UPDATE qwiz_round_stand.teams SET score=score WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(events(Some(0),head+1).2["head"],head+1);
+        assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.event_dirty WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,i64>(0),0);
+        println!("room journal coalescing: phase and four team writes in one commit, one hint, no-op silent");
         db.execute("UPDATE qwiz_round_stand.rooms SET paused=false WHERE id=$1::text::uuid",&[&room]).unwrap();
         db.query("SELECT qwiz_round_stand.emit_room_event($1::text::uuid,'ordinary') FROM generate_series(1,260)",&[&room]).unwrap();
         let reset=events(Some(0),head).2;assert_eq!(reset["reset"],true);
@@ -3280,13 +3323,23 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert!(!resumed.get::<_,bool>(4)&&!resumed.get::<_,bool>(5));
                 assert_eq!(geo(1).2["paused"],false);
                 println!("linked geography pause: frozen player clock, stale revision, denied award and exact resumed deadline passed");
+                let journal=|after:i64|rpc_wire(addr,"qwiz_room_events",Some(&tokens[1]),&[],json!({"p_room":room,"p_after":after}));
+                let mut cursor=journal(0).2["head"].as_i64().unwrap();
                 for n in 0..if manual_geo||race_geo||noise==Some("geography_finish_play"){1}else{2}{
                     let snap=geo(1);
                     let id=format!("{:032x}",700+n);
                     let answer=rpc_wire(addr,"qwiz_geo_play",Some(&tokens[1]),&[("If-Match",read_etag(&snap.1)),("Idempotency-Key",&id)],json!({"p_room":room,"p_answer":"r_a"}));
                     assert_eq!(answer.0,200,"{}",answer.2);
                     assert_eq!(answer.2["last_award"],10);
+                    let page=journal(cursor);assert_eq!(page.0,200);
+                    assert_eq!(page.2["head"],cursor+1);
+                    assert_eq!(page.2["events"],json!([{"seq":cursor+1,"source":"geography","kind":"state_changed"}]));
+                    cursor+=1;
+                    let replay=rpc_wire(addr,"qwiz_geo_play",Some(&tokens[1]),&[("If-Match",read_etag(&snap.1)),("Idempotency-Key",&id)],json!({"p_room":room,"p_answer":"r_a"}));
+                    assert_eq!(replay.0,200);assert!(replay.1.contains("x-qwiz-replayed: true"));
+                    assert_eq!(journal(cursor).2["head"],cursor);
                 }
+                println!("geography journal: each committed answer invalidates once, receipt replay silent");
                 if race_geo{
                     // Four warm clients share the existing four-worker HTTP
                     // stand. No test traffic is sent to the live application.
