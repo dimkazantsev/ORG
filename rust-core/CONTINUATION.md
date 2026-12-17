@@ -1,3 +1,22 @@
+# Current checkpoint: verified timed bonus scope and native expiration wake
+
+Resumed actual head eee224cd9e617fad8fbd22cf74fbad3a8685a3bf. Previous push QA 49985048638 and PR QA 49985054129 both succeeded (contract and disposable-http). No newer implementation in PR #276 at resume. No rewriting prior native bonus projection.
+
+## Completed and verified
+- fcb86dc71350aca205329fb1fb59ab03bce1cf98 extends existing real HTTP/PostgreSQL Secret Code scenario to six questions for timed effects. Tests cover three-question Time Fog, three eligible-question Blind Zone (skips text), expiration, same-round rewind with stable seed and projection, stale generation rejection, pause/resume, rollback of pending award and ordinary run on forced projection failure, and final score. Push QA 49985557384 completed successfully, both contract and disposable-http jobs. Existing test count unchanged.
+- No production schema, frontend, design or public contract changes in this slice.
+
+## Implemented, verification pending
+- 56cb6fd9 / 33905ba0 / 33c96474 / 170d4b3b: one-shot native fog expiration scheduling. Shared host/projector deadline remains unchanged. The worker plans the latest effective deadline among unanswered eligible frozen members, receives a committed answer notification only for native fog, and rechecks the effective deadline under the room lock before revealing early. No client polling or new RPC. Extended HTTP scenario to assert reveal before the shared deadline even if the penalized member never submits. Fixed ambiguous SQL join during source review. New test not yet confirmed; push QA 49985891620 pending at inspection.
+- Diff from eee224cd touches only ordinary_clock.rs, round_pg_stand.sql and geography_http_stand.rs, plus this checkpoint. No screenshots or real-device regression tests, no latency benchmark, no 100-player test. Additional database work from notification and deadline plan must be measured; no speed multiplier claimed.
+
+## Resume here
+1. Verify QA on final checkpoint head. Fix exact failure only. Do not repeat already verified multi-question scope, rollback, pause or rewind coverage. Confirm one-shot expiration and test worker restart, two-worker race and paused cancellation on native fog specifically; verify eligibility-change assumptions.
+2. Reduce prefix scanning for penalty projection and measure deadline planner/query cost and p95 on disposable staging. Review per-player timing metrics against legacy SQL.
+3. Add end-to-end coverage for Teamwork, Momentum, Resource Intercept, ties, timeout and no-target votes. Then continue other minigames, multi-card identity, Secret Code pause/Finish, schema import, lobby/media, client and authenticated WebSocket. Preserve frontend and keep experimental branch isolated until whole-game parity, visual QA, 100-player load and native hosting are proven. No production publication yet.
+
+---
+
 # Current checkpoint: native timed penalties on disposable ordinary timeline
 
 Resumed actual head 5fe8a437ed15a8c83cd42e85b17b443d093258c7. Previous QWIZ Rust migration QA push 49983872565 and PR 49983879962 completed successfully; both contract and disposable-http jobs passed. Do not repeat bonus vote snapshot work.
