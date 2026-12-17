@@ -17,7 +17,8 @@ WITH locked AS MATERIALIZED (
 SELECT l.phase,l.generation,l.question_index,l.paused,l.deadline_us,l.question,l.pause_remaining_us,
  l.cinema_wait_us,l.flag_unlock_us,
  md5(jsonb_build_array(l.id,l.phase,l.generation,l.question_index,l.deadline_us,l.paused,l.pause_remaining_us,l.control_epoch)::text),
- (extract(epoch FROM w.at)*1000000)::bigint
+ (extract(epoch FROM w.at)*1000000)::bigint,
+ EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a WHERE a.room=l.id AND a.kind='secret')
 FROM locked l CROSS JOIN wall w
 WHERE (l.not_after IS NULL OR l.not_after>w.at) AND w.at<to_timestamp($3::bigint::double precision)
 "#;
@@ -61,6 +62,7 @@ impl Control {
             ||if paused{remaining.is_none()||deadline.is_some()}else{deadline.is_none()||remaining.is_some()}{
             return Err(Error::LegacyDeck)
         }
+        if row.get::<_,bool>(11) && action!="next" {return Err(Error::LegacyDeck)}
         let reply=|phase:&str,paused:bool|json!({"phase":phase,"paused":paused});
         let result=match action{
             "finish"=>{
