@@ -3098,6 +3098,7 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 assert_eq!(ordinary(3)["activity"]["type"],"card_intro");
                 assert_eq!(ordinary(3)["activity"]["settings"]["queued_settings"]["arcade_mode"],"russia_map");
                 assert_eq!(geo(1).2,json!({"active":false}));
+                assert_eq!(projector().2,json!({"active":false}));
                 // Missing saved deck prevents activation atomically.
                 let saved:Value=db.query_one("DELETE FROM qwiz_geo_stand.saved_geo_decks WHERE room=$1 AND card=2 AND player=12 RETURNING tasks",&[&stamp]).unwrap().get(0);
                 assert_eq!(next().0,409);
