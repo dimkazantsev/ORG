@@ -51,15 +51,18 @@ SELECT s.id::text,s.mode,s.seconds,s.started_us,s.now_us,s.paused,s.cancelled,to
  coalesce((SELECT jsonb_agg(to_jsonb(roster) ORDER BY slot) FROM roster),'[]'::jsonb),s.rating
 FROM scope s
 "#;
-pub(crate) struct Rpc{lock:Statement,claim:Statement,device:Statement,hall:Statement,submit:Statement,replay:Statement,read:Statement}
+pub(crate) struct Rpc{lock:Statement,submit_lock:Statement,claim:Statement,device:Statement,hall:Statement,submit:Statement,replay:Statement,read:Statement}
 impl Rpc{
  pub(crate) fn attach(db:&mut Client)->Result<Option<Self>,Error>{
   if !db.query_one("SELECT to_regclass('qwiz_round_stand.noise_attempts') IS NOT NULL",&[])?.get::<_,bool>(0){return Ok(None)}
-  Ok(Some(Self{lock:db.prepare(LOCK)?,read:db.prepare(READ)?,
+  // Submissions affect independent immutable receipt rows. Share the
+  // room/attempt lock against host transitions and source claims, but
+  // do not serialize unrelated players behind an exclusive room lock.
+  Ok(Some(Self{lock:db.prepare(LOCK)?,submit_lock:db.prepare(&LOCK.replace("FOR UPDATE OF r,a FOR SHARE OF x,d,s","FOR SHARE OF r,a,x,d,s"))?,read:db.prepare(READ)?,
    claim:db.prepare("UPDATE qwiz_round_stand.noise_attempts SET hall_source=$2::text::uuid WHERE id=$1::text::uuid AND (hall_source IS NULL OR hall_source=$2::text::uuid)")?,
    device:db.prepare(r#"SELECT m.player,m.team FROM qwiz_round_stand.noise_members m JOIN qwiz_round_stand.access x ON x.room=$2::text::uuid AND x.player=m.player AND x.user_id=$3
      JOIN qwiz_round_stand.players p ON (p.room,p.id,p.team)=(x.room,m.player,m.team) AND p.eligible
-     WHERE m.attempt=$1::text::uuid"#)?,
+     WHERE m.attempt=$1::text::uuid FOR SHARE OF m,x,p"#)?,
    hall:db.prepare("SELECT team FROM qwiz_round_stand.noise_teams WHERE attempt=$1::text::uuid AND slot=$2")?,
    submit:db.prepare("INSERT INTO qwiz_round_stand.noise_results(attempt,subject,team,quiet,observed) VALUES($1::text::uuid,$2,$3,$4,$5) ON CONFLICT DO NOTHING")?,
    replay:db.prepare("SELECT EXISTS(SELECT FROM qwiz_round_stand.noise_results WHERE attempt=$1::text::uuid AND subject=$2 AND team=$3 AND quiet=$4 AND observed=$5)")?}))
@@ -74,7 +77,7 @@ impl Rpc{
  }
  pub(crate) fn submit(&self,db:&mut Client,who:Viewer<'_>,attempt:&str,slot:i32,quiet:i32,observed:i32,instance:Option<&str>)->Result<Value,Error>{
   let mut tx=db.transaction()?;let expiry=i64::try_from(who.expiry).map_err(|_|Error::Denied)?;
-  let Some(r)=tx.query_opt(&self.lock,&[&who.sid,&who.sub,&expiry,&attempt])? else{return Ok(json!(false))};
+  let Some(r)=tx.query_opt(&self.submit_lock,&[&who.sid,&who.sub,&expiry,&attempt])? else{return Ok(json!(false))};
   let hall=r.get::<_,&str>(1)=="hall";
   let w=Window::new(r.get(3),r.get(2),if hall{r.get(9)}else{1}).ok_or(Error::LegacyDeck)?;
   if r.get::<_,bool>(4)||r.get::<_,bool>(6)||!w.valid_counts(quiet,observed)||!w.submit_open(slot,r.get(8)){return Ok(json!(false))}

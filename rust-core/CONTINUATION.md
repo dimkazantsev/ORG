@@ -1,3 +1,9 @@
+# Latest corrective follow-up
+
+Previous QA 50014262243 failed 24/26 HTTP/PG: 100-client submit burst returned 503 after bounded retries; error body was not logged, so exact subtype unknown. Three read bursts succeeded, p95 80.646/35.787/40.010 ms; aggregation benchmark was not reached. Roulette exclusion test returned 400 at line 2982 because it requested host revision from an expired unsettled snapshot (the read contract rejects it). Replaced that test's manual Next with real clock worker and verified settlement marker in test. Noise submission now shares room/attempt locks rather than serializing independent receipt inserts; still excludes concurrent host transitions/source claims and locks membership rows. Load test distinguishes stand_busy from stand_unavailable, retries only the former, adds bounded jitter and logs error bodies on failure. Final CI pending, no new performance claim. First task is verify latest head and exact failures, then resume below.
+
+---
+
 # Current checkpoint: confirmed 100-client Noise burst and corrective aggregation optimization
 
 Resumed PR #276 head e906afedbef4b3443a94601ed8ed6598ca8a78e6. Dot history search yielded earlier work and the same checkpoint, no later independent SHA. Actual GitHub branch is authoritative.

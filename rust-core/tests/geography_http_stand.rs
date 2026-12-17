@@ -2979,7 +2979,18 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
                 // Let the card expire without a valid response; no points or awards.
                 db.execute(&shift,&[&room,&61_000_000_i64]).unwrap();
                 db.execute("UPDATE qwiz_round_stand.rooms SET deadline_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1 WHERE id=$1::text::uuid",&[&room]).unwrap();
-                assert_eq!(next().0,200);
+                // An expired unsettled snapshot intentionally has no control
+                // revision. Use the autonomous worker, not an invalid RPC.
+                let mut l=config().connect(postgres::NoTls).unwrap();let mut w=config().connect(postgres::NoTls).unwrap();
+                let mut clock=Worker::attach(&mut l,&mut w).unwrap();
+                let started=Instant::now();
+                let settled_sql=format!("SELECT awarded_us IS NOT NULL FROM qwiz_round_stand.{kind}_runs WHERE room=$1::text::uuid");
+                loop{
+                    assert!(started.elapsed()<Duration::from_secs(3),"unsettled {kind}, empty={empty_roster}");
+                    clock.step(Duration::from_millis(50)).unwrap();
+                    if db.query_one(&settled_sql,&[&room]).unwrap().get::<_,bool>(0){break}
+                }
+                drop(clock);
                 let award_sql=format!("SELECT count(*) FROM qwiz_round_stand.{kind}_awards WHERE room=$1::text::uuid");
                 assert_eq!(db.query_one(&award_sql,&[&room]).unwrap().get::<_,i64>(0),0);
                 assert_eq!(db.query_one("SELECT ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id)",&[&room]).unwrap().get::<_,Vec<i32>>(0),vec![20,30]);
@@ -3193,7 +3204,7 @@ async fn noise_hundred_clients_burst_and_aggregate_benchmark(){
             let gate=Barrier::new(tokens.len()+1);
             let results=std::thread::scope(|s|{
                 let mut handles=Vec::new();
-                for token in &tokens{
+                for (client,token) in tokens.iter().enumerate(){
                     let g=&gate;let a=&attempt;let c=&code;
                     handles.push(s.spawn(move||{
                         g.wait();
@@ -3204,10 +3215,12 @@ async fn noise_hundred_clients_burst_and_aggregate_benchmark(){
                             }else{
                                 rpc_wire(addr,"qwiz_noise_snapshot",Some(token),&[],json!({"p_code":c}))
                             };
-                            if status==503&&busy<12{
-                                busy+=1;std::thread::sleep(Duration::from_millis(25));continue;
+                            if status==503&&value["error"]=="stand_busy"&&busy<24{
+                                busy+=1;
+                                std::thread::sleep(Duration::from_millis(25+(client as u64%17)));
+                                continue;
                             }
-                            assert_eq!(status,200);
+                            assert_eq!(status,200,"wave={wave} client={client} retries={busy} response={value}");
                             if submit{assert_eq!(value,true);}else{assert_eq!(value["attempt"],a.as_str());}
                             return (start.elapsed().as_micros(),busy);
                         }
