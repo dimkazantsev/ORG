@@ -181,23 +181,29 @@ FROM scope s CROSS JOIN totals t
  }
 }
 
-pub(crate) struct Apply{pending:Statement,teams:Statement,score:Statement,mark:Statement}
+pub(crate) struct Apply{pending:Statement,teams:Statement,score:Statement,mark:Statement,mark_timed:Statement,active:Statement,deck:Statement,projection:Statement}
 impl Apply{
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{Ok(Self{
   pending:db.prepare("SELECT d.card,d.choice,d.target_team,s.winner FROM qwiz_round_stand.secret_boost_decisions d JOIN qwiz_round_stand.secret_runs s USING(room,card) WHERE d.room=$1::text::uuid AND d.target_round=$2 AND NOT d.applied ORDER BY d.card FOR UPDATE OF d")?,
   teams:db.prepare("SELECT t.id,t.score,(SELECT count(*) FROM qwiz_round_stand.players p WHERE p.room=t.room AND p.team=t.id) FROM qwiz_round_stand.teams t WHERE t.room=$1::text::uuid AND t.id=ANY($2::bigint[]) ORDER BY t.id FOR UPDATE OF t")?,
   score:db.prepare("UPDATE qwiz_round_stand.teams SET score=$3 WHERE room=$1::text::uuid AND id=$2")?,
   mark:db.prepare("UPDATE qwiz_round_stand.secret_boost_decisions SET applied=true WHERE room=$1::text::uuid AND card=$2 AND NOT applied")?,
+  mark_timed:db.prepare("UPDATE qwiz_round_stand.secret_boost_decisions SET applied=true,first_question=$3,penalty_seed=gen_random_uuid() WHERE room=$1::text::uuid AND card=$2 AND NOT applied")?,
+  active:db.prepare("SELECT card,target_team,choice,first_question,penalty_seed::text FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid AND applied AND choice IN ('time_fog','blind_zone') AND first_question<=$2 ORDER BY card")?,
+  deck:db.prepare("SELECT question_index,question FROM qwiz_round_stand.rewind_questions WHERE room=$1::text::uuid AND question_index<=$2 ORDER BY question_index")?,
+  projection:db.prepare("UPDATE qwiz_round_stand.ordinary_run_members SET cut_micros=$4,blind_indices=$5,penalty_remaining=$6 WHERE room=$1::text::uuid AND question_index=$2 AND team=$3")?,
  })}
  pub(crate) fn on_open(&self,tx:&mut Transaction<'_>,room:&str,index:i32,q:&Value)->Result<bool,Error>{
   use crate::effects::{self,Effect,Entry,Team};
   let Some(round)=q["round_index"].as_i64().and_then(|n|i32::try_from(n).ok())else{return Ok(true)};
   let rows=tx.query(&self.pending,&[&room,&round])?;
-  // Never silently consume unsupported timed penalties.
-  if rows.iter().any(|r|matches!(r.get::<_,&str>(1),"time_fog"|"blind_zone")){return Ok(false)}
   for row in rows{
    let card:i32=row.get(0);let raw:&str=row.get(1);let target:i64=row.get(2);let winner:i64=row.get(3);
    let effect=choice(raw).and_then(Effect::from_choice).ok_or(Error::LegacyDeck)?;
+   if matches!(effect,Effect::TimeFog|Effect::BlindZone){
+    if tx.execute(&self.mark_timed,&[&room,&card,&index])?!=1{return Err(Error::Conflict)}
+    continue
+   }
    let mut ids=vec![target,winner];ids.sort_unstable();ids.dedup();
    let teams=tx.query(&self.teams,&[&room,&ids])?;
    let get=|id:i64|->Result<Team,Error>{
@@ -211,5 +217,47 @@ impl Apply{
    if tx.execute(&self.mark,&[&room,&card])?!=1{return Err(Error::Conflict)}
   }
   Ok(true)
+ }
+ /// Project the native penalty onto frozen members. Rewind deletes these
+ /// rows and recomputes from the same persisted award and private seed.
+ pub(crate) fn project(&self,tx:&mut Transaction<'_>,room:&str,index:i32)->Result<(),Error>{
+  use crate::penalty::{Applied,Kind,Penalty,Question,QuizPenalties};
+  let rows=tx.query(&self.active,&[&room,&index])?;
+  if rows.is_empty(){return Ok(())}
+  let question=u32::try_from(index).map_err(|_|Error::InvalidInput)?;
+  let mut deck=Vec::new();
+  for row in tx.query(&self.deck,&[&room,&index])?{
+   if usize::try_from(row.get::<_,i32>(0)).ok()!=Some(deck.len()){return Err(Error::LegacyDeck)}
+   let q:Value=row.get(1);
+   let options=q["options"].as_array().and_then(|a|u32::try_from(a.len()).ok());
+   let duration=crate::ordinary_clock::seconds(&q,"duration",30,10,120).ok_or(Error::LegacyDeck)?;
+   if !q["flag_memory"].is_null(){return Err(Error::LegacyDeck)}
+   deck.push(Question::from_fields(q["kind"].as_str(),options,Some(duration*1_000_000),None));
+  }
+  if deck.len()!=question as usize+1{return Err(Error::LegacyDeck)}
+  let mut teams=std::collections::BTreeMap::<i64,Vec<Applied>>::new();
+  for r in rows{
+   let kind=match r.get::<_,&str>(2){
+    "time_fog"=>Kind::TimeFog,
+    "blind_zone"=>{
+     let seed:String=r.get::<_,Option<String>>(4).ok_or(Error::LegacyDeck)?;
+     Kind::BlindZone{seed:u128::from_str_radix(seed.replace('-', "").as_str(),16).map_err(|_|Error::LegacyDeck)?}
+    }
+    _=>return Err(Error::LegacyDeck),
+   };
+   teams.entry(r.get(1)).or_default().push(Applied{
+    card_position:u32::try_from(r.get::<_,i32>(0)).map_err(|_|Error::LegacyDeck)?,
+    first_question:u32::try_from(r.get::<_,Option<i32>>(3).ok_or(Error::LegacyDeck)?).map_err(|_|Error::LegacyDeck)?,kind});
+  }
+  let plan=QuizPenalties::new(&deck);
+  for(team,awards)in teams{
+   let Some(p)=plan.at(question,&awards)else{continue};
+   let(cut,blind,remaining)=match p{
+    Penalty::TimeFog{cut_quarter_micros,remaining}=>(Some(i64::try_from(cut_quarter_micros/4).map_err(|_|Error::InvalidInput)?),None,remaining),
+    Penalty::BlindZone{allowed_indices,remaining}=>(None,Some(allowed_indices.into_iter().map(|i|i32::try_from(i).map_err(|_|Error::InvalidInput)).collect::<Result<Vec<_>,_>>()?),remaining),
+   };
+   tx.execute(&self.projection,&[&room,&index,&team,&cut,&blind,&i32::from(remaining)])?;
+  }
+  Ok(())
  }
 }
