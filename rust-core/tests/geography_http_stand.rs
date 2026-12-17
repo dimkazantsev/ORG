@@ -4678,3 +4678,88 @@ async fn student_profile_full_browser_uses_native_identity_without_legacy_replay
     }).await;
     stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
 }
+
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn audience_discovery_and_projector_preferences_are_scoped_and_atomic() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let rooms:Vec<_>=(0..4u32).map(|i|run_sid(stamp,1510+i)).collect();
+    let codes:Vec<_>=(0..4i64).map(|i|format!("{:08X}",(stamp+i)&0xffff_ffff)).collect();
+    let roles:Vec<_>=(0..4u32).map(|i|(run_sid(stamp,1520+i),run_sid(stamp,1530+i))).collect();
+    let (rs,cs,ids)=(rooms.clone(),codes.clone(),roles.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut tx=db.transaction().unwrap();
+        for (sub,sid) in &ids{
+            tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();
+        }
+        for i in [0usize,2]{
+            tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[i].0]).unwrap();
+        }
+        let q=json!({"kind":"single","prompt":"Private question","options":["A","B"],"correct":1});
+        for (i,phase) in ["lobby","question","question","finished"].into_iter().enumerate(){
+            let index=if i==0{-1}else{0};
+            tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,question,deadline_us)
+              VALUES($1::text::uuid,$2,'projector-fixture',$3,$4,CASE WHEN $3<0 THEN NULL ELSE (extract(epoch FROM clock_timestamp())*1000000)::bigint+60000000 END)",&[&rs[i],&phase,&index,&q]).unwrap();
+            let date=match i{0=>"2101-01-01",1=>"2100-01-01",2=>"2102-01-01",_=>"2103-01-01"};
+            tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector,created_at)
+              VALUES($1::text::uuid,$2,$3,1,$4,$5,$6::text::timestamptz)",
+              &[&rs[i],&cs[i],&format!("Projector fixture {i}"),&ids[0].0,&(i!=2),&date]).unwrap();
+            if i==0{tx.execute("INSERT INTO qwiz_round_stand.lobby_admission VALUES($1::text::uuid)",&[&rs[i]]).unwrap();}
+        }
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    let result=tokio::task::spawn_blocking(move||{
+        let discover=||rpc_wire(addr,"qwiz_audience_active_room",None,&[],json!({}));
+        let prefs=|i:usize,params:Value|rpc_wire(addr,"qwiz_projector_settings",Some(&tokens[i]),&[],params);
+        let music=|i:usize,params:Value|rpc_wire(addr,"qwiz_projector_music",Some(&tokens[i]),&[],params);
+        let project=|i:usize|rpc_wire(addr,"qwiz_party_projection_read",None,&[],json!({"p_code":codes[i]}));
+        let room=&rooms[1];
+        let defaults=json!({"sound_enabled":true,"volume":45,"music_enabled":false});
+        assert_eq!(discover().0,200);
+        assert_eq!(discover().2,json!({"code":codes[1],"title":"Projector fixture 1","phase":"question"}));
+        assert_eq!(rpc_wire(addr,"qwiz_audience_active_room",None,&[],json!({"p_code":codes[1]})).0,400);
+        assert_eq!(prefs(0,json!({"p_room":room})).2,defaults);
+        assert_eq!(project(0).2["screen_settings"],defaults);
+        assert_eq!(project(1).2["screen_settings"],defaults);
+        assert_eq!(project(2).0,403);
+        assert_eq!(rpc_wire(addr,"qwiz_projector_settings",None,&[],json!({"p_room":room})).0,401);
+        for i in [1usize,2,3]{
+            assert_eq!(prefs(i,json!({"p_room":room,"p_volume":99})).0,403);
+            assert_eq!(music(i,json!({"p_room":room,"p_enable":true})).0,403);
+        }
+        for invalid in [json!({"p_room":room,"p_volume":101}),json!({"p_room":room,"p_volume":-1}),json!({"p_room":room,"p_enabled":"yes"}),json!({"p_room":room,"extra":true})]{
+            assert_eq!(prefs(0,invalid).0,400);
+        }
+        let (a,b,c)=std::thread::scope(|s|{
+            let a=s.spawn(||prefs(0,json!({"p_room":room,"p_volume":0})));
+            let b=s.spawn(||prefs(0,json!({"p_room":room,"p_enabled":false})));
+            let c=s.spawn(||music(0,json!({"p_room":room,"p_enable":true})));
+            (a.join().unwrap(),b.join().unwrap(),c.join().unwrap())
+        });
+        assert_eq!((a.0,b.0,c.0),(200,200,200));
+        assert_eq!(c.2,json!({"music_enabled":true}));
+        let changed=json!({"sound_enabled":false,"volume":0,"music_enabled":true});
+        assert_eq!(prefs(0,json!({"p_room":room})).2,changed);
+        assert_eq!(project(1).2["screen_settings"],changed);
+        assert_eq!(project(0).2["screen_settings"],defaults);
+        assert_eq!(music(0,json!({"p_room":room})).2,json!({"music_enabled":true}));
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        db.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1",&[&roles[0].1]).unwrap();
+        assert_eq!(prefs(0,json!({"p_room":room,"p_volume":100})).0,403);
+        assert_eq!(music(0,json!({"p_room":room,"p_enable":false})).0,403);
+        assert_eq!(project(1).2["screen_settings"],changed);
+        db.execute("UPDATE qwiz_round_stand.display SET show_projector=false WHERE room=$1::text::uuid",&[&room]).unwrap();
+        assert_eq!(project(1).0,403);assert_ne!(discover().2["code"],codes[1]);
+        // Do not change any other fixture room: remove only our discovery opt-ins.
+        for r in &rooms{db.execute("UPDATE qwiz_round_stand.display SET show_projector=false WHERE room=$1::text::uuid",&[r]).unwrap();}
+        println!("nativeProjectorPreferences: public discovery, hidden-room exclusion, scoped defaults, independent concurrent writes and revoked sessions passed");
+    }).await;
+    stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
+}

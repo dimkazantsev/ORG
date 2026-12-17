@@ -975,3 +975,10 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.student_room_membership(
  FOREIGN KEY(room,player) REFERENCES qwiz_round_stand.players(room,id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS student_room_membership_account_idx ON qwiz_round_stand.student_room_membership(account_id,room);
+
+-- Stand-only audience discovery and teacher-owned sound preferences.
+ALTER TABLE qwiz_round_stand.display ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT clock_timestamp();
+ALTER TABLE qwiz_round_stand.display ADD COLUMN IF NOT EXISTS sound_enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE qwiz_round_stand.display ADD COLUMN IF NOT EXISTS volume smallint NOT NULL DEFAULT 45 CHECK(volume BETWEEN 0 AND 100);
+ALTER TABLE qwiz_round_stand.display ADD COLUMN IF NOT EXISTS music_enabled boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS display_public_recent ON qwiz_round_stand.display(created_at DESC,room DESC) WHERE show_projector;

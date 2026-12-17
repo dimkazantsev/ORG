@@ -79,6 +79,8 @@ enum Call {
     OrdinaryJoin {code:String,name:String,group:String,team:Option<String>,inviter:Option<String>},
     OrdinaryVerdict {room:String,index:i32},
     StudentIdentity {action:crate::student_identity::Action},
+    AudienceActiveRoom,
+    ProjectorPreferences {room:String,enabled:Option<bool>,volume:Option<i16>,music:Option<bool>,music_only:bool},
     OrdinaryView {
         code: String,
         projector: bool,
@@ -261,6 +263,9 @@ fn dispatch(
     identity: Option<&jwt::Verified>,
     call: Call,
 ) -> Result<Reply, Problem> {
+    if matches!(&call,Call::AudienceActiveRoom){
+        return Ok(Reply{value:api.audience_active_room_rpc()?,replayed:None,tag:None});
+    }
     if let Call::NoiseRead {ref code}=call {
         if identity.is_some_and(|who|jwt::clock().is_none_or(|t|t>=who.exp)){return Err(Problem::Token)}
         return Ok(Reply{value:api.noise_read_rpc(code,identity.map(|who|crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp}))?,replayed:None,tag:None});
@@ -295,6 +300,8 @@ fn dispatch(
         return Err(Problem::Token);
     }
     let ok = match call {
+        Call::AudienceActiveRoom=>unreachable!("handled before auth"),
+        Call::ProjectorPreferences{room,enabled,volume,music,music_only}=>return Ok(Reply{value:api.projector_preferences_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,enabled,volume,music,music_only)?,replayed:None,tag:None}),
         Call::NoiseRead{..}=>unreachable!("handled before auth"),
         Call::RoomEvents{room,after}=>return Ok(Reply{value:api.room_events_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,after)?,replayed:None,tag:None}),
         Call::ProjectorTicket{room}=>return Ok(Reply{value:api.projector_ticket_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room)?,replayed:None,tag:None}),

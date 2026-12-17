@@ -14,6 +14,15 @@ struct Read {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Empty {}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectorSettings {p_room:String,p_enabled:Option<bool>,p_volume:Option<i16>}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectorMusic {p_room:String,p_enable:Option<bool>}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct VerdictRead {p_room:String,p_index:i32}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +133,22 @@ pub(super) async fn handle(
     let (parts, body) = r.into_parts();
     if parts.uri.query().is_some() {
         return failure(Problem::Input);
+    }
+    if method=="qwiz_audience_active_room"{
+        let _:Empty=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        return queue(&g,Call::AudienceActiveRoom,None).await;
+    }
+    if method=="qwiz_projector_settings"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:ProjectorSettings=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room)||p.p_volume.is_some_and(|v|!(0..=100).contains(&v)){return failure(Problem::Input)}
+        return queue(&g,Call::ProjectorPreferences{room:p.p_room,enabled:p.p_enabled,volume:p.p_volume,music:None,music_only:false},Some(identity)).await;
+    }
+    if method=="qwiz_projector_music"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let p:ProjectorMusic=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room){return failure(Problem::Input)}
+        return queue(&g,Call::ProjectorPreferences{room:p.p_room,enabled:None,volume:None,music:p.p_enable,music_only:true},Some(identity)).await;
     }
     if matches!(method.as_str(),"qwiz_secret_code_state"|"qwiz_party_arcade_read"|"qwiz_noise_snapshot"){
         let identity=if parts.headers.contains_key(header::AUTHORIZATION){

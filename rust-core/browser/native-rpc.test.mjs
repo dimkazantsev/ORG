@@ -263,3 +263,26 @@ test('native profile transport executes actual profile RPC, with session scope a
  assert.equal(x.calls.length,7);assert.deepEqual(x.counts(),{legacy:0,auth:7});
  x.api.close();await assert.rejects(rpc('me'),/aborted/);
 });
+
+test('native projector discovery is public and unbound, sound preferences are host-only and room-scoped',async()=>{
+ const d=setup({role:'projector',room:null,code:null});
+ await d.api.rpc('qwiz_audience_active_room');
+ assert.equal(d.calls.length,1);assert.equal(d.calls[0].headers.authorization,undefined);
+ assert.deepEqual(JSON.parse(d.calls[0].body),{});
+ for(const [method,args] of [['qwiz_audience_active_room',{p_code:code}],['qwiz_party_projection_read',{p_code:code}],['qwiz_projector_settings',{p_room:room}],['qwiz_projector_music',{p_room:room,p_enable:true}]])
+  assert.equal((await d.api.rpc(method,args)).error.code,'unsupported_native_rpc');
+ const h=setup({role:'host'});
+ const valid=[['qwiz_projector_settings',{p_room:room}],['qwiz_projector_settings',{p_room:room,p_enabled:false}],['qwiz_projector_settings',{p_room:room,p_volume:0}],['qwiz_projector_music',{p_room:room,p_enable:true}]];
+ for(const [method,args] of valid)await h.api.rpc(method,args);
+ assert.deepEqual(h.calls.map(x=>JSON.parse(x.body)),valid.map(x=>x[1]));assert.equal(h.counts().auth,4);
+ for(const args of [{p_room:room,p_volume:101},{p_room:room,p_volume:1.5},{p_room:room,p_enabled:'true'},{p_room:room,extra:true},{p_room:'other'}])
+  assert.equal((await h.api.rpc('qwiz_projector_settings',args)).error.code,'unsupported_native_rpc');
+ for(const role of ['player','projector','profile']){
+  const x=setup(role==='profile'?{role,room:null,code:null}:{role});
+  for(const [method,args] of valid)assert.equal((await x.api.rpc(method,args)).error.code,'unsupported_native_rpc');
+  assert.equal(x.calls.length,0);
+ }
+ const bound=setup({role:'projector',room:null});
+ assert.equal((await bound.api.rpc('qwiz_audience_active_room')).error.code,'unsupported_native_rpc');
+ assert.equal(h.calls.length,4);assert.equal(d.calls.length,1);
+});

@@ -33,7 +33,7 @@ WHERE r.id=$1::text::uuid AND (s.not_after IS NULL OR s.not_after>w.at)
 const SNAPSHOT: &str = r#"
 WITH wall AS MATERIALIZED (SELECT clock_timestamp() AS at),
  scope AS MATERIALIZED (
-  SELECT r.*,d.code,d.title,d.total,d.pause_remaining_us,d.control_epoch,w.at,
+  SELECT r.*,d.code,d.title,d.total,d.pause_remaining_us,d.control_epoch,d.sound_enabled,d.volume,d.music_enabled,w.at,
      (extract(epoch FROM w.at)*1000000)::bigint AS at_us,
      coalesce(s.user_id=d.owner_id AND a_admin.user_id IS NOT NULL,false) AS host,
      a.player,p.eligible,
@@ -144,7 +144,8 @@ SELECT r.id::text,r.code,r.title,r.phase,r.question_index,r.total,r.generation,r
        OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.blitz_runs b USING(room,card) WHERE a.room=r.id AND b.awarded_us IS NOT NULL)
        OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.captain_runs cp USING(room,card) WHERE a.room=r.id AND cp.awarded_us IS NOT NULL)),r.penalty_remaining,r.roulette_skip,
        EXISTS(SELECT FROM qwiz_round_stand.ordinary_activity a JOIN qwiz_round_stand.roulette_runs b USING(room,card) WHERE a.room=r.id AND a.kind='roulette' AND b.settled_us IS NOT NULL),
-       EXISTS(SELECT FROM qwiz_round_stand.lobby_admission l WHERE l.room=r.id)
+       EXISTS(SELECT FROM qwiz_round_stand.lobby_admission l WHERE l.room=r.id),
+       jsonb_build_object('sound_enabled',r.sound_enabled,'volume',r.volume,'music_enabled',r.music_enabled)
 FROM scope r CROSS JOIN team_rows
 "#;
 
@@ -161,6 +162,47 @@ impl View {
         } else {
             Ok(None)
         }
+    }
+
+    // Discovery is global only among explicitly public stand rooms.
+    // The public payload is deliberately limited to code, phase and title.
+    pub(crate) fn audience_active_room(&self,db:&mut Client)->Result<Value,Error>{
+        Ok(db.query_one("SELECT coalesce((SELECT jsonb_build_object('code',d.code,'phase',r.phase,'title',d.title)
+          FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room
+          WHERE d.show_projector AND r.phase IN ('lobby','countdown','question','result','intermission')
+          ORDER BY (r.phase='lobby'),d.created_at DESC,d.room DESC LIMIT 1),
+          jsonb_build_object('code',NULL,'phase',NULL,'title',NULL))",&[])?.get(0))
+    }
+
+    pub(crate) fn projector_preferences(&self,db:&mut Client,viewer:Viewer<'_>,room:&str,
+        enabled:Option<bool>,volume:Option<i16>,music:Option<bool>,music_only:bool)->Result<Value,Error>{
+        if volume.is_some_and(|v|!(0..=100).contains(&v)){return Err(Error::Invalid)}
+        let expiry=i64::try_from(viewer.expiry).map_err(|_|Error::Denied)?;
+        // Read requests do not create preference rows or acquire mutation locks.
+        let row=if enabled.is_none()&&volume.is_none()&&music.is_none(){
+            db.query_opt("SELECT d.sound_enabled,d.volume,d.music_enabled FROM qwiz_round_stand.display d
+              JOIN qwiz_geo_stand.auth_sessions s ON s.id=$2 AND s.user_id=$3 AND s.user_id=d.owner_id
+              JOIN qwiz_geo_stand.host_admins a ON a.user_id=s.user_id
+              WHERE d.room=$1::text::uuid AND (s.not_after IS NULL OR s.not_after>clock_timestamp())
+                AND clock_timestamp()<to_timestamp($4::bigint::double precision)",&[&room,&viewer.sid,&viewer.sub,&expiry])?
+        }else{
+            // Lock only the display row and the authorized session; coalesce
+            // against the latest committed values so concurrent independent
+            // controls cannot overwrite each other.
+            db.query_opt("WITH authorized AS MATERIALIZED(
+              SELECT s.id FROM qwiz_geo_stand.auth_sessions s JOIN qwiz_geo_stand.host_admins a ON a.user_id=s.user_id
+              WHERE s.id=$2 AND s.user_id=$3 AND (s.not_after IS NULL OR s.not_after>clock_timestamp())
+                AND clock_timestamp()<to_timestamp($4::bigint::double precision) FOR SHARE OF s,a)
+              UPDATE qwiz_round_stand.display d SET sound_enabled=coalesce($5,d.sound_enabled),
+                 volume=coalesce($6,d.volume),music_enabled=coalesce($7,d.music_enabled)
+              FROM authorized WHERE d.room=$1::text::uuid AND d.owner_id=$3
+                AND clock_timestamp()<to_timestamp($4::bigint::double precision)
+                AND EXISTS(SELECT FROM qwiz_geo_stand.auth_sessions s WHERE s.id=authorized.id AND (s.not_after IS NULL OR s.not_after>clock_timestamp()))
+              RETURNING d.sound_enabled,d.volume,d.music_enabled",&[&room,&viewer.sid,&viewer.sub,&expiry,&enabled,&volume,&music])?
+        }.ok_or(Error::Denied)?;
+        Ok(if music_only{json!({"music_enabled":row.get::<_,bool>(2)})}else{
+            json!({"sound_enabled":row.get::<_,bool>(0),"volume":row.get::<_,i16>(1),"music_enabled":row.get::<_,bool>(2)})
+        })
     }
 
     // The room lock serializes capacity, assignment and reconnects. A
@@ -311,6 +353,7 @@ impl View {
                 "activity":null,"round_results":null,"paused":false,"teams":teams,"_transition":{"action":"none"}});
             let mut frame=common.as_object().cloned().ok_or(Error::Invalid)?;
             if projector{
+                frame.insert("screen_settings".into(),row.get::<_,Value>(39));
                 frame.insert("player_count".into(),json!(row.get::<_,i64>(23)));
                 frame.insert("question_stats".into(),json!([]));
             }else{
@@ -420,6 +463,7 @@ impl View {
             return Err(Error::Legacy);
         }
         if projector {
+            frame.insert("screen_settings".into(),row.get::<_,Value>(39));
             frame.insert("teams".into(), json!(metrics));
             frame.insert("question_stats".into(), final_results.as_ref().map(|f|f["question_stats"].clone()).unwrap_or(json!([])));
             frame.insert("player_count".into(), json!(row.get::<_, i64>(23)));

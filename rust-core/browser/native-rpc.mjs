@@ -3,12 +3,12 @@
 const readMethods=Object.freeze({
  player:new Set(['qwiz_party_state_read','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot','qwiz_geo_read','qwiz_my_question_result','qwiz_student_identity']),
  host:new Set(['qwiz_party_state_read','qwiz_party_state','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot']),
- projector:new Set(['qwiz_party_projection_read','qwiz_geo_projection','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot']),
+ projector:new Set(['qwiz_audience_active_room','qwiz_party_projection_read','qwiz_geo_projection','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot']),
  profile:new Set(['qwiz_student_identity'])
 });
 const writeMethods=Object.freeze({
  player:new Set(['qwiz_submit_answer','qwiz_secret_code_submit','qwiz_consensus_vote','qwiz_arcade_play','qwiz_roulette_pick','qwiz_vote_boost','qwiz_geo_play','org_next_join','qwiz_join_team']),
- host:new Set(['qwiz_party_control_checked','qwiz_room_projector_ticket']),
+ host:new Set(['qwiz_party_control_checked','qwiz_room_projector_ticket','qwiz_projector_settings','qwiz_projector_music']),
  projector:new Set(),
  profile:new Set(['qwiz_student_identity'])
 });
@@ -84,14 +84,24 @@ export function geographyContext(room,newId=()=>crypto.randomUUID().replaceAll('
 export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,client,fetcher=globalThis.fetch,current=()=>true,newGeoId}={}){
  if(!enabled)return client;
  const url=new URL(origin);
+ const discovery=role==='projector'&&room==null&&code==null;
  if(!disposable||url.protocol!=='http:'||url.hostname!=='127.0.0.1'||url.username||url.password||url.pathname!=='/'||url.search||url.hash||
     (globalThis.location&&globalThis.location.origin!==url.origin)||!owns(readMethods,role)||
-    (role==='profile'?(room!=null||code!=null):(!roomCode.test(code||'')||role!=='projector'&&!uuid.test(room||''))))throw Error('invalid_stand_configuration');
+    (role==='profile'?(room!=null||code!=null):(!discovery&&(!roomCode.test(code||'')||role!=='projector'&&!uuid.test(room||'')))))throw Error('invalid_stand_configuration');
  let closed=false;
  const active=()=>!closed&&current();
  const controllers=new Set(),noise=noiseAttemptBinding(role),geo=geographyContext(room,newGeoId);
  function eligible(method,args){
   if(!args||typeof args!=='object'||Array.isArray(args))return false;
+  if(discovery)return method==='qwiz_audience_active_room'&&exact(args,[]);
+  if(method==='qwiz_audience_active_room')return false;
+  if(method==='qwiz_projector_settings'||method==='qwiz_projector_music'){
+   if(role!=='host'||args.p_room!==room)return false;
+   const keys=method==='qwiz_projector_settings'?['p_room','p_enabled','p_volume']:['p_room','p_enable'];
+   return Object.keys(args).every(k=>keys.includes(k))&&
+     ['p_enabled','p_enable'].every(k=>!owns(args,k)||args[k]===null||typeof args[k]==='boolean')&&
+     (!owns(args,'p_volume')||args.p_volume===null||Number.isInteger(args.p_volume)&&args.p_volume>=0&&args.p_volume<=100);
+  }
   if(method==='qwiz_student_identity'){
    if(!exact(args,['p_action','p_data'])||!args.p_data||typeof args.p_data!=='object'||Array.isArray(args.p_data))return false;
    if(args.p_action==='me')return (role==='player'||role==='profile')&&exact(args.p_data,[]);
