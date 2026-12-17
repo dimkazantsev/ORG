@@ -3984,9 +3984,14 @@ async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool,noise:Option<
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires initialized disposable PostgreSQL"]
 async fn noise_prepared_authority_checks_source_coverage_replay_and_deadline(){
-    for hall in [false,true]{noise_prepared(hall).await;}
+    for hall in [false,true]{noise_prepared(hall,false).await;}
 }
-async fn noise_prepared(hall:bool){
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn noise_browser_native_rpc_scopes_attempts_and_replays_receipts(){
+    for hall in [false,true]{noise_prepared(hall,true).await;}
+}
+async fn noise_prepared(hall:bool,browser:bool){
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
     let room=run_sid(stamp,2400);let attempt=run_sid(stamp,2500);let source=run_sid(stamp,2501);let other=run_sid(stamp,2502);
     let code=format!("{:08X}",stamp & 0xffff_ffff);
@@ -4026,6 +4031,45 @@ async fn noise_prepared(hall:bool){
         let claim=|i:usize,instance:&str|rpc_wire(addr,"qwiz_noise_claim",Some(&tokens[i]),&[],json!({"p_attempt":attempt,"p_instance":instance}));
         let submit=|i:usize,slot:i32,quiet:i32,observed:i32,instance:Option<&str>|rpc_wire(addr,"qwiz_noise_submit",Some(&tokens[i]),&[],json!({"p_attempt":attempt,"p_slot":slot,"p_quiet":quiet,"p_observed":observed,"p_instance":instance}));
         let mut db=config().connect(postgres::NoTls).unwrap();
+        if browser {
+            use std::{io::{BufRead,BufReader},process::{Command,Stdio}};
+            let fixture=json!({"rust":format!("http://{addr}"),"room":room,"code":code,"attempt":attempt,"source":source,"other":other,"hall":hall,"host":tokens[3],"player":tokens[0],"second":tokens[2]});
+            let mut child=Command::new("node").arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/noise-native-rpc-e2e.mjs"))
+                .env_remove(URL).env("QWIZ_BROWSER_FIXTURE",fixture.to_string())
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+            let mut input=child.stdin.take().unwrap();
+            let lines=BufReader::new(child.stdout.take().unwrap()).lines();
+            let result=(||->Result<(),String>{
+                let mut step=0;
+                for line in lines{
+                    let v:Value=serde_json::from_str(&line.map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+                    if v["nativeNoiseBrowser"]=="passed" {
+                        if step!=4{return Err("incomplete browser sequence".into())}
+                        println!("{v}");return Ok(())
+                    }
+                    let command=v["command"].as_str().ok_or("missing command")?;
+                    let expected=["settle","restart","expired","cancelled"];
+                    if expected.get(step).copied()!=Some(command){return Err("unexpected command".into())}
+                    match command{
+                        "settle"|"restart"|"expired"=>{
+                            let elapsed=match command{"settle"=>26_000_000_i64,"restart"=>27_000_000,_=>45_000_000};
+                            db.execute("UPDATE qwiz_round_stand.noise_attempts SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-$2 WHERE id=$1::text::uuid",&[&attempt,&elapsed]).map_err(|e|e.to_string())?;
+                        },
+                        "cancelled"=>{db.execute("UPDATE qwiz_round_stand.noise_attempts SET cancelled=true WHERE id=$1::text::uuid",&[&attempt]).map_err(|e|e.to_string())?;},
+                        _=>unreachable!()
+                    }
+                    step+=1;
+                    writeln!(input,"{{\"ok\":true}}").map_err(|e|e.to_string())?;input.flush().map_err(|e|e.to_string())?;
+                }
+                Err("browser exited before acceptance".into())
+            })();
+            drop(input);if result.is_err(){let _=child.kill();}
+            let status=child.wait().unwrap();result.unwrap();assert!(status.success());
+            let receipt=db.query_one("SELECT count(*),coalesce(sum(quiet),0)::bigint,coalesce(sum(observed),0)::bigint FROM qwiz_round_stand.noise_results WHERE attempt=$1::text::uuid",&[&attempt]).unwrap();
+            assert_eq!(receipt.get::<_,i64>(0),1);assert_eq!(receipt.get::<_,i64>(1),20);assert_eq!(receipt.get::<_,i64>(2),25);
+            db.execute("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid",&[&room]).unwrap();
+            return;
+        }
         let at=read(None);assert_eq!(at.0,200);assert_eq!(at.2["mode"],if hall{"hall"}else{"devices"});assert_eq!(at.2["settle_ms"],5000);
         assert!(at.2["rating"].is_null());assert_eq!(at.2["teams"].as_array().unwrap().len(),2);
         assert!(at.2.get("hall_source").is_none());assert!(at.2.get("roster").is_none());
