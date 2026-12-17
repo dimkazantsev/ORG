@@ -982,3 +982,7 @@ ALTER TABLE qwiz_round_stand.display ADD COLUMN IF NOT EXISTS sound_enabled bool
 ALTER TABLE qwiz_round_stand.display ADD COLUMN IF NOT EXISTS volume smallint NOT NULL DEFAULT 45 CHECK(volume BETWEEN 0 AND 100);
 ALTER TABLE qwiz_round_stand.display ADD COLUMN IF NOT EXISTS music_enabled boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS display_public_recent ON qwiz_round_stand.display(created_at DESC,room DESC) WHERE show_projector;
+
+-- Imported archive visibility, not a deletion API. Retain all room data.
+ALTER TABLE qwiz_round_stand.display ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS display_owner_recent ON qwiz_round_stand.display(owner_id,created_at DESC,room DESC);

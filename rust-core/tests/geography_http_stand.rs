@@ -4763,3 +4763,80 @@ async fn audience_discovery_and_projector_preferences_are_scoped_and_atomic() {
     }).await;
     stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
 }
+
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires initialized disposable PostgreSQL"]
+async fn host_directory_is_owner_scoped_and_archive_preview_is_nonmutating() {
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
+    let rooms:Vec<_>=(0..38u32).map(|i|run_sid(stamp,1610+i)).collect();
+    let codes:Vec<_>=(0..38i64).map(|i|format!("{:08X}",(stamp+i)&0xffff_ffff)).collect();
+    let roles:Vec<_>=(0..4u32).map(|i|(run_sid(stamp,1660+i),run_sid(stamp,1670+i))).collect();
+    let (rs,cs,ids)=(rooms.clone(),codes.clone(),roles.clone());
+    tokio::task::spawn_blocking(move||{
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        let mut tx=db.transaction().unwrap();
+        for (sub,sid) in &ids{
+            tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();
+        }
+        for i in [0usize,1,3]{
+            tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[i].0]).unwrap();
+        }
+        let q=json!({"kind":"single","prompt":"Private directory fixture","options":["A","B"],"correct":1});
+        for i in 0..38usize{
+            let phase=if i==34||i==35{"finished"}else{"lobby"};
+            let owner=if i==37{&ids[1].0}else{&ids[0].0};
+            tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,question)
+                VALUES($1::text::uuid,$2,'directory-fixture',-1,$3)",&[&rs[i],&phase,&q]).unwrap();
+            let at=4_100_000_000i64+i as i64;
+            tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,created_at,archived)
+                VALUES($1::text::uuid,$2,$3,1,$4,to_timestamp($5::bigint::double precision),$6)",
+                &[&rs[i],&cs[i],&format!("Directory {i}"),owner,&at,&(i==36)]).unwrap();
+            if i==34{
+                tx.execute("INSERT INTO qwiz_round_stand.teams(room,id,score) VALUES($1::text::uuid,1,10)",&[&rs[i]]).unwrap();
+                tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,1,1,true)",&[&rs[i]]).unwrap();
+            }
+        }
+        tx.execute("UPDATE qwiz_geo_stand.auth_sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1",&[&ids[3].1]).unwrap();
+        tx.commit().unwrap();
+    }).await.unwrap();
+    let k=key();
+    let tokens:Vec<_>=roles.iter().map(|(sub,sid)|{let mut c=claims();c["sub"]=json!(sub);c["session_id"]=json!(sid);sign(&k,&c,"stand-1")}).collect();
+    let cache=std::sync::Arc::new(KeyCache::new(ISS,&snapshot(now()-1,&k,"stand-1"),Duration::from_secs(120)).unwrap());
+    let api=bind(cache,config(),0,4).await.unwrap();let addr=api.address().unwrap();
+    let(stop,shutdown)=tokio::sync::oneshot::channel();let server=tokio::spawn(api.serve(async{let _=shutdown.await;}));
+    let result=tokio::task::spawn_blocking(move||{
+        let listing=|i:usize|rpc_wire(addr,"qwiz_host_rooms",Some(&tokens[i]),&[],json!({}));
+        let preview=|i:usize,params:Value|rpc_wire(addr,"qwiz_clear_finished_rooms",Some(&tokens[i]),&[],params);
+        let all=listing(0);assert_eq!(all.0,200);
+        let rows=all.2.as_array().unwrap();assert_eq!(rows.len(),30);
+        for (index,row) in rows.iter().enumerate(){
+            let i=34-index;
+            assert_eq!(row["id"],rooms[i]);assert_eq!(row["code"],codes[i]);assert_eq!(row["title"],format!("Directory {i}"));
+            assert_eq!(row["phase"],if i==34{"finished"}else{"lobby"});
+            assert_eq!(row["players"],if i==34{1}else{0});assert_eq!(row["teams"],if i==34{1}else{0});
+            assert!(row["created_at"].is_string());assert_eq!(row.as_object().unwrap().len(),7);
+        }
+        let second=listing(1);assert_eq!(second.0,200);
+        assert_eq!(second.2.as_array().unwrap().len(),1);assert_eq!(second.2[0]["id"],rooms[37]);
+        for args in [json!({}),json!({"p_confirm":false}),json!({"p_confirm":null})]{
+            let p=preview(0,args);assert_eq!(p.0,200);assert_eq!(p.2,json!({"count":3,"deleted":false}));
+        }
+        assert_eq!(preview(1,json!({})).2,json!({"count":0,"deleted":false}));
+        for i in [2usize,3]{
+            assert_eq!(listing(i).0,403);assert_eq!(preview(i,json!({})).0,403);
+        }
+        assert_eq!(rpc_wire(addr,"qwiz_host_rooms",None,&[],json!({})).0,401);
+        assert_eq!(rpc_wire(addr,"qwiz_host_rooms",Some(&tokens[0]),&[],json!({"owner_id":roles[1].0})).0,400);
+        assert_eq!(preview(0,json!({"p_confirm":"true"})).0,400);
+        assert_eq!(preview(0,json!({"p_confirm":true})).0,409);
+        let mut db=config().connect(postgres::NoTls).unwrap();
+        assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.display WHERE owner_id=$1",&[&roles[0].0]).unwrap().get::<_,i64>(0),37);
+        assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.players WHERE room=$1::text::uuid",&[&rooms[34]]).unwrap().get::<_,i64>(0),1);
+        assert_eq!(listing(0).2,all.2);
+        db.execute("DELETE FROM qwiz_geo_stand.host_admins WHERE user_id=$1",&[&roles[0].0]).unwrap();
+        assert_eq!(listing(0).0,403);assert_eq!(preview(0,json!({})).0,403);
+        println!("nativeHostDirectory: capped stable ordering, owner isolation, exact uncapped archive preview, revoked authorization and no deletion passed");
+    }).await;
+    stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
+}

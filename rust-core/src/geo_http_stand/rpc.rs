@@ -17,6 +17,9 @@ struct Read {
 struct Empty {}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ArchivePreview {p_confirm:Option<bool>}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProjectorSettings {p_room:String,p_enabled:Option<bool>,p_volume:Option<i16>}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -133,6 +136,19 @@ pub(super) async fn handle(
     let (parts, body) = r.into_parts();
     if parts.uri.query().is_some() {
         return failure(Problem::Input);
+    }
+    if method=="qwiz_host_rooms"||method=="qwiz_clear_finished_rooms"{
+        let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+        let archive_preview=method=="qwiz_clear_finished_rooms";
+        if archive_preview{
+            let p:ArchivePreview=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+            // Hard purge needs the complete room dependency graph and history.
+            // Never report successful deletion, silently hide data or fall back.
+            if p.p_confirm==Some(true){return failure(Problem::Legacy)}
+        }else{
+            let _:Empty=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        }
+        return queue(&g,Call::HostDirectory{archive_preview},Some(identity)).await;
     }
     if method=="qwiz_audience_active_room"{
         let _:Empty=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};

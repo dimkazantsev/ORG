@@ -80,6 +80,7 @@ enum Call {
     OrdinaryVerdict {room:String,index:i32},
     StudentIdentity {action:crate::student_identity::Action},
     AudienceActiveRoom,
+    HostDirectory {archive_preview:bool},
     ProjectorPreferences {room:String,enabled:Option<bool>,volume:Option<i16>,music:Option<bool>,music_only:bool},
     OrdinaryView {
         code: String,
@@ -301,6 +302,7 @@ fn dispatch(
     }
     let ok = match call {
         Call::AudienceActiveRoom=>unreachable!("handled before auth"),
+        Call::HostDirectory{archive_preview}=>return Ok(Reply{value:api.host_directory_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},archive_preview)?,replayed:None,tag:None}),
         Call::ProjectorPreferences{room,enabled,volume,music,music_only}=>return Ok(Reply{value:api.projector_preferences_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,enabled,volume,music,music_only)?,replayed:None,tag:None}),
         Call::NoiseRead{..}=>unreachable!("handled before auth"),
         Call::RoomEvents{room,after}=>return Ok(Reply{value:api.room_events_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,after)?,replayed:None,tag:None}),

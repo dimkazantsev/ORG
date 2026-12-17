@@ -166,6 +166,46 @@ impl View {
 
     // Discovery is global only among explicitly public stand rooms.
     // The public payload is deliberately limited to code, phase and title.
+    // The host directory is owner-scoped before applying its 30-room limit.
+    // Count archive entries separately, including empty finished shells.
+    // Neither query reads private answers or performs any writes.
+    pub(crate) fn host_directory(&self,db:&mut Client,viewer:Viewer<'_>,archive_preview:bool)->Result<Value,Error>{
+        let expiry=i64::try_from(viewer.expiry).map_err(|_|Error::Denied)?;
+        let sql=if archive_preview{
+            r#"WITH auth AS MATERIALIZED(
+                SELECT s.user_id FROM qwiz_geo_stand.auth_sessions s
+                JOIN qwiz_geo_stand.host_admins a USING(user_id)
+                WHERE s.id=$1 AND s.user_id=$2 AND (s.not_after IS NULL OR s.not_after>clock_timestamp())
+                  AND clock_timestamp()<to_timestamp($3::bigint::double precision)
+              )
+              SELECT jsonb_build_object('count',(SELECT count(*) FROM qwiz_round_stand.display d
+                JOIN qwiz_round_stand.rooms r ON r.id=d.room
+                WHERE d.owner_id=auth.user_id AND (d.archived OR r.phase='finished')),'deleted',false)
+              FROM auth"#
+        }else{
+            r#"WITH auth AS MATERIALIZED(
+                SELECT s.user_id FROM qwiz_geo_stand.auth_sessions s
+                JOIN qwiz_geo_stand.host_admins a USING(user_id)
+                WHERE s.id=$1 AND s.user_id=$2 AND (s.not_after IS NULL OR s.not_after>clock_timestamp())
+                  AND clock_timestamp()<to_timestamp($3::bigint::double precision)
+              ), recent AS MATERIALIZED(
+                SELECT d.room,d.code,d.title,d.created_at,r.phase
+                FROM auth JOIN qwiz_round_stand.display d ON d.owner_id=auth.user_id
+                JOIN qwiz_round_stand.rooms r ON r.id=d.room
+                WHERE NOT d.archived AND (r.phase<>'finished'
+                  OR EXISTS(SELECT FROM qwiz_round_stand.players p WHERE p.room=d.room)
+                  OR EXISTS(SELECT FROM qwiz_round_stand.answers a WHERE a.room=d.room))
+                ORDER BY d.created_at DESC,d.room DESC LIMIT 30
+              )
+              SELECT coalesce((SELECT jsonb_agg(jsonb_build_object('id',r.room,'code',r.code,'title',r.title,
+                'phase',r.phase,'created_at',r.created_at,
+                'players',(SELECT count(*) FROM qwiz_round_stand.players p WHERE p.room=r.room),
+                'teams',(SELECT count(*) FROM qwiz_round_stand.teams t WHERE t.room=r.room))
+                ORDER BY r.created_at DESC,r.room DESC) FROM recent r),'[]'::jsonb) FROM auth"#
+        };
+        Ok(db.query_opt(sql,&[&viewer.sid,&viewer.sub,&expiry])?.ok_or(Error::Denied)?.get(0))
+    }
+
     pub(crate) fn audience_active_room(&self,db:&mut Client)->Result<Value,Error>{
         Ok(db.query_one("SELECT coalesce((SELECT jsonb_build_object('code',d.code,'phase',r.phase,'title',d.title)
           FROM qwiz_round_stand.display d JOIN qwiz_round_stand.rooms r ON r.id=d.room

@@ -286,3 +286,20 @@ test('native projector discovery is public and unbound, sound preferences are ho
  assert.equal((await bound.api.rpc('qwiz_audience_active_room')).error.code,'unsupported_native_rpc');
  assert.equal(h.calls.length,4);assert.equal(d.calls.length,1);
 });
+
+test('native host directory allows owner-scoped listing and preview only, not deletion or unbound room control',async()=>{
+ const x=setup({role:'host',room:null,code:null});
+ const valid=[['qwiz_host_rooms',{}],['qwiz_clear_finished_rooms',{p_confirm:false}],['qwiz_clear_finished_rooms',{}],['qwiz_clear_finished_rooms',{p_confirm:null}]];
+ for(const [method,args] of valid)await x.api.rpc(method,args);
+ for(const [method,args] of [['qwiz_clear_finished_rooms',{p_confirm:true}],['qwiz_clear_finished_rooms',{p_confirm:'false'}],['qwiz_host_rooms',{owner_id:room}],['qwiz_party_state_read',{p_code:code}],['qwiz_projector_settings',{p_room:room}],['qwiz_remove_room',{p_room:room}]])
+  assert.equal((await x.api.rpc(method,args)).error.code,'unsupported_native_rpc');
+ assert.deepEqual(x.calls.map(c=>JSON.parse(c.body)),valid.map(x=>x[1]));
+ assert.deepEqual(x.counts(),{legacy:0,auth:4});
+ const bound=setup({role:'host'});await bound.api.rpc('qwiz_host_rooms');await bound.api.rpc('qwiz_clear_finished_rooms',{p_confirm:false});
+ assert.equal(bound.calls.length,2);
+ for(const role of ['player','profile','projector']){
+  const y=setup(role==='profile'?{role,room:null,code:null}:{role});
+  for(const [method,args] of valid)assert.equal((await y.api.rpc(method,args)).error.code,'unsupported_native_rpc');
+  assert.equal(y.calls.length,0);
+ }
+});

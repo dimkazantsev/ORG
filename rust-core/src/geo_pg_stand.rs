@@ -707,6 +707,10 @@ impl<'a> Adapter<'a> {
         self.ordinary_view.as_ref().ok_or(crate::ordinary_pg_stand::Error::Legacy)?.verdict(self.db,room,index,viewer)
     }
     #[cfg(feature = "http-stand")]
+    pub(super) fn host_directory_rpc(&mut self,viewer:crate::ordinary_view::Viewer<'_>,archive_preview:bool)->Result<Value,crate::ordinary_pg_stand::Error>{
+        self.ordinary_view.as_ref().ok_or(crate::ordinary_pg_stand::Error::Legacy)?.host_directory(self.db,viewer,archive_preview)
+    }
+    #[cfg(feature = "http-stand")]
     pub(super) fn audience_active_room_rpc(&mut self)->Result<Value,crate::ordinary_pg_stand::Error>{
         self.ordinary_view.as_ref().ok_or(crate::ordinary_pg_stand::Error::Legacy)?.audience_active_room(self.db)
     }

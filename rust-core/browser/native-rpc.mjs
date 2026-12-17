@@ -2,7 +2,7 @@
 // A room binds to one authority; unsupported methods fail closed, never replay.
 const readMethods=Object.freeze({
  player:new Set(['qwiz_party_state_read','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot','qwiz_geo_read','qwiz_my_question_result','qwiz_student_identity']),
- host:new Set(['qwiz_party_state_read','qwiz_party_state','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot']),
+ host:new Set(['qwiz_host_rooms','qwiz_clear_finished_rooms','qwiz_party_state_read','qwiz_party_state','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot']),
  projector:new Set(['qwiz_audience_active_room','qwiz_party_projection_read','qwiz_geo_projection','qwiz_secret_code_state','qwiz_party_arcade_read','qwiz_noise_snapshot']),
  profile:new Set(['qwiz_student_identity'])
 });
@@ -85,15 +85,20 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
  if(!enabled)return client;
  const url=new URL(origin);
  const discovery=role==='projector'&&room==null&&code==null;
+ const directory=role==='host'&&room==null&&code==null;
  if(!disposable||url.protocol!=='http:'||url.hostname!=='127.0.0.1'||url.username||url.password||url.pathname!=='/'||url.search||url.hash||
     (globalThis.location&&globalThis.location.origin!==url.origin)||!owns(readMethods,role)||
-    (role==='profile'?(room!=null||code!=null):(!discovery&&(!roomCode.test(code||'')||role!=='projector'&&!uuid.test(room||'')))))throw Error('invalid_stand_configuration');
+    (role==='profile'?(room!=null||code!=null):(!discovery&&!directory&&(!roomCode.test(code||'')||role!=='projector'&&!uuid.test(room||'')))))throw Error('invalid_stand_configuration');
  let closed=false;
  const active=()=>!closed&&current();
  const controllers=new Set(),noise=noiseAttemptBinding(role),geo=geographyContext(room,newGeoId);
  function eligible(method,args){
   if(!args||typeof args!=='object'||Array.isArray(args))return false;
   if(discovery)return method==='qwiz_audience_active_room'&&exact(args,[]);
+  if(method==='qwiz_host_rooms')return role==='host'&&exact(args,[]);
+  if(method==='qwiz_clear_finished_rooms')return role==='host'&&
+    (exact(args,[])||exact(args,['p_confirm'])&&(args.p_confirm===false||args.p_confirm===null));
+  if(directory)return false;
   if(method==='qwiz_audience_active_room')return false;
   if(method==='qwiz_projector_settings'||method==='qwiz_projector_music'){
    if(role!=='host'||args.p_room!==room)return false;
