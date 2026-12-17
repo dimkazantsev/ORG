@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {readFile,writeFile,unlink} from 'node:fs/promises';
 
 const origin='http://127.0.0.1:8080';
 const wasmPath='/rust-core/target/wasm32-unknown-unknown/release/qwiz_core.wasm';
@@ -6,33 +7,40 @@ const wasmPath='/rust-core/target/wasm32-unknown-unknown/release/qwiz_core.wasm'
 test('Real Rust clock, capture and audio worklet run with consent and server-owned results',async({page})=>{
  test.setTimeout(45000);
  const errors=[],external=[];
+ // AudioWorklet module requests may bypass page.route interception.
+ // Serve the real source plus diagnostic probes as a static local file.
+ const probePath='/rust-core/target/noise-worklet-qa.js';
+ const probeFile=new URL('./target/noise-worklet-qa.js',import.meta.url);
+ const realSource=await readFile(new URL('../next/noise-meter-worklet.js',import.meta.url),'utf8');
+ await writeFile(probeFile,realSource+`
+const nativeProcess=QwizQuietPower.prototype.processRust;
+const originalProcess=QwizQuietPower.prototype.process;
+QwizQuietPower.prototype.process=function(inputs){
+ if(!this.__qaFirst){this.__qaFirst=true;this.port.postMessage({qaProcess:true,native:!!this.rust,wasmType:typeof WebAssembly,capacity:this.capacity});}
+ return originalProcess.call(this,inputs);
+};
+QwizQuietPower.prototype.processRust=function(input){
+ const result=nativeProcess.call(this,input);
+ if(input?.length&&!this.__qaNativeSeen){this.__qaNativeSeen=true;this.port.postMessage({qaNative:true});}
+ return result;
+};
+`);
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',async route=>{
   const url=new URL(route.request().url());
   if(url.origin!==origin){external.push(url.origin);return route.abort();}
   if(url.pathname==='/next/rust-noise-fixture.html')return route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta charset="utf-8"><main id="gameContent"></main>'});
-  if(url.pathname==='/next/noise-meter-worklet.js'){
-   // Test-only observation of the actual registered processor: the marker
-   // can be emitted only when its native processRust method is invoked.
-   const response=await route.fetch(),body=await response.text();
-   return route.fulfill({response,body:body+`
-const nativeProcess=QwizQuietPower.prototype.processRust;
-QwizQuietPower.prototype.processRust=function(input){
- if(input?.length&&!this.__qaNativeSeen){this.__qaNativeSeen=true;this.port.postMessage({qaNative:true});}
- return nativeProcess.call(this,input);
-};
-`});
-  }
   return route.continue();
  });
+ try{
  await page.goto(origin+'/next/rust-noise-fixture.html');
  for(const name of ['stage.js','noise-score.js','noise-capture.js','noise-mic.js','noise-round.js'])await page.addScriptTag({url:origin+'/next/'+name});
- await page.evaluate(async wasmPath=>{
+ await page.evaluate(async ({wasmPath,probePath})=>{
   const response=await fetch(wasmPath);
   if(!response.ok)throw Error('Missing CI-built WASM');
   const module=await WebAssembly.compile(await response.arrayBuffer());
   window.QwizRustClient={enabled:true,noiseModule:module};
-  const f=window.fixture={micCalls:0,clockCalls:0,accepted:0,workletCalls:0,tracks:[],submits:[],clockNative:false,captureNative:false};
+  const f=window.fixture={micCalls:0,clockCalls:0,accepted:0,workletCalls:0,tracks:[],submits:[],clockNative:false,captureNative:false,micStates:[],nodes:[],process:null,processorErrors:0,meterMessages:0};
   const score=QwizNoiseScore,capture=QwizNoiseCapture;
   window.QwizNoiseScore={...score,createClock(...args){
    const clock=score.createClock(...args);f.clockNative=clock.rustModule===module;
@@ -42,9 +50,23 @@ QwizQuietPower.prototype.processRust=function(input){
    const c=capture.create(...args);f.captureNative=c.rustModule===module;
    return {...c,add(...a){const result=c.add(...a);if(result)f.accepted++;return result;}};
   }};
+  const mic=QwizNoiseMic;
+  window.QwizNoiseMic={...mic,create(opts){
+   return mic.create({...opts,moduleUrl:new URL(probePath,location.href).href,onState(state){f.micStates.push(state);opts.onState?.(state);}});
+  }};
   const OriginalNode=AudioWorkletNode;
   window.AudioWorkletNode=class extends OriginalNode{
-   constructor(...args){super(...args);this.port.addEventListener('message',e=>{if(e.data?.qaNative)f.workletCalls++;});this.port.start();}
+   constructor(...args){
+    const attempt={module:args[2]?.processorOptions?.rustModule instanceof WebAssembly.Module,ok:false};
+    f.nodes.push(attempt);
+    try{super(...args);attempt.ok=true;}catch(error){attempt.error=String(error);throw error;}
+    this.addEventListener('processorerror',()=>f.processorErrors++);
+    this.port.addEventListener('message',e=>{
+     if(e.data?.qaNative)f.workletCalls++;
+     if(e.data?.qaProcess)f.process=e.data;
+     if(Number.isFinite(e.data?.power))f.meterMessages++;
+    });this.port.start();
+   }
   };
   // Synthetic media source only. The actual consent, AudioWorklet,
   // sample callback, Rust calculation and cleanup remain unmodified.
@@ -64,12 +86,19 @@ QwizQuietPower.prototype.processRust=function(input){
    throw Error('Unexpected RPC '+method);
   }};
   QwizNoiseRound.mount('player',document.querySelector('#gameContent'),{code:'RUSTTEST',phase:'intermission',activity:{settings:{arcade_mode:'noise',_noise_attempt:'rust-fixture'}},me:{team_id:'a'}},client);
- },wasmPath);
- try{
+ },{wasmPath,probePath});
   await expect(page.locator('[data-noise-allow]')).toBeVisible();
   expect(await page.evaluate(()=>({calls:fixture.micCalls,clock:fixture.clockNative,capture:fixture.captureNative}))).toEqual({calls:0,clock:true,capture:true});
   await page.locator('[data-noise-allow]').click();
-  await expect.poll(()=>page.evaluate(()=>fixture.workletCalls),{timeout:6000}).toBe(1);
+  try{
+   await expect.poll(()=>page.evaluate(()=>fixture.workletCalls),{timeout:6000}).toBe(1);
+  }finally{
+   console.log(JSON.stringify({rustNoiseWorkletDiagnostic:await page.evaluate(()=>({
+    micCalls:fixture.micCalls,states:fixture.micStates,nodes:fixture.nodes,process:fixture.process,
+    processorErrors:fixture.processorErrors,meterMessages:fixture.meterMessages,workletCalls:fixture.workletCalls,
+    phase:document.querySelector('.noise-round')?.dataset.phase,tracks:fixture.tracks.map(t=>t.readyState)
+   }))}));
+  }
   await expect(page.locator('.noise-round')).toHaveAttribute('data-phase','measure',{timeout:13000});
   await expect.poll(()=>page.evaluate(()=>fixture.accepted),{timeout:5000}).toBeGreaterThan(0);
   await expect(page.locator('.noise-rank').first()).toContainText('79%',{timeout:23000});
@@ -78,9 +107,13 @@ QwizQuietPower.prototype.processRust=function(input){
   const result=await page.evaluate(()=>({clockCalls:fixture.clockCalls,accepted:fixture.accepted,workletCalls:fixture.workletCalls,micCalls:fixture.micCalls,submits:fixture.submits}));
   expect(result.clockCalls).toBeGreaterThan(1);expect(result.micCalls).toBe(1);
   for(const row of result.submits){expect(row.p_quiet).toBeLessThanOrEqual(row.p_observed);expect(row.p_observed).toBeGreaterThanOrEqual(45);expect(row.p_observed).toBeLessThanOrEqual(50);}
+  expect(await page.evaluate(()=>fixture.processorErrors)).toBe(0);
   expect(errors).toEqual([]);expect(external).toEqual([]);
   console.log(JSON.stringify({rustNoiseBrowser:'passed',...result,submits:result.submits.length}));
- }finally{await page.evaluate(()=>{QwizNoiseRound.stop('player');fixture.ctx?.close()?.catch(()=>{});});}
+ }finally{
+  try{await page.evaluate(()=>{globalThis.QwizNoiseRound?.stop('player');globalThis.fixture?.ctx?.close()?.catch(()=>{});});}
+  finally{await unlink(probeFile).catch(()=>{});}
+ }
 });
 
 test('Same Chromium realm capture benchmark separates initialization and native calls',async({page})=>{
