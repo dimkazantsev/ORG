@@ -273,3 +273,29 @@ for(let i=0;i<5;i++){
  captureRuns.push(i%2===0?{wasm:row(x),js:row(y)}:{js:row(x),wasm:row(y)});
 }
 console.log(JSON.stringify({noiseCaptureBenchmark:'same V8 realm, actual capture adapters, 15 teams x 120s',frames:fixture.length,captureRuns,jsMedianMs:median(captureRuns.map(x=>x.js.ms)),wasmMedianMs:median(captureRuns.map(x=>x.wasm.ms))}));
+
+ // Exact scalar display arithmetic, including offset subtraction order.
+const clockEdges=[NaN,-Infinity,Infinity,-0,0,.001,-.001,999.999,1000,1000.001,1700000000000,8640000000000000,-8640000000000000];
+let countdownCases=0;
+for(const end of clockEdges)for(const now of clockEdges)for(const offset of clockEdges){
+ assert.equal(w.qwiz_countdown_ms(end,now,offset),Math.max(0,end-now-offset));
+ assert.equal(w.qwiz_countdown_seconds(end,now,offset),Math.max(0,Math.ceil((end-now-offset)/1000)));
+ countdownCases++;
+}
+for(let i=0;i<10000;i++){
+ const now=1700000000000+i*137,end=now+(random()-.5)*120000,offset=(random()-.5)*3000;
+ assert.equal(w.qwiz_countdown_ms(end,now,offset),Math.max(0,end-now-offset));
+ assert.equal(w.qwiz_countdown_seconds(end,now,offset),Math.max(0,Math.ceil((end-now-offset)/1000)));
+ countdownCases++;
+}
+const displayTicks=Array.from({length:100000},(_,i)=>[1700000000000+((i*197)%120000),1700000000000+(i%80000),i%250-125]);
+function countdownBench(native){
+ const fn=native?w.qwiz_countdown_seconds:(e,n,o)=>Math.max(0,Math.ceil((e-n-o)/1000));
+ const start=performance.now();let checksum=0;
+ for(const [end,now,offset] of displayTicks)checksum+=fn(end,now,offset);
+ return {ms:performance.now()-start,checksum};
+}
+for(let i=0;i<4;i++){countdownBench(false);countdownBench(true);}
+const countdownRuns=[];
+for(let i=0;i<7;i++){const x=countdownBench(i%2===0),y=countdownBench(i%2!==0);assert.equal(x.checksum,y.checksum);countdownRuns.push(i%2===0?{wasm:x.ms,js:y.ms}:{js:x.ms,wasm:y.ms});}
+console.log(JSON.stringify({publicCountdown:'passed',countdownCases,countdownRuns,jsMedianMs:median(countdownRuns.map(r=>r.js)),wasmMedianMs:median(countdownRuns.map(r=>r.wasm))}));

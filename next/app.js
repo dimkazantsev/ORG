@@ -442,7 +442,7 @@ async function createRoom(event){event.preventDefault();busy($('createRoomButton
  }catch(error){notice('createRoomNotice',error.message,'error')}finally{busy($('createRoomButton'),false)}}
 function phaseText(phase){return QwizStage.phaseLabel(phase)}
 function cinemaAnswerOpen(s){return s?.phase==='question'&&s.question?.kind==='video'&&!!s.cinema_wait_until&&!s.ends_at&&Date.parse(s.cinema_wait_until)>Date.now()+ctx.clockOffset}
-function remaining(date){if(!date)return 0;return Math.max(0,Math.ceil((Date.parse(date)-Date.now()-ctx.clockOffset)/1000))}
+function remaining(date){return QwizStage.remainingSeconds(date,ctx.clockOffset)}
 function teamMarkup(teams){return (teams||[]).slice().sort((a,b)=>b.score-a.score).map((t,i)=>'<div class="team-row"><div><span class="team-flag">'+(i+1)+'</span> <strong>'+esc(t.name)+'</strong> <small>· '+esc(t.players)+' чел.</small></div><b>'+esc(t.score)+'</b></div>').join('')||'<p class="muted">Команд пока нет.</p>'}
 function renderRoom(){if(ctx.mode!=='studio')return;const s=ctx.room;const has=!!(s&&ctx.roomCode);
  $('createRoomPanel').hidden=has;$('activeRoomPanel').hidden=!has;

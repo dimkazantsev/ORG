@@ -770,6 +770,24 @@ window.QwizStage=(()=>{
    el.insertAdjacentHTML('afterbegin',uiIcon(name));
   }
  }
+ // Public display kernel. The default path is JS; a verified, explicitly
+ // enabled module may replace only these stateless calculations.
+ const jsCountdownMs=(end,now,offset)=>Math.max(0,end-now-offset);
+ const jsCountdownSeconds=(end,now,offset)=>Math.max(0,Math.ceil((end-now-offset)/1000));
+ let countdownMs=jsCountdownMs,countdownSeconds=jsCountdownSeconds;
+ function configureCountdown(module){
+  countdownMs=jsCountdownMs;countdownSeconds=jsCountdownSeconds;
+  try{
+   if(!(module instanceof WebAssembly.Module))return false;
+   const w=new WebAssembly.Instance(module,{}).exports;
+   if(typeof w.qwiz_countdown_ms!=='function'||typeof w.qwiz_countdown_seconds!=='function')return false;
+   countdownMs=w.qwiz_countdown_ms;countdownSeconds=w.qwiz_countdown_seconds;return true;
+  }catch{return false;}
+ }
+ function remainingSeconds(date,offset=0,now=Date.now()){
+  if(!date)return 0;
+  return countdownSeconds(Date.parse(date),now,offset);
+ }
  // Preserve unchanged DOM text and accessibility state on timer ticks.
  function clockText(el,value){const next=String(value);if(el&&el.textContent!==next)el.textContent=next;}
  function clockAttr(el,name,value){if(el&&el.getAttribute(name)!==value)el.setAttribute(name,value);}
@@ -781,7 +799,7 @@ window.QwizStage=(()=>{
    const clock=root.querySelector('.stage-clock');if(clock){clock.classList.remove('is-urgent');const label=clock.querySelector('.clock-warning');clockText(label,'Отвечать уже можно · таймер от проектора');const bar=clock.querySelector('.clock-track');clockAttr(bar,'aria-valuenow',String(duration(s)));clockTransform(bar?.firstElementChild,'scaleX(1)');}
    return duration(s);
   }
-  const ms=Math.max(0,Date.parse(s.ends_at)-Date.now()-offset)||0,left=Math.ceil(ms/1000),total=duration(s);
+  const ms=countdownMs(Date.parse(s.ends_at),Date.now(),offset)||0,left=Math.ceil(ms/1000),total=duration(s);
   const number=root.querySelector('#'+id);clockText(number,left);
   const clock=root.querySelector('.stage-clock');if(clock){clock.classList.toggle('is-urgent',s.phase==='question'&&left<=10);const bar=clock.querySelector('.clock-track');clockAttr(bar,'aria-valuenow',String(Math.min(total,left)));clockTransform(bar?.firstElementChild,'scaleX('+Math.min(1,ms/(total*1000))+')');const label=clock.querySelector('.clock-warning');clockText(label,s.phase==='question'&&left<=10?(left?'Осталось '+left+' сек.':'Время вышло'):'')}
   if(withSound)audio.countdown(s,left);return left;
@@ -1049,5 +1067,5 @@ window.QwizStage=(()=>{
   const hardest=scored.filter(x=>x.answered>0).sort((a,b)=>(b.incorrect_rate??100-b.correct_rate)-(a.incorrect_rate??100-a.correct_rate)||b.incorrect-a.incorrect||a.index-b.index).slice(0,3);
   return '<div class="question-insights"><section><h2>Знаем лучше всего</h2><p>Три вопроса с наибольшей долей верных ответов.</p><ol>'+items(best)+'</ol></section><section><h2>Чаще ошибались</h2><p>Три вопроса с наибольшей долей ошибок. Пропуски считаются отдельно.</p><ol>'+items(hardest,true)+'</ol></section></div><details class="all-question-stats"><summary>Все вопросы · '+rows.length+'</summary><ol>'+items(rows)+'</ol></details>';
  }
- return{miniGameRules,miniRulesMarkup,miniRulesList,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,roundTopicCover,roundPresentation,teamTile,teams,matrixCols,teamMatrix,rankingList,explicitRank,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
+ return{miniGameRules,miniRulesMarkup,miniRulesList,esc,fmt,isLiteraturePrompt,promptContent,habitats,icon,roundIconSvg,roundTopicCover,roundPresentation,teamTile,teams,matrixCols,teamMatrix,rankingList,explicitRank,patchTeams,progress,leaderboard,rutubeSegment,stampCinema,holdCinema,videoMarkup,audioMarkup,hydrateRutube,illustration,hydrateIllustrations,clockMarkup,updateClock,remainingSeconds,configureCountdown,audio,questionStats,stripeOption,correctFlagMarkup,flagVisualContent,hydrateFlagVisuals,uiIcon,iconLabel,decorateControls,updateMemory,assemblyPalette,assemblyMarkup,assemblyItems,hydrateAssembly,cancelAssemblyDrag,sourceLinks,capitalize,countLabel,phaseLabel,bindFullscreen,exitFullscreen};
 })();

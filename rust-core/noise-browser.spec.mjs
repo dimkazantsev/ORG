@@ -211,3 +211,28 @@ test('Trusted lazy WASM bootstrap verifies digest, shares requests and fails clo
  expect(requests).toBe(5);
  console.log(JSON.stringify({rustLazyBootstrap:'passed',requests,redirects}));
 });
+
+test('Ordinary countdown native opt-in preserves display, cinema and invalid-date behavior',async({page})=>{
+ await page.route('**/next/rust-clock-fixture.html',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><div class="stage-clock"><span id="stageTimer"></span><div class="clock-track"><i></i></div><span class="clock-warning"></span></div>'}));
+ await page.goto(origin+'/next/rust-clock-fixture.html');
+ await page.addScriptTag({url:origin+'/next/stage.js'});
+ const result=await page.evaluate(async path=>{
+  const response=await fetch(path),module=await WebAssembly.compile(await response.arrayBuffer());
+  const now=1700000000000,originalNow=Date.now;Date.now=()=>now;
+  const fixtures=[{phase:'question',duration:20,ends_at:new Date(now+10001).toISOString()},{phase:'question',duration:20,ends_at:new Date(now+10000).toISOString()},{phase:'question',duration:20,ends_at:new Date(now-1).toISOString()},{phase:'question',duration:20,ends_at:'bad'},{phase:'question',duration:20,cinema_wait_until:new Date(now+5000).toISOString()},{phase:'result',duration:20,ends_at:new Date(now+2000).toISOString()}];
+  function collect(){
+   return fixtures.flatMap(s=>[-500,0,500].map(offset=>{
+    const left=QwizStage.updateClock(s,offset,document,'stageTimer',false);
+    return {left,remaining:String(QwizStage.remainingSeconds(s.ends_at,offset,now)),text:document.querySelector('#stageTimer').textContent,urgent:document.querySelector('.stage-clock').classList.contains('is-urgent'),aria:document.querySelector('.clock-track').getAttribute('aria-valuenow'),transform:document.querySelector('.clock-track i').style.transform,warning:document.querySelector('.clock-warning').textContent};
+   }));
+  }
+  try{
+   const legacy=collect(),enabled=QwizStage.configureCountdown(module),native=collect();
+   const rejected=QwizStage.configureCountdown({}),fallback=collect();
+   return {enabled,rejected,legacy,native,fallback};
+  }finally{Date.now=originalNow;}
+ },wasmPath);
+ expect(result.enabled).toBe(true);expect(result.rejected).toBe(false);
+ expect(result.native).toEqual(result.legacy);expect(result.fallback).toEqual(result.legacy);
+ console.log(JSON.stringify({publicCountdownBrowser:'passed',cases:result.native.length}));
+});

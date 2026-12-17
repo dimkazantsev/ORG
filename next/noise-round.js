@@ -380,5 +380,13 @@ globalThis.QwizNoiseRound=(()=>{
   }
   hidden(v.ranks,!ending||paused);if(ending&&!paused&&v.ranks)renderRanks(v,d);
  }
+ // The ordinary clock opt-in is separate from the noise round. Preload
+ // once after scripts are available; do not await or alter any timer/scene.
+ if(globalThis.QwizRustClient?.enabled===true&&globalThis.QwizRustClient?.clockEnabled===true){
+  void prepareRust().then(module=>{
+   if(globalThis.QwizRustClient?.enabled===true&&globalThis.QwizRustClient?.clockEnabled===true)
+    globalThis.QwizStage?.configureCountdown?.(module);
+  });
+ }
  return Object.freeze({isNoise,mount,stop,markup,presentation,rankRows,canConsent,meterMode,signalLevel,pollDelay,healthy,prepareRust});
 })();

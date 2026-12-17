@@ -4,6 +4,38 @@ use std::collections::{HashMap, HashSet};
 
 pub const FRAME_MS: u32 = 200;
 
+// Public display arithmetic only: never authorizes an answer or transition.
+// Match JS Math.max(0, end - now - offset), including NaN and positive zero.
+pub fn countdown_ms(end:f64, now:f64, offset:f64)->f64 {
+    let delta=end-now-offset;
+    if delta.is_nan(){f64::NAN}else{delta.max(0.0)+0.0}
+}
+pub fn countdown_seconds(end:f64, now:f64, offset:f64)->f64 {
+    (countdown_ms(end,now,offset)/1000.0).ceil()
+}
+#[cfg(test)]
+mod client_clock_tests {
+    use super::*;
+    #[test]
+    fn public_countdown_edges() {
+        for (end,now,offset,ms,seconds) in [
+            (2000.0,1000.0,0.0,1000.0,1.0),
+            (2000.0,1000.0,-0.001,1000.001,2.0),
+            (2000.0,2000.0,0.1,0.0,0.0),
+            (0.0,-0.0,0.0,0.0,0.0),
+            (1000.0,2000.0,-2000.0,1000.0,1.0),
+            (f64::INFINITY,0.0,0.0,f64::INFINITY,f64::INFINITY),
+            (f64::NEG_INFINITY,0.0,0.0,0.0,0.0),
+        ] {
+            assert_eq!(countdown_ms(end,now,offset),ms);
+            assert_eq!(countdown_seconds(end,now,offset),seconds);
+        }
+        assert!(countdown_ms(f64::NAN,0.0,0.0).is_nan());
+        assert!(countdown_seconds(f64::INFINITY,f64::INFINITY,0.0).is_nan());
+        assert_eq!(countdown_ms(-0.0,0.0,0.0).to_bits(),0.0f64.to_bits());
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode { Devices, Hall }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

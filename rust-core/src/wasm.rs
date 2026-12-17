@@ -142,3 +142,13 @@ pub extern "C" fn qwiz_noise_clock_phase(now:f64)->u32{
         p|((slot.map_or(0,|i|i+1) as u32)<<4)
     })
 }
+
+ // Stateless browser countdown, no access to server state or authority.
+#[no_mangle]
+pub extern "C" fn qwiz_countdown_ms(end:f64,now:f64,offset:f64)->f64{
+    crate::countdown_ms(end,now,offset)
+}
+#[no_mangle]
+pub extern "C" fn qwiz_countdown_seconds(end:f64,now:f64,offset:f64)->f64{
+    crate::countdown_seconds(end,now,offset)
+}
