@@ -2070,7 +2070,11 @@ async fn secret_lifecycle(bonus:Option<&'static str>) {
                         tx.query_one("SELECT id::text FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid FOR UPDATE",&[&room]).unwrap();
                         tx.execute("UPDATE qwiz_round_stand.players SET eligible=$2 WHERE room=$1::text::uuid AND id=1",&[&room,&eligible]).unwrap();
                         tx.commit().unwrap();
-                        assert_eq!(clock.step(Duration::from_millis(500)).unwrap(),Step::Wake);
+                        let started=Instant::now();
+                        loop{
+                            assert!(started.elapsed()<Duration::from_millis(900),"eligibility wake not received");
+                            if clock.step(Duration::from_millis(50)).unwrap()==Step::Wake{break}
+                        }
                         assert_eq!(read(0).2["phase"],"question");
                     }
                     assert_eq!(answer(1,generation,idx,0).0,200);
@@ -2787,10 +2791,12 @@ async fn captain_timeline(timeout:bool) {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires initialized disposable PostgreSQL"]
 async fn roulette_picks_private_early_and_timeout_settlement(){
-    roulette_prepared(false).await;
-    roulette_prepared(true).await;
+    roulette_prepared(false,false,false).await;
+    roulette_prepared(true,false,false).await;
+    roulette_prepared(false,true,false).await;
+    roulette_prepared(false,true,true).await;
 }
-async fn roulette_prepared(timeout:bool){
+async fn roulette_prepared(timeout:bool,automatic:bool,cancel:bool){
     use qwiz_core::ordinary_clock::{Step,Worker};
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as i64;
     let room=run_sid(stamp,2200);let code=format!("{:08X}",stamp & 0xffff_ffff);
@@ -2801,21 +2807,38 @@ async fn roulette_prepared(timeout:bool){
         let q=json!({"kind":"single","prompt":"Ordinary","options":["A","B"],"correct":0,"round_index":0});
         for(sub,sid)in &ids{tx.execute("INSERT INTO qwiz_geo_stand.auth_sessions VALUES($1,$2,clock_timestamp()+interval '5 minutes')",&[sid,sub]).unwrap();}
         tx.execute("INSERT INTO qwiz_geo_stand.host_admins VALUES($1)",&[&ids[3].0]).unwrap();
-        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question) VALUES($1::text::uuid,'intermission','roulette-visit',0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+70000000,$2)",&[&r,&q]).unwrap();
-        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Roulette test',2,$3,true)",&[&r,&c,&ids[3].0]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.rooms(id,phase,generation,question_index,deadline_us,question) VALUES($1::text::uuid,$3,'roulette-visit',0,(extract(epoch FROM clock_timestamp())*1000000)::bigint+70000000,$2)",&[&r,&q,&if automatic{"result"}else{"intermission"}]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.display(room,code,title,total,owner_id,show_projector) VALUES($1::text::uuid,$2,'Roulette test',3,$3,true)",&[&r,&c,&ids[3].0]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.clock_rooms VALUES($1::text::uuid)",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.rewind_rooms VALUES($1::text::uuid,true)",&[&r]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.rewind_questions VALUES($1::text::uuid,0,$2)",&[&r,&q]).unwrap();
-        tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title,first_index,last_index) VALUES($1::text::uuid,0,'round','Ordinary',0,0),($1::text::uuid,1,'roulette','Roulette',NULL,NULL),($1::text::uuid,2,'round','Next',1,1),($1::text::uuid,3,'finale','Final',NULL,NULL)",&[&r]).unwrap();
-        tx.execute("INSERT INTO qwiz_round_stand.ordinary_round_results(room,card,payload,public_metrics) VALUES($1::text::uuid,0,'{}','{}')",&[&r]).unwrap();
-        tx.execute("INSERT INTO qwiz_round_stand.ordinary_activity VALUES($1::text::uuid,1,'roulette')",&[&r]).unwrap();
+        tx.execute("INSERT INTO qwiz_round_stand.ordinary_cards(room,card,kind,title,first_index,last_index) VALUES($1::text::uuid,0,'round','Ordinary',0,0),($1::text::uuid,1,'roulette','Roulette',NULL,NULL),($1::text::uuid,2,'round','Next',1,1),($1::text::uuid,3,'round','Return',2,2),($1::text::uuid,4,'finale','Final',NULL,NULL)",&[&r]).unwrap();
+        for (index,card) in [(1_i32,2_i32),(2,3)]{
+            let q=json!({"kind":"single","prompt":"After roulette","options":["A","B"],"correct":0,"round_index":card});
+            tx.execute("INSERT INTO qwiz_round_stand.rewind_questions VALUES($1::text::uuid,$2,$3)",&[&r,&index,&q]).unwrap();
+        }
+        if automatic{
+            tx.execute("INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds,closed_us) VALUES($1::text::uuid,0,'roulette-visit',0,30,30000000)",&[&r]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.roulette_config VALUES($1::text::uuid,1,60)",&[&r]).unwrap();
+        }else{
+            tx.execute("INSERT INTO qwiz_round_stand.ordinary_round_results(room,card,payload,public_metrics) VALUES($1::text::uuid,0,'{}','{}')",&[&r]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.ordinary_activity VALUES($1::text::uuid,1,'roulette')",&[&r]).unwrap();
+        }
         tx.execute("INSERT INTO qwiz_round_stand.teams VALUES($1::text::uuid,1,20),($1::text::uuid,2,30)",&[&r]).unwrap();
-        tx.execute("INSERT INTO qwiz_round_stand.roulette_runs(room,card,generation,started_us,betting_ends_us,result_ends_us,blocked_slots) SELECT id,1,generation,deadline_us-70000000,deadline_us,deadline_us+6000000,ARRAY[2,5] FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&r]).unwrap();
+        for team in 1..=2_i64{
+            tx.execute("INSERT INTO qwiz_round_stand.team_display VALUES($1::text::uuid,$2,gen_random_uuid(),$2::bigint::int,$3)",&[&r,&team,&format!("Team {team}")]).unwrap();
+        }
+        if !automatic{
+            tx.execute("INSERT INTO qwiz_round_stand.roulette_runs(room,card,generation,started_us,betting_ends_us,result_ends_us,blocked_slots) SELECT id,1,generation,deadline_us-70000000,deadline_us,deadline_us+6000000,ARRAY[2,5] FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&r]).unwrap();
+        }
         for i in 1..=3_i64{
             let team=if i<3{1_i64}else{2_i64};
             tx.execute("INSERT INTO qwiz_round_stand.players(room,id,team,eligible) VALUES($1::text::uuid,$2,$3,true)",&[&r,&i,&team]).unwrap();
             tx.execute("INSERT INTO qwiz_round_stand.access VALUES($1::text::uuid,$2,$3)",&[&r,&ids[(i-1) as usize].0,&i]).unwrap();
-            tx.execute("INSERT INTO qwiz_round_stand.roulette_members(room,card,player,team) VALUES($1::text::uuid,1,$2,$3)",&[&r,&i,&team]).unwrap();
+            tx.execute("INSERT INTO qwiz_round_stand.player_display(room,id,public_id,nickname) VALUES($1::text::uuid,$2,gen_random_uuid(),$3)",&[&r,&i,&format!("Player {i}")]).unwrap();
+            if !automatic{
+                tx.execute("INSERT INTO qwiz_round_stand.roulette_members(room,card,player,team) VALUES($1::text::uuid,1,$2,$3)",&[&r,&i,&team]).unwrap();
+            }
         }
         tx.commit().unwrap();
     }).await.unwrap();
@@ -2827,6 +2850,19 @@ async fn roulette_prepared(timeout:bool){
         let pick=|i:Option<usize>,card:i32,slot:i32|rpc_wire(addr,"qwiz_roulette_pick",i.map(|j|tokens[j].as_str()),&[],json!({"p_room":room,"p_card":card,"p_slot":slot}));
         let read=|i:Option<usize>|rpc_wire(addr,"qwiz_party_arcade_read",i.map(|j|tokens[j].as_str()),&[],json!({"p_code":code}));
         let mut db=config().connect(postgres::NoTls).unwrap();
+        let ordinary=|i:usize|rpc_wire(addr,"qwiz_party_state_read",Some(&tokens[i]),&[],json!({"p_code":code})).2;
+        let next=||rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[3]),&[],json!({"p_room":room,"p_action":"next","p_revision":ordinary(3)["control_revision"]}));
+        if automatic{
+            assert_eq!(next().0,200);
+            assert_eq!(next().0,200);
+            let row=db.query_one("SELECT blocked_slots,betting_ends_us-started_us,result_ends_us-betting_ends_us,(SELECT count(*) FROM qwiz_round_stand.roulette_members WHERE room=b.room) FROM qwiz_round_stand.roulette_runs b WHERE room=$1::text::uuid",&[&room]).unwrap();
+            let slots:Vec<i32>=row.get(0);assert!((1..=7).contains(&slots.len()));assert!(slots.windows(2).all(|w|w[0]<w[1]));assert!(slots.iter().all(|s|(1..=8).contains(s)));
+            assert_eq!(row.get::<_,i64>(1),70000000);assert_eq!(row.get::<_,i64>(2),6000000);assert_eq!(row.get::<_,i64>(3),3);
+            assert_eq!(ordinary(3)["activity"]["settings"]["arcade_mode"],"blitz");
+            // Override only synthetic random draw to cover every branch deterministically.
+            db.execute("UPDATE qwiz_round_stand.roulette_runs SET blocked_slots=ARRAY[2,5] WHERE room=$1::text::uuid",&[&room]).unwrap();
+        }
+        let visit:String=db.query_one("SELECT generation FROM qwiz_round_stand.rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get(0);
         let intro=read(None);assert_eq!(intro.0,200);assert_eq!(intro.2["mode"],"blitz");
         assert_eq!(intro.2["roulette"]["stage"],"intro");assert_eq!(intro.2["roulette"]["blocked_count"],2);
         assert!(intro.2["roulette"]["blocked_slots"].is_null());
@@ -2840,7 +2876,16 @@ async fn roulette_prepared(timeout:bool){
         assert_eq!(pick(Some(1),1,1).0,409);assert_eq!(read(Some(1)).2["roulette"]["can_pick"],false);
         db.execute("UPDATE qwiz_round_stand.rooms SET paused=false,generation='other' WHERE id=$1::text::uuid",&[&room]).unwrap();
         assert_eq!(pick(Some(1),1,1).0,403);
-        db.execute("UPDATE qwiz_round_stand.rooms SET generation='roulette-visit' WHERE id=$1::text::uuid",&[&room]).unwrap();
+        db.execute("UPDATE qwiz_round_stand.rooms SET generation=$2 WHERE id=$1::text::uuid",&[&room,&visit]).unwrap();
+        if cancel{
+            assert_eq!(next().0,200);
+            assert_eq!(ordinary(0)["phase"],"countdown");
+            assert_eq!(ordinary(0)["roulette_skip"],false);
+            assert!(db.query_one("SELECT cancelled FROM qwiz_round_stand.roulette_runs WHERE room=$1::text::uuid",&[&room]).unwrap().get::<_,bool>(0));
+            assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.roulette_members WHERE room=$1::text::uuid AND skip_card IS NOT NULL",&[&room]).unwrap().get::<_,i64>(0),0);
+            assert_eq!(rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[3]),&[],json!({"p_room":room,"p_action":"finish","p_revision":ordinary(3)["control_revision"]})).0,200);
+            return;
+        }
         if timeout{
             assert_eq!(pick(Some(1),1,1).0,200);
             db.execute("UPDATE qwiz_round_stand.roulette_runs SET started_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-71000000,betting_ends_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint-1,result_ends_us=(extract(epoch FROM clock_timestamp())*1000000)::bigint+6000000 WHERE room=$1::text::uuid",&[&room]).unwrap();
@@ -2870,7 +2915,32 @@ async fn roulette_prepared(timeout:bool){
         assert_eq!(r.get::<_,Vec<i32>>(1),vec![20,30]);if !timeout{assert_eq!(r.get::<_,i64>(2),6000000);}
         assert!(r.get::<_,Option<i64>>(3).is_some());assert_eq!(pick(Some(0),1,3).0,409);
         db.execute("UPDATE qwiz_round_stand.display SET show_projector=false WHERE room=$1::text::uuid",&[&room]).unwrap();assert_eq!(read(None).0,403);
-        db.execute("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid",&[&room]).unwrap();
+        if automatic{
+            let results=ordinary(3)["round_results"].clone();
+            assert_eq!(results["mode"],"roulette");
+            assert_eq!(results["players"].as_array().unwrap().len(),3);
+            assert_eq!(next().0,200);
+            assert_eq!(ordinary(0)["roulette_skip"],true);
+            assert_eq!(ordinary(1)["roulette_skip"],false);
+            assert_eq!(next().0,200);
+            let state=ordinary(1);assert_eq!(state["phase"],"question");
+            let generation=state["question_generation"].clone();
+            let answer=|i:usize,index:i32,generation:&Value|rpc_wire(addr,"qwiz_submit_answer",Some(&tokens[i]),&[],json!({"p_room":room,"p_payload":{"choice":0,"expected_question_generation":generation,"expected_question_index":index}}));
+            assert_eq!(db.query_one("SELECT ARRAY(SELECT player FROM qwiz_round_stand.ordinary_run_members WHERE room=$1::text::uuid AND question_index=1 ORDER BY player)",&[&room]).unwrap().get::<_,Vec<i64>>(0),vec![2]);
+            assert_eq!(answer(0,1,&generation).0,403);
+            assert_eq!(answer(2,1,&generation).0,403);
+            assert_eq!(answer(1,1,&generation).0,200);
+            assert_eq!(ordinary(1)["phase"],"result"); // excluded players cannot block early reveal
+            assert_eq!(next().0,200);assert_eq!(next().0,200);
+            assert_eq!(ordinary(0)["roulette_skip"],false);
+            assert_eq!(next().0,200);
+            let generation=ordinary(0)["question_generation"].clone();
+            assert_eq!(answer(0,2,&generation).0,200);
+            assert_eq!(db.query_one("SELECT count(*) FROM qwiz_round_stand.ordinary_run_members WHERE room=$1::text::uuid AND question_index=2",&[&room]).unwrap().get::<_,i64>(0),3);
+            assert_eq!(rpc_wire(addr,"qwiz_party_control_checked",Some(&tokens[3]),&[],json!({"p_room":room,"p_action":"finish","p_revision":ordinary(3)["control_revision"]})).0,200);
+        }else{
+            db.execute("DELETE FROM qwiz_round_stand.ordinary_activity WHERE room=$1::text::uuid",&[&room]).unwrap();
+        }
     }).await.unwrap();
     stop.send(()).unwrap();server.await.unwrap().unwrap();
 }
