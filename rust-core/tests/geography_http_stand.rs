@@ -521,6 +521,22 @@ async fn uuid_rpc_fences_visits_and_preserves_player_and_projector_contracts() {
         let row=db.query_one("SELECT phase#>>'{Intermission,kind}',generation FROM qwiz_geo_stand.runtime_rooms WHERE id=$1",&[&room]).unwrap();
         assert_eq!((row.get::<_,String>(0),row.get::<_,i64>(1)),("round_stats".into(),32));
 
+        // Card-only exclusion survives reconnect, cannot submit or reveal a
+        // private task, and does not change the global membership flag.
+        insert_run(&mut db,41);
+        db.execute("UPDATE qwiz_geo_stand.rooms SET generation=41,accepting=true WHERE id=$1",&[&room]).unwrap();
+        db.execute("UPDATE qwiz_geo_stand.projection_meta SET phase='intermission',mode='russia_map' WHERE room=$1",&[&room]).unwrap();
+        let before=read(Some(&good));assert_eq!(before.0,200);let tag=read_etag(&before.1);
+        db.execute("INSERT INTO qwiz_geo_stand.card_exclusions(room,card,player,source_room,source_card) SELECT room,6,player,$2::text::uuid,5 FROM qwiz_geo_stand.memberships WHERE room=$1",&[&room,&uuid]).unwrap();
+        assert_eq!(read(Some(&good)).2,json!({"active":false,"eligible":false}));
+        assert_eq!(play(&good,tag,"00000000000000000000000000000410",json!("r_a")).0,403);
+        assert_eq!(projector().2["players"],0);
+        assert!(db.query_one("SELECT bool_and(eligible) FROM qwiz_geo_stand.memberships WHERE room=$1",&[&room]).unwrap().get::<_,bool>(0));
+        db.execute("INSERT INTO qwiz_geo_stand.runs(room,card,player,deck,updated_us,generation) SELECT room,7,player,deck,updated_us,42 FROM qwiz_geo_stand.runs WHERE room=$1 AND card=6 AND generation=41",&[&room]).unwrap();
+        db.execute("UPDATE qwiz_geo_stand.rooms SET card=7,generation=42 WHERE id=$1",&[&room]).unwrap();
+        assert_eq!(read(Some(&good)).2["active"],true);
+        assert_eq!(projector().2["players"],1);
+
     }).await.unwrap();
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();

@@ -123,7 +123,7 @@ CREATE INDEX IF NOT EXISTS rewind_answers_range ON qwiz_round_stand.answers(room
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  room uuid NOT NULL REFERENCES qwiz_round_stand.rewind_rooms(room),
  card int NOT NULL CHECK(card BETWEEN 0 AND 100000),
- kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats','secret','blitz','captain','roulette','noise')),
+ kind text NOT NULL CHECK(kind IN ('round','finale','break','intro','team_stats','player_stats','secret','blitz','captain','roulette','noise','geography')),
  title text NOT NULL, icon text NOT NULL DEFAULT 'round',
  first_index int, last_index int,
  stats_seconds int NOT NULL DEFAULT 7 CHECK(stats_seconds BETWEEN 5 AND 10),
@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_cards(
  sound text NOT NULL DEFAULT 'fanfare',
  PRIMARY KEY(room,card),
  CHECK((kind='round' AND first_index IS NOT NULL AND last_index IS NOT NULL AND first_index>=0 AND last_index>=first_index)
- OR (kind IN ('finale','break','intro','team_stats','player_stats','secret','blitz','captain','roulette','noise') AND first_index IS NULL AND last_index IS NULL))
+ OR (kind IN ('finale','break','intro','team_stats','player_stats','secret','blitz','captain','roulette','noise','geography') AND first_index IS NULL AND last_index IS NULL))
 );
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_round_results(
  room uuid NOT NULL,card int NOT NULL,payload jsonb NOT NULL,
@@ -169,7 +169,7 @@ ALTER TABLE qwiz_round_stand.player_display ADD COLUMN IF NOT EXISTS joined_us b
 -- generation/revision. No new browser RPC is introduced.
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.ordinary_activity(
  room uuid PRIMARY KEY REFERENCES qwiz_round_stand.rewind_rooms(room),
- card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats','secret','blitz','captain','roulette','noise')),
+ card int NOT NULL,kind text NOT NULL CHECK(kind IN ('break','intro','team_stats','player_stats','secret','blitz','captain','roulette','noise','geography')),
  FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
 );
 
@@ -650,3 +650,36 @@ LANGUAGE sql STABLE SECURITY INVOKER AS $fixture$
  LEFT JOIN members m ON m.team=t.team LEFT JOIN results z ON z.team=t.team
  WHERE a.id=p_attempt ORDER BY t.slot
 $fixture$;
+
+-- Explicit trusted binding of the two experimental runtimes. The shared
+-- public room UUID and player UUIDs, not local numeric IDs, identify peers.
+CREATE TABLE IF NOT EXISTS qwiz_round_stand.roulette_geo_bridge(
+ room uuid NOT NULL,card int NOT NULL,geo_room bigint NOT NULL REFERENCES qwiz_geo_stand.rooms(id),
+ PRIMARY KEY(room,card),UNIQUE(geo_room,card),
+ FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)
+);
+CREATE OR REPLACE FUNCTION qwiz_round_stand.copy_roulette_geo_skips(p_room uuid,p_source int)
+RETURNS bool LANGUAGE plpgsql SET search_path='' AS $stand$
+DECLARE target int; geo bigint; n bigint; copied bigint;
+BEGIN
+ SELECT min(card) INTO target FROM qwiz_round_stand.ordinary_cards
+ WHERE room=p_room AND card>p_source AND kind IN ('round','secret','blitz','captain','roulette','noise','geography');
+ IF NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards WHERE room=p_room AND card=target AND kind='geography') THEN RETURN true; END IF;
+ SELECT b.geo_room INTO geo FROM qwiz_round_stand.roulette_geo_bridge b
+ JOIN qwiz_geo_stand.room_alias a ON a.room=b.geo_room AND a.public_id=b.room
+ WHERE (b.room,b.card)=(p_room,target) FOR SHARE OF b,a;
+ IF NOT FOUND THEN RETURN false; END IF;
+ -- Ordinary authority is already locked by caller. Geography never acquires
+ -- an ordinary-room lock; reject retroactive exclusions on active map.
+ PERFORM 1 FROM qwiz_geo_stand.rooms g WHERE g.id=geo AND NOT(g.accepting AND g.card>=target) FOR UPDATE;
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT count(*) INTO n FROM qwiz_round_stand.roulette_members m WHERE (m.room,m.card,m.skip_card)=(p_room,p_source,target);
+ INSERT INTO qwiz_geo_stand.card_exclusions(room,card,player,source_room,source_card)
+ SELECT geo,target,a.player,p_room,p_source FROM qwiz_round_stand.roulette_members m
+ JOIN qwiz_round_stand.player_display d ON (d.room,d.id)=(m.room,m.player)
+ JOIN qwiz_geo_stand.import_player_alias a ON a.room=geo AND a.public_id=d.public_id
+ WHERE (m.room,m.card,m.skip_card)=(p_room,p_source,target);
+ GET DIAGNOSTICS copied=ROW_COUNT;
+ RETURN copied=n;
+END
+$stand$;

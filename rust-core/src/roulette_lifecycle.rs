@@ -1,18 +1,19 @@
 //! Durable roulette launch and settlement under the room lock.
 use crate::{geo_pg_stand::Error,ordinary_clock::Step};
 use postgres::{Client,Statement,Transaction};
-pub(crate) struct Lifecycle{run:Statement,mark:Statement,outcomes:Statement,deadline:Statement,open:Statement,members:Statement,cancel:Statement,summary:Statement}
+pub(crate) struct Lifecycle{run:Statement,mark:Statement,outcomes:Statement,geo_skips:Statement,deadline:Statement,open:Statement,members:Statement,cancel:Statement,summary:Statement}
 impl Lifecycle{
  pub(crate) fn attach(db:&mut Client)->Result<Self,Error>{
   Ok(Self{
    run:db.prepare("SELECT b.started_us,b.betting_ends_us,b.result_ends_us,b.blocked_slots,b.settled_us FROM qwiz_round_stand.roulette_runs b JOIN qwiz_round_stand.rooms r ON (r.id,r.generation)=(b.room,b.generation) WHERE b.room=$1::text::uuid AND b.card=$2 FOR UPDATE OF b")?,
    mark:db.prepare("UPDATE qwiz_round_stand.roulette_runs SET betting_ends_us=$3,result_ends_us=$4,settled_us=$5 WHERE room=$1::text::uuid AND card=$2 AND settled_us IS NULL")?,
    outcomes:db.prepare(r#"
-    WITH next_card AS(SELECT min(card) card FROM qwiz_round_stand.ordinary_cards WHERE room=$1::text::uuid AND card>$2 AND kind IN ('round','secret','blitz','captain','roulette','noise'))
+    WITH next_card AS(SELECT min(card) card FROM qwiz_round_stand.ordinary_cards WHERE room=$1::text::uuid AND card>$2 AND kind IN ('round','secret','blitz','captain','roulette','noise','geography'))
     UPDATE qwiz_round_stand.roulette_members m SET outcome=CASE WHEN slot IS NULL THEN 'no_pick' WHEN slot=ANY($3::int[]) THEN 'eliminated' ELSE 'survived' END,
      skip_card=CASE WHEN slot=ANY($3::int[]) THEN (SELECT card FROM next_card) END
     WHERE m.room=$1::text::uuid AND m.card=$2 AND m.outcome IS NULL
    "#)?,
+   geo_skips:db.prepare("SELECT qwiz_round_stand.copy_roulette_geo_skips($1::text::uuid,$2)")?,
    deadline:db.prepare("UPDATE qwiz_round_stand.rooms SET deadline_us=$2 WHERE id=$1::text::uuid")?,
    open:db.prepare(r#"INSERT INTO qwiz_round_stand.roulette_runs(room,card,generation,started_us,betting_ends_us,result_ends_us,blocked_slots)
      SELECT c.room,c.card,r.generation,$3,$3+(10+c.bet_seconds)::bigint*1000000,$3+(16+c.bet_seconds)::bigint*1000000,qwiz_round_stand.roulette_draw()
@@ -49,6 +50,7 @@ impl Lifecycle{
   let (bet,result)=if all_picked&&now<bet{(now,now.checked_add(6_000_000).ok_or(Error::InvalidInput)?)}else{(bet,result)};
   if tx.execute(&self.mark,&[&room,&card,&bet,&result,&now])?!=1{return Err(Error::Conflict)}
   tx.execute(&self.outcomes,&[&room,&card,&blocked])?;
+  if !tx.query_one(&self.geo_skips,&[&room,&card])?.get::<_,bool>(0){return Err(Error::LegacyDeck)}
   if tx.execute(&self.summary,&[&room,&card])?!=1{return Err(Error::Conflict)}
   tx.execute(&self.deadline,&[&room,&result])?;
   Ok(true)

@@ -38,3 +38,15 @@ END $stand$;
 CREATE TABLE IF NOT EXISTS qwiz_geo_stand.room_alias(
  public_id uuid PRIMARY KEY, room bigint NOT NULL UNIQUE REFERENCES qwiz_geo_stand.rooms(id) ON DELETE CASCADE
 );
+
+-- Trusted, card-scoped exclusions. Never mutate global eligibility.
+CREATE TABLE IF NOT EXISTS qwiz_geo_stand.card_exclusions(
+ room bigint NOT NULL,card int NOT NULL CHECK(card>=0),player bigint NOT NULL,
+ source_room uuid NOT NULL,source_card int NOT NULL CHECK(source_card>=0),
+ PRIMARY KEY(room,card,player),
+ FOREIGN KEY(room,player) REFERENCES qwiz_geo_stand.memberships(room,player)
+);
+CREATE OR REPLACE FUNCTION qwiz_geo_stand.card_skipped(p_room bigint,p_card int,p_player bigint)
+RETURNS bool LANGUAGE sql STABLE SECURITY INVOKER AS $stand$
+ SELECT EXISTS(SELECT FROM qwiz_geo_stand.card_exclusions x WHERE (x.room,x.card,x.player)=(p_room,p_card,p_player))
+$stand$;

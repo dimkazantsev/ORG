@@ -94,7 +94,7 @@ pub struct Adapter<'a> {
 
 const AUTH_LOCK: &str = r#"
 WITH scope AS MATERIALIZED (
-SELECT m.player,m.team,m.eligible,g.id AS room,g.card,g.accepting,g.paused,
+SELECT m.player,m.team,m.eligible AND NOT qwiz_geo_stand.card_skipped(g.id,g.card,m.player) AS eligible,g.id AS room,g.card,g.accepting,g.paused,
        g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,g.pause_remaining_ms,g.generation
 FROM qwiz_geo_stand.sessions s
 JOIN qwiz_geo_stand.memberships m ON m.subject=s.subject AND m.room=$2
@@ -117,7 +117,7 @@ LEFT JOIN qwiz_geo_stand.catalog c ON
 #[cfg(feature = "http-stand")]
 const AUTH_VERIFIED: &str = r#"
 WITH scope AS MATERIALIZED (
-SELECT m.player,m.team,m.eligible,g.id AS room,g.card,g.accepting,g.paused,
+SELECT m.player,m.team,m.eligible AND NOT qwiz_geo_stand.card_skipped(g.id,g.card,m.player) AS eligible,g.id AS room,g.card,g.accepting,g.paused,
        g.deadline_us,g.question_seconds,g.answer_seconds,g.modes,g.pause_remaining_ms,g.generation
 FROM qwiz_geo_stand.auth_sessions s
 JOIN qwiz_geo_stand.player_access a ON a.user_id=s.user_id AND a.room=$3
@@ -266,7 +266,7 @@ WHERE (g.room,g.card,g.generation)=($1,$2,$3) AND g.advanced_us IS NULL
     FROM qwiz_geo_stand.memberships m
     LEFT JOIN qwiz_geo_stand.runs r
       ON (r.room,r.card,r.player,r.generation)=(m.room,g.card,m.player,g.generation)
-    WHERE m.room=g.room AND m.eligible
+    WHERE m.room=g.room AND m.eligible AND NOT qwiz_geo_stand.card_skipped(g.room,g.card,m.player)
   ),false)
 RETURNING g.generation>0 OR EXISTS(SELECT FROM qwiz_geo_stand.stage_links l WHERE (l.room,l.from_card)=(g.room,g.card))
 "#;
@@ -287,7 +287,7 @@ WITH locked AS MATERIALIZED (
     WHERE NOT EXISTS (
       SELECT FROM qwiz_geo_stand.memberships m
       LEFT JOIN qwiz_geo_stand.runs n ON (n.room,n.card,n.player)=(r.id,l.next_card,m.player) AND n.generation=0
-      WHERE m.room=r.id AND m.eligible
+      WHERE m.room=r.id AND m.eligible AND NOT qwiz_geo_stand.card_skipped(r.id,l.next_card,m.player)
         AND NOT coalesce(CASE WHEN jsonb_typeof(n.deck)='array'
           THEN jsonb_array_length(n.deck)>0 AND n.current_index=0
           ELSE false END,false)
@@ -376,7 +376,8 @@ JOIN qwiz_geo_stand.rooms g ON g.id=m.room
 CROSS JOIN LATERAL (
    SELECT count(*) AS players,coalesce(sum(current_index),0) AS answered,
           coalesce(sum(correct),0) AS correct
-   FROM qwiz_geo_stand.runs WHERE room=g.id AND card=g.card AND generation=g.generation
+   FROM qwiz_geo_stand.runs n WHERE room=g.id AND card=g.card AND generation=g.generation
+     AND NOT qwiz_geo_stand.card_skipped(g.id,g.card,n.player)
 ) a
 WHERE m.code=$1 AND m.phase='intermission' AND m.mode='russia_map'
 "#;

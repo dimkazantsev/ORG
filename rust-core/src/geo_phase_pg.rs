@@ -78,7 +78,7 @@ WITH mirrored AS (
       AND NOT EXISTS (
         SELECT FROM qwiz_geo_stand.memberships m
         LEFT JOIN qwiz_geo_stand.runs n ON (n.room,n.card,n.generation,n.player)=($1,$4,$3,m.player)
-        WHERE m.room=$1 AND m.eligible
+        WHERE m.room=$1 AND m.eligible AND NOT qwiz_geo_stand.card_skipped($1,$4,m.player)
           AND NOT coalesce(CASE WHEN jsonb_typeof(n.deck)='array' THEN jsonb_array_length(n.deck)>0
               AND n.current_index=0 AND n.score=0 AND n.correct=0 ELSE false END,false)
       )
@@ -100,7 +100,7 @@ const ARCHIVED: &str = r#"
 SELECT m.player,s.tasks::text
 FROM qwiz_geo_stand.memberships m
 LEFT JOIN qwiz_geo_stand.saved_geo_decks s ON (s.room,s.card,s.player)=(m.room,$2,m.player)
-WHERE m.room=$1 AND m.eligible AND NOT EXISTS (
+WHERE m.room=$1 AND m.eligible AND NOT qwiz_geo_stand.card_skipped($1,$2,m.player) AND NOT EXISTS (
   SELECT FROM qwiz_geo_stand.runs n WHERE (n.room,n.card,n.generation,n.player)=(m.room,$2,$3,m.player)
 )
 ORDER BY m.player LIMIT 101
@@ -138,6 +138,7 @@ stepped AS (
  UPDATE qwiz_geo_stand.runs n
  SET current_index=n.current_index+1, updated_us=wall.at
  FROM wall WHERE (n.room,n.card,n.generation)=($1,$2,$3)
+   AND NOT qwiz_geo_stand.card_skipped($1,$2,n.player)
    AND n.current_index<jsonb_array_length(n.deck)
  RETURNING 1
 ), marker AS (
