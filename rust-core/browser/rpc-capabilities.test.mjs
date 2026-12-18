@@ -57,5 +57,10 @@ test('lobby writes require explicit public-schema fixture mode, matching role an
  assert.equal((await host.rpc('org_next_assign',manual)).error,null);
  assert.equal((await player.rpc('qwiz_team_admin',settings)).error.code,'unsupported_native_rpc');
  assert.equal((await host.rpc('qwiz_team_admin',settings)).error,null);
- assert.equal(sent.length,8);
+ const directory=nativeRpc({...base,room:null,code:null,role:'host',publicLobby:true});
+ const create={p_quiz:room,p_title:'Fixture',p_teams:1};
+ assert.equal((await player.rpc('org_next_create_room',create)).error.code,'unsupported_native_rpc');
+ assert.equal((await directory.rpc('org_next_create_room',{...create,p_teams:16})).error.code,'unsupported_native_rpc');
+ assert.equal((await directory.rpc('org_next_create_room',create)).error,null);
+ assert.equal(sent.length,9);
 });

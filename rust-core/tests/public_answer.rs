@@ -1286,6 +1286,63 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(http_post(address,Some(&teacher),"org_next_assign",&clear).0,403);
     println!("PUBLIC_ANSWER_HTTP_TEAM_SETUP election_toggle=1 election_lock=1 host_only=1 player_roster_private=1 foreign_team_denied=1 assign_clear_reassign=1 start_requires_assignment=1 live_room_locked=1");
 
+    let creator="e0000000-0000-4000-8000-000000000022";
+    let (previous,_)=public_seed_owned(db,&q,creator,&[],"lobby");
+    let source_quiz:String=db.query_one("SELECT quiz_id::text FROM public.org_next_rooms WHERE id=$1::text::uuid",&[&previous]).unwrap().get(0);
+    db.execute("INSERT INTO public.qwiz_fixture_host_acl(user_id) VALUES($1::text::uuid)",&[&creator]).unwrap();
+    let (_,create_token)=token(db,10,creator);
+    let create="org_next_create_room";
+    let args=json!({"p_quiz":source_quiz,"p_title":"  Новая комната  ","p_teams":3});
+    assert_eq!(http_post(address,None,create,&args).0,401);
+    assert_eq!(http_post(address,Some(&stranger),create,&args).0,403);
+    assert_eq!(http_post(address,Some(&teacher),create,&args).0,403);
+    let invalid=json!({"p_quiz":source_quiz,"p_title":"invalid","p_teams":16});
+    assert_eq!(http_post(address,Some(&create_token),create,&invalid).0,400);
+    let incompatible:String=db.query_one("INSERT INTO public.org_next_quizzes(owner_id,title,questions)
+       VALUES($1::text::uuid,'Unsupported','[{\"kind\":\"video\"}]') RETURNING id::text",&[&creator]).unwrap().get(0);
+    assert_eq!(http_post(address,Some(&create_token),create,&json!({"p_quiz":incompatible,"p_title":null})).0,409);
+    let still:String=db.query_one("SELECT phase FROM public.org_next_rooms WHERE id=$1::text::uuid",&[&previous]).unwrap().get(0);
+    assert_eq!(still,"lobby");
+    let made=std::thread::scope(|scope|{
+        let first=scope.spawn(||http_post(address,Some(&create_token),create,&args));
+        let second=scope.spawn(||http_post(address,Some(&create_token),create,&args));
+        [first.join().unwrap(),second.join().unwrap()]
+    });
+    let mut codes=Vec::new();
+    for reply in &made {
+        assert_eq!(reply.0,200);
+        let code=reply.1.as_str().unwrap();
+        assert_eq!(code.len(),8);
+        assert!(code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')));
+        codes.push(code);
+        let shape=db.query_one("SELECT r.title,
+            (SELECT count(DISTINCT t.name) FROM public.org_next_teams t WHERE t.room_id=r.id),
+            EXISTS(SELECT FROM public.qwiz_lobby_config c WHERE c.room_id=r.id AND NOT c.election_enabled AND c.confirmed_at IS NULL)
+            FROM public.org_next_rooms r WHERE r.code=$1",&[&code]).unwrap();
+        assert_eq!(shape.get::<_,String>(0),"Новая комната");
+        assert_eq!(shape.get::<_,i64>(1),3);
+        assert!(shape.get::<_,bool>(2));
+    }
+    assert_ne!(codes[0],codes[1]);
+    let owner_count:i64=db.query_one("SELECT count(*) FROM public.org_next_rooms WHERE owner_id=$1::text::uuid AND phase<>'finished'",
+      &[&creator]).unwrap().get(0);
+    assert_eq!(owner_count,1);
+    let still:String=db.query_one("SELECT phase FROM public.org_next_rooms WHERE id=$1::text::uuid",&[&manual_room]).unwrap().get(0);
+    assert_eq!(still,"question");
+    let active_code:String=db.query_one("UPDATE public.org_next_rooms SET phase='intermission'
+      WHERE owner_id=$1::text::uuid AND phase='lobby' RETURNING code",&[&creator]).unwrap().get(0);
+    assert_eq!(http_post(address,Some(&create_token),create,&args).0,409);
+    let actual:String=db.query_one("SELECT phase FROM public.org_next_rooms WHERE code=$1",&[&active_code]).unwrap().get(0);
+    assert_eq!(actual,"intermission");
+    db.execute("UPDATE public.org_next_rooms SET phase='lobby' WHERE code=$1",&[&active_code]).unwrap();
+    let default_room=http_post(address,Some(&create_token),create,&json!({"p_quiz":source_quiz,"p_title":null}));
+    assert_eq!(default_room.0,200);
+    let standard=db.query_one("SELECT r.title,(SELECT count(*) FROM public.org_next_teams t WHERE t.room_id=r.id)
+      FROM public.org_next_rooms r WHERE code=$1",&[&default_room.1.as_str().unwrap()]).unwrap();
+    assert_eq!(standard.get::<_,String>(0),"Новая игра");
+    assert_eq!(standard.get::<_,i64>(1),4);
+    println!("PUBLIC_ANSWER_HTTP_CREATE owner_only=1 quiz_owner=1 canon_code=1 seeded_teams=1 same_owner_serialized=1 other_room_unchanged=1 legacy_phase_not_closed=1 invalid_deck_no_write=1 defaults=1");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         let (browser_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
         db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$3::jsonb)
@@ -1301,10 +1358,6 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let qr_code:String=qr.get(0);
         let qr_team:String=qr.get(1);
         db.execute("INSERT INTO public.qwiz_lobby_config(room_id) VALUES($1::text::uuid)",&[&qr_room]).unwrap();
-        let (vote_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
-        let vote_code:String=db.query_one("SELECT code FROM public.org_next_rooms WHERE id=$1::text::uuid",
-          &[&vote_room]).unwrap().get(0);
-        db.execute("INSERT INTO public.qwiz_lobby_config(room_id) VALUES($1::text::uuid)",&[&vote_room]).unwrap();
         let (ui_manual,_)=public_seed_owned(db,&q,host,&[SUB],"lobby");
         let ui_manual_code:String=db.query_one("UPDATE public.org_next_rooms SET team_mode='manual' WHERE id=$1::text::uuid RETURNING code",
           &[&ui_manual]).unwrap().get(0);
@@ -1313,7 +1366,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let fixture=json!({"rust":format!("http://{address}"),"room":browser_room,"code":browser_code,
             "host":teacher,"player":linked,"rejoined":fresh,"second":other,
             "invite":{"room":qr_room,"code":qr_code,"team":qr_team},
-            "election":{"room":vote_room,"code":vote_code,"late":stranger},
+            "election":{"quiz":source_quiz,"host":create_token,"late":stranger},
             "manual":{"room":ui_manual,"code":ui_manual_code,"team":ui_manual_team}});
         let output=std::process::Command::new("node")
             .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/public-role-lane-e2e.mjs"))

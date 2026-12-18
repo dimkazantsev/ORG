@@ -90,7 +90,7 @@
     "org_next_answer": "uncovered",
     "org_next_assign": "partial_public_schema_stand",
     "org_next_catalog": "uncovered",
-    "org_next_create_room": "uncovered",
+    "org_next_create_room": "partial_public_schema_stand",
     "org_next_import_legacy": "uncovered",
     "org_next_join": "partial_native_stand",
     "org_next_save_quiz": "uncovered",

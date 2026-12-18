@@ -20,7 +20,7 @@ const attemptMethods=Object.freeze({
 });
 // Export immutable copies for the inventory contract; runtime sets stay private.
 const copySets=sets=>Object.freeze(Object.fromEntries(Object.entries(sets).map(([role,methods])=>[role,Object.freeze([...methods])])));
-export const nativeRpcCapabilities=Object.freeze({version:1,read:copySets(readMethods),write:copySets(writeMethods),attempt:copySets(attemptMethods),publicLobby:Object.freeze(['qwiz_lobby_action','org_next_assign','qwiz_team_admin'])});
+export const nativeRpcCapabilities=Object.freeze({version:1,read:copySets(readMethods),write:copySets(writeMethods),attempt:copySets(attemptMethods),publicLobby:Object.freeze(['qwiz_lobby_action','org_next_assign','qwiz_team_admin','org_next_create_room'])});
 const fail=code=>({data:null,error:{code,message:code}});
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const roomCode=/^[A-F0-9]{8}$/;
@@ -98,6 +98,9 @@ export function nativeRpc({enabled=false,disposable=false,publicLobby=false,orig
   if(method==='qwiz_host_rooms')return role==='host'&&exact(args,[]);
   if(method==='qwiz_clear_finished_rooms')return role==='host'&&
     (exact(args,[])||exact(args,['p_confirm'])&&(args.p_confirm===false||args.p_confirm===null));
+  if(method==='org_next_create_room')return publicLobby===true&&role==='host'&&
+   (exact(args,['p_quiz','p_title'])||exact(args,['p_quiz','p_title','p_teams'])&&Number.isInteger(args.p_teams)&&args.p_teams>=1&&args.p_teams<=15)&&
+   typeof args.p_quiz==='string'&&uuid.test(args.p_quiz)&&(args.p_title===null||typeof args.p_title==='string');
   if(directory)return false;
   if(method==='qwiz_cinema_ready')return (role==='projector'||role==='host')&&exact(args,['p_code','p_index','p_expected','p_mode','p_key'])&&args.p_code===code&&Number.isInteger(args.p_index)&&args.p_index>=0&&args.p_index<=2147483647&&typeof args.p_expected==='string'&&args.p_expected.length<=48&&Number.isFinite(Date.parse(args.p_expected))&&['video','frame','skip'].includes(args.p_mode)&&(role==='host'&&args.p_key===null||typeof args.p_key==='string'&&uuid.test(args.p_key));
   if(method==='qwiz_audience_active_room')return false;

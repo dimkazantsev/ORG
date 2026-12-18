@@ -26,7 +26,7 @@ function section(a,b){const x=app.indexOf(a),y=app.indexOf(b,x);assert.ok(x>=0&&
 const code=[section('function flagOptionHtml(','function gameRichResult('),
  section('function questionGeneration(','function dataState('),
  section('async function submitAnswer(','function exportResults(')].join('\n');
-const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','org_next_join','qwiz_join_team','qwiz_lobby_action','org_next_assign','qwiz_team_admin']);
+const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','org_next_join','qwiz_join_team','qwiz_lobby_action','org_next_assign','qwiz_team_admin','org_next_create_room']);
 const lobbyFrom=app.indexOf('let lobbyActionBusy=false;'),lobbyUntil=app.indexOf('function paintCaptainTimers(',lobbyFrom);
 assert.ok(lobbyFrom>=0&&lobbyUntil>lobbyFrom);
 const lobbyHandler=app.slice(lobbyFrom,lobbyUntil);
@@ -38,6 +38,9 @@ const assignFrom=app.indexOf('async function assign('),assignUntil=app.indexOf('
 const listener=app.split('\n').find(l=>l.includes("hostPlayers').addEventListener('change'")&&l.includes('input.dataset.teamFor'));
 assert.ok(rosterFrom>=0&&rosterUntil>rosterFrom&&assignFrom>=0&&assignUntil>assignFrom&&listener);
 const rosterCode=app.slice(rosterFrom,rosterUntil),assignCode=app.slice(assignFrom,assignUntil);
+const createFrom=app.indexOf('async function createRoom(event)'),createUntil=app.indexOf('function phaseText(',createFrom);
+assert.ok(createFrom>=0&&createUntil>createFrom);
+const createHandler=app.slice(createFrom,createUntil);
 const seen=[],bad=[];
 const server=createServer(async(req,res)=>{
  try{
@@ -366,8 +369,61 @@ try{
  ]);
  console.log('PUBLIC_ANSWER_BROWSER_MANUAL original_roster=1 original_assignment=1 persisted_team=1 assign_posts=1');
 
+ // Run the original form handler with real room creation and a fresh room binding.
+ const createContext=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:840}});
+ await createContext.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
+ const createPage=await createContext.newPage();createPage.on('pageerror',()=>errors.push(true));
+ await createPage.goto(base+'/roles');
+ const directory=fixture.election;
+ await createPage.evaluate(async({directory,createHandler})=>{
+  const {nativeRpc}=await import('/native-rpc.mjs');
+  const login={rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:{access_token:directory.host}}})}};
+  const base={enabled:true,disposable:true,publicLobby:true,origin:location.origin,role:'host',client:login};
+  const client=nativeRpc(base);
+  const el=document.createElement('div');
+  el.innerHTML='<form id="createRoomForm"><select id="roomQuizSelect"><option></option></select><input id="roomTitle"><button id="createRoomButton">Создать</button></form>';
+  document.body.appendChild(el);
+  const $=id=>document.getElementById(id);
+  $('roomQuizSelect').options[0].value=directory.quiz;
+  $('roomTitle').value='Новая комната выборов';
+  const ctx={roomCode:null,room:null},storage=new Map();
+  const rpc=async(method,args)=>{
+   const reply=await client.rpc(method,args);
+   if(reply.error)throw Error(method+' '+reply.error.code);
+   return reply.data;
+  };
+  const refresh=async()=>{
+   // The synthetic pane binds the host reader to the new room code.
+   // Obtain the room UUID from the JSON response to the existing state read.
+   const response=await fetch('/rest/v1/rpc/qwiz_party_state_read',{method:'POST',
+    headers:{'content-type':'application/json',authorization:'Bearer '+directory.host},
+    body:JSON.stringify({p_code:ctx.roomCode})});
+   if(!response.ok)throw Error('created room unavailable');
+   ctx.room=await response.json();
+  };
+  const createRoom=new Function('$','busy','notice','rpc','ctx','storage','renderQrPanels','refreshRoom','renderRoom',
+   createHandler+'\nreturn createRoom;')(
+   $, (button,on)=>{button.disabled=on;},(_target,message,kind)=>{if(kind==='error')window.creationError=message;},
+   rpc,ctx,storage,()=>{},refresh,()=>{window.createdRoom=ctx.room;window.savedCode=storage.get('host-room');});
+  $('createRoomForm').onsubmit=event=>{window.creationPending=createRoom(event);};
+ },{directory,createHandler});
+ const createStart=seen.length;
+ await createPage.getByRole('button',{name:'Создать'}).click();
+ await createPage.evaluate(()=>window.creationPending);
+ assert.equal(await createPage.evaluate(()=>window.creationError??null),null);
+ const created=await createPage.evaluate(()=>window.createdRoom);
+ assert.equal(created.phase,'lobby');
+ assert.equal(created.title,'Новая комната выборов');
+ assert.equal(created.teams.length,1);
+ assert.equal(created.team_lobby.confirmed,false);
+ assert.equal(await createPage.evaluate(()=>window.savedCode),created.code);
+ assert.deepEqual(seen.slice(createStart).map(x=>[x.method,x.status]),[
+  ['org_next_create_room',200],['qwiz_party_state_read',200]
+ ]);
+ console.log('PUBLIC_ANSWER_BROWSER_CREATE original_create_handler=1 distinct_room=1 stored_code=1 teams=1 create_posts=1');
+ 
  // Render the untouched player's ballot block in separate mobile contexts.
- const election=fixture.election;
+ const election={room:created.room_id,code:created.code,late:directory.late};
  const electionStart=seen.length;
  async function ballotRole(role,token){
   const c=await browser.newContext({serviceWorkers:'block',viewport:{width:role==='player'?390:1366,height:844}});
@@ -414,7 +470,7 @@ try{
   return {page,joined};
  }
  const v1=await ballotRole('player',fixture.player),v2=await ballotRole('player',fixture.second);
- const teacherElection=await ballotRole('host',fixture.host);
+ const teacherElection=await ballotRole('host',directory.host);
  const projectorElection=await ballotRole('projector',null);
  assert.equal(v1.joined.team_id,null);
  assert.equal(v2.joined.team_id,null);

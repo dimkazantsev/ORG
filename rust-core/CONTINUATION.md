@@ -1,3 +1,11 @@
+# Public-schema checkpoint: create a real ordinary room then run captain elections
+
+Resumed 0edd1a3f3b31139b7ac2766ebaf770ead37609a6, release public-answer 155327627617 verified the original assignment flow and election settings. The disposable Rust listener now accepts the original org_next_create_room contract for a bounded plain-choice quiz owned by a verified host. Within one serialized transaction it creates an eight-character code, writes the room and nonrepeating original team names, creates lobby settings, and closes older ordinary lobbies for that owner only. It refuses to displace an unsupported active room; no live data or published front end changes. Chromium invokes the original create handler and uses the resulting new room (not a preseeded lobby) for the existing election-to-Start acceptance.
+
+Require PUBLIC_ANSWER_HTTP_CREATE and PUBLIC_ANSWER_BROWSER_CREATE and retained PUBLIC_ANSWER_BROWSER_ELECTION. This is not the full production host page or prepared workspace build path. Next: port qwiz_prepare_room_mode for a validated ordinary compiled build, preserving reuse and force-new behavior, then run the intact host interface. Advanced modes, Realtime, sustained load, hosting and rollback still gate cutover.
+
+---
+
 # Public-schema checkpoint: host team assignment and election settings
 
 Resumed 5f717746cf068b81cfacc81f123843540e5447fb; release public-answer 155313705808 passed. The isolated native listener preserves org_next_assign and the single qwiz_team_admin settings slice for turning on captain elections with the current team count in a prepared random room. Host session and owner/admin authorization use the room lock; assignments reject foreign teams/players, captains, confirmed teams and live stages. A legacy manual lobby can enroll pending participants and cannot advance with unassigned members. The authenticated host gets its roster; players and projector do not. Browser fixture exercises the original host roster/select handler and the existing election settings payload. No production or layout changes.

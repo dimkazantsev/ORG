@@ -1602,6 +1602,62 @@ GRANT EXECUTE ON FUNCTION public.qwiz_fixture_lobby_state(uuid,uuid,boolean),pub
  public.qwiz_fixture_lobby_apply(uuid,text,uuid,uuid,text,uuid) TO qwiz_fixture_answer_runtime;
 
 -- Prepared ordinary lobby settings, not production room creation.
+-- Deliberately isolated original create-room contract, plain single-choice only.
+CREATE FUNCTION public.qwiz_fixture_create_context(p_quiz uuid,p_sub uuid,p_sid uuid,p_exp bigint)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $create_context$
+DECLARE at timestamptz:=clock_timestamp(); deck jsonb;
+BEGIN
+ IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
+ THEN RETURN jsonb_build_object('error','session'); END IF;
+ IF NOT EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub)
+ THEN RETURN jsonb_build_object('error','denied'); END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('qwiz-room-owner:'||p_sub::text,0));
+ SELECT q.questions INTO deck FROM public.org_next_quizzes q WHERE q.id=p_quiz AND q.owner_id=p_sub FOR SHARE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('error','denied'); END IF;
+ IF jsonb_typeof(deck)<>'array' OR jsonb_array_length(deck)>100
+    OR pg_column_size(deck)>262144
+ THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ PERFORM r.id FROM public.org_next_rooms r WHERE r.owner_id=p_sub AND r.phase<>'finished' ORDER BY r.id FOR UPDATE;
+ IF EXISTS(SELECT FROM public.org_next_rooms r WHERE r.owner_id=p_sub AND r.phase<>'finished'
+   AND (r.phase NOT IN ('lobby','question','result') OR r.cinema_mode IS NOT NULL
+       OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
+       OR EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id)))
+ THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ RETURN jsonb_build_object('questions',deck);
+END
+$create_context$;
+CREATE FUNCTION public.qwiz_fixture_create_apply(p_quiz uuid,p_sub uuid,p_title text,p_teams integer)
+RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $create_apply$
+DECLARE room uuid; code text; attempt integer;
+BEGIN
+ IF p_teams NOT BETWEEN 1 AND 15 OR char_length(p_title)>140 THEN RAISE EXCEPTION 'Invalid fixture room fields'; END IF;
+ IF NOT EXISTS(SELECT FROM public.org_next_quizzes q WHERE q.id=p_quiz AND q.owner_id=p_sub)
+ THEN RAISE EXCEPTION 'Fixture quiz ownership changed'; END IF;
+ -- Canonical owner + row locks are already held by create_context.
+ FOR attempt IN 1..15 LOOP
+   code:=upper(substr(replace(gen_random_uuid()::text,'-',''),1,8));
+   INSERT INTO public.org_next_rooms(quiz_id,owner_id,code,title)
+      VALUES(p_quiz,p_sub,code,p_title)
+      ON CONFLICT ON CONSTRAINT org_next_rooms_code_key DO NOTHING RETURNING id INTO room;
+   EXIT WHEN room IS NOT NULL;
+ END LOOP;
+ IF room IS NULL THEN RAISE EXCEPTION 'Fixture room code allocation failed'; END IF;
+ INSERT INTO public.org_next_teams(room_id,position,name)
+ SELECT room,row_number() OVER (ORDER BY draw)::int,word FROM (
+   SELECT word,random() draw FROM unnest(ARRAY['Несгибаемые','Космические','Невесомые','Искристые','Парадоксальные','Безмятежные','Сверхзвуковые','Непредсказуемые','Бархатные','Лучезарные','Молниеносные','Таинственные','Неукротимые','Зазеркальные','Фантастические','Невероятные','Шелестящие','Искромётные','Гравитационные','Неслучайные','Лунные','Пружинистые','Невозмутимые','Запредельные','Лавандовые','Непотопляемые','Сумеречные','Пушистые','Ультрамариновые','Звёздные']) u(word)
+   ORDER BY draw LIMIT p_teams
+ ) t;
+ INSERT INTO public.qwiz_lobby_config(room_id) VALUES(room);
+ UPDATE public.org_next_rooms r SET phase='finished',ends_at=NULL
+  WHERE r.owner_id=p_sub AND r.id<>room AND r.phase<>'finished';
+ RETURN code;
+END
+$create_apply$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_create_context(uuid,uuid,uuid,bigint),
+ public.qwiz_fixture_create_apply(uuid,uuid,text,integer) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_create_context(uuid,uuid,uuid,bigint),
+ public.qwiz_fixture_create_apply(uuid,uuid,text,integer) TO qwiz_fixture_answer_runtime;
+
 CREATE FUNCTION public.qwiz_fixture_room_setup(p_room uuid,p_player uuid,p_team uuid,p_count integer)
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $setup$
 DECLARE r public.org_next_rooms%rowtype; cfg public.qwiz_lobby_config%rowtype; configured boolean; n integer;
