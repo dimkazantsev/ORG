@@ -1315,10 +1315,98 @@ CREATE TABLE public.qwiz_lobby_captains (
  player_id uuid NOT NULL REFERENCES public.org_next_players(id),
  PRIMARY KEY(room_id,team_id), UNIQUE(room_id,player_id)
 );
+CREATE TABLE IF NOT EXISTS public.qwiz_captain_ballots (
+ room_id uuid NOT NULL REFERENCES public.qwiz_lobby_config(room_id) ON DELETE CASCADE,
+ team_id uuid NOT NULL REFERENCES public.org_next_teams(id) ON DELETE CASCADE,
+ voter_id uuid NOT NULL REFERENCES public.org_next_players(id) ON DELETE CASCADE,
+ candidate_id uuid REFERENCES public.org_next_players(id) ON DELETE SET NULL,
+ PRIMARY KEY (room_id,team_id,voter_id)
+);
+CREATE INDEX IF NOT EXISTS qwiz_captain_ballots_voter_idx ON public.qwiz_captain_ballots(voter_id);
+CREATE INDEX IF NOT EXISTS qwiz_captain_ballots_candidate_idx ON public.qwiz_captain_ballots(candidate_id) WHERE candidate_id IS NOT NULL;
+ALTER TABLE public.qwiz_captain_ballots ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.qwiz_captain_ballots FROM PUBLIC,anon,authenticated;
+
+CREATE OR REPLACE FUNCTION public.qwiz_election_start(p_room uuid)
+RETURNS void LANGUAGE plpgsql SET search_path TO '' AS $$
+DECLARE n integer;
+BEGIN
+ SELECT count(*) INTO n FROM public.org_next_teams WHERE room_id=p_room;
+ IF n=0 OR (SELECT count(*) FROM public.org_next_players WHERE room_id=p_room)<n THEN
+  RAISE EXCEPTION 'Для выборов в каждой команде нужен хотя бы один участник';
+ END IF;
+ -- Build balanced teams in one statement, ignoring old provisional assignments.
+ WITH players AS (SELECT id,row_number() OVER (ORDER BY random())-1 AS ix
+                   FROM public.org_next_players WHERE room_id=p_room),
+      teams AS (SELECT id,row_number() OVER (ORDER BY random())-1 AS ix
+                FROM public.org_next_teams WHERE room_id=p_room)
+ UPDATE public.org_next_players p SET team_id=t.id
+ FROM players a JOIN teams t ON t.ix=mod(a.ix,n) WHERE p.id=a.id;
+ INSERT INTO public.qwiz_captain_ballots(room_id,team_id,voter_id)
+ SELECT p_room,team_id,id FROM public.org_next_players WHERE room_id=p_room;
+ -- The only eligible member of a one-person team needs no ballot UI.
+ INSERT INTO public.qwiz_lobby_captains(room_id,team_id,player_id)
+ SELECT p_room,b.team_id,(array_agg(b.voter_id))[1]
+ FROM public.qwiz_captain_ballots b WHERE b.room_id=p_room GROUP BY b.team_id HAVING count(*)=1;
+ UPDATE public.qwiz_lobby_config SET confirmed_at=clock_timestamp() WHERE room_id=p_room;
+END $$;
+
+-- Called only by the existing SECURITY DEFINER lobby RPC after its room lock,
+-- identity and ownership checks. Captain selection and ballot updates are atomic.
+CREATE OR REPLACE FUNCTION public.qwiz_election_vote(p_room uuid,p_player uuid,p_candidate uuid)
+RETURNS void LANGUAGE plpgsql SET search_path TO '' AS $$
+DECLARE v_team uuid; members integer; votes integer;
+BEGIN
+ SELECT b.team_id INTO v_team
+ FROM public.qwiz_captain_ballots b JOIN public.org_next_players p
+ ON p.id=b.voter_id AND p.team_id=b.team_id
+ WHERE b.room_id=p_room AND b.voter_id=p_player;
+ IF v_team IS NULL THEN RAISE EXCEPTION 'Голосуют участники, вошедшие до распределения команд';END IF;
+ IF EXISTS(SELECT 1 FROM public.qwiz_lobby_captains WHERE room_id=p_room AND team_id=v_team) THEN RETURN;END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.qwiz_captain_ballots b JOIN public.org_next_players p
+  ON p.id=b.voter_id AND p.team_id=b.team_id WHERE b.room_id=p_room AND b.team_id=v_team AND b.voter_id=p_candidate)
+ THEN RAISE EXCEPTION 'Выберите участника своей команды';END IF;
+ UPDATE public.qwiz_captain_ballots SET candidate_id=p_candidate
+ WHERE room_id=p_room AND team_id=v_team AND voter_id=p_player AND candidate_id IS DISTINCT FROM p_candidate;
+ SELECT count(*),count(*) FILTER (WHERE candidate_id=p_candidate) INTO members,votes
+ FROM public.qwiz_captain_ballots WHERE room_id=p_room AND team_id=v_team;
+ IF votes>members/2 THEN
+  INSERT INTO public.qwiz_lobby_captains(room_id,team_id,player_id) VALUES(p_room,v_team,p_candidate);
+ END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.qwiz_election_view(p_room uuid,p_player uuid,p_team uuid,p_ready boolean,p_n integer,p_claimed integer,p_open boolean,p_public boolean)
+RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path TO '' AS $$
+DECLARE v_can_vote boolean:=false;v_vote uuid;v_candidates jsonb:='[]'::jsonb;
+BEGIN
+ -- Voters and candidates are scoped to the caller's team; projection gets only aggregate readiness.
+ IF NOT p_public AND p_open AND p_ready AND p_player IS NOT NULL AND p_team IS NOT NULL AND
+    NOT EXISTS(SELECT 1 FROM public.qwiz_lobby_captains WHERE room_id=p_room AND team_id=p_team) THEN
+  SELECT b.candidate_id INTO v_vote FROM public.qwiz_captain_ballots b
+   WHERE b.room_id=p_room AND b.team_id=p_team AND b.voter_id=p_player;
+  v_can_vote:=FOUND;
+  IF v_can_vote THEN
+   SELECT coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.name) ORDER BY p.joined_at,p.id),'[]'::jsonb)
+    INTO v_candidates FROM public.qwiz_captain_ballots b JOIN public.org_next_players p
+     ON p.id=b.voter_id AND p.team_id=b.team_id WHERE b.room_id=p_room AND b.team_id=p_team;
+  END IF;
+ END IF;
+ RETURN jsonb_build_object('mode','election','captains_ready',p_n>0 AND p_n=p_claimed,
+  'can_vote',v_can_vote,'my_vote',v_vote,'candidates',v_candidates);
+END $$;
+
+REVOKE ALL ON FUNCTION public.qwiz_election_start(uuid),public.qwiz_election_vote(uuid,uuid,uuid),
+ public.qwiz_election_view(uuid,uuid,uuid,boolean,integer,integer,boolean,boolean) FROM PUBLIC,anon,authenticated;
+
 -- Shared readiness for the original Start gate and the captain QR path.
 CREATE FUNCTION public.qwiz_fixture_lobby_ready(p_room uuid,p_mode text)
 RETURNS boolean LANGUAGE sql STABLE SET search_path TO '' AS $ready$
  SELECT CASE
+ WHEN EXISTS(SELECT FROM public.qwiz_lobby_config c WHERE c.room_id=p_room AND c.election_enabled) THEN
+   EXISTS(SELECT FROM public.qwiz_lobby_config c WHERE c.room_id=p_room AND c.confirmed_at IS NOT NULL)
+   AND EXISTS(SELECT FROM public.org_next_teams t WHERE t.room_id=p_room)
+   AND NOT EXISTS(SELECT FROM public.org_next_teams t WHERE t.room_id=p_room AND NOT EXISTS(
+     SELECT FROM public.qwiz_lobby_captains c WHERE (c.room_id,c.team_id)=(t.room_id,t.id)))
  WHEN p_mode='random' THEN NOT EXISTS(SELECT FROM public.qwiz_lobby_config c
      WHERE c.room_id=p_room AND (c.confirmed_at IS NULL OR c.election_enabled))
  WHEN p_mode='captain' THEN EXISTS(SELECT FROM public.qwiz_lobby_config c WHERE c.room_id=p_room AND NOT c.election_enabled)
@@ -1348,13 +1436,16 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $sta
     'points_awarded',b.points_awarded,'applied_at',b.applied_at,'round_index',b.round_index,'card_position',b.card_position)
     ORDER BY b.card_position),'[]'::jsonb) FROM public.qwiz_round_boosts b WHERE b.room_id=r.id)
     ELSE '[]'::jsonb END,'election_supported',true)
+  || CASE WHEN c.election_enabled THEN public.qwiz_election_view(r.id,p.id,p.team_id,
+     c.confirmed_at IS NOT NULL,n.n::int,a.n::int,r.phase='lobby',p.id IS NULL AND NOT p_host)
+     ELSE '{}'::jsonb END
  FROM public.org_next_rooms r JOIN public.qwiz_lobby_config c ON c.room_id=r.id
  LEFT JOIN public.org_next_players p ON (p.id,p.room_id)=(p_player,r.id)
  LEFT JOIN public.qwiz_lobby_captains mine ON (mine.room_id,mine.player_id)=(r.id,p.id)
  CROSS JOIN LATERAL (SELECT count(*) n FROM public.org_next_teams t WHERE t.room_id=r.id) n
  CROSS JOIN LATERAL (SELECT count(*) n,coalesce(jsonb_agg(jsonb_build_object('team_id',x.team_id,'player_id',x.player_id)
    ORDER BY x.team_id),'[]'::jsonb) list FROM public.qwiz_lobby_captains x WHERE x.room_id=r.id) a
- WHERE r.id=p_room AND NOT c.election_enabled
+ WHERE r.id=p_room
 $state$;
 
 -- Exact persistence fields needed to rehearse captain transfer without running the arcade.
@@ -1370,7 +1461,7 @@ CREATE TABLE public.qwiz_arcade_memory_players (
 CREATE FUNCTION public.qwiz_fixture_lobby_phase_allowed(p_room uuid,p_phase text,p_action text)
 RETURNS boolean LANGUAGE sql STABLE SET search_path TO '' AS $phase$
  SELECT
- CASE WHEN p_action IN ('claim','confirm') THEN p_phase='lobby'
+ CASE WHEN p_action IN ('claim','confirm','elect','restart_election') THEN p_phase='lobby'
           AND NOT EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=p_room)
       WHEN p_action IN ('rename','transfer') THEN
         (p_phase IN ('lobby','question','result') AND NOT EXISTS(
@@ -1394,7 +1485,9 @@ BEGIN
  IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
  THEN RETURN jsonb_build_object('error','session'); END IF;
  SELECT * INTO config FROM public.qwiz_lobby_config c WHERE c.room_id=p_room;
- IF NOT FOUND OR config.election_enabled OR r.cinema_mode IS NOT NULL
+ IF NOT FOUND OR r.cinema_mode IS NOT NULL
+   OR (config.election_enabled AND p_action NOT IN ('confirm','elect','restart_election'))
+   OR (NOT config.election_enabled AND p_action IN ('elect','restart_election'))
    OR r.team_mode NOT IN ('captain','random')
    OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
    OR NOT public.qwiz_fixture_lobby_phase_allowed(r.id,r.phase,p_action)
@@ -1416,8 +1509,13 @@ BEGIN
  END IF;
  v:=public.qwiz_fixture_lobby_state(r.id,pid,is_host);
  RETURN jsonb_build_object('host',is_host,'player',pid,'my_team',actors->0->'team',
-  'mode',r.team_mode,'confirmed',v->'confirmed','can_claim',v->'can_claim','already_captain',v->'my_captain',
-  'next_team',next_team,'has_players',p_action='confirm' AND EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=r.id),
+  'mode',v->'mode','confirmed',v->'confirmed','can_claim',v->'can_claim','already_captain',v->'my_captain',
+  'next_team',next_team,
+  'enough_voters',CASE WHEN config.election_enabled AND p_action='confirm' THEN
+     EXISTS(SELECT FROM public.org_next_teams t WHERE t.room_id=r.id) AND
+       (SELECT count(*) FROM public.org_next_players p WHERE p.room_id=r.id)>=(v->>'team_count')::int
+     ELSE false END,
+  'has_players',p_action='confirm' AND EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=r.id),
   'target_on_team',CASE WHEN p_action='transfer' THEN EXISTS(
      SELECT FROM public.org_next_players p WHERE p.id=p_target AND p.room_id=r.id AND p.team_id=(actors->0->>'team')::uuid)
      ELSE false END);
@@ -1426,13 +1524,33 @@ $context$;
 
 CREATE FUNCTION public.qwiz_fixture_lobby_apply(p_room uuid,p_action text,p_player uuid,p_team uuid,p_name text,p_target uuid)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $apply_lobby$
-DECLARE r public.org_next_rooms%rowtype; assigned uuid; team uuid;
+DECLARE r public.org_next_rooms%rowtype; config public.qwiz_lobby_config%rowtype; assigned uuid; team uuid;
 BEGIN
  SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room FOR UPDATE;
- IF NOT FOUND OR NOT public.qwiz_fixture_lobby_phase_allowed(r.id,r.phase,p_action) OR NOT EXISTS(
-  SELECT FROM public.qwiz_lobby_config c WHERE c.room_id=p_room AND NOT c.election_enabled)
+ IF NOT FOUND OR NOT public.qwiz_fixture_lobby_phase_allowed(r.id,r.phase,p_action)
  THEN RAISE EXCEPTION 'Fixture lobby changed'; END IF;
- IF p_action='claim' AND r.team_mode='captain' THEN
+ SELECT * INTO STRICT config FROM public.qwiz_lobby_config c WHERE c.room_id=p_room;
+ IF config.election_enabled THEN
+   IF p_action='confirm' AND config.confirmed_at IS NULL THEN
+     PERFORM public.qwiz_election_start(p_room);
+   ELSIF p_action='elect' AND config.confirmed_at IS NOT NULL AND EXISTS(
+     SELECT FROM public.qwiz_captain_ballots b JOIN public.org_next_players p
+       ON (p.room_id,p.team_id,p.id)=(b.room_id,b.team_id,b.voter_id)
+       WHERE b.room_id=p_room AND b.voter_id=p_player) THEN
+     IF EXISTS(SELECT FROM public.qwiz_lobby_captains c JOIN public.qwiz_captain_ballots b
+       ON (b.room_id,b.team_id)=(c.room_id,c.team_id) WHERE b.room_id=p_room AND b.voter_id=p_player)
+     THEN RETURN true; END IF;
+     IF NOT EXISTS(SELECT FROM public.qwiz_captain_ballots b
+       JOIN public.qwiz_captain_ballots candidate USING(room_id,team_id)
+       JOIN public.org_next_players p ON (p.room_id,p.team_id,p.id)=(candidate.room_id,candidate.team_id,candidate.voter_id)
+       WHERE b.room_id=p_room AND b.voter_id=p_player AND candidate.voter_id=p_target)
+     THEN RETURN false; END IF;
+     PERFORM public.qwiz_election_vote(p_room,p_player,p_target);
+   ELSIF p_action='restart_election' AND config.confirmed_at IS NOT NULL THEN
+     UPDATE public.qwiz_captain_ballots b SET candidate_id=NULL WHERE b.room_id=p_room AND b.candidate_id IS NOT NULL
+       AND NOT EXISTS(SELECT FROM public.qwiz_lobby_captains c WHERE (c.room_id,c.team_id)=(b.room_id,b.team_id));
+   ELSE RETURN false; END IF;
+ ELSIF p_action='claim' AND r.team_mode='captain' THEN
    IF NOT EXISTS(SELECT FROM public.org_next_teams t WHERE t.room_id=p_room AND t.id=p_team)
      OR (public.qwiz_fixture_lobby_state(p_room,p_player,false)->>'can_claim') IS DISTINCT FROM 'true'
    THEN RAISE EXCEPTION 'Fixture claim prerequisites changed'; END IF;
@@ -1495,7 +1613,7 @@ BEGIN
  SELECT c.confirmed_at,c.election_enabled INTO confirmed,election FROM public.qwiz_lobby_config c WHERE c.room_id=r.id;
  configured:=FOUND;
  pending:=configured AND r.phase='lobby' AND (r.team_mode='captain' OR confirmed IS NULL);
- IF coalesce(election,false)
+ IF (coalesce(election,false) AND p_team IS NOT NULL)
     OR p_team IS NULL AND (r.team_mode='captain' AND NOT pending OR configured AND confirmed IS NULL AND NOT pending)
     OR p_team IS NOT NULL AND r.phase<>'lobby'
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
@@ -1521,6 +1639,9 @@ BEGIN
  IF jsonb_array_length(candidates)>1 THEN RETURN jsonb_build_object('error','denied'); END IF;
  IF jsonb_array_length(candidates)=1 THEN
    RETURN (candidates->0)||context;
+ END IF;
+ IF coalesce(election,false) AND confirmed IS NOT NULL THEN
+   RETURN jsonb_build_object('error','unsupported');
  END IF;
  IF p_team IS NOT NULL THEN
    IF NOT invitation_valid THEN RETURN context; END IF;
@@ -1551,7 +1672,7 @@ BEGIN
  IF player IS NULL THEN
    IF (p_team IS NOT NULL AND NOT EXISTS(SELECT FROM public.org_next_teams t WHERE t.id=p_team AND t.room_id=p_room))
       OR (p_team IS NULL AND NOT EXISTS(SELECT FROM public.org_next_rooms r JOIN public.qwiz_lobby_config c ON c.room_id=r.id
-       WHERE r.id=p_room AND r.phase='lobby' AND NOT c.election_enabled AND (r.team_mode='captain' OR c.confirmed_at IS NULL)))
+       WHERE r.id=p_room AND r.phase='lobby' AND (r.team_mode='captain' OR c.confirmed_at IS NULL)))
       OR (SELECT count(*) FROM public.org_next_players p WHERE p.room_id=p_room)>=80
    THEN RAISE EXCEPTION 'Fixture enrollment prerequisites failed'; END IF;
    INSERT INTO public.org_next_players(room_id,user_id,name,group_name,team_id,entry_question)

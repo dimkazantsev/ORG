@@ -1,3 +1,13 @@
+# Public-schema checkpoint: prepared captain election HTTP lane
+
+Resumed 043e887c05558f197c9e527420041cd204495ff1. Push QA 50344700027 public-answer and contract jobs succeeded. This slice adds the prepared election lobby (regular join before confirmation, reconnect of an existing member, host confirmation and ballot reset, member vote, projector-safe projection and Start readiness). The authorized Rust dispatch holds the existing canonical room lock across context, write and response; the disposable fixture reuses the legacy roster, ballot and projection helpers. Lobby settings, browser election transport and enrollment of new arrivals after confirmation remain outside this slice.
+
+Verified compiled SQL and 12 direct election checks in embedded PostgreSQL with the fixture loopback guard bypassed only in the temporary local harness, the existing legacy election test, 22 existing browser transport unit cases, and git diff --check. Run the new exact-head public-answer job for PUBLIC_ANSWER_HTTP_ELECTION. No local native Rust test has run. No production routes, visual files, or hosting changes.
+
+Continue from exact-head CI and address any failures first. Then complete election settings/manual lobby and browser transport using existing RPC contracts, parity and physical-device tests. Full arcade, Realtime, sustained load, native hosting and publication remain pending.
+
+---
+
 # Public answer checkpoint: captain rename and handoff, including an active board
 
 Resume from fcced12a33aac06a478eb9b217a69dea7f2f4799, release public-answer 155284493699 passed. Keep the existing lobby and role checks, without expanding the production client or public router.

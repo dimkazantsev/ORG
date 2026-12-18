@@ -1044,6 +1044,50 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(public_state(db,&active)["score"],30);
     println!("PUBLIC_ANSWER_HTTP_LATE_JOIN staged_index=1 initial_blocked=1 prior_reveal_not_held=1 next_accepted=1 identity_stable=1");
 
+    let (election_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
+    let election_code:String=db.query_one("SELECT code FROM public.org_next_rooms WHERE id=$1::text::uuid",
+        &[&election_room]).unwrap().get(0);
+    let lobby="qwiz_lobby_action";
+    db.execute("INSERT INTO public.qwiz_lobby_config(room_id,election_enabled) VALUES($1::text::uuid,true)",
+       &[&election_room]).unwrap();
+    let confirm_election=json!({"p_room":election_room,"p_action":"confirm","p_input":{}});
+    assert_eq!(http_post(address,Some(&teacher),lobby,&confirm_election).0,403);
+    let enter_election=json!({"p_code":election_code,"p_name":"Election player"});
+    let first_voter=http_post(address,Some(&stranger),join,&enter_election);
+    let second_voter=http_post(address,Some(&other),join,&enter_election);
+    assert_eq!(first_voter.0,200);
+    assert_eq!(second_voter.0,200);
+    assert_eq!(first_voter.1["team_id"],Value::Null);
+    assert_eq!(http_post(address,Some(&stranger),lobby,&confirm_election).0,403);
+    let election=http_post(address,Some(&teacher),lobby,&confirm_election);
+    assert_eq!(election.0,200);
+    assert_eq!(election.1["mode"],"election");
+    assert_eq!(election.1["captains_ready"],false);
+    assert_eq!(http_post(address,Some(&teacher),lobby,&confirm_election),election);
+    let election_view=json!({"p_code":election_code});
+    let view_before_vote=http_post(address,Some(&stranger),read,&election_view).1;
+    assert_eq!(view_before_vote["team_lobby"]["can_vote"],true);
+    assert_eq!(view_before_vote["team_lobby"]["candidates"].as_array().unwrap().len(),2);
+    let projected=http_post(address,None,screen,&election_view).1;
+    assert_eq!(projected["team_lobby"]["candidates"],json!([]));
+    let host_view=http_post(address,Some(&teacher),read,&election_view).1;
+    let election_start=json!({"p_room":election_room,"p_action":"start","p_revision":host_view["control_revision"]});
+    assert_eq!(http_post(address,Some(&teacher),checked,&election_start).0,409);
+    let vote=json!({"p_room":election_room,"p_action":"elect",
+        "p_input":{"player_id":first_voter.1["player_id"]}});
+    assert_eq!(http_post(address,Some(&teacher),lobby,&vote).0,403);
+    assert_eq!(http_post(address,Some(&stranger),lobby,&vote).1["my_vote"],first_voter.1["player_id"]);
+    let restart=json!({"p_room":election_room,"p_action":"restart_election","p_input":{}});
+    assert_eq!(http_post(address,Some(&stranger),lobby,&restart).0,403);
+    assert_eq!(http_post(address,Some(&teacher),lobby,&restart).0,200);
+    assert_eq!(http_post(address,Some(&stranger),read,&election_view).1["team_lobby"]["my_vote"],Value::Null);
+    assert_eq!(http_post(address,Some(&other),lobby,&vote).1["captains_ready"],false);
+    assert_eq!(http_post(address,Some(&stranger),lobby,&vote).1["captains_ready"],true);
+    assert_eq!(http_post(address,Some(&teacher),lobby,&restart).1["captains_ready"],true);
+    assert_eq!(http_post(address,Some(&stranger),join,&enter_election).1["player_id"],first_voter.1["player_id"]);
+    assert_eq!(http_post(address,Some(&teacher),checked,&election_start).1["phase"],"question");
+    println!("PUBLIC_ANSWER_HTTP_ELECTION frozen=2 strict_majority=1 projector_candidates=0 captain_survives_reset=1");
+
     // Start from actual empty team lobbies; fixtures create only the room/config/teams.
     let team_join="qwiz_join_team";
     let lobby_action="qwiz_lobby_action";

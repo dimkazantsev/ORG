@@ -196,10 +196,10 @@ async fn lobby_action(State(g):State<Gate>,r:Request)->Response {
         "rename" if fields.len()==1=>match fields.get("name").and_then(serde_json::Value::as_str) {
             Some(name)=>Some(name.to_owned()),None=>return failure(Problem::Input),
         },
-        "transfer" if fields.len()==1=>match fields.get("player_id").and_then(serde_json::Value::as_str) {
+        "transfer"|"elect" if fields.len()==1=>match fields.get("player_id").and_then(serde_json::Value::as_str) {
             Some(id) if jwt::uuid(id)=>Some(id.to_owned()),_=>return failure(Problem::Input),
         },
-        "rename"|"transfer"=>return failure(Problem::Input),
+        "rename"|"transfer"|"elect"=>return failure(Problem::Input),
         _ if fields.is_empty()=>None,
         _=>return failure(Problem::Input),
     };

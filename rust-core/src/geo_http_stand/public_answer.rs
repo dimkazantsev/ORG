@@ -202,7 +202,7 @@ impl PublicAnswer {
 
     pub(super) fn lobby_action(&self,db:&mut Client,who:&Verified,room:&str,action:&str,input:Option<&str>)->Result<Value,Error> {
         let (name,target)=match action {
-            "claim"|"confirm"=>(None,None),
+            "claim"|"confirm"|"restart_election"=>(None,None),
             "rename"=>{
                 let name=input.ok_or(Error::Invalid)?.trim_matches(' ');
                 if !(3..=40).contains(&name.chars().count()) || name.chars().any(char::is_control) {
@@ -210,7 +210,7 @@ impl PublicAnswer {
                 }
                 (Some(name),None)
             },
-            "transfer"=>(None,Some(input.filter(|p|jwt::uuid(p)).ok_or(Error::Invalid)?)),
+            "transfer"|"elect"=>(None,Some(input.filter(|p|jwt::uuid(p)).ok_or(Error::Invalid)?)),
             _=>return Err(Error::Unsupported),
         };
         let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
@@ -231,6 +231,10 @@ impl PublicAnswer {
                 if team.is_none(){return Err(Error::Denied);}
                 true
             },
+            ("confirm",Some("election"),true) if ctx["confirmed"]==true=>false,
+            ("confirm",Some("election"),true) if ctx["enough_voters"]==true=>true,
+            ("elect",Some("election"),false) if player.is_some() && ctx["confirmed"]==true=>true,
+            ("restart_election",Some("election"),true) if ctx["confirmed"]==true=>true,
             ("confirm",Some("random"),true) if ctx["has_players"]==true=>ctx["confirmed"]!=true,
             ("rename"|"transfer",Some("captain"|"random"),false)
                 if existing && occupied.is_some() && (action=="rename" || ctx["target_on_team"]==true)=>{
