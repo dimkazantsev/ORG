@@ -3,8 +3,45 @@ use super::{authenticate_with, body_json, enqueue_on, failure, jwt, public_answe
     Call, Job, KeyCache, Problem, Reply, StartError, WorkerMode, MAX_QUEUE_SLOTS};
 use axum::{extract::{Request, State}, http::StatusCode, response::Response, routing::post, Router};
 use postgres::{Client, Config};
-use std::{future::Future, io, net::{Ipv4Addr, SocketAddr}, sync::{mpsc, Arc}};
+use std::{future::Future, io, net::{Ipv4Addr, SocketAddr}, sync::{mpsc, Arc, Mutex}, time::Instant};
 use tokio::net::TcpListener;
+
+/// Only available in-process to the disposable benchmark harness; no HTTP
+/// fields, request contents, player IDs or production metrics are exposed.
+#[derive(Clone, Default)]
+pub struct AnswerProfile(Arc<Mutex<Vec<AnswerSample>>>);
+
+#[derive(Default, Clone, Copy)]
+pub struct AnswerSample {
+    pub queue_us: u64,
+    pub execution_us: u64,
+    pub begin_us: u64,
+    pub context_us: u64,
+    pub lock_us: u64,
+    pub grade_us: u64,
+    pub persist_us: u64,
+    pub commit_us: u64,
+}
+
+impl AnswerProfile {
+    pub(super) fn push(&self, sample: AnswerSample) {
+        if let Ok(mut samples)=self.0.lock() {
+            if samples.len()<1024 { samples.push(sample); }
+        }
+    }
+
+    pub fn drain(&self) -> Vec<AnswerSample> {
+        self.0.lock().map(|mut samples| std::mem::take(&mut *samples)).unwrap_or_default()
+    }
+}
+
+pub(super) fn micros_between(start: Instant,end: Instant) -> u64 {
+    u64::try_from(end.saturating_duration_since(start).as_micros()).unwrap_or(u64::MAX)
+}
+
+pub(super) fn micros(start: Instant) -> u64 {
+    micros_between(start,Instant::now())
+}
 
 #[derive(Clone)]
 struct Gate {
@@ -30,18 +67,25 @@ impl Bound {
 /// Uses the existing RPC URL and JSON body on a separate IPv4 loopback listener.
 /// A disposable PG database and explicit fixture marker are mandatory.
 pub async fn bind(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: usize) -> Result<Bound, StartError> {
-    bind_backend(verifier, cfg, port, workers, WorkerMode::RustAnswer).await
+    bind_backend(verifier, cfg, port, workers, WorkerMode::RustAnswer, None).await
 }
 
 /// Comparison-only oracle: same TCP listener/decoder/queue, a distinct
 /// fixture-only login, and the original SQL implementation.
 pub async fn bind_legacy_oracle(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: usize) -> Result<Bound, StartError> {
-    bind_backend(verifier, cfg, port, workers, WorkerMode::LegacyOracle).await
+    bind_backend(verifier, cfg, port, workers, WorkerMode::LegacyOracle, None).await
 }
 
-async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: usize, mode: WorkerMode) -> Result<Bound, StartError> {
+pub async fn bind_profiled(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: usize,
+    oracle: bool, profile: AnswerProfile) -> Result<Bound, StartError> {
+    let mode=if oracle { WorkerMode::LegacyOracle } else { WorkerMode::RustAnswer };
+    bind_backend(verifier,cfg,port,workers,mode,Some(profile)).await
+}
+
+async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: usize, mode: WorkerMode,
+    profile: Option<AnswerProfile>) -> Result<Bound, StartError> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|_| StartError::Listener)?;
-    let queue = super::start_workers(cfg, workers, MAX_QUEUE_SLOTS, None, mode)?;
+    let queue = super::start_workers(cfg, workers, MAX_QUEUE_SLOTS, None, mode, profile)?;
     let router = Router::new()
         .route("/rest/v1/rpc/qwiz_submit_answer", post(submit))
         .with_state(Gate { verifier, queue });

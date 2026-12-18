@@ -432,24 +432,27 @@ fn http_rpc(address: std::net::SocketAddr, token: Option<&str>, room: &str, payl
     (status, serde_json::from_str(body).unwrap())
 }
 
-type TestServer = (std::net::SocketAddr, tokio::sync::oneshot::Sender<()>, std::thread::JoinHandle<()>);
+use qwiz_core::geo_http_stand::public_answer_http::{AnswerProfile, AnswerSample};
+
+type TestServer = (std::net::SocketAddr, tokio::sync::oneshot::Sender<()>, std::thread::JoinHandle<()>, AnswerProfile);
 
 fn start_answer_http(cfg: postgres::Config, key_cache: std::sync::Arc<qwiz_core::geo_http_stand::KeyCache>, oracle: bool) -> TestServer {
     use qwiz_core::geo_http_stand::public_answer_http;
     use std::{sync::mpsc, thread, time::Duration};
+    let profile=AnswerProfile::default();
+    let samples=profile.clone();
     let (address_tx, address_rx) = mpsc::channel();
     let (stop, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let service = thread::spawn(move || {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let bound = if oracle { public_answer_http::bind_legacy_oracle(key_cache,cfg,0,4).await }
-                else { public_answer_http::bind(key_cache,cfg,0,4).await }.unwrap();
+            let bound=public_answer_http::bind_profiled(key_cache,cfg,0,4,oracle,samples).await.unwrap();
             address_tx.send(bound.address().unwrap()).unwrap();
             bound.serve(async { let _ = stop_rx.await; }).await.unwrap();
         });
     });
     let address = address_rx.recv_timeout(Duration::from_secs(15)).unwrap();
     assert!(address.ip().is_loopback());
-    (address,stop,service)
+    (address,stop,service,profile)
 }
 
 fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: &[String]) {
@@ -474,7 +477,7 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     drop(restricted);
     let snapshot = json!({"issuer":ISS,"fetched_at":now(),"jwks":serde_json::from_str::<Value>(&keys(k)).unwrap()});
     let key_cache = Arc::new(KeyCache::new(ISS, &snapshot.to_string(), Duration::from_secs(120)).unwrap());
-    let (address,stop,service) = start_answer_http(cfg, key_cache.clone(), false);
+    let (address,stop,service,rust_profile) = start_answer_http(cfg, key_cache.clone(), false);
     let q = json!({"kind":"single","options":["A","B"],"correct":1});
     let last = users[0].as_str();
     let outsider = users[1].as_str();
@@ -586,7 +589,8 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     // rooms. Same HTTP parsing, JWT verifier, queue, fixtures and worker count.
     let mut oracle_cfg = config();
     oracle_cfg.user("qwiz_fixture_answer_oracle").password("rust-oracle-fixture-only");
-    let (oracle_addr, oracle_stop, oracle_thread) = start_answer_http(oracle_cfg,key_cache,true);
+    rust_profile.drain();
+    let (oracle_addr, oracle_stop, oracle_thread,sql_profile) = start_answer_http(oracle_cfg,key_cache,true);
     let mut paired = Vec::new();
     for _ in 0..2 {
         let (r,_) = public_seed(db,&q,&roster);
@@ -640,6 +644,8 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     for samples in &mut timings { samples.sort_unstable(); }
     println!("PUBLIC_ANSWER_HTTP_PAIRED waves=4 per_engine=400 rust_p50_us={} rust_p95_us={} sql_p50_us={} sql_p95_us={} exact_states=4",
         timings[0][199],timings[0][379],timings[1][199],timings[1][379]);
+    report_answer_profile("rust",&rust_profile.drain());
+    report_answer_profile("sql",&sql_profile.drain());
     let _ = oracle_stop.send(());
     oracle_thread.join().unwrap();
     let _ = stop.send(());
@@ -678,4 +684,16 @@ fn http_answer_burst(address: std::net::SocketAddr, room: &str, sent: &Value, to
     assert_eq!((accepted,already,elapsed.len()),(80,20,100));
 
     (elapsed,accepted,already)
+}
+
+fn report_answer_profile(engine: &str, samples: &[AnswerSample]) {
+    assert_eq!(samples.len(),320);
+    let pct=|pick: fn(&AnswerSample)->u64| {
+        let mut times=samples.iter().map(pick).collect::<Vec<_>>();
+        times.sort_unstable();
+        (times[159],times[303])
+    };
+    println!("PUBLIC_ANSWER_HTTP_PROFILE engine={engine} accepted={} queue_us={:?} execution_us={:?} begin_us={:?} context_us={:?} lock_us={:?} grade_us={:?} persist_us={:?} commit_us={:?}",
+        samples.len(),pct(|s|s.queue_us),pct(|s|s.execution_us),pct(|s|s.begin_us),pct(|s|s.context_us),
+        pct(|s|s.lock_us),pct(|s|s.grade_us),pct(|s|s.persist_us),pct(|s|s.commit_us));
 }

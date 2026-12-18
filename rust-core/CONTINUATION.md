@@ -1,3 +1,11 @@
+# Public answer checkpoint: stage timings in the paired HTTP harness
+
+Resumed f98392b522115561a52d83dbce1451c556fd9034. Public-answer job 155217151944 passed; indexed identity, real lock contention and four state comparisons verified. Paired 400 calls per engine: Rust p95 114090 us, old SQL 90989 us. Legacy still ahead on this runner. UI regression passed; Pages skipped deployment.
+
+Add opt-in, in-process bounded timings for successful requests on the disposable paired benchmark only. No HTTP telemetry, user identities, browser requests or production state. Both record queue and worker execution. Rust additionally records BEGIN, context, database room-lock wait inside context, grading, persistence and COMMIT. Per-stage percentiles are not additive. Validate PUBLIC_ANSWER_HTTP_PROFILE (320 accepted samples per engine) on exact head, then change the largest controllable source and run the paired comparison. Don't infer hosted game speed or readiness.
+
+---
+
 # Public answer checkpoint: indexed identity and fresh context under contention
 
 The batched-persistence predecessor 83d4c448b2d39e65c7e329b35426d01c93befe1b passed public-answer job 155215651839: four exact-state pairs; Rust pooled p50 133999 us / p95 314080 us versus SQL p50 96249 us / p95 164444 us. One slower Rust wave drove the tail, so no speedup is established. The reduction in protocol calls is real, but does not establish lower latency.

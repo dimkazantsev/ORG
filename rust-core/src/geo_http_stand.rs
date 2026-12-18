@@ -207,6 +207,7 @@ fn start_workers(
     queue_slots: usize,
     started_reads:Option<Arc<AtomicU64>>,
     mode: WorkerMode,
+    profile: Option<public_answer_http::AnswerProfile>,
 ) -> Result<mpsc::SyncSender<Job>, StartError> {
     if !(1..=8).contains(&workers)
         || !(1..=MAX_QUEUE_SLOTS).contains(&queue_slots)
@@ -225,6 +226,7 @@ fn start_workers(
         let rx = rx.clone();
         let ready = ready.clone();
         let started_reads=started_reads.clone();
+        let profile=profile.clone();
         thread::Builder::new()
             .name("qwiz-local-pg".into())
             .spawn(move || {
@@ -272,15 +274,26 @@ fn start_workers(
                         continue;
                     }
                     if let Some(count)=&started_reads{count.fetch_add(1,Ordering::Relaxed);}
+                    let started = profile.as_ref().map(|_| Instant::now());
+                    let mut sample = started.map(|start| public_answer_http::AnswerSample {
+                        queue_us: public_answer_http::micros_between(job.queued,start),
+                        ..Default::default()
+                    });
                     let r = match &mut backend {
                         Backend::Stand(api) => dispatch(api, job.identity.as_ref(), job.call),
                         Backend::Public(adapter, conn) =>
                             public_answer_http::dispatch(conn, job.identity.as_ref(), job.call,
-                                |conn, who, room, payload| adapter.submit(conn, who, room, payload)),
+                                |conn, who, room, payload| adapter.submit_measured(conn, who, room, payload, sample.as_mut())),
                         Backend::Oracle(adapter, conn) =>
                             public_answer_http::dispatch(conn, job.identity.as_ref(), job.call,
                                 |conn, who, room, payload| adapter.submit(conn, who, room, payload)),
                     };
+                    if r.is_ok() {
+                        if let (Some(profile),Some(mut sample),Some(start)) = (&profile,sample,started) {
+                            sample.execution_us=public_answer_http::micros(start);
+                            profile.push(sample);
+                        }
+                    }
                     // Disconnecting the HTTP client does not undo a committed answer.
                     let _ = job.done.send(r);
                 }
@@ -632,12 +645,12 @@ pub async fn bind_with_queue(
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .await
         .map_err(|_| StartError::Listener)?;
-    let queue = start_workers(cfg.clone(), workers, queue_slots, None, WorkerMode::Stand)?;
+    let queue = start_workers(cfg.clone(), workers, queue_slots, None, WorkerMode::Stand, None)?;
     // Separate bounded read admission: socket fanout cannot occupy mutation slots.
     let mut event_cfg=cfg.clone();
     event_cfg.application_name(&format!("qwiz-room-read-{}",listener.local_addr().map_err(|_|StartError::Listener)?.port()));
     let started=Arc::new(AtomicU64::new(0));
-    let event_queue=start_workers(event_cfg, 2, 4, Some(started.clone()), WorkerMode::Stand)?;
+    let event_queue=start_workers(event_cfg, 2, 4, Some(started.clone()), WorkerMode::Stand, None)?;
     let (stop,signal)=tokio::sync::watch::channel(false);
     let realtime=realtime::start(cfg,signal,listener.local_addr().map_err(|_|StartError::Listener)?.port())?;
     let diagnostics=RealtimeDiagnostics{started,slots:realtime.connection_slots()};

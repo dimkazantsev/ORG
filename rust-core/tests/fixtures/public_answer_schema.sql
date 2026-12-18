@@ -1060,13 +1060,16 @@ GRANT EXECUTE ON FUNCTION public.qwiz_fixture_persist_answer(uuid,uuid,int,int,b
 
 -- Separate commands inside VOLATILE preserve the fresh post-lock snapshot;
 -- a single CTE containing the lock and read would not provide that property.
-CREATE FUNCTION public.qwiz_fixture_answer_context(p_room uuid,p_sub uuid,p_payload jsonb,p_exp bigint,p_sid uuid)
+CREATE FUNCTION public.qwiz_fixture_answer_context(p_room uuid,p_sub uuid,p_payload jsonb,p_exp bigint,p_sid uuid,p_measure bool)
 RETURNS TABLE(ctx_open bool,ctx_index int,ctx_question jsonb,ctx_player text,ctx_team text,
  ctx_eligible bool,ctx_current bool,ctx_flag_lock bool,ctx_fog bool,ctx_blind jsonb,
- ctx_size int,ctx_token_alive bool,ctx_can_reveal bool,ctx_session_ok bool)
+ ctx_size int,ctx_token_alive bool,ctx_can_reveal bool,ctx_session_ok bool,ctx_lock_us bigint)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $context$
+DECLARE started timestamptz; elapsed_us bigint:=0;
 BEGIN
+ IF p_measure THEN started:=clock_timestamp(); END IF;
  IF NOT public.qwiz_fixture_lock_answer_room(p_room) THEN RETURN; END IF;
+ IF p_measure THEN elapsed_us:=greatest(0,(extract(epoch FROM clock_timestamp()-started)*1000000)::bigint); END IF;
  RETURN QUERY
 WITH r AS MATERIALIZED (
  SELECT r.id,r.phase,r.question_index,r.ends_at,r.cinema_mode,r.cinema_wait_until,
@@ -1105,12 +1108,13 @@ SELECT phase='question' AND NOT public.qwiz_party_paused(id)
  CASE WHEN penalty->>'kind'='blind_zone' THEN penalty->'allowed_indices' END,
  pg_column_size(p_payload), at<to_timestamp(p_exp::double precision),ends_at IS NOT NULL,
  CASE WHEN p_sid IS NULL THEN true
-   ELSE public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at) END
+   ELSE public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at) END,
+ elapsed_us
 FROM c;
 END
 $context$;
-REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_answer_context(uuid,uuid,jsonb,bigint,uuid) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.qwiz_fixture_answer_context(uuid,uuid,jsonb,bigint,uuid) TO qwiz_fixture_answer_runtime;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_answer_context(uuid,uuid,jsonb,bigint,uuid,bool) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_answer_context(uuid,uuid,jsonb,bigint,uuid,bool) TO qwiz_fixture_answer_runtime;
 
 CREATE ROLE qwiz_fixture_answer_oracle LOGIN PASSWORD 'rust-oracle-fixture-only'
  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
