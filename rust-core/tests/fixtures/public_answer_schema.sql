@@ -1299,4 +1299,66 @@ $lane$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_role_lane(text,bool,uuid,uuid,bigint) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_role_lane(text,bool,uuid,uuid,bigint) TO qwiz_fixture_answer_runtime;
 
+-- Prepared random lobby only. Enrollment, selection and capacity stay under a
+-- single room lock, the actual request still uses the original org_next_join.
+CREATE FUNCTION public.qwiz_fixture_join_context(p_code text,p_sub uuid,p_sid uuid,p_exp bigint)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $join_context$
+DECLARE r public.org_next_rooms%rowtype; at timestamptz; candidates jsonb; team uuid; n bigint;
+BEGIN
+ SELECT * INTO r FROM public.org_next_rooms x WHERE x.code=p_code FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('error','denied'); END IF;
+ at:=clock_timestamp();
+ IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
+ THEN RETURN jsonb_build_object('error','session'); END IF;
+ IF r.phase<>'lobby' OR r.team_mode<>'random'
+   OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
+ THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('player',x.id,'team',x.team_id)),'[]')
+ INTO candidates FROM (
+   SELECT p.id,p.team_id FROM public.org_next_players p WHERE p.room_id=r.id AND p.user_id=p_sub
+   UNION SELECT p.id,p.team_id FROM public.qwiz_player_device_access d JOIN public.org_next_players p
+     ON p.id=d.player_id AND p.room_id=d.room_id WHERE d.room_id=r.id AND d.user_id=p_sub
+ ) x;
+ IF jsonb_array_length(candidates)>1 THEN RETURN jsonb_build_object('error','denied'); END IF;
+ IF jsonb_array_length(candidates)=1 THEN
+   RETURN (candidates->0)||jsonb_build_object('room',r.id);
+ END IF;
+ WITH occupancy AS MATERIALIZED (
+   SELECT p.team_id,count(*) AS members FROM public.org_next_players p WHERE p.room_id=r.id GROUP BY p.team_id
+ )
+ SELECT (SELECT coalesce(sum(members),0) FROM occupancy),
+        (SELECT t.id FROM public.org_next_teams t LEFT JOIN occupancy o ON o.team_id=t.id
+           WHERE t.room_id=r.id ORDER BY coalesce(o.members,0),random() LIMIT 1)
+ INTO n,team;
+ RETURN jsonb_build_object('room',r.id,'team',team,'count',n);
+END
+$join_context$;
+CREATE FUNCTION public.qwiz_fixture_join_save(p_room uuid,p_sub uuid,p_player uuid,p_team uuid,p_name text,p_group text)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $join_save$
+DECLARE player uuid:=p_player; team uuid:=p_team; code text;
+BEGIN
+ SELECT r.code INTO code FROM public.org_next_rooms r WHERE r.id=p_room AND r.phase='lobby' FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Fixture lobby is closed'; END IF;
+ IF player IS NULL THEN
+   IF NOT EXISTS(SELECT FROM public.org_next_teams t WHERE t.id=p_team AND t.room_id=p_room)
+      OR (SELECT count(*) FROM public.org_next_players p WHERE p.room_id=p_room)>=80
+   THEN RAISE EXCEPTION 'Fixture enrollment prerequisites failed'; END IF;
+   INSERT INTO public.org_next_players(room_id,user_id,name,group_name,team_id,entry_question)
+     VALUES(p_room,p_sub,p_name,p_group,p_team,0) RETURNING id INTO player;
+ ELSE
+   SELECT p.team_id INTO team FROM public.org_next_players p WHERE p.id=player AND p.room_id=p_room
+     AND (p.user_id=p_sub OR EXISTS(SELECT FROM public.qwiz_player_device_access d
+       WHERE d.room_id=p_room AND d.player_id=p.id AND d.user_id=p_sub));
+   IF NOT FOUND THEN RAISE EXCEPTION 'Fixture member identity no longer matches'; END IF;
+ END IF;
+ INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id) VALUES(p_room,player,p_sub)
+ ON CONFLICT(room_id,user_id) DO NOTHING;
+ RETURN jsonb_build_object('code',code,'player_id',player,'team_id',team);
+END
+$join_save$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_join_context(text,uuid,uuid,bigint),
+ public.qwiz_fixture_join_save(uuid,uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_join_context(text,uuid,uuid,bigint),
+ public.qwiz_fixture_join_save(uuid,uuid,uuid,uuid,text,text) TO qwiz_fixture_answer_runtime;
+
 COMMIT;

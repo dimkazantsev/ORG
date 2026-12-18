@@ -16,6 +16,7 @@ pub enum Error {
     StaleControl,
     Invalid,
     Session,
+    Full,
     Ineligible,
     FlagLocked,
     TimeFog,
@@ -43,6 +44,8 @@ pub struct PublicAnswer {
     host_context: Statement,
     host_start: Statement,
     host_advance: Statement,
+    join_context: Statement,
+    join_save: Statement,
     grader: Grader,
     sessions_required: bool,
 }
@@ -86,6 +89,8 @@ impl PublicAnswer {
             host_context:db.prepare("SELECT public.qwiz_fixture_host_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             host_start:db.prepare("SELECT public.qwiz_fixture_host_start($1::text::uuid,$2::integer)")?,
             host_advance:db.prepare("SELECT public.qwiz_fixture_host_advance($1::text::uuid,$2::text)")?,
+            join_context:db.prepare("SELECT public.qwiz_fixture_join_context($1::text,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
+            join_save:db.prepare("SELECT public.qwiz_fixture_join_save($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::text::uuid,$5::text,$6::text)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -140,6 +145,28 @@ impl PublicAnswer {
             }
         }
         Ok(response)
+    }
+
+    pub(super) fn join_by_code(&self, db:&mut Client, who:&Verified, code:&str, name:&str, group:&str)->Result<Value,Error> {
+        let name=name.trim_matches(' ');
+        if !(2..=100).contains(&name.chars().count()) {return Err(Error::Invalid);}
+        let group:String=group.trim_matches(' ').chars().take(50).collect();
+        let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
+        let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
+        let ctx:Value=tx.query_one(&self.join_context,&[&code,&who.sub,&who.session_id,&expiry])?.get(0);
+        if let Some(error)=ctx["error"].as_str() {
+            return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
+        }
+        let room=ctx["room"].as_str().ok_or(Error::Database)?;
+        let player=ctx["player"].as_str();
+        let team=ctx["team"].as_str();
+        if player.is_none() {
+            if ctx["count"].as_i64().ok_or(Error::Database)? >=80 {return Err(Error::Full);}
+            if team.is_none() {return Err(Error::Unsupported);}
+        }
+        let reply:Value=tx.query_one(&self.join_save,&[&room,&who.sub,&player,&team,&name,&group])?.get(0);
+        tx.commit()?;
+        Ok(reply)
     }
 
     pub(super) fn host_control(&self, db:&mut Client, who:&Verified, room:&str,

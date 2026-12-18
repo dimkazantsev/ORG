@@ -36,9 +36,9 @@ struct StudentIdentityRequest {p_action:String,#[serde(default="empty_data")] p_
 fn empty_data()->serde_json::Value{serde_json::json!({})}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct JoinRoom {
-    p_code:String,p_name:String,#[serde(default)] p_group:String,
-    #[serde(default)] p_team:Option<String>,#[serde(default)] p_inviter:Option<String>,
+pub(super) struct JoinRoom {
+    pub(super) p_code:String,pub(super) p_name:String,#[serde(default)] pub(super) p_group:String,
+    #[serde(default)] pub(super) p_team:Option<String>,#[serde(default)] pub(super) p_inviter:Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

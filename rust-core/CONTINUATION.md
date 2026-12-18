@@ -1,3 +1,13 @@
+# Public answer checkpoint: authenticated join-by-code in the ordinary role lane
+
+Resumed c3d1c135804f443f05a873517a14386174e1b4e4. Release CI 155248860663 passed the native lobby-to-finale HTTP flow and original Chromium projector finale, score 30. Browser/Pages build did not switch production.
+
+Added the existing org_next_join request to the disposable Rust listener. Scope is intentionally a verified session and an open random-team lobby without a compiled build. Rust validates names, assigns a balanced team through scoped SQL persistence, preserves identity on concurrent duplicate/reconnect, and caps the room at 80 under the same room lock. Targeted HTTP tests cover authentication, short names, normalization, simultaneous retries, balancing and a full room. The Chromium lifecycle now starts with an empty roster; both players go through the original QwizTeams.joinRequest, then play the same prepared two-question deck and see the original finale. No production layout, database, network call count or public release changes.
+
+Resume on the exact new head: require PUBLIC_ANSWER_HTTP_JOIN and PUBLIC_ANSWER_BROWSER_LIFECYCLE with original_join_requests=2. Repair exact failures first. This still does not activate team invitation/captain mode, join during an active game, institution-linked identity imports, or the real hosted full game. Continue these from the measured checkpoint before cutting over.
+
+---
+
 # Public answer checkpoint: native start in the minimal lobby lane
 
 Initial lifecycle candidate f3fecddb3cb1e9e937eaeff05a89fdae125941bf failed in release CI 155246539980 at the valid host Start (503). The shared legacy advance function requires public.qwiz_room_snapshot_issue for Start, which is not present in the intentionally minimal fixture and governs much broader prepared room-build semantics. The basic fixture never admits those room builds. Instead of stubbing the check, Rust now chooses the first permitted question and bounded duration, and a narrow fixture persistence helper starts only a locked lobby that still has a seated participant and no compiled build. The original opening trigger rotates the generation and records stage state. No change to production behavior.

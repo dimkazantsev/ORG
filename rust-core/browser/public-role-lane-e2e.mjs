@@ -11,7 +11,7 @@ delete process.env.QWIZ_ROLE_BROWSER_FIXTURE;
 const upstream=new URL(fixture.rust);
 assert.equal(upstream.hostname,'127.0.0.1');
 const read=name=>readFile(new URL('../../next/'+name,import.meta.url),'utf8');
-const app=await read('app.js'),stage=await read('stage.js');
+const app=await read('app.js'),stage=await read('stage.js'),teams=await read('teams.js');
 const native=await readFile(new URL('./native-rpc.mjs',import.meta.url),'utf8');
 const workspace=await read('workspace.js');
 const hostFrom=workspace.indexOf('const pendingRoomControls=new Set();'), hostUntil=workspace.indexOf('let audienceWindow=',hostFrom);
@@ -26,14 +26,15 @@ function section(a,b){const x=app.indexOf(a),y=app.indexOf(b,x);assert.ok(x>=0&&
 const code=[section('function flagOptionHtml(','function gameRichResult('),
  section('function questionGeneration(','function dataState('),
  section('async function submitAnswer(','function exportResults(')].join('\n');
-const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked']);
+const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','org_next_join']);
 const seen=[],bad=[];
 const server=createServer(async(req,res)=>{
  try{
   if(req.url==='/native-rpc.mjs')return res.writeHead(200,{'content-type':'text/javascript'}).end(native);
   if(req.url==='/stage.js')return res.writeHead(200,{'content-type':'text/javascript'}).end(stage);
+  if(req.url==='/teams.js')return res.writeHead(200,{'content-type':'text/javascript'}).end(teams);
   if(req.url==='/roles')return res.writeHead(200,{'content-type':'text/html; charset=utf-8'}).end(
-   '<!doctype html><meta charset="utf-8"><main id="gameContent"></main><aside id="hostActions"></aside><div id="projectionMain"></div><script src="/stage.js"></script>');
+   '<!doctype html><meta charset="utf-8"><main id="gameContent"></main><aside id="hostActions"></aside><div id="projectionMain"></div><script src="/stage.js"></script><script src="/teams.js"></script>');
   const method=req.url?.split('/').at(-1);
   if(req.method!=='POST'||req.url!='/rest/v1/rpc/'+method||!methods.has(method))return res.writeHead(404).end();
   let body='';for await(const chunk of req){body+=chunk;if(body.length>8192)throw Error('body limit');}
@@ -49,12 +50,12 @@ try{
  browser=await chromium.launch({headless:true,timeout:15000});
  const base='http://127.0.0.1:'+server.address().port;
  const external=[],errors=[];
- async function role(role,token,view){
+ async function role(role,token,view,name=null){
   const c=await browser.newContext({serviceWorkers:'block',viewport:view});
   await c.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
   const page=await c.newPage();page.on('pageerror',()=>errors.push(true));
   await page.goto(base+'/roles');
-  const configure=async next=>page.evaluate(async({fixture,role,token,code,hostCode,finaleCode})=>{
+  const configure=async(next,joinName=null)=>page.evaluate(async({fixture,role,token,code,hostCode,finaleCode,joinName})=>{
    const {nativeRpc}=await import('/native-rpc.mjs');
    const client=nativeRpc({enabled:true,disposable:true,origin:location.origin,role,room:fixture.room,code:fixture.code,
     client:{rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:token?{access_token:token}:null}})}}});
@@ -63,6 +64,12 @@ try{
     if(r.error)throw Error(method+' '+r.error.code);
     return r.data;
    };
+   if(joinName){
+    const req=QwizTeams.joinRequest(fixture.code,joinName,'Fixture group');
+    if(req.method!=='org_next_join')throw Error('wrong join contract');
+    const joined=await call(req.method,req.args);
+    if(!joined.player_id||!joined.team_id||joined.code!==fixture.code)throw Error('missing lobby enrollment');
+   }
    const root=document.getElementById('gameContent');
    const ctx={client,mode:'game',room:null};
    const method=role==='projector'?'qwiz_party_projection_read':'qwiz_party_state_read';
@@ -117,13 +124,13 @@ try{
     return s;
    }
    return refresh();
-  },{fixture:{room:fixture.room,code:fixture.code},role,token:next,code,hostCode,finaleCode});
-  return {c,page,configure,initial:await configure(token)};
+  },{fixture:{room:fixture.room,code:fixture.code},role,token:next,code,hostCode,finaleCode,joinName});
+  return {c,page,configure,initial:await configure(token,name)};
  }
  const [teacher,p1,p2,screen]=await Promise.all([
   role('host',fixture.host,{width:1366,height:768}),
-  role('player',fixture.player,{width:390,height:844}),
-  role('player',fixture.second,{width:390,height:844}),
+  role('player',fixture.player,{width:390,height:844},'Player One'),
+  role('player',fixture.second,{width:390,height:844},'Player Two'),
   role('projector',null,{width:1440,height:900})
  ]);
  assert.equal(teacher.initial.host,true);
@@ -220,9 +227,10 @@ try{
  assert.equal(await screen.page.getByRole('heading',{name:'Вот это была игра!'}).count(),1);
  assert.equal(await screen.page.locator('.projection-finale .finale-rank-score').first().textContent(),'30');
  assert.equal(seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.status===200).length,6);
+ assert.equal(seen.filter(x=>x.method==='org_next_join'&&x.status===200).length,2);
  assert.ok(seen.some(x=>x.anonymous&&x.method==='qwiz_party_projection_read'&&x.status===200));
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
- console.log('PUBLIC_ANSWER_BROWSER_LIFECYCLE role_clients=4 choice_handlers=3 original_host_controls=6 original_projector_finale=1 score=30 pause_resume=1 reconnect=1 replay=0 external_requests=0');
+ console.log('PUBLIC_ANSWER_BROWSER_LIFECYCLE role_clients=4 original_join_requests=2 choice_handlers=3 original_host_controls=6 original_projector_finale=1 score=30 pause_resume=1 reconnect=1 replay=0 external_requests=0');
 }finally{
  await browser?.close();
  server.closeAllConnections();

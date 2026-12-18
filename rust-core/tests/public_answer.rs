@@ -59,7 +59,12 @@ fn public_seed(db: &mut postgres::Client, question: &Value, users: &[&str]) -> (
 
 fn public_seed_in_phase(db:&mut postgres::Client, question:&Value, users:&[&str], phase:&str)
     ->(String,Option<String>) {
-    for user in users {
+    public_seed_owned(db,question,users[0],users,phase)
+}
+
+fn public_seed_owned(db:&mut postgres::Client, question:&Value, owner:&str, users:&[&str], phase:&str)
+    ->(String,Option<String>) {
+    for user in std::iter::once(&owner).chain(users.iter()) {
         db.execute("INSERT INTO auth.users VALUES($1::text::uuid) ON CONFLICT DO NOTHING",&[user]).unwrap();
     }
     let row=db.query_one("WITH quiz AS (
@@ -70,7 +75,7 @@ fn public_seed_in_phase(db:&mut postgres::Client, question:&Value, users:&[&str]
         CASE WHEN $3='lobby' THEN -1 ELSE 0 END,
         CASE WHEN $3<>'lobby' THEN clock_timestamp()+interval '60 seconds' END,
         CASE WHEN $3<>'lobby' THEN gen_random_uuid() END
-      FROM quiz RETURNING id::text,qwiz_question_generation::text",&[&users[0],question,&phase]).unwrap();
+      FROM quiz RETURNING id::text,qwiz_question_generation::text",&[&owner,question,&phase]).unwrap();
     let room: String=row.get(0);
     let generation: Option<String>=row.get(1);
     let team:String=db.query_one("INSERT INTO public.org_next_teams(room_id,position,name)
@@ -960,17 +965,58 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     }
     assert!(view(screen,None).1.get("players").is_none());
     println!("PUBLIC_ANSWER_HTTP_LIFECYCLE lobby=1 host_start=1 duplicate_start_rejected=1 auto_finale=1 final_score=30 late_write_denied=1");
+    let (entry_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
+    let entry_code:String=db.query_one("SELECT code FROM public.org_next_rooms WHERE id=$1::text::uuid",&[&entry_room]).unwrap().get(0);
+    db.execute("INSERT INTO public.org_next_teams(room_id,position,name)
+      VALUES($1::text::uuid,2,'Second team')",&[&entry_room]).unwrap();
+    let enroll=json!({"p_code":format!(" {} ",entry_code.to_lowercase()),"p_name":"  First player  ","p_group":"  G1  "});
+    let join="org_next_join";
+    assert_eq!(http_post(address,None,join,&enroll),(401,json!({"error":"invalid_session"})));
+    assert_eq!(http_post(address,Some(&player),join,&enroll),(401,json!({"error":"invalid_session"})));
+    let invalid=json!({"p_code":entry_code,"p_name":"a"});
+    assert_eq!(http_post(address,Some(&linked),join,&invalid),(400,json!({"error":"invalid_request"})));
+    assert_eq!(public_state(db,&room)["score"],30);
+    let joined=std::thread::scope(|scope|{
+        let first=scope.spawn(||http_post(address,Some(&linked),join,&enroll));
+        let repeat=scope.spawn(||http_post(address,Some(&linked),join,&enroll));
+        let first=first.join().unwrap();
+        assert_eq!(first,repeat.join().unwrap());
+        first
+    });
+    assert_eq!(joined.0,200);
+    assert_eq!(joined.1["code"],entry_code);
+    let second_args=json!({"p_code":entry_code,"p_name":"Second player"});
+    let second_join=http_post(address,Some(&other),join,&second_args);
+    assert_eq!(second_join.0,200);
+    assert_ne!(joined.1["team_id"],second_join.1["team_id"]);
+    assert_ne!(joined.1["player_id"],second_join.1["player_id"]);
+    let seated=db.query_one("SELECT name,group_name,entry_question FROM public.org_next_players
+       WHERE room_id=$1::text::uuid AND id=$2::text::uuid",&[&entry_room,&joined.1["player_id"].as_str().unwrap()]).unwrap();
+    assert_eq!(seated.get::<_,String>(0),"First player");
+    assert_eq!(seated.get::<_,String>(1),"G1");
+    assert_eq!(seated.get::<_,i32>(2),0);
+    // Capacity is authoritative under the room lock. Existing identities can
+    // reconnect even at capacity, while a distinct signed-in user cannot join.
+    db.execute("WITH u AS (INSERT INTO auth.users(id) SELECT gen_random_uuid() FROM generate_series(1,78) RETURNING id)
+      INSERT INTO public.org_next_players(room_id,user_id,team_id,name)
+      SELECT $1::text::uuid,u.id,$2::text::uuid,'Synthetic capacity' FROM u",
+       &[&entry_room,&joined.1["team_id"].as_str().unwrap()]).unwrap();
+    assert_eq!(http_post(address,Some(&linked),join,&enroll),joined);
+    assert_eq!(http_post(address,Some(&stranger),join,&second_args),(409,json!({"error":"room_full"})));
+    let count:i64=db.query_one("SELECT count(*) FROM public.org_next_players WHERE room_id=$1::text::uuid",&[&entry_room]).unwrap().get(0);
+    assert_eq!(count,80);
+    println!("PUBLIC_ANSWER_HTTP_JOIN code_normalized=1 authenticated=1 duplicate_id_stable=1 balanced=1 cap_preserved=80");
+
 
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
-        let (browser_room,_)=public_seed_in_phase(db,&q,&[SUB,second],"lobby");
+        let (browser_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
         db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$3::jsonb)
             WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)", &[&browser_room,&q,&q2]).unwrap();
         let browser_code:String=db.query_one("UPDATE public.org_next_rooms SET owner_id=$2::text::uuid WHERE id=$1::text::uuid RETURNING code",
             &[&browser_room,&host]).unwrap().get(0);
-        db.execute("INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id)
-            SELECT room_id,id,$3::text::uuid FROM public.org_next_players WHERE room_id=$1::text::uuid
-              AND user_id=$2::text::uuid", &[&browser_room,&SUB,&DEVICE]).unwrap();
-        let (_,fresh)=token(db,6,SUB);
+        let (_,fresh)=token(db,6,DEVICE);
+        let empty:i64=db.query_one("SELECT count(*) FROM public.org_next_players WHERE room_id=$1::text::uuid",&[&browser_room]).unwrap().get(0);
+        assert_eq!(empty,0);
         let fixture=json!({"rust":format!("http://{address}"),"room":browser_room,"code":browser_code,
             "host":teacher,"player":linked,"rejoined":fresh,"second":other});
         let output=std::process::Command::new("node")
@@ -979,6 +1025,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
             .output().unwrap();
         assert!(output.status.success(),"browser role fixture: {}",String::from_utf8_lossy(&output.stderr));
         print!("{}",String::from_utf8_lossy(&output.stdout));
+        let joined:i64=db.query_one("SELECT count(*) FROM public.org_next_players WHERE room_id=$1::text::uuid",&[&browser_room]).unwrap().get(0);
+        assert_eq!(joined,2);
         let state=public_state(db,&browser_room);
         assert_eq!(state["raw_receipts"],3);
         assert_eq!(state["score"],30);
