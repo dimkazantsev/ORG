@@ -1607,5 +1607,24 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(state["score"],30);
         assert_eq!(state["phase"],"finished");
         assert_eq!(state["phase_events"],7);
+
+        // Independent, fresh two-card room for the original full-page acceptance.
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
+          &[&build,&multiple,&cards]).unwrap();
+        let launch=http_post(address,Some(&builder_token),prep,&body);
+        assert_eq!(launch.0,200);
+        let full_room=launch.1["room_id"].as_str().unwrap();
+        let full=json!({"rust":format!("http://{address}"),"room":full_room,"code":launch.1["code"],
+            "host":builder_token,"player":linked,"host_user":builder,"player_user":DEVICE,"build":build});
+        let full_result=std::process::Command::new("node")
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/full-role-pages-e2e.mjs"))
+            .env("QWIZ_FULL_BROWSER_FIXTURE",full.to_string())
+            .output().unwrap();
+        assert!(full_result.status.success(),"full browser fixture: {}",String::from_utf8_lossy(&full_result.stderr));
+        print!("{}",String::from_utf8_lossy(&full_result.stdout));
+        let full_state=public_state(db,full_room);
+        assert_eq!(full_state["phase"],"finished");
+        assert_eq!(full_state["raw_receipts"],2);
+        assert_eq!(full_state["score"],20);
     }
 }

@@ -1,0 +1,191 @@
+// Original HTML, CSS and application scripts. Only Auth, ancillary catalog,
+// and the delivery of a Realtime wake are synthetic; every game RPC is Rust.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {readFile} from 'node:fs/promises';
+import {resolve,relative,isAbsolute,extname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createRequire} from 'node:module';
+const fixture=JSON.parse(process.env.QWIZ_FULL_BROWSER_FIXTURE);
+delete process.env.QWIZ_FULL_BROWSER_FIXTURE;
+const {chromium}=createRequire(import.meta.url)(process.env.QWIZ_PLAYWRIGHT_MODULE||'playwright');
+const upstream=new URL(fixture.rust);
+assert.equal(upstream.hostname,'127.0.0.1');
+const root=fileURLToPath(new URL('../../next/',import.meta.url));
+const game=new Set(['org_next_join','qwiz_lobby_action','qwiz_party_state_read','qwiz_party_projection_read',
+ 'qwiz_party_control_checked','qwiz_submit_answer']);
+const seen=[],bad=[],errors=[],external=[],stubs=[],unexpected=[];
+const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
+ '.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json',
+ '.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpeg':'image/jpeg','.jpg':'image/jpeg','.ico':'image/x-icon','.woff2':'font/woff2'};
+const server=createServer(async(req,res)=>{
+ try{
+  const path=new URL(req.url,'http://127.0.0.1').pathname;
+  if(req.method==='POST'&&path.startsWith('/rest/v1/rpc/')){
+   const method=path.split('/').at(-1);
+   if(!game.has(method)||req.url!==path){bad.push(method);return res.writeHead(404).end('{}');}
+   let body='';for await(const chunk of req){body+=chunk;if(body.length>8192)throw Error('body size');}
+   const headers={'content-type':'application/json'};
+   if(req.headers.authorization)headers.authorization=req.headers.authorization;
+   const reply=await fetch(new URL(path,upstream),{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(8000)});
+   const bytes=Buffer.from(await reply.arrayBuffer());
+   const data=JSON.parse(bytes.toString('utf8'));
+   seen.push({method,status:reply.status,phase:data.phase,args:JSON.parse(body),authorized:!!headers.authorization});
+   return res.writeHead(reply.status,{'content-type':'application/json','cache-control':'no-store'}).end(bytes);
+  }
+  if(req.method!=='GET'||!path.startsWith('/next/'))return res.writeHead(404).end();
+  const file=resolve(root,decodeURIComponent(path.slice('/next/'.length))||'index.html');
+  const inside=relative(root,file);
+  if(!inside||inside.startsWith('..')||isAbsolute(inside))return res.writeHead(404).end();
+  try{
+   const body=await readFile(file);
+   return res.writeHead(200,{'content-type':mime[extname(file)]||'application/octet-stream'}).end(body);
+  }catch{return res.writeHead(404).end();}
+ }catch(error){bad.push(String(error));if(!res.headersSent)res.writeHead(502);res.end('{}');}
+});
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const origin='http://127.0.0.1:'+server.address().port;
+const sdk=String.raw`
+(()=>{
+ const role=window.__rustFixture.role,token=window.__rustFixture.token,user=window.__rustFixture.user;
+ const session=token?{access_token:token,user:{id:user,is_anonymous:role==="player"}}:null;
+ const boot=new Map(Object.entries({
+   org_quiz_is_admin_check:role==="host",
+   qwiz_studio:{topics:[],builds:[]},
+   qwiz_projector_settings:{sound_enabled:false,music_enabled:false,volume:0},
+   qwiz_room_projector_ticket:null,qwiz_host_slide_deck:{slides:[]},
+   qwiz_host_rooms:[],qwiz_clear_finished_rooms:{count:0},
+   qwiz_student_identity:null
+ }));
+ const game=new Set(["org_next_join","qwiz_lobby_action","qwiz_party_state_read","qwiz_party_projection_read",
+   "qwiz_party_control_checked","qwiz_submit_answer"]);
+ const channels=new Set();
+ window.__rustPulse=()=>{for(const c of channels){for(const [e,cb] of c.handlers)if(e==="phase"||e==="team")cb({payload:{changed:true}});}};
+ window.supabase={createClient:()=>({
+  auth:{getSession:async()=>({data:{session},error:null})},
+  rpc(method,args={}){
+   let pending;
+   async function run(signal){
+    if(boot.has(method)){
+     await window.__rustStub(method);
+     return {data:boot.get(method),error:null};
+    }
+    if(!game.has(method)){
+     await window.__rustUnexpected(method);
+     return {data:null,error:{code:"fixture_unsupported",message:"Unsupported full-page fixture RPC: "+method}};
+    }
+    try{
+     const headers={"content-type":"application/json"};
+     if(token)headers.authorization="Bearer "+token;
+     const r=await fetch("/rest/v1/rpc/"+method,{method:"POST",headers,body:JSON.stringify(args),signal,redirect:"error",cache:"no-store"});
+     const data=await r.json();
+     return r.ok?{data,error:null}:{data:null,error:{code:data.error,message:data.error}};
+    }catch(error){return {data:null,error:{message:String(error)}};}
+   }
+   const start=s=>pending??=run(s);
+   return {then(ok,failure){return start().then(ok,failure);},abortSignal(s){return start(s);}};
+  },
+  channel(name){
+   const c={topic:"realtime:"+name,handlers:[],
+     on(_type,filter,cb){c.handlers.push([filter.event,cb]);return c;},
+     subscribe(cb){channels.add(c);queueMicrotask(()=>cb?.("SUBSCRIBED"));return c;},
+     async send(){return "ok";},async unsubscribe(){channels.delete(c);return "ok";}};
+   return c;
+  },
+  async removeChannel(c){return c.unsubscribe();}
+ })};
+})();`;
+
+let browser;
+try{
+ browser=await chromium.launch({headless:true,timeout:15000});
+ const href={player:'index.html',host:'workspace.html',projector:'presenter.html'};
+ async function open(role,token,user,viewport){
+  const c=await browser.newContext({viewport,serviceWorkers:'block',reducedMotion:'reduce'});
+  await c.addInitScript(value=>{
+   window.__rustFixture=value;
+   if(value.role==='host')window.open=url=>{window.__rustProjectedUrl=url;return null;};
+  },{role,token,user});
+  await c.exposeBinding('__rustStub',(_src,method)=>stubs.push({role,method}));
+  await c.exposeBinding('__rustUnexpected',(_src,method)=>unexpected.push({role,method}));
+  await c.route('**/*',r=>{
+   const url=new URL(r.request().url());
+   if(url.origin===origin)return r.continue();
+   if(url.origin==='https://cdn.jsdelivr.net'&&url.pathname==='/npm/@supabase/supabase-js@2')
+    return r.fulfill({contentType:'text/javascript',body:sdk});
+   if(url.hostname==='fonts.googleapis.com'||url.hostname==='fonts.gstatic.com')
+    return r.fulfill({contentType:'text/css',body:''});
+   external.push(url.origin+url.pathname);
+   return r.abort();
+  });
+  const page=await c.newPage();
+  page.on('pageerror',err=>errors.push(role+': '+err.message));
+  const result=await page.goto(origin+'/next/'+href[role]+'?room='+fixture.code,{waitUntil:'domcontentloaded'});
+  assert.equal(result.status(),200);
+  return page;
+ }
+ const [host,phone,screen]=await Promise.all([
+  open('host',fixture.host,fixture.host_user,{width:1366,height:840}),
+  open('player',fixture.player,fixture.player_user,{width:390,height:844}),
+  open('projector',null,null,{width:1440,height:900})
+ ]);
+ const visible=(page,selector)=>page.locator(selector).first().waitFor({state:'visible',timeout:12000});
+ const wait=async (check,message)=>{
+  for(let n=0;n<100;n++){if(await check())return;await new Promise(r=>setTimeout(r,100));}
+  throw Error(message+'; errors='+JSON.stringify(errors)+' unexpected='+JSON.stringify(unexpected));
+ };
+ const pulse=()=>Promise.all([host,phone,screen].map(page=>page.evaluate(()=>window.__rustPulse())));
+ const control=action=>seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.args.p_action===action&&x.status===200).length;
+ const submissions=()=>seen.filter(x=>x.method==='qwiz_submit_answer'&&x.status===200);
+ const phase=(page,expected)=>page.locator('#liveConsole[data-host-phase="'+expected+'"]').waitFor({state:'visible',timeout:12000});
+ await phone.locator('#joinName').fill('Контрольный игрок');
+ await phone.locator('#joinButton').click();
+ await wait(()=>seen.some(x=>x.method==='org_next_join'&&x.status===200),'join did not reach Rust');
+ await pulse();
+ await phase(host,'lobby');
+ await host.locator('#confirmTeams').click({timeout:8000});
+ await wait(()=>seen.some(x=>x.method==='qwiz_lobby_action'&&x.args.p_action==='confirm'&&x.status===200),'host did not confirm teams');
+ await host.locator('#liveStart').click();
+ await wait(()=>control('start')===1,'host Start did not reach Rust');
+ await pulse();
+ await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
+ assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
+ for(let round=0;round<2;round++){
+  const choice=phone.locator('#gameContent [data-answer="'+(round===0?'1':'0')+'"]');
+  await choice.waitFor({state:'visible',timeout:12000});
+  await choice.click();
+  await wait(()=>submissions().length===round+1,'answer did not reach Rust');
+  await pulse();
+  await phase(host,'result');
+  const prior=control('next');
+  await host.locator('#liveNext').click();
+  await wait(()=>control('next')===prior+1,'host Next did not reach Rust');
+  await pulse();
+  await Promise.all([phase(host,'intermission'),visible(screen,'.projection-round-results')]);
+  assert.equal(await screen.locator('.projection-round-results .team-matrix-score').first().textContent(),'10');
+  assert.equal(await screen.getByText('Контрольный игрок',{exact:true}).count(),0);
+  await host.locator('#liveNext').click();
+  await wait(()=>control('next')===prior+2,'host did not close the round standings');
+  await pulse();
+  if(round===0)await Promise.all([phase(host,'countdown'),visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber')]);
+ }
+ await phase(host,'finished');
+ await visible(screen,'.projection-finale');
+ assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'20');
+ assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1]);
+ assert.notEqual(submissions()[0].args.p_payload.expected_question_generation,submissions()[1].args.p_payload.expected_question_generation);
+ assert.equal(seen.filter(x=>x.method==='org_next_join').length,1);
+ assert.equal(control('next'),4);
+ assert.ok(seen.some(x=>x.method==='qwiz_party_projection_read'&&x.authorized===false));
+ assert.ok((await phone.evaluate(()=>document.documentElement.scrollWidth))<=392);
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(external,[]);
+ assert.deepEqual(bad,[]);
+ assert.deepEqual(unexpected,[]);
+ console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=2 distinct_generations=1 score_each=10 final_score=20 answers=2 host_next=4 external_requests=0');
+}finally{
+ await browser?.close();
+ server.closeAllConnections();
+ await new Promise(resolve=>server.close(resolve));
+}

@@ -1,3 +1,11 @@
+# Public-schema checkpoint: two rounds on the untouched role pages
+
+Resumed c4e586b4491202bef540ceeb0c0f93ffdf40d7c3; release public-answer 155350477152 proved two rounds over HTTP and a single round through focused renderers. Extend acceptance to original next/workspace.html, next/index.html and next/presenter.html with all local assets. Synthetic identities and lightweight Supabase SDK shim provide only app boot and simulated channel wakes; actual team confirmation, room reads, answer writes and checked host transitions go to the isolated Rust HTTP listener and PostgreSQL. Match the original question prompt schema (earlier fixture only returned text). No shipped interface changes.
+
+Require PUBLIC_ANSWER_FULL_PAGES plus previous HTTP and focused Chromium markers. Next: compiled cards beyond ordinary choice, real authenticated Realtime instead of synthetic wake delivery, and sustained multi-role hosting and rollback rehearsal. Public site is unchanged.
+
+---
+
 # Public-schema checkpoint: multiple prepared ordinary rounds
 
 Resumed cac8a36762613735ecef3182dbd20cb050a9cda0. Validated contiguous nonempty plain-choice cards, preserved the global question index, and reused the existing room-locked transition to open the next card after round standings. Standings filter receipts by the current card bounds and retain the cumulative team total. Existing design assets and production routes were not edited.

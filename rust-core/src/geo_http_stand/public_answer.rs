@@ -167,9 +167,15 @@ impl PublicAnswer {
         let source=&raw["raw_question"];
         // Build an allowlist for the restricted single-choice lane rather than
         // serializing transport metadata or a raw answer key for viewers.
-        let safe_question=json!({
-            "kind":"single","text":source["text"],"options":source["options"],"duration":raw["duration"]
-        });
+        let prompt=source["prompt"].as_str().or_else(||source["text"].as_str()).unwrap_or("");
+        let question=if source.is_null() || host {
+            let mut shown=source.clone();
+            if shown.is_object() && !shown["prompt"].is_string(){shown["prompt"]=json!(prompt);}
+            shown
+        }else{
+            json!({"kind":"single","text":source["text"],"prompt":prompt,
+                "options":source["options"],"duration":raw["duration"]})
+        };
         let answer=if phase=="result" {
             let index=source["correct"].as_u64().ok_or(Error::Unsupported)? as usize;
             json!({"indices":[index],"text":source["options"][index],"explanation":source["explanation"].as_str().unwrap_or(""),
@@ -178,7 +184,7 @@ impl PublicAnswer {
         let mut response=json!({
             "code":raw["code"],"title":raw["title"],"phase":phase,"index":raw["index"],"total":raw["total"],
             "server_now":raw["server_now"],"ends_at":raw["ends_at"],"duration":raw["duration"],
-            "answers_count":raw["answers_count"],"question":if source.is_null() || host { source.clone() } else { safe_question },
+            "answers_count":raw["answers_count"],"question":question,
             "answer":answer,"teams":raw["teams"],"paused":raw["paused"],"activity":raw["activity"],
             "question_stats":raw["question_stats"]
         });
