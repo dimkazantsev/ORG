@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared matching card
+
+Resumed cf190e6905288452cb055afd3067a32a01802acd; release public-answer 155396198896 verified ordering. The existing `match` card now uses the established ordered grader. The participant and projector see the authored left labels and unchanged public choice bank (including distractors) but not the mapping. Reveal reproduces the SQL display as left → right pairs, in the authored row order. Preparation rejects malformed shapes; incomplete submissions leave no receipt and swapped answers score zero. The actual phone selectors and confirmation button send one existing answer request across six prepared rounds, with no frontend changes.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_MATCH, PUBLIC_ANSWER_BROWSER_MATCH, six-round full-page acceptance and retained load/replay markers on exact-head CI. Next existing unsupported ordinary format: true/false (`boolean`), preserving its option labels and the original choice controls. Production site unchanged.
+
+---
+
 # Public-schema checkpoint: prepared ordering card
 
 Resumed a1471b9afc3945a7d00cf424020c399b688735b4; release public-answer 155388642153 verified exact number cards. The existing `order` card now uses the established ordered grader and unchanged selector controls on the original pages. Player and projector receive the supplied option order but not the key; reveal displays the canonical sequence joined by arrows. Invalid key shape is rejected before preparation, an incomplete response has no receipt, and the two completed permutations are scored individually. The full-page fixture runs five supported ordinary cards and sends one existing RPC for ordering; no frontend changes or new gameplay requests.

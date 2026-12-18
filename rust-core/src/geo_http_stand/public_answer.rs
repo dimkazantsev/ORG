@@ -120,11 +120,18 @@ fn numeric_value(value:&Value)->Option<std::borrow::Cow<'_,str>> {
 }
 fn supported_question(q:&Value)->bool {
     let kind=q["kind"].as_str().unwrap_or("");
-    if !matches!(kind,"text"|"number"|"order") {return choice_indices(q).is_some();}
+    if !matches!(kind,"text"|"number"|"order"|"match") {return choice_indices(q).is_some();}
     if ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()) {
         return false;
     }
     let solution=&q["solution"];
+    if kind=="match" {
+        let (Some(left),Some(choices),Some(matches))=(q["options"].as_array(),
+            q["match_choices"].as_array(),solution["matches"].as_array()) else{return false;};
+        let valid=|v:&Value|v.as_str().is_some_and(|s|!s.trim().is_empty());
+        return !left.is_empty() && !choices.is_empty() && left.len()==matches.len() &&
+            left.iter().chain(choices).chain(matches).all(valid);
+    }
     if kind=="order" {
         let (Some(options),Some(order))=(q["options"].as_array(),solution["order"].as_array()) else{return false;};
         let valid=|v:&Value|v.as_str().is_some_and(|s|!s.trim().is_empty());
@@ -229,13 +236,26 @@ impl PublicAnswer {
             if shown.is_object() && !shown["prompt"].is_string(){shown["prompt"]=json!(prompt);}
             shown
         }else{
-            json!({"kind":source["kind"],"text":source["text"],"prompt":prompt,
+            let mut shown=json!({"kind":source["kind"],"text":source["text"],"prompt":prompt,
                 "options":if matches!(source["kind"].as_str(),Some("text"|"number")) { json!([]) } else {source["options"].clone()},
-                "duration":raw["duration"]})
+                "duration":raw["duration"]});
+            if source["kind"]=="match" {shown["match_choices"]=source["match_choices"].clone();}
+            shown
         };
         let answer=if phase=="result" {
             let explanation=source["explanation"].as_str().unwrap_or("");
-            if source["kind"]=="order" {
+            if source["kind"]=="match" {
+                let left=source["options"].as_array().ok_or(Error::Unsupported)?;
+                let matches=source["solution"]["matches"].as_array().ok_or(Error::Unsupported)?;
+                let mut label=String::new();
+                for (i,(a,b)) in left.iter().zip(matches).enumerate() {
+                    if i!=0 {label.push_str("; ");}
+                    label.push_str(a.as_str().ok_or(Error::Unsupported)?);
+                    label.push_str(" → ");
+                    label.push_str(b.as_str().ok_or(Error::Unsupported)?);
+                }
+                json!({"indices":[],"text":label,"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
+            }else if source["kind"]=="order" {
                 let order=source["solution"]["order"].as_array().ok_or(Error::Unsupported)?;
                 let label=order.iter().map(Value::as_str).collect::<Option<Vec<_>>>()
                     .ok_or(Error::Unsupported)?.join(" → ");
