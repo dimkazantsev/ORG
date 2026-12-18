@@ -2,7 +2,7 @@
 
 Resumed ee797cb0fe8e3bb2acaf9918b56760b438ad62e5, with push CI 50389958433 green. Prepared ordinary riddle now follows the text grader and redaction rules. The isolated HTTP test exercises date and riddle through identical validation, alias normalization, hidden alternatives, canonical reveal, and saved scoring checks.
 
-Require PUBLIC_ANSWER_HTTP_PREPARED_RIDDLE at exact head. Next verify the original browser input with the riddle card in the full role-page game, then continue with the remaining prepared card kinds. No application assets or production routing changed.
+Require PUBLIC_ANSWER_HTTP_PREPARED_RIDDLE, PUBLIC_ANSWER_BROWSER_RIDDLE and eleven-round full-page acceptance at exact head. Next continue with the remaining prepared card kinds. No application assets or production routing changed.
 
 ---
 

@@ -2133,7 +2133,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(state["phase"],"finished");
         assert_eq!(state["phase_events"],7);
 
-        // Original full pages: retain the nine prior modes, then add a date.
+        // Original full pages: keep all previous modes and add a riddle.
         let mut second_browser=multiple_choice.clone();
         second_browser["round_index"]=json!(1);
         let mut third_browser=text_card.clone();
@@ -2152,7 +2152,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         ninth_browser["round_index"]=json!(8);
         let mut tenth_browser=date_card.clone();
         tenth_browser["round_index"]=json!(9);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser]);
+        let mut eleventh_browser=riddle_card.clone();
+        eleventh_browser["round_index"]=json!(10);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2162,6 +2164,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":7,"settings":{},"title":"Poll"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":8,"settings":{},"title":"Estimate"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":9,"settings":{},"title":"Date"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":10,"settings":{},"title":"Riddle"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2186,8 +2189,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],10);
-        assert_eq!(full_state["score"],90);
+        assert_eq!(full_state["raw_receipts"],11);
+        assert_eq!(full_state["score"],100);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");
