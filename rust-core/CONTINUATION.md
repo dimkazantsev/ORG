@@ -1,3 +1,13 @@
+# Public answer checkpoint: indexed identity and fresh context under contention
+
+The batched-persistence predecessor 83d4c448b2d39e65c7e329b35426d01c93befe1b passed public-answer job 155215651839: four exact-state pairs; Rust pooled p50 133999 us / p95 314080 us versus SQL p50 96249 us / p95 164444 us. One slower Rust wave drove the tail, so no speedup is established. The reduction in protocol calls is real, but does not establish lower latency.
+
+Verified production catalog indexes read-only: both direct membership and linked device use unique (room_id,user_id). Split the fixture candidate lookup into two keyed probes with deduplication and retained denial when two distinct participants match. Combined room lock and context retrieval in a single socket call, with *separate* internal SQL statements under a VOLATILE invoker function for a fresh post-lock snapshot. Rust retains admission/answer grading and transaction control. Added HTTP regression that observes a real PostgreSQL lock wait, commits a new generation, and requires rejection of the old answer without a write. No deployed SQL, browser requests or design changed.
+
+Validate exact new-head PUBLIC_ANSWER_HTTP_LOCK_FRESH, PUBLIC_ANSWER_IDENTITY_INDEX and PUBLIC_ANSWER_HTTP_PAIRED. Benchmark results are synthetic loopback only; do not claim fast whole-game release. If still behind the old SQL path, measure lock hold and network overhead before further tuning. Hosted mixed roles, missing methods, actual rollback and go-live still open.
+
+---
+
 # Public answer checkpoint: batch database persistence, not grading
 
 Confirmed baseline commit 9f9596ea8c43cbd3a00ecb42b3e2a3a859785149, public-answer job 155214283013. Four paired questions, 400 HTTP calls per engine, equivalent durable scores/receipts/phase. Combined Rust p50 138496 us / p95 242918 us; legacy SQL p50 82230 us / p95 150430 us. Rust was slower in this matched loopback workload, not release-ready.

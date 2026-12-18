@@ -192,6 +192,21 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
     }
     println!("PUBLIC_ANSWER_NUMERIC_COMPAT accepted_shapes=3 rejected_shapes=5");
 
+    let (mapped, mg) = public_seed(&mut db, &cases[0].0, &[SUB, other]);
+    let mp = fenced(json!({"index":1}), &mg);
+    db.execute("INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id)
+        SELECT room_id,id,$2::text::uuid FROM public.org_next_players
+        WHERE room_id=$1::text::uuid AND user_id=$3::text::uuid", &[&mapped,&SUB,&other]).unwrap();
+    let unmapped = public_state(&mut db,&mapped);
+    assert_eq!(adapter.submit(&mut db,&primary,&mapped,&mp),Err(Error::Denied));
+    assert_eq!(public_state(&mut db,&mapped),unmapped);
+    db.execute("UPDATE public.qwiz_player_device_access d SET player_id=p.id
+        FROM public.org_next_players p WHERE d.room_id=$1::text::uuid
+          AND p.room_id=d.room_id AND p.user_id=d.user_id", &[&mapped]).unwrap();
+    assert_eq!(adapter.submit(&mut db,&primary,&mapped,&mp),Ok(json!({"accepted":true})));
+    assert_eq!(public_state(&mut db,&mapped)["raw_receipts"],1);
+    println!("PUBLIC_ANSWER_IDENTITY_INDEX overlap_deduplicated=1 ambiguous_rejected=1");
+
 
     // Exercise both sides of the real clock gates without wall-clock sleeps.
     // Once unlocked, ordinary/flag/fog reveals; cinema wait has no deadline
@@ -441,7 +456,8 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     use qwiz_core::geo_http_stand::KeyCache;
     use std::{sync::Arc, time::Duration};
     let mut cfg = config();
-    cfg.user("qwiz_fixture_answer_runtime").password("rust-answer-fixture-only");
+    cfg.user("qwiz_fixture_answer_runtime").password("rust-answer-fixture-only")
+        .application_name("qwiz-ci-answer-worker");
     let mut restricted = cfg.connect(postgres::NoTls).unwrap();
     let role = restricted.query_one("SELECT current_user::text,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user",&[]).unwrap();
     assert_eq!(role.get::<_,String>(0),"qwiz_fixture_answer_runtime");
@@ -493,6 +509,31 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     assert_eq!(request(Some(&token(outsider_sid,outsider,None)),&p), (403,json!({"error":"forbidden"})));
     assert_eq!(public_state(db,&room), initial);
 
+    // Block the Rust transaction on the room and publish a new generation
+    // while it waits: an older statement snapshot must not accept the answer.
+    let mut observer = config().connect(postgres::NoTls).unwrap();
+    let mut control = db.transaction().unwrap();
+    let fresh: String = control.query_one("UPDATE public.org_next_rooms
+        SET qwiz_question_generation=gen_random_uuid() WHERE id=$1::text::uuid
+        RETURNING qwiz_question_generation::text", &[&room]).unwrap().get(0);
+    std::thread::scope(|scope| {
+        let reply = scope.spawn(|| request(Some(&first),&p));
+        let end = std::time::Instant::now() + Duration::from_secs(2);
+        let mut blocked = false;
+        while std::time::Instant::now()<end {
+            blocked=observer.query_one("SELECT EXISTS(SELECT FROM pg_stat_activity
+                WHERE application_name='qwiz-ci-answer-worker' AND wait_event_type='Lock'
+                  AND query LIKE '%qwiz_fixture_answer_context%')", &[]).unwrap().get(0);
+            if blocked { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        control.commit().unwrap();
+        assert!(blocked,"request never reached PostgreSQL room lock");
+        assert_eq!(reply.join().unwrap(),(409,json!({"error":"stale_question"})));
+    });
+    assert_eq!(public_state(db,&room),initial);
+    println!("PUBLIC_ANSWER_HTTP_LOCK_FRESH observed_wait=1 stale_after_commit=1");
+    let p=fenced(json!({"index":1}),&fresh);
     assert_eq!(request(Some(&first),&p), (200,json!({"accepted":true})));
     let accepted = public_state(db,&room);
     assert_eq!(accepted["raw_receipts"],1);

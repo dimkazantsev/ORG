@@ -35,51 +35,16 @@ impl From<GradeError> for Error {
 }
 
 pub struct PublicAnswer {
-    lock: Statement,
     context: Statement,
     persist: Statement,
     grader: Grader,
     sessions_required: bool,
 }
 
-const LOCK: &str = "SELECT public.qwiz_fixture_lock_answer_room($1::text::uuid)";
-// Read under a fresh READ COMMITTED statement snapshot after acquiring the
-// canonical room lock; never take eligibility/deadline from the waiter's old snapshot.
+// The fixture gets a fresh PostgreSQL snapshot after the room lock in a
+// separate internal command, without spending a second socket round trip.
 const CONTEXT: &str = r#"
-WITH r AS MATERIALIZED (
- SELECT r.id,r.phase,r.question_index,r.ends_at,r.cinema_mode,r.cinema_wait_until,
-        r.qwiz_question_generation,q.questions->r.question_index AS question,
-        clock_timestamp() AS at
- FROM public.org_next_rooms r JOIN public.org_next_quizzes q ON q.id=r.quiz_id
- WHERE r.id=$1::text::uuid
-), p AS MATERIALIZED (
- SELECT p.id,p.team_id FROM public.org_next_players p
- WHERE p.room_id=$1::text::uuid AND (p.user_id=$2::text::uuid OR EXISTS(
-   SELECT FROM public.qwiz_player_device_access d
-   WHERE d.room_id=p.room_id AND d.player_id=p.id AND d.user_id=$2::text::uuid))
- LIMIT 2
-), c AS MATERIALIZED (
- SELECT r.*,p.id AS player,p.team_id,
- public.qwiz_penalty_for_question(r.id,p.team_id,r.question_index) AS penalty
- FROM r LEFT JOIN p ON true
-)
-SELECT phase='question' AND NOT public.qwiz_party_paused(id)
- AND coalesce(ends_at>at,cinema_mode='waiting' AND cinema_wait_until>at,false),
- question_index,question,player::text,team_id::text,
- coalesce(public.qwiz_answer_eligible(id,player,question_index),false),
- CASE WHEN $3::jsonb ? 'expected_question_generation' OR $3::jsonb ? 'expected_question_index'
- THEN coalesce(jsonb_typeof($3->'expected_question_generation')='string'
- AND ($3->>'expected_question_generation')=qwiz_question_generation::text
- AND ($3->'expected_question_index')=to_jsonb(question_index),false)
- ELSE true END,
- coalesce(question->'flag_memory'->>'seconds' IS NOT NULL AND
- at<ends_at-make_interval(secs=>(question->>'duration')::int-(question->'flag_memory'->>'seconds')::int),false),
- coalesce(penalty->>'kind'='time_fog' AND at>=ends_at-make_interval(secs=>(penalty->>'cut_seconds')::double precision),false),
- CASE WHEN penalty->>'kind'='blind_zone' THEN penalty->'allowed_indices' END,
- pg_column_size($3::jsonb), at<to_timestamp($4::bigint::double precision),ends_at IS NOT NULL,
- CASE WHEN $5::text IS NULL THEN true
-   ELSE public.qwiz_fixture_answer_session_valid($5::text::uuid,$2::text::uuid,at) END
-FROM c
+SELECT * FROM public.qwiz_fixture_answer_context($1::text::uuid,$2::text::uuid,$3::jsonb,$4::bigint,$5::text::uuid)
 "#;
 
 // Only persistence is batched. Rust still validates the request and grades
@@ -109,7 +74,6 @@ impl PublicAnswer {
         )?.get(0);
         if !isolated { return Err(Error::NotIsolated); }
         Ok(Self {
-            lock: db.prepare(LOCK)?,
             context: db.prepare(CONTEXT)?,
             persist: db.prepare(PERSIST)?,
             grader: Grader::attach(db, NORM, false)?,
@@ -123,12 +87,11 @@ impl PublicAnswer {
         if !jwt::uuid(room) || !payload.is_object() { return Err(Error::Invalid); }
         let expiry = i64::try_from(who.exp).map_err(|_| Error::Denied)?;
         let mut tx = db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
-        let locked: bool = tx.query_one(&self.lock, &[&room])?.get(0);
-        if !locked { return Err(Error::Closed); }
         // The extra check lives in the existing fresh context query. A share
         // lock serializes answer admission with revocation until commit.
         let sid = self.sessions_required.then_some(who.session_id.as_str());
         let rows = tx.query(&self.context, &[&room,&who.sub,&payload,&expiry,&sid])?;
+        if rows.is_empty() { return Err(Error::Closed); }
         // Ambiguous device mapping must never pick an arbitrary player.
         if rows.len()!=1 { return Err(Error::Denied); }
         let row=&rows[0];

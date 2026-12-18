@@ -1057,6 +1057,61 @@ $persist$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_persist_answer(uuid,uuid,int,int,bool,int,jsonb,uuid,bool) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_persist_answer(uuid,uuid,int,int,bool,int,jsonb,uuid,bool) TO qwiz_fixture_answer_runtime;
 
+
+-- Separate commands inside VOLATILE preserve the fresh post-lock snapshot;
+-- a single CTE containing the lock and read would not provide that property.
+CREATE FUNCTION public.qwiz_fixture_answer_context(p_room uuid,p_sub uuid,p_payload jsonb,p_exp bigint,p_sid uuid)
+RETURNS TABLE(ctx_open bool,ctx_index int,ctx_question jsonb,ctx_player text,ctx_team text,
+ ctx_eligible bool,ctx_current bool,ctx_flag_lock bool,ctx_fog bool,ctx_blind jsonb,
+ ctx_size int,ctx_token_alive bool,ctx_can_reveal bool,ctx_session_ok bool)
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $context$
+BEGIN
+ IF NOT public.qwiz_fixture_lock_answer_room(p_room) THEN RETURN; END IF;
+ RETURN QUERY
+WITH r AS MATERIALIZED (
+ SELECT r.id,r.phase,r.question_index,r.ends_at,r.cinema_mode,r.cinema_wait_until,
+        r.qwiz_question_generation,q.questions->r.question_index AS question,
+        clock_timestamp() AS at
+ FROM public.org_next_rooms r JOIN public.org_next_quizzes q ON q.id=r.quiz_id
+ WHERE r.id=p_room
+), p AS MATERIALIZED (
+ -- Two independent composite-key probes avoid scanning the room's roster.
+ -- UNION deduplicates a link to the same player; two distinct matches still
+ -- fail closed rather than choosing an arbitrary participant.
+ SELECT p.id,p.team_id FROM public.org_next_players p
+ WHERE p.room_id=p_room AND p.user_id=p_sub
+ UNION
+ SELECT p.id,p.team_id FROM public.qwiz_player_device_access d
+ JOIN public.org_next_players p ON p.id=d.player_id AND p.room_id=d.room_id
+ WHERE d.room_id=p_room AND d.user_id=p_sub
+ LIMIT 2
+), c AS MATERIALIZED (
+ SELECT r.*,p.id AS player,p.team_id,
+ public.qwiz_penalty_for_question(r.id,p.team_id,r.question_index) AS penalty
+ FROM r LEFT JOIN p ON true
+)
+SELECT phase='question' AND NOT public.qwiz_party_paused(id)
+ AND coalesce(ends_at>at,cinema_mode='waiting' AND cinema_wait_until>at,false),
+ question_index,question,player::text,team_id::text,
+ coalesce(public.qwiz_answer_eligible(id,player,question_index),false),
+ CASE WHEN p_payload ? 'expected_question_generation' OR p_payload ? 'expected_question_index'
+ THEN coalesce(jsonb_typeof(p_payload->'expected_question_generation')='string'
+ AND (p_payload->>'expected_question_generation')=qwiz_question_generation::text
+ AND (p_payload->'expected_question_index')=to_jsonb(question_index),false)
+ ELSE true END,
+ coalesce(question->'flag_memory'->>'seconds' IS NOT NULL AND
+ at<ends_at-make_interval(secs=>(question->>'duration')::int-(question->'flag_memory'->>'seconds')::int),false),
+ coalesce(penalty->>'kind'='time_fog' AND at>=ends_at-make_interval(secs=>(penalty->>'cut_seconds')::double precision),false),
+ CASE WHEN penalty->>'kind'='blind_zone' THEN penalty->'allowed_indices' END,
+ pg_column_size(p_payload), at<to_timestamp(p_exp::double precision),ends_at IS NOT NULL,
+ CASE WHEN p_sid IS NULL THEN true
+   ELSE public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at) END
+FROM c;
+END
+$context$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_answer_context(uuid,uuid,jsonb,bigint,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_answer_context(uuid,uuid,jsonb,bigint,uuid) TO qwiz_fixture_answer_runtime;
+
 CREATE ROLE qwiz_fixture_answer_oracle LOGIN PASSWORD 'rust-oracle-fixture-only'
  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE FUNCTION public.qwiz_fixture_legacy_answer(p_room uuid,p_payload jsonb,p_sid uuid,p_sub uuid,p_exp bigint)
