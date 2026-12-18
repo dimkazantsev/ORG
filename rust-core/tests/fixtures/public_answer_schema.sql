@@ -1299,20 +1299,24 @@ $lane$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_role_lane(text,bool,uuid,uuid,bigint) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_role_lane(text,bool,uuid,uuid,bigint) TO qwiz_fixture_answer_runtime;
 
--- Prepared random lobby only. Enrollment, selection and capacity stay under a
+-- Prepared random room, lobby and plain-question phases only. Enrollment, selection and capacity stay under a
 -- single room lock, the actual request still uses the original org_next_join.
 CREATE FUNCTION public.qwiz_fixture_join_context(p_code text,p_sub uuid,p_sid uuid,p_exp bigint)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $join_context$
-DECLARE r public.org_next_rooms%rowtype; at timestamptz; candidates jsonb; team uuid; n bigint;
+DECLARE r public.org_next_rooms%rowtype; at timestamptz; candidates jsonb; team uuid; n bigint; context jsonb;
 BEGIN
  SELECT * INTO r FROM public.org_next_rooms x WHERE x.code=p_code FOR UPDATE;
  IF NOT FOUND THEN RETURN jsonb_build_object('error','denied'); END IF;
  at:=clock_timestamp();
  IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
  THEN RETURN jsonb_build_object('error','session'); END IF;
- IF r.phase<>'lobby' OR r.team_mode<>'random'
+ IF r.phase NOT IN ('lobby','question','result') OR r.team_mode<>'random' OR r.cinema_mode IS NOT NULL
    OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
+   OR EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id)
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ SELECT jsonb_build_object('room',r.id,'phase',r.phase,'index',r.question_index,
+   'question',CASE WHEN r.phase<>'lobby' THEN q.questions->r.question_index END) INTO context
+   FROM public.org_next_quizzes q WHERE q.id=r.quiz_id;
  SELECT coalesce(jsonb_agg(jsonb_build_object('player',x.id,'team',x.team_id)),'[]')
  INTO candidates FROM (
    SELECT p.id,p.team_id FROM public.org_next_players p WHERE p.room_id=r.id AND p.user_id=p_sub
@@ -1321,7 +1325,7 @@ BEGIN
  ) x;
  IF jsonb_array_length(candidates)>1 THEN RETURN jsonb_build_object('error','denied'); END IF;
  IF jsonb_array_length(candidates)=1 THEN
-   RETURN (candidates->0)||jsonb_build_object('room',r.id);
+   RETURN (candidates->0)||context;
  END IF;
  WITH occupancy AS MATERIALIZED (
    SELECT p.team_id,count(*) AS members FROM public.org_next_players p WHERE p.room_id=r.id GROUP BY p.team_id
@@ -1330,21 +1334,22 @@ BEGIN
         (SELECT t.id FROM public.org_next_teams t LEFT JOIN occupancy o ON o.team_id=t.id
            WHERE t.room_id=r.id ORDER BY coalesce(o.members,0),random() LIMIT 1)
  INTO n,team;
- RETURN jsonb_build_object('room',r.id,'team',team,'count',n);
+ RETURN context||jsonb_build_object('team',team,'count',n);
 END
 $join_context$;
-CREATE FUNCTION public.qwiz_fixture_join_save(p_room uuid,p_sub uuid,p_player uuid,p_team uuid,p_name text,p_group text)
+CREATE FUNCTION public.qwiz_fixture_join_save(p_room uuid,p_sub uuid,p_player uuid,p_team uuid,p_name text,p_group text,p_entry int)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $join_save$
-DECLARE player uuid:=p_player; team uuid:=p_team; code text;
+DECLARE player uuid:=p_player; team uuid:=p_team; code text; entry int;
 BEGIN
- SELECT r.code INTO code FROM public.org_next_rooms r WHERE r.id=p_room AND r.phase='lobby' FOR UPDATE;
- IF NOT FOUND THEN RAISE EXCEPTION 'Fixture lobby is closed'; END IF;
+ SELECT r.code,CASE WHEN r.phase='lobby' THEN 0 ELSE greatest(0,r.question_index+1) END
+ INTO code,entry FROM public.org_next_rooms r WHERE r.id=p_room AND r.phase IN ('lobby','question','result') FOR UPDATE;
+ IF NOT FOUND OR entry<>p_entry THEN RAISE EXCEPTION 'Fixture enrollment phase changed'; END IF;
  IF player IS NULL THEN
    IF NOT EXISTS(SELECT FROM public.org_next_teams t WHERE t.id=p_team AND t.room_id=p_room)
       OR (SELECT count(*) FROM public.org_next_players p WHERE p.room_id=p_room)>=80
    THEN RAISE EXCEPTION 'Fixture enrollment prerequisites failed'; END IF;
    INSERT INTO public.org_next_players(room_id,user_id,name,group_name,team_id,entry_question)
-     VALUES(p_room,p_sub,p_name,p_group,p_team,0) RETURNING id INTO player;
+     VALUES(p_room,p_sub,p_name,p_group,p_team,p_entry) RETURNING id INTO player;
  ELSE
    SELECT p.team_id INTO team FROM public.org_next_players p WHERE p.id=player AND p.room_id=p_room
      AND (p.user_id=p_sub OR EXISTS(SELECT FROM public.qwiz_player_device_access d
@@ -1357,8 +1362,8 @@ BEGIN
 END
 $join_save$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_join_context(text,uuid,uuid,bigint),
- public.qwiz_fixture_join_save(uuid,uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
+ public.qwiz_fixture_join_save(uuid,uuid,uuid,uuid,text,text,int) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_join_context(text,uuid,uuid,bigint),
- public.qwiz_fixture_join_save(uuid,uuid,uuid,uuid,text,text) TO qwiz_fixture_answer_runtime;
+ public.qwiz_fixture_join_save(uuid,uuid,uuid,uuid,text,text,int) TO qwiz_fixture_answer_runtime;
 
 COMMIT;

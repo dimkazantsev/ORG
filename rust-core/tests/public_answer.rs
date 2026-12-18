@@ -1006,6 +1006,43 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     let count:i64=db.query_one("SELECT count(*) FROM public.org_next_players WHERE room_id=$1::text::uuid",&[&entry_room]).unwrap().get(0);
     assert_eq!(count,80);
     println!("PUBLIC_ANSWER_HTTP_JOIN code_normalized=1 authenticated=1 duplicate_id_stable=1 balanced=1 cap_preserved=80");
+    // A genuinely new participant in an active room may watch the current
+    // question but must not submit or hold up its reveal.
+    let (active,first_generation)=public_seed_owned(db,&q,host,&[SUB,second],"question");
+    db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$3::jsonb)
+        WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)", &[&active,&q,&q2]).unwrap();
+    let active_code:String=db.query_one("SELECT code FROM public.org_next_rooms WHERE id=$1::text::uuid",&[&active]).unwrap().get(0);
+    let arrive=json!({"p_code":active_code,"p_name":"Late player"});
+    let args=json!({"p_code":active_code});
+    let admitted=http_post(address,Some(&stranger),join,&arrive);
+    assert_eq!(admitted.0,200);
+    let entry:i32=db.query_one("SELECT entry_question FROM public.org_next_players WHERE id=$1::text::uuid",
+        &[&admitted.1["player_id"].as_str().unwrap()]).unwrap().get(0);
+    assert_eq!(entry,1);
+    let too_soon=http_post(address,Some(&stranger),read,&args);
+    assert_eq!(too_soon.0,200);
+    assert_eq!(too_soon.1["eligible"],false);
+    assert!(too_soon.1["question"].get("correct").is_none());
+    let first=fenced(json!({"index":1}),first_generation.as_deref().unwrap());
+    assert_eq!(http_rpc(address,Some(&stranger),&active,&first),(403,json!({"error":"forbidden"})));
+    assert_eq!(http_rpc(address,Some(&linked),&active,&first).0,403); // link belongs to the previous room
+    let (_,active_player)=token(db,9,SUB);
+    assert_eq!(http_rpc(address,Some(&active_player),&active,&first).0,200);
+    assert_eq!(http_rpc(address,Some(&other),&active,&first).0,200);
+    let results=http_post(address,Some(&teacher),read,&args).1;
+    assert_eq!(results["phase"],"result");
+    assert_eq!(results["answers_count"],2);
+    let proceed=json!({"p_room":active,"p_action":"next","p_revision":results["control_revision"]});
+    assert_eq!(http_post(address,Some(&teacher),checked,&proceed).0,200);
+    let ready=http_post(address,Some(&stranger),read,&args).1;
+    assert_eq!(ready["eligible"],true);
+    assert_eq!(ready["index"],1);
+    assert_eq!(http_post(address,Some(&stranger),join,&arrive),admitted);
+    let mut later=fenced(json!({"index":0}),ready["question_generation"].as_str().unwrap());
+    later["expected_question_index"]=json!(1);
+    assert_eq!(http_rpc(address,Some(&stranger),&active,&later),(200,json!({"accepted":true})));
+    assert_eq!(public_state(db,&active)["score"],30);
+    println!("PUBLIC_ANSWER_HTTP_LATE_JOIN staged_index=1 initial_blocked=1 prior_reveal_not_held=1 next_accepted=1 identity_stable=1");
 
 
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {

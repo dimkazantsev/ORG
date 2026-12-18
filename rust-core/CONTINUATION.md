@@ -1,3 +1,13 @@
+# Public answer checkpoint: late entry without backdated answers
+
+Resumed ac53ec1ba799200a952aa54e4d79e3f25642f833. Release public-answer CI 155257061406 verified normalized/authenticated join by code, concurrent repeat returning one stable ID, two balanced teams, limit of 80, and real Chromium using the original QwizTeams join request twice into an initially empty roster through the original two-question finale. No production changes.
+
+Allow the same existing join RPC during the supported plain single-choice question/result lane. Rust computes the first eligible index from the locked current room state and never backdates it. Transactional SQL rechecks phase/index before saving. Test connects a new participant during question one, rejects their early submission, confirms it does not hold up the prior reveal, admits their answer on question two, and preserves their existing identity on a retry. Finished rooms, nonordinary phases and real invites remain outside this lane. No extra production browser calls, UI changes or staged public cutover.
+
+Resume on the exact new head: require PUBLIC_ANSWER_HTTP_LATE_JOIN and retain prior HTTP/Chromium join and lifecycle markers. Then use only already-tested shapes to extend selected-team QR and captain/identity contracts; prove actual hosted full-page/Realtime/bracket parity separately before release.
+
+---
+
 # Public answer checkpoint: authenticated join-by-code in the ordinary role lane
 
 Resumed c3d1c135804f443f05a873517a14386174e1b4e4. Release CI 155248860663 passed the native lobby-to-finale HTTP flow and original Chromium projector finale, score 30. Browser/Pages build did not switch production.

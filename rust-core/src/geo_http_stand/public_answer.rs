@@ -67,6 +67,14 @@ SELECT coalesce(array_agg(CASE WHEN $2::bool THEN lower(btrim(item))
 FROM unnest($1::text[]) WITH ORDINALITY AS s(item,pos)
 "#;
 
+fn plain_question(q:&Value)->bool {
+    q["kind"]=="single"
+        && q["options"].as_array().is_some_and(|options|
+            !options.is_empty() && options.iter().all(Value::is_string) &&
+            q["correct"].as_u64().is_some_and(|i|i<options.len() as u64 && i<=5))
+        && ["flag_memory","flag_assembly","media_url","round_sound"].iter().all(|field|q.get(*field).is_none())
+}
+
 impl PublicAnswer {
     /// Deliberately refuse attachment outside the dedicated disposable fixture.
     pub fn attach(db: &mut Client) -> Result<Self, Error> {
@@ -90,7 +98,7 @@ impl PublicAnswer {
             host_start:db.prepare("SELECT public.qwiz_fixture_host_start($1::text::uuid,$2::integer)")?,
             host_advance:db.prepare("SELECT public.qwiz_fixture_host_advance($1::text::uuid,$2::text)")?,
             join_context:db.prepare("SELECT public.qwiz_fixture_join_context($1::text,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
-            join_save:db.prepare("SELECT public.qwiz_fixture_join_save($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::text::uuid,$5::text,$6::text)")?,
+            join_save:db.prepare("SELECT public.qwiz_fixture_join_save($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::text::uuid,$5::text,$6::text,$7::int)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -158,13 +166,22 @@ impl PublicAnswer {
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
         let room=ctx["room"].as_str().ok_or(Error::Database)?;
+        let entry=match ctx["phase"].as_str() {
+            Some("lobby")=>0,
+            Some("question"|"result") if plain_question(&ctx["question"])=>{
+                let index=ctx["index"].as_i64().ok_or(Error::Database)?;
+                i32::try_from(index).map_err(|_|Error::Unsupported)?.checked_add(1)
+                    .ok_or(Error::Unsupported)?.max(0)
+            }
+            _=>return Err(Error::Unsupported),
+        };
         let player=ctx["player"].as_str();
         let team=ctx["team"].as_str();
         if player.is_none() {
             if ctx["count"].as_i64().ok_or(Error::Database)? >=80 {return Err(Error::Full);}
             if team.is_none() {return Err(Error::Unsupported);}
         }
-        let reply:Value=tx.query_one(&self.join_save,&[&room,&who.sub,&player,&team,&name,&group])?.get(0);
+        let reply:Value=tx.query_one(&self.join_save,&[&room,&who.sub,&player,&team,&name,&group,&entry])?.get(0);
         tx.commit()?;
         Ok(reply)
     }
@@ -179,18 +196,13 @@ impl PublicAnswer {
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
         if ctx["revision"].as_str()!=Some(revision) {return Err(Error::StaleControl);}
-        let plain=|q:&Value| q["kind"]=="single"
-            && q["options"].as_array().is_some_and(|options|
-                !options.is_empty() && options.iter().all(Value::is_string) &&
-                q["correct"].as_u64().is_some_and(|i|i<options.len() as u64 && i<=5))
-            && ["flag_memory","flag_assembly","media_url","round_sound"].iter().all(|field|q.get(*field).is_none());
         let current=ctx["phase"].as_str().ok_or(Error::Unsupported)?;
         let paused=ctx["paused"].as_bool().ok_or(Error::Database)?;
-        if current!="lobby" && !plain(&ctx["current"]) {return Err(Error::Unsupported);}
+        if current!="lobby" && !plain_question(&ctx["current"]) {return Err(Error::Unsupported);}
         let (action,expected)=match (current,requested,paused) {
-            ("lobby","start",false) if plain(&ctx["first"]) && ctx["participants"].as_u64().unwrap_or(0)>0 =>("start","question"),
+            ("lobby","start",false) if plain_question(&ctx["first"]) && ctx["participants"].as_u64().unwrap_or(0)>0 =>("start","question"),
             ("question","next"|"reveal",false)=>("reveal","result"),
-            ("result","next",false) if plain(&ctx["successor"])=>("next","question"),
+            ("result","next",false) if plain_question(&ctx["successor"])=>("next","question"),
             ("result","next",false) if ctx["successor"].is_null()=>("next","finished"),
             ("question"|"result","finish",false)=>("finish","finished"),
             ("question"|"result","pause"|"resume",_)=>(requested,current),
