@@ -53,6 +53,12 @@ fn config() -> postgres::Config {
 use qwiz_core::geo_http_stand::public_answer::{Error, PublicAnswer};
 
 fn public_seed(db: &mut postgres::Client, question: &Value, users: &[&str]) -> (String,String) {
+    let (room,generation)=public_seed_in_phase(db,question,users,"question");
+    (room,generation.unwrap())
+}
+
+fn public_seed_in_phase(db:&mut postgres::Client, question:&Value, users:&[&str], phase:&str)
+    ->(String,Option<String>) {
     for user in users {
         db.execute("INSERT INTO auth.users VALUES($1::text::uuid) ON CONFLICT DO NOTHING",&[user]).unwrap();
     }
@@ -60,10 +66,13 @@ fn public_seed(db: &mut postgres::Client, question: &Value, users: &[&str]) -> (
       INSERT INTO public.org_next_quizzes(owner_id,title,questions)
       VALUES($1::text::uuid,'Fixture',jsonb_build_array($2::jsonb)) RETURNING id
     ) INSERT INTO public.org_next_rooms(quiz_id,owner_id,code,title,phase,question_index,ends_at,qwiz_question_generation)
-      SELECT id,$1::text::uuid,upper(substr(replace(gen_random_uuid()::text,'-',''),1,8)),'Fixture','question',0,clock_timestamp()+interval '60 seconds',gen_random_uuid()
-      FROM quiz RETURNING id::text,qwiz_question_generation::text",&[&users[0],question]).unwrap();
+      SELECT id,$1::text::uuid,upper(substr(replace(gen_random_uuid()::text,'-',''),1,8)),'Fixture',$3::text,
+        CASE WHEN $3='lobby' THEN -1 ELSE 0 END,
+        CASE WHEN $3<>'lobby' THEN clock_timestamp()+interval '60 seconds' END,
+        CASE WHEN $3<>'lobby' THEN gen_random_uuid() END
+      FROM quiz RETURNING id::text,qwiz_question_generation::text",&[&users[0],question,&phase]).unwrap();
     let room: String=row.get(0);
-    let generation: String=row.get(1);
+    let generation: Option<String>=row.get(1);
     let team:String=db.query_one("INSERT INTO public.org_next_teams(room_id,position,name)
       VALUES($1::text::uuid,1,'Fixture') RETURNING id::text",&[&room]).unwrap().get(0);
     for user in users {
@@ -793,7 +802,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     let outsider="e0000000-0000-4000-8000-000000000002";
     let q=json!({"kind":"single","text":"Pick an option","options":["A","B"],"correct":1,
         "solution":{"private_fixture":"host-only"},"explanation":"hidden until reveal"});
-    let (room,generation)=public_seed(db,&q,&[SUB,second]);
+    let (room,initial_generation)=public_seed_in_phase(db,&q,&[SUB,second],"lobby");
+    assert!(initial_generation.is_none());
     let q2=json!({"kind":"single","text":"Pick an option again","options":["A","B"],"correct":0});
     db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$3::jsonb)
         WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)", &[&room,&q,&q2]).unwrap();
@@ -822,6 +832,18 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     let screen="qwiz_party_projection_read";
     assert_eq!(view(read,None),(401,json!({"error":"invalid_session"})));
     assert_eq!(view(read,Some(&stranger)),(403,json!({"error":"forbidden"})));
+    let lobby=view(read,Some(&teacher)).1;
+    assert_eq!(lobby["phase"],"lobby");
+    assert_eq!(view(read,Some(&player)).1["phase"],"lobby");
+    assert_eq!(view(screen,None).1["phase"],"lobby");
+    assert!(lobby["question"].is_null());
+    let begin=json!({"p_room":room,"p_action":"start","p_revision":lobby["control_revision"]});
+    let checked="qwiz_party_control_checked";
+    assert_eq!(http_post(address,Some(&player),checked,&begin),(403,json!({"error":"forbidden"})));
+    assert_eq!(http_post(address,Some(&teacher),checked,&begin),(200,json!({"phase":"question","paused":false})));
+    assert_eq!(http_post(address,Some(&teacher),checked,&begin),(409,json!({"error":"stale_control_revision"})));
+    let generation:String=db.query_one("SELECT qwiz_question_generation::text FROM public.org_next_rooms WHERE id=$1::text::uuid",
+        &[&room]).unwrap().get(0);
     let (status,h)=view(read,Some(&teacher));
     assert_eq!(status,200);
     assert_eq!(h["host"],true);
@@ -867,9 +889,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(revealed["teams"][0]["score"],20);
     }
     assert_eq!(view(screen,None).1["player_count"],2);
-    assert_eq!(public_state(db,&room)["phase_events"],1);
+    assert_eq!(public_state(db,&room)["phase_events"],2);
     println!("PUBLIC_ANSWER_HTTP_ROLE_LANE presenter=1 authenticated_player=1 anonymous_projector=1 linked_reconnect=1 no_early_key=1 one_reveal=1");
-    let checked="qwiz_party_control_checked";
     let stale=json!({"p_room":room,"p_action":"next","p_revision":h["control_revision"]});
     assert_eq!(http_post(address,Some(&teacher),checked,&stale),(409,json!({"error":"stale_control_revision"})));
     let host_result=view(read,Some(&teacher)).1;
@@ -921,9 +942,27 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(http_rpc(address,Some(&linked),&room,&second_payload),(200,json!({"accepted":true})));
     assert_eq!(public_state(db,&room)["score"],30);
     println!("PUBLIC_ANSWER_HTTP_HOST_PAUSE three_roles=1 frozen=1 denied_while_paused=1 valid_after_resume=1 generation_preserved=1");
+    let host_state=view(read,Some(&teacher)).1;
+    let reveal=json!({"p_room":room,"p_action":"reveal","p_revision":host_state["control_revision"]});
+    assert_eq!(http_post(address,Some(&teacher),checked,&reveal),(200,json!({"phase":"result","paused":false})));
+    let final_result=view(read,Some(&teacher)).1;
+    let finish=json!({"p_room":room,"p_action":"next","p_revision":final_result["control_revision"]});
+    assert_eq!(http_post(address,Some(&teacher),checked,&finish),(200,json!({"phase":"finished","paused":false})));
+    assert_eq!(http_post(address,Some(&teacher),checked,&finish),(409,json!({"error":"legacy_path_required"})));
+    assert_eq!(http_rpc(address,Some(&other),&room,&second_payload),(409,json!({"error":"round_closed"})));
+    for (method,identity) in [(read,Some(teacher.as_str())),(read,Some(linked.as_str())),(screen,None)] {
+        let v=view(method,identity).1;
+        assert_eq!(v["phase"],"finished");
+        assert_eq!(v["teams"][0]["score"],30);
+        assert!(v["question"].is_null());
+        assert_eq!(v["question_stats"][0]["answered"],2);
+        assert_eq!(v["question_stats"][1]["answered"],1);
+    }
+    assert!(view(screen,None).1.get("players").is_none());
+    println!("PUBLIC_ANSWER_HTTP_LIFECYCLE lobby=1 host_start=1 duplicate_start_rejected=1 auto_finale=1 final_score=30 late_write_denied=1");
 
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
-        let (browser_room,_)=public_seed(db,&q,&[SUB,second]);
+        let (browser_room,_)=public_seed_in_phase(db,&q,&[SUB,second],"lobby");
         db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$3::jsonb)
             WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)", &[&browser_room,&q,&q2]).unwrap();
         let browser_code:String=db.query_one("UPDATE public.org_next_rooms SET owner_id=$2::text::uuid WHERE id=$1::text::uuid RETURNING code",
@@ -943,6 +982,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let state=public_state(db,&browser_room);
         assert_eq!(state["raw_receipts"],3);
         assert_eq!(state["score"],30);
-        assert_eq!(state["phase_events"],5);
+        assert_eq!(state["phase"],"finished");
+        assert_eq!(state["phase_events"],7);
     }
 }

@@ -1,3 +1,13 @@
+# Public answer checkpoint: ordinary lobby-to-finale role lane
+
+Resumed 77d57dce246f4545c6cd5a93c6ffdd41b2e84724. Release CI 155241938641 passed checked host Next, freeze/resume across all three roles, stale-generations and existing two-question Chromium fixture. Production Pages deploy was skipped.
+
+Added lobby/start and terminal state to the restricted plain single-choice role lane. Only the authenticated host can start or explicitly finish; closing the last result through the existing Next command also reaches the finale. Final scores and aggregate question stats remain available while late answers are refused, the public projector gets neither personal records nor answer keys, and the original question-opening trigger rotates the fence without an extra fixture trigger. Chromium uses the unchanged host handler, unchanged player choice handler and unchanged presenter final-screen renderer in focused role panes. No shipped assets, extra browser polling or live state changes.
+
+Resume on the exact new head: require PUBLIC_ANSWER_HTTP_LIFECYCLE and PUBLIC_ANSWER_BROWSER_LIFECYCLE. Repair any specific failure. A simple fixture from a prepared lobby is not the whole game or a hosted release: actual join/team preparation, nonordinary rounds, unchanged full pages, authenticated Realtime, sustained load and verified rollback still gate cutover.
+
+---
+
 # Public answer checkpoint: reliable host Next and pause/resume
 
 Predecessor 68e6bb615ca0ee1219ee47a79facf36dbc252a40 public-answer CI 155239370548 passed the real TCP host race, score preservation, and stale-answer protection, and failed Chromium on the test-only host pane: its mock renderer did not re-enable a button after the genuine workspace control function disabled it, and the fixture attempted to click legacy Reveal even though the original workspace hides it and uses Next. No production UI issue was inferred.

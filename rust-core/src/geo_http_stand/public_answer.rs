@@ -120,8 +120,9 @@ impl PublicAnswer {
         let mut response=json!({
             "code":raw["code"],"title":raw["title"],"phase":phase,"index":raw["index"],"total":raw["total"],
             "server_now":raw["server_now"],"ends_at":raw["ends_at"],"duration":raw["duration"],
-            "answers_count":raw["answers_count"],"question":if host { source.clone() } else { safe_question },
-            "answer":answer,"teams":raw["teams"],"paused":raw["paused"]
+            "answers_count":raw["answers_count"],"question":if source.is_null() || host { source.clone() } else { safe_question },
+            "answer":answer,"teams":raw["teams"],"paused":raw["paused"],"activity":raw["activity"],
+            "question_stats":raw["question_stats"]
         });
         if projector {
             response["player_count"]=raw["player_count"].clone();
@@ -141,7 +142,7 @@ impl PublicAnswer {
 
     pub(super) fn host_control(&self, db:&mut Client, who:&Verified, room:&str,
         revision:&str, requested:&str)->Result<Value,Error> {
-        if !matches!(requested,"next"|"reveal"|"pause"|"resume") {return Err(Error::Unsupported);}
+        if !matches!(requested,"start"|"next"|"reveal"|"pause"|"resume"|"finish") {return Err(Error::Unsupported);}
         let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
         let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
         let ctx: Value=tx.query_one(&self.host_context,&[&room,&who.sub,&who.session_id,&expiry])?.get(0);
@@ -154,12 +155,15 @@ impl PublicAnswer {
                 !options.is_empty() && options.iter().all(Value::is_string) &&
                 q["correct"].as_u64().is_some_and(|i|i<options.len() as u64 && i<=5))
             && ["flag_memory","flag_assembly","media_url","round_sound"].iter().all(|field|q.get(*field).is_none());
-        if !plain(&ctx["current"]) {return Err(Error::Unsupported);}
         let current=ctx["phase"].as_str().ok_or(Error::Unsupported)?;
         let paused=ctx["paused"].as_bool().ok_or(Error::Database)?;
+        if current!="lobby" && !plain(&ctx["current"]) {return Err(Error::Unsupported);}
         let (action,expected)=match (current,requested,paused) {
+            ("lobby","start",false) if plain(&ctx["first"]) && ctx["participants"].as_u64().unwrap_or(0)>0 =>("start","question"),
             ("question","next"|"reveal",false)=>("reveal","result"),
             ("result","next",false) if plain(&ctx["successor"])=>("next","question"),
+            ("result","next",false) if ctx["successor"].is_null()=>("next","finished"),
+            ("question"|"result","finish",false)=>("finish","finished"),
             ("question"|"result","pause"|"resume",_)=>(requested,current),
             _=>return Err(Error::Unsupported),
         };

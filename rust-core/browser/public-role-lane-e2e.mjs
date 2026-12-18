@@ -17,6 +17,11 @@ const workspace=await read('workspace.js');
 const hostFrom=workspace.indexOf('const pendingRoomControls=new Set();'), hostUntil=workspace.indexOf('let audienceWindow=',hostFrom);
 assert.ok(hostFrom>=0&&hostUntil>hostFrom);
 const hostCode=workspace.slice(hostFrom,hostUntil);
+const presenter=await read('presenter.js');
+const rankFrom=presenter.indexOf('function privateResultsNotice('), rankUntil=presenter.indexOf('function automaticRoundStandings(',rankFrom);
+const finaleFrom=presenter.indexOf('function finalShow('), finaleUntil=presenter.indexOf('function projectionOption(',finaleFrom);
+assert.ok(rankFrom>=0&&rankUntil>rankFrom&&finaleFrom>=0&&finaleUntil>finaleFrom);
+const finaleCode=presenter.slice(rankFrom,rankUntil)+'\n'+presenter.slice(finaleFrom,finaleUntil);
 function section(a,b){const x=app.indexOf(a),y=app.indexOf(b,x);assert.ok(x>=0&&y>x);return app.slice(x,y);}
 const code=[section('function flagOptionHtml(','function gameRichResult('),
  section('function questionGeneration(','function dataState('),
@@ -28,7 +33,7 @@ const server=createServer(async(req,res)=>{
   if(req.url==='/native-rpc.mjs')return res.writeHead(200,{'content-type':'text/javascript'}).end(native);
   if(req.url==='/stage.js')return res.writeHead(200,{'content-type':'text/javascript'}).end(stage);
   if(req.url==='/roles')return res.writeHead(200,{'content-type':'text/html; charset=utf-8'}).end(
-   '<!doctype html><meta charset="utf-8"><main id="gameContent"></main><aside id="hostActions"></aside><script src="/stage.js"></script>');
+   '<!doctype html><meta charset="utf-8"><main id="gameContent"></main><aside id="hostActions"></aside><div id="projectionMain"></div><script src="/stage.js"></script>');
   const method=req.url?.split('/').at(-1);
   if(req.method!=='POST'||req.url!='/rest/v1/rpc/'+method||!methods.has(method))return res.writeHead(404).end();
   let body='';for await(const chunk of req){body+=chunk;if(body.length>8192)throw Error('body limit');}
@@ -49,7 +54,7 @@ try{
   await c.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
   const page=await c.newPage();page.on('pageerror',()=>errors.push(true));
   await page.goto(base+'/roles');
-  const configure=async next=>page.evaluate(async({fixture,role,token,code,hostCode})=>{
+  const configure=async next=>page.evaluate(async({fixture,role,token,code,hostCode,finaleCode})=>{
    const {nativeRpc}=await import('/native-rpc.mjs');
    const client=nativeRpc({enabled:true,disposable:true,origin:location.origin,role,room:fixture.room,code:fixture.code,
     client:{rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:token?{access_token:token}:null}})}}});
@@ -63,7 +68,11 @@ try{
    const method=role==='projector'?'qwiz_party_projection_read':'qwiz_party_state_read';
    const refresh=async()=>{
     ctx.room=await call(method,{p_code:fixture.code});
-    if(role==='player'){
+    if(role==='projector'&&ctx.room.phase==='finished'){
+     const $=id=>document.getElementById(id);
+     const finalShow=new Function('$','escapeText','QwizStage',finaleCode+'\nreturn finalShow;')($,QwizStage.esc,QwizStage);
+     finalShow(ctx.room);
+    }else if(role==='player'&&ctx.room.question){
      const $=id=>document.getElementById(id),qa=s=>[...document.querySelectorAll(s)];
      const ui=new Function('ctx','$','qa','esc','QwizStage','cinemaAnswerOpen','remaining','startAnswerClaim','completeAnswerClaim','notice','updateConnectionHealth',
       code+'\nreturn {gameRichMarkup,submitAnswer};')(
@@ -89,20 +98,26 @@ try{
     // Match the original host renderer for the two admitted phases. Its
     // regular Next button reveals an open question; the legacy Reveal button is hidden.
     const renderLive=room=>{
+     disable('liveStart',room.phase!=='lobby');
      disable('liveNext',!['question','result'].includes(room.phase));
      disable('livePause',!['question','result'].includes(room.phase));
+     disable('liveFinish',!['question','result'].includes(room.phase));
     };
     const {control}=new Function('state','disable','boundedRoomRpc','refreshLive','msg','renderLive','roomReadiness','QwizStage',
       hostCode+'\nreturn {control};')(state,disable,call,refreshLive,msg,renderLive,()=>{},QwizStage);
     const pane=document.getElementById('hostActions');
-    pane.innerHTML='<button id="liveNext">Далее</button><button id="livePause">Пауза</button>';
+    pane.innerHTML='<button id="liveStart">Запустить</button><button id="liveNext">Далее</button><button id="livePause">Пауза</button><button id="liveFinish">Завершить</button>';
+    pane.querySelector('#liveStart').onclick=()=>{window.controlling=control('start');};
+    pane.querySelector('#liveFinish').onclick=()=>{window.controlling=control('finish');};
     pane.querySelector('#liveNext').onclick=()=>{window.controlling=control('next');};
     pane.querySelector('#livePause').onclick=()=>{window.controlling=control(state.room.paused?'resume':'pause');};
     window.readRole=refreshLive;
-    return refreshLive();
+    const s=await refreshLive();
+    renderLive(s);
+    return s;
    }
    return refresh();
-  },{fixture:{room:fixture.room,code:fixture.code},role,token:next,code,hostCode});
+  },{fixture:{room:fixture.room,code:fixture.code},role,token:next,code,hostCode,finaleCode});
   return {c,page,configure,initial:await configure(token)};
  }
  const [teacher,p1,p2,screen]=await Promise.all([
@@ -112,11 +127,19 @@ try{
   role('projector',null,{width:1440,height:900})
  ]);
  assert.equal(teacher.initial.host,true);
- assert.equal(teacher.initial.question.correct,1);
- assert.equal(p1.initial.question.correct,undefined);
- assert.equal(screen.initial.question.correct,undefined);
- assert.equal(screen.initial.room_id,undefined);
- assert.equal(screen.initial.answer,null);
+ for(const role of [teacher,p1,p2,screen]){
+  assert.equal(role.initial.phase,'lobby');
+  assert.equal(role.initial.question,null);
+ }
+ await teacher.page.locator('#liveStart').click();
+ await teacher.page.evaluate(()=>window.controlling);
+ const [teacherStart,p1Start,,screenStart]=await Promise.all([teacher,p1,p2,screen].map(role=>role.page.evaluate(()=>window.readRole())));
+ assert.equal(teacherStart.phase,'question');
+ assert.equal(teacherStart.question.correct,1);
+ assert.equal(p1Start.question.correct,undefined);
+ assert.equal(screenStart.question.correct,undefined);
+ assert.equal(screenStart.room_id,undefined);
+ assert.equal(screenStart.answer,null);
  await p1.page.locator('[data-answer="1"]').click();
  await p1.page.evaluate(()=>window.submitting);
  const tally=await teacher.page.evaluate(()=>window.readRole());
@@ -127,7 +150,7 @@ try{
  await p1.c.setOffline(false);
  await p1.page.reload();
  const recovered=await p1.configure(fixture.rejoined);
- assert.deepEqual(recovered.me,p1.initial.me);
+ assert.deepEqual(recovered.me,p1Start.me);
  assert.equal(recovered.has_answer,true);
  assert.equal(await p1.page.locator('[data-answer="1"]').isDisabled(),true);
  await p2.page.locator('[data-answer="1"]').click();
@@ -147,7 +170,7 @@ try{
   assert.equal(state.index,1);
   assert.equal(state.answer,null);
   if(role===p1){
-   assert.notEqual(state.question_generation,p1.initial.question_generation);
+   assert.notEqual(state.question_generation,p1Start.question_generation);
    assert.equal(state.has_answer,false);
   }
   if(role===teacher)assert.equal(state.teams[0].score,20);
@@ -183,10 +206,23 @@ try{
   assert.equal(state.answer.text,'A');
  }
  assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer'&&x.status===200).length,3);
- assert.equal(seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.status===200).length,4);
+ let confirmed=false;
+ teacher.page.once('dialog',async dialog=>{confirmed=true;await dialog.accept();});
+ await teacher.page.locator('#liveFinish').click();
+ await teacher.page.evaluate(()=>window.controlling);
+ assert.equal(confirmed,true);
+ for(const role of [teacher,p1,p2,screen]){
+  const final=await role.page.evaluate(()=>window.readRole());
+  assert.equal(final.phase,'finished');
+  assert.equal(final.question,null);
+  assert.equal(final.teams[0].score,30);
+ }
+ assert.equal(await screen.page.getByRole('heading',{name:'Вот это была игра!'}).count(),1);
+ assert.equal(await screen.page.locator('.projection-finale .finale-rank-score').first().textContent(),'30');
+ assert.equal(seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.status===200).length,6);
  assert.ok(seen.some(x=>x.anonymous&&x.method==='qwiz_party_projection_read'&&x.status===200));
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
- console.log('PUBLIC_ANSWER_BROWSER_HOST_NEXT role_clients=4 choice_handlers=3 original_host_controls=4 pause_resume=1 reconnect=1 replay=0 external_requests=0');
+ console.log('PUBLIC_ANSWER_BROWSER_LIFECYCLE role_clients=4 choice_handlers=3 original_host_controls=6 original_projector_finale=1 score=30 pause_resume=1 reconnect=1 replay=0 external_requests=0');
 }finally{
  await browser?.close();
  server.closeAllConnections();
