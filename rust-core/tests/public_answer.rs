@@ -1397,6 +1397,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(occupied.0,200);
     assert_ne!(occupied.1["room_id"],original["room_id"]);
     assert_eq!(occupied.1["reused"],false);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2::jsonb WHERE build_id=$1::text::uuid",
+      &[&build,&questions]).unwrap();
     let forced=http_post(address,Some(&builder_token),mode,&json!({"p_build":build,"p_title":null,"p_teams":1,"p_force_new":true}));
     assert_eq!(forced.0,200);
     assert_ne!(forced.1["room_id"],occupied.1["room_id"]);
@@ -1455,10 +1457,63 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(http_rpc(address,Some(&stranger),force_room,&fenced(json!({"index":0}),generation)),(200,json!({"accepted":true})));
     let count:i64=db.query_one("SELECT count(*) FROM public.org_next_answers WHERE room_id=$1::text::uuid",&[&force_room]).unwrap().get(0);
     assert_eq!(count,1);
-    // End the synthetic partial run so the focused browser fixture can reopen a fresh prepared lobby.
-    db.execute("UPDATE public.org_next_rooms SET phase='finished',ends_at=NULL WHERE id=$1::text::uuid",&[&force_room]).unwrap();
-    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,200);
     println!("PUBLIC_ANSWER_HTTP_PREPARED_INTRO confirmed=1 shared_countdown=1 private_question=1 early_denied=1 pause_resume=1 concurrent_open=1 fresh_generation=1 first_answer_accepted=1");
+    let expire=|db:&mut postgres::Client| {
+        db.execute("UPDATE public.org_next_rooms SET ends_at=clock_timestamp()-interval '1 second' WHERE id=$1::text::uuid",
+          &[&force_room]).unwrap();
+    };
+    expire(db);
+    let result1=http_post(address,None,screen,&intro_code_args).1;
+    assert_eq!(result1["phase"],"result");
+    assert_eq!(result1["answers_count"],1);
+    expire(db);
+    let question2=http_post(address,Some(&stranger),read,&intro_code_args).1;
+    assert_eq!(question2["phase"],"question");
+    assert_eq!(question2["index"],1);
+    let generation2=question2["question_generation"].as_str().unwrap();
+    assert_ne!(generation2,generation);
+    assert_eq!(http_rpc(address,Some(&stranger),force_room,&fenced(json!({"index":0}),generation)).0,409);
+    let mut answer2=fenced(json!({"index":1}),generation2);
+    answer2["expected_question_index"]=json!(1);
+    assert_eq!(http_rpc(address,Some(&stranger),force_room,&answer2).0,200);
+    assert_eq!(http_rpc(address,Some(&other),force_room,&answer2).0,200);
+    let result2=http_post(address,Some(&builder_token),read,&intro_code_args).1;
+    assert_eq!(result2["phase"],"result");
+    let next=json!({"p_room":force_room,"p_action":"next","p_revision":result2["control_revision"]});
+    assert_eq!(http_post(address,Some(&builder_token),checked,&next).1["phase"],"intermission");
+    assert_eq!(http_post(address,Some(&builder_token),checked,&next).0,409);
+    let host_stats=http_post(address,Some(&builder_token),read,&intro_code_args).1;
+    let member_stats=http_post(address,Some(&stranger),read,&intro_code_args).1;
+    let public_stats=http_post(address,None,screen,&intro_code_args).1;
+    assert_eq!(public_stats["activity"]["type"],"round_stats");
+    assert_eq!(public_stats["duration"],7);
+    assert_eq!(public_stats["round_results"]["teams"][0]["score"],30);
+    assert_eq!(public_stats["round_results"]["players"],json!([]));
+    assert_eq!(member_stats["round_results"]["players"].as_array().unwrap().len(),1);
+    assert_eq!(host_stats["round_results"]["players"].as_array().unwrap().len(),2);
+    let freeze=json!({"p_room":force_room,"p_action":"pause","p_revision":host_stats["control_revision"]});
+    assert_eq!(http_post(address,Some(&builder_token),checked,&freeze).1["paused"],true);
+    let frozen_stats=http_post(address,Some(&builder_token),read,&intro_code_args).1;
+    assert_eq!(frozen_stats["phase"],"intermission");
+    assert_eq!(frozen_stats["paused"],true);
+    let unfreeze=json!({"p_room":force_room,"p_action":"resume","p_revision":frozen_stats["control_revision"]});
+    assert_eq!(http_post(address,Some(&builder_token),checked,&unfreeze).1["paused"],false);
+    db.execute("UPDATE public.qwiz_room_activity SET entered_at=clock_timestamp()-interval '8 seconds' WHERE room_id=$1::text::uuid",
+      &[&force_room]).unwrap();
+    let final_views=std::thread::scope(|scope|{
+        let p=scope.spawn(||http_post(address,Some(&stranger),read,&intro_code_args));
+        let s=scope.spawn(||http_post(address,None,screen,&intro_code_args));
+        [p.join().unwrap(),s.join().unwrap()]
+    });
+    for reply in &final_views {
+        assert_eq!(reply.1["phase"],"finished");
+        assert_eq!(reply.1["question_stats"].as_array().unwrap().len(),2);
+        assert_eq!(reply.1["teams"][0]["score"],30);
+    }
+    assert!(matches!(http_rpc(address,Some(&stranger),force_room,&answer2).0,403|409));
+    assert_eq!(public_state(db,force_room)["raw_receipts"],3);
+    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,200);
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_FINALE expiry_reveal=1 next_index=1 stale_generation_denied=1 round_stats=1 aggregate_score=30 private_rows=1 stats_pause_resume=1 concurrent_finale=1 durable_receipts=3");
 
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         let (browser_room,_)=public_seed_owned(db,&q,host,&[],"lobby");

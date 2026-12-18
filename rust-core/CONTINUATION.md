@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared question sequence, round stats and finale
+
+Resumed 0fc036bca7ef3144a1acff75c53ed7f61c6c85d7; prepared Intro, pause and first answer passed release public-answer 155340744274. The one-round plain-choice prepared lane now runs through further questions, timed ordinary round standings and finale using the existing checked control/state reads. Deadlines transition only under the canonical room lock and do not add browser requests. Statistics remain private (host all, player self, projector aggregates); scores/receipts are preserved, stale generations cannot submit. Original projector standings and finale are exercised in focused Chromium panes.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_FINALE and PUBLIC_ANSWER_BROWSER_PREPARED_FINALE. Next: admit validated multiple ordinary round cards and advance from the first round's stats into the next card's countdown (including consistent indexes and per-round, not cumulative, stats). Full published role pages, real Realtime, remaining game modes, sustained load, hosting and rollback still gate cutover.
+
+---
+
 # Public-schema checkpoint: prepared round intro and shared countdown
 
 Resumed a6d88e38d03f49a3f600f97f016940e35d6a5dfd; original workspace prepare/reuse/force-new passed release public-answer 155335908066. Authorized host confirmation and Start now produce the five-second introductory phase for the bounded single-round prepared snapshot. Phone and projector use the original intro markup. During the countdown no question or answer key is exposed and submissions are rejected. The existing deadline state read may progress the room once under its row lock; no additional browser timer/request. Checked pause/resume and explicit host Next remain allowed with a fresh control revision; the existing opening trigger creates a question generation.

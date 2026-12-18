@@ -29,6 +29,7 @@ const phoneIntroFrom=app.indexOf('function roundIntroMarkup('),phoneIntroUntil=a
 const screenIntroFrom=presenter.indexOf('function roundIntroScene('),screenIntroUntil=presenter.indexOf('function finalShow(',screenIntroFrom);
 assert.ok(phoneIntroFrom>=0&&phoneIntroUntil>phoneIntroFrom&&screenIntroFrom>=0&&screenIntroUntil>screenIntroFrom);
 const phoneIntroCode=app.slice(phoneIntroFrom,phoneIntroUntil),screenIntroCode=presenter.slice(screenIntroFrom,screenIntroUntil);
+const preparedRoundCode=presenter.slice(rankFrom,screenIntroFrom);
 function section(a,b){const x=app.indexOf(a),y=app.indexOf(b,x);assert.ok(x>=0&&y>x);return app.slice(x,y);}
 const code=[section('function flagOptionHtml(','function gameRichResult('),
  section('function questionGeneration(','function dataState('),
@@ -569,7 +570,7 @@ try{
   await c.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
   const page=await c.newPage();page.on('pageerror',()=>errors.push(true));
   await page.goto(base+'/roles');
-  await page.evaluate(async({introScope,role,token,phoneIntroCode,screenIntroCode})=>{
+  await page.evaluate(async({introScope,role,token,phoneIntroCode,screenIntroCode,preparedRoundCode,finaleCode})=>{
    const {nativeRpc}=await import('/native-rpc.mjs');
    const client=nativeRpc({enabled:true,disposable:true,publicLobby:true,origin:location.origin,
     role,room:introScope.room,code:introScope.code,
@@ -583,11 +584,23 @@ try{
    const seconds=iso=>Math.max(0,Math.ceil((Date.parse(iso)-Date.now())/1000));
    const player=new Function('QwizStage','esc','remaining',phoneIntroCode+'\nreturn roundIntroMarkup;')(QwizStage,QwizStage.esc,seconds);
    const screen=new Function('QwizStage','$','escapeText','seconds',screenIntroCode+'\nreturn roundIntroScene;')(QwizStage,$,QwizStage.esc,seconds);
+   const results=new Function('QwizStage','$','escapeText','seconds',preparedRoundCode+'\nreturn automaticRoundStandings;')(QwizStage,$,QwizStage.esc,seconds);
+   const finale=new Function('QwizStage','$','escapeText',finaleCode+'\nreturn finalShow;')(QwizStage,$,QwizStage.esc);
    window.introRead=async()=>{
     const s=await call(role==='projector'?'qwiz_party_projection_read':'qwiz_party_state_read',{p_code:introScope.code});
     if(s.phase==='countdown'&&role==='player')$('gameContent').innerHTML=player(s);
-    if(s.phase==='countdown'&&role==='projector')screen(s);
+    if(role==='projector'){
+     if(s.phase==='countdown')screen(s);
+     if(s.activity?.type==='round_stats')results(s);
+     if(s.phase==='finished')finale(s);
+    }
     return s;
+   };
+   window.preparedAnswer=async(s,index)=>call('qwiz_submit_answer',{p_room:introScope.room,p_payload:{
+    index,expected_question_index:s.index,expected_question_generation:s.question_generation}});
+   window.preparedNext=async()=>{
+    const s=await window.introRead();
+    return call('qwiz_party_control_checked',{p_room:introScope.room,p_action:'next',p_revision:s.control_revision});
    };
    if(role==='host'){
     window.introConfirm=()=>call('qwiz_lobby_action',{p_room:introScope.room,p_action:'confirm',p_input:{}});
@@ -600,7 +613,7 @@ try{
     const req=QwizTeams.joinRequest(introScope.code,'Browser intro','Fixture group');
     await call(req.method,req.args);
    }
-  },{introScope,role,token,phoneIntroCode,screenIntroCode});
+  },{introScope,role,token,phoneIntroCode,screenIntroCode,preparedRoundCode,finaleCode});
   return page;
  }
  const introHost=await introPane('host',fixture.prepared.host,{width:1366,height:840});
@@ -627,6 +640,24 @@ try{
  assert.ok(afterIntro[1].question_generation);
  assert.equal(seen.length-stageBegin,6);
  console.log('PUBLIC_ANSWER_BROWSER_PREPARED_INTRO original_phone=1 original_projector=1 same_deadline=1 first_question=1 browser_reads=6');
+ assert.equal((await phone.evaluate(s=>window.preparedAnswer(s,0),afterIntro[1])).accepted,true);
+ assert.equal((await introHost.evaluate(()=>window.preparedNext())).phase,'question');
+ const secondPrepared=await phone.evaluate(()=>window.introRead());
+ assert.equal(secondPrepared.index,1);
+ assert.notEqual(secondPrepared.question_generation,afterIntro[1].question_generation);
+ assert.equal((await phone.evaluate(s=>window.preparedAnswer(s,1),secondPrepared)).accepted,true);
+ assert.equal((await introHost.evaluate(()=>window.preparedNext())).phase,'intermission');
+ const interim=await projector.evaluate(()=>window.introRead());
+ assert.equal(interim.round_results.teams[0].score,20);
+ assert.deepEqual(interim.round_results.players,[]);
+ assert.equal(await projector.getByRole('heading',{name:'Итоги раунда'}).count(),1);
+ assert.equal(await projector.locator('.team-matrix-score').first().textContent(),'20');
+ assert.equal((await introHost.evaluate(()=>window.preparedNext())).phase,'finished');
+ const finalPrepared=await projector.evaluate(()=>window.introRead());
+ assert.equal(finalPrepared.teams[0].score,20);
+ assert.equal(await projector.locator('.projection-finale').count(),1);
+ assert.equal(await projector.locator('.projection-finale .finale-rank-score').first().textContent(),'20');
+ console.log('PUBLIC_ANSWER_BROWSER_PREPARED_FINALE original_projector_stats=1 original_projector_final=1 answered=2 score=20');
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
  console.log('PUBLIC_ANSWER_BROWSER_LOBBY original_claim_handler=1 from_empty_room=1 pending_identity=1 claim_requests=1 original_qr=1 qr_requests=1 external_requests=0');
  console.log('PUBLIC_ANSWER_BROWSER_LIFECYCLE role_clients=4 original_join_requests=2 choice_handlers=3 original_host_controls=6 original_projector_finale=1 score=30 pause_resume=1 reconnect=1 replay=0 external_requests=0');

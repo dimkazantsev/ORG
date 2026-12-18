@@ -56,6 +56,7 @@ pub struct PublicAnswer {
     prepare_apply:Statement,
     intro_start:Statement,
     intro_open:Statement,
+    prepared_tick:Statement,
     grader: Grader,
     sessions_required: bool,
 }
@@ -126,6 +127,7 @@ impl PublicAnswer {
             prepare_apply:db.prepare("SELECT public.qwiz_fixture_prepare_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer,$5::boolean)")?,
             intro_start:db.prepare("SELECT public.qwiz_fixture_intro_start($1::text::uuid)")?,
             intro_open:db.prepare("SELECT public.qwiz_fixture_intro_open($1::text::uuid,$2::integer,$3::boolean)")?,
+            prepared_tick:db.prepare("SELECT public.qwiz_fixture_prepared_tick($1::text::uuid,$2::text,$3::integer)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -144,6 +146,12 @@ impl PublicAnswer {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             let seconds=bounded_seconds(&raw["intro_question_duration"])?;
             db.query_one(&self.intro_open,&[&room,&seconds,&false])?;
+            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+        } else if raw["prepared_due"]==true {
+            let room=raw["room_id"].as_str().ok_or(Error::Database)?;
+            let phase=raw["phase"].as_str().ok_or(Error::Database)?;
+            let index=i32::try_from(raw["index"].as_i64().ok_or(Error::Database)?).map_err(|_|Error::Database)?;
+            db.query_one(&self.prepared_tick,&[&room,&phase,&index])?;
             raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
         }
         if let Some(error)=raw["error"].as_str() {
@@ -175,6 +183,7 @@ impl PublicAnswer {
             "question_stats":raw["question_stats"]
         });
         if !raw["team_lobby"].is_null() {response["team_lobby"]=raw["team_lobby"].clone();}
+        if !raw["round_results"].is_null() {response["round_results"]=raw["round_results"].clone();}
         if projector {
             response["player_count"]=raw["player_count"].clone();
         } else {
@@ -322,7 +331,8 @@ impl PublicAnswer {
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
         let deck=ctx["questions"].as_array().ok_or(Error::Unsupported)?;
-        if deck.is_empty() || !deck.iter().all(plain_question) || ctx["issues"]!=json!([]) {return Err(Error::Unsupported);}
+        if deck.is_empty() || !deck.iter().all(|q|plain_question(q) && (q["round_index"].is_null() || q["round_index"]==0))
+            || ctx["issues"]!=json!([]) {return Err(Error::Unsupported);}
         let timeline=ctx["timeline"].as_array().ok_or(Error::Unsupported)?;
         if timeline.len()!=1 || timeline[0]["type"]!="round" || timeline[0]["first_question"]!=0 ||
             timeline[0]["settings"]!=json!({}) {return Err(Error::Unsupported);}
@@ -353,8 +363,11 @@ impl PublicAnswer {
             ("countdown","next",false) if prepared=>("intro_next","question"),
             ("countdown","pause"|"resume",_) if prepared=>(requested,current),
             ("question","next"|"reveal",false)=>("reveal","result"),
-            ("result","next",false) if !prepared && plain_question(&ctx["successor"])=>("next","question"),
+            ("result","next",false) if plain_question(&ctx["successor"])=>("next","question"),
+            ("result","next",false) if prepared && ctx["successor"].is_null()=>("next","intermission"),
             ("result","next",false) if !prepared && ctx["successor"].is_null()=>("next","finished"),
+            ("intermission","next",false) if prepared && ctx["round_stats"]==true=>("next","finished"),
+            ("intermission","pause"|"resume",_) if prepared && ctx["round_stats"]==true=>(requested,current),
             ("question"|"result","finish",false) if !prepared=>("finish","finished"),
             ("question"|"result","pause"|"resume",_)=>(requested,current),
             _=>return Err(Error::Unsupported),
