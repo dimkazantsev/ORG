@@ -657,6 +657,69 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     report_answer_profile("rust4",&rust_profile.drain(),480);
     report_answer_profile("rust2",&rust_two_profile.drain(),480);
     report_answer_profile("sql4",&sql_profile.drain(),480);
+    // Repeat with two rooms sharing the same worker queue. Adding a second
+    // room must not starve it when the first consumes its write lock.
+    let mut rooms = Vec::new();
+    for _ in 0..3 {
+        let mut per_pool = Vec::new();
+        for group in 0..2 {
+            let from=group*40;
+            let (r,_)=public_seed(db,&q,&roster[from..from+40]);
+            db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$2::jsonb,$2::jsonb)
+                 WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)", &[&r,&q]).unwrap();
+            for linked in 0..10 {
+                db.execute("INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id)
+                    SELECT room_id,id,$3::text::uuid FROM public.org_next_players
+                    WHERE room_id=$1::text::uuid AND user_id=$2::text::uuid",
+                    &[&r,&users[from+linked],&users[80+group*10+linked]]).unwrap();
+            }
+            per_pool.push(r);
+        }
+        rooms.push(per_pool);
+    }
+    let tokens_per_room=(0..2).map(|group|tokens[group*40..group*40+40].iter()
+        .chain(&tokens[80+group*10..90+group*10]).cloned().collect::<Vec<_>>()).collect::<Vec<_>>();
+    let mut room_times=[[Vec::new(),Vec::new()],[Vec::new(),Vec::new()],[Vec::new(),Vec::new()]];
+    for (offset, order) in [[0,1,2],[1,2,0],[2,0,1]].into_iter().enumerate() {
+        let question=offset as i32;
+        for engine in order {
+            let mut payloads = Vec::new();
+            for room in &rooms[engine] {
+                let generation: String = db.query_one("UPDATE public.org_next_rooms SET phase='question',question_index=$2,
+                    ends_at=clock_timestamp()+interval '60 seconds',qwiz_question_generation=gen_random_uuid()
+                    WHERE id=$1::text::uuid RETURNING qwiz_question_generation::text", &[&room,&question]).unwrap().get(0);
+                let mut payload=fenced(json!({"index":1}),&generation);
+                payload["expected_question_index"]=json!(question);
+                payloads.push(payload);
+            }
+            let batches=(0..2).map(|g|(rooms[engine][g].as_str(),&payloads[g],tokens_per_room[g].as_slice())).collect::<Vec<_>>();
+            let replies = http_answer_batches(engines[engine],&batches);
+            for (group, (times,accepted,already)) in replies.into_iter().enumerate() {
+                assert_eq!((times.len(),accepted,already),(50,40,10));
+                room_times[engine][group].extend(times);
+            }
+        }
+        for group in 0..2 {
+            let baseline=public_state(db,&rooms[2][group]);
+            assert_eq!(baseline["raw_receipts"],(question+1)*40);
+            assert_eq!(baseline["score"],(question+1)*400);
+            for pair in rooms.iter().take(2) {
+                assert_eq!(public_state(db,&pair[group]),baseline,"shared-pool room {group} question {question}");
+            }
+        }
+    }
+    for (label, times) in labels.into_iter().zip(&mut room_times) {
+        times[0].sort_unstable();
+        times[1].sort_unstable();
+        let mut merged=times[0].iter().chain(&times[1]).copied().collect::<Vec<_>>();
+        merged.sort_unstable();
+        assert_eq!(merged.len(),300);
+        println!("PUBLIC_ANSWER_HTTP_TWO_ROOMS engine={label} requests=300 exact_states=6 p50_us={} p95_us={} room_a_p95_us={} room_b_p95_us={}",
+            merged[149],merged[284],times[0][142],times[1][142]);
+    }
+    report_answer_profile("rust4-two-rooms",&rust_profile.drain(),240);
+    report_answer_profile("rust2-two-rooms",&rust_two_profile.drain(),240);
+    report_answer_profile("sql4-two-rooms",&sql_profile.drain(),240);
     let _ = rust_two_stop.send(());
     rust_two_thread.join().unwrap();
     let _ = oracle_stop.send(());
@@ -665,38 +728,46 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     service.join().unwrap();
 }
 
-fn http_answer_burst(address: std::net::SocketAddr, room: &str, sent: &Value, tokens: &[String]) -> (Vec<u128>,usize,usize) {
+type BurstResult=(Vec<u128>,usize,usize);
+
+fn http_answer_burst(address: std::net::SocketAddr, room: &str, sent: &Value, tokens: &[String]) -> BurstResult {
+    let (elapsed,accepted,already)=http_answer_batches(address,&[(room,sent,tokens)]).pop().unwrap();
+    assert_eq!((accepted,already,elapsed.len()),(80,20,100));
+    (elapsed,accepted,already)
+}
+
+fn http_answer_batches(address: std::net::SocketAddr, batches: &[(&str,&Value,&[String])]) -> Vec<BurstResult> {
     use std::{sync::Barrier, thread, time::Instant};
-    let barrier = Barrier::new(tokens.len()+1);
+    let barrier = Barrier::new(batches.iter().map(|(_,_,tokens)|tokens.len()).sum::<usize>()+1);
     let launch = std::sync::OnceLock::<Instant>::new();
-    let mut elapsed = Vec::new();
-    let mut accepted = 0;
-    let mut already = 0;
+    let mut groups=vec![(Vec::new(),0usize,0usize);batches.len()];
     thread::scope(|scope| {
-        let jobs = tokens.iter().map(|token| {
-            let (barrier,launch) = (&barrier,&launch);
-            scope.spawn(move || {
-                barrier.wait();
-                let reply = http_rpc(address,Some(token),room,sent);
-                (reply,launch.get().unwrap().elapsed().as_micros())
-            })
-        }).collect::<Vec<_>>();
+        let mut jobs=Vec::new();
+        for (group,&(room,sent,tokens)) in batches.iter().enumerate() {
+            for token in tokens {
+                let (barrier,launch)=(&barrier,&launch);
+                jobs.push((group,scope.spawn(move || {
+                    barrier.wait();
+                    let reply=http_rpc(address,Some(token),room,sent);
+                    (reply,launch.get().unwrap().elapsed().as_micros())
+                })));
+            }
+        }
         launch.set(Instant::now()).unwrap();
         barrier.wait();
-        for job in jobs {
-            let ((status, body), time) = job.join().unwrap();
+        for (group,job) in jobs {
+            let ((status, body), time)=job.join().unwrap();
+            let (times,accepted,already)=&mut groups[group];
             match status {
-                200 => { assert_eq!(body,json!({"accepted":true})); accepted+=1; }
-                409 if matches!(body["error"].as_str(),Some("answer_already_accepted"|"round_closed")) => already+=1,
+                200 => { assert_eq!(body,json!({"accepted":true})); *accepted+=1; }
+                409 if matches!(body["error"].as_str(),Some("answer_already_accepted"|"round_closed")) => *already+=1,
                 _ => panic!("unexpected public HTTP response: {status} {body}"),
             }
-            elapsed.push(time);
+            times.push(time);
         }
     });
-    elapsed.sort_unstable();
-    assert_eq!((accepted,already,elapsed.len()),(80,20,100));
-
-    (elapsed,accepted,already)
+    for (elapsed,_,_) in &mut groups { elapsed.sort_unstable(); }
+    groups
 }
 
 fn report_answer_profile(engine: &str, samples: &[AnswerSample], expected: usize) {

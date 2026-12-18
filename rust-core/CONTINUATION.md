@@ -1,3 +1,13 @@
+# Public answer checkpoint: release-mode two-room validation
+
+Exact ea538541c8c813763528ad3e48697a28b66b3d55 public-answer job 155227779071 passed six paired questions. Per path 600 HTTP calls, six exact durable states. Same-run debug p95: Rust 4 workers 965807 us, Rust 2 workers 608962 us, SQL 4 workers 354051 us; p50 roughly 178 ms for both Rust pools. Runner stalls affected tails; fewer workers lower measured PostgreSQL lock wait but single-room debug result is not grounds to change the default.
+
+Run the fixture with release code and add simultaneous two-room waves (40 primary, 10 linked per room; 100 total, 3 paired questions) to expose starvation across rooms. Both Rust worker counts and legacy SQL run in balanced order with the same decoder, test DB, and workload. Report both aggregate and per-room p95 as well as accepted queue stage metrics; all states must match. No default pool change, frontend, actual user data, deployed database or public game changes.
+
+Resume exact new-head PUBLIC_ANSWER_HTTP_POOL, PUBLIC_ANSWER_HTTP_TWO_ROOMS and PUBLIC_ANSWER_HTTP_PROFILE. If load improvements are limited to one-room workload, preserve the current general setting until mixed-role hosted tests. Need a verified closed native runtime host, whole game coverage, rollback and health gate before switch.
+
+---
+
 # Public answer checkpoint: fewer database workers under single-room contention
 
 Profiling commit 3f5d359412736e31103cbdfe2c225667c2317b23 passed public-answer job 155226314222. Identical state after each of four paired questions, per-engine HTTP p95 Rust 172804 us and SQL 149495 us. Among 320 accepted Rust requests, stage p95: app queue 115309 us, worker execution 9604 us, actual PostgreSQL room-lock wait 6418 us (inside context 7357 us), grading 29 us, persistence 1422 us. Stage percentiles are not additive. This isolates queue and contention rather than expensive Rust grading.
