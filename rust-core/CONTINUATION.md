@@ -1,3 +1,9 @@
+# Exact CI corrective checkpoint
+
+Follow-up ed511d13c6a46be6776310c3dcc2cec91db79366 push QA 50306270159: contract succeeded (including 9 browser cases), disposable-http failed to compile public_answer test, E0282 OnceLock type inference, before PostgreSQL execution. Explicit Instant type added. Public schema gate moved to an independent loopback PostgreSQL CI job with no browser install or repeated synthetic fixture initialization, while the existing disposable-http gate stays intact. The follow-up trigger/batch results are still unverified. Resume public-answer job logs, then the remaining work below.
+
+---
+
 # Follow-up / production answer trigger parity and mixed signed batch
 
 Verified predecessor 47b3c9b4dcec0772c0dd8ab4ea985019005895b2 push QA 50305255745. Both jobs succeeded. Disposable-http 155169274626: 47 existing TCP/PG tests, 1 public adapter comparison (21 kinds, linked duplicate, score overflow rollback and final reveal), 1 standalone clock. Existing synthetic 600-request gate happened to measure P95 73186 us, max 79263 us, 419 answers and 3800 score. This is not a comparable production-adapter speedup. Contract job 155169275370 succeeded.

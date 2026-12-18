@@ -240,7 +240,7 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
         let v=JwtVerifier::new(ISS,&jwks).unwrap();
         workers.push((connection,a,v));
     }
-    let started=std::sync::OnceLock::new();
+    let started=std::sync::OnceLock::<std::time::Instant>::new();
     std::thread::scope(|scope|{
         for (mut connection,a,v) in workers {
             let tx=done.clone();let recv=&recv;let barrier=&barrier;

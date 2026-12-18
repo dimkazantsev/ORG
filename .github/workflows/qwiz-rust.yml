@@ -91,9 +91,33 @@ jobs:
           echo "QWIZ_PLAYWRIGHT_MODULE=$RUNNER_TEMP/qwiz-browser/node_modules/playwright" >> "$GITHUB_ENV"
           echo "QWIZ_WS_MODULE=$RUNNER_TEMP/qwiz-browser/node_modules/ws" >> "$GITHUB_ENV"
       - name: Run real TCP and PostgreSQL contracts
-        run: cargo +stable test --locked --features http-stand --manifest-path rust-core/Cargo.toml --test geography_http_stand --test public_answer -- --include-ignored --nocapture --test-threads=1
+        run: cargo +stable test --locked --features http-stand --manifest-path rust-core/Cargo.toml --test geography_http_stand -- --include-ignored --nocapture --test-threads=1
       - name: Verify standalone ordinary clock
         run: cargo +stable test --locked --features pg-stand --manifest-path rust-core/Cargo.toml --test ordinary_clock -- --ignored --nocapture --test-threads=1
       - name: Remove disposable database
         if: always()
         run: docker rm -f qwiz-rust-fixture || true
+
+  public-answer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      QWIZ_GEO_STAND_URL: postgresql://postgres:stand-test-only@127.0.0.1:55432/qwiz_geo_stand
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start isolated public-answer PostgreSQL
+        run: |
+          set -euo pipefail
+          docker run -d --name qwiz-public-fixture --network host \
+            -e POSTGRES_DB=qwiz_geo_stand -e POSTGRES_PASSWORD=stand-test-only \
+            postgres:17 -c listen_addresses=127.0.0.1 -c port=55432
+          for i in $(seq 1 60); do
+            if docker exec qwiz-public-fixture pg_isready -h 127.0.0.1 -p 55432 -U postgres -d qwiz_geo_stand; then break; fi
+            sleep 1
+          done
+          docker exec qwiz-public-fixture pg_isready -h 127.0.0.1 -p 55432 -U postgres -d qwiz_geo_stand
+      - name: Public schema answer gate without browser dependencies
+        run: cargo +stable test --locked --features http-stand --manifest-path rust-core/Cargo.toml --test public_answer -- --ignored --nocapture --test-threads=1
+      - name: Remove disposable database
+        if: always()
+        run: docker rm -f qwiz-public-fixture || true
