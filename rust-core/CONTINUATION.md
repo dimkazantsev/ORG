@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared ordering card
+
+Resumed a1471b9afc3945a7d00cf424020c399b688735b4; release public-answer 155388642153 verified exact number cards. The existing `order` card now uses the established ordered grader and unchanged selector controls on the original pages. Player and projector receive the supplied option order but not the key; reveal displays the canonical sequence joined by arrows. Invalid key shape is rejected before preparation, an incomplete response has no receipt, and the two completed permutations are scored individually. The full-page fixture runs five supported ordinary cards and sends one existing RPC for ordering; no frontend changes or new gameplay requests.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_ORDER, PUBLIC_ANSWER_BROWSER_ORDER, five-round full-page acceptance and retained load/replay markers on exact-head CI. Next existing unsupported ordinary format: matching, preserving the original pair selectors and display. Flag assembly is separate. Production site unchanged.
+
+---
+
 # Public-schema checkpoint: prepared numeric answer with exact tolerance
 
 Resumed 152fe7b7a1a8ca9738f7d09d6a3efe9680be6a10; release public-answer 155379184411 passed text cards. Prepared number cards now use the existing exact numeric grader (native fixed point, exact SQL NUMERIC fallback only when needed), preserve submitted comma/dot text, and expose only the canonical display value upon reveal. HTTP checks malformed input without a receipt, both inclusive tolerance edges, and a long exact decimal just outside the edge. Original full-page acceptance now runs four rounds (single, multi, text, number); no browser requests or frontend changes introduced.

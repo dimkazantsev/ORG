@@ -1726,6 +1726,63 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       &[&build,&ordered_questions]).unwrap();
     println!("PUBLIC_ANSWER_HTTP_PREPARED_NUMBER invalid_key_denied=1 no_early_key=1 malformed_no_receipt=1 upper_and_lower_inclusive=1 exact_outside_zero=1 canonical_revealed=1 durable_score=20");
 
+    let ordering_card=json!({"kind":"order","prompt":"Расставьте события по порядку","options":["Третье","Первое","Второе"],
+      "solution":{"order":["Первое","Второе","Третье"]}});
+    let broken_order=json!([{"kind":"order","options":["Первое","Второе"],"solution":{"order":["Первое"]}}]);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&broken_order]).unwrap();
+    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,409);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([ordering_card])]).unwrap();
+    let n=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(n.0,200);
+    let room_order=n.1["room_id"].as_str().unwrap();
+    let code_order=json!({"p_code":n.1["code"]});
+    let join_order=json!({"p_code":n.1["code"],"p_name":"Ordering participant"});
+    for token in [&stranger,&other]{
+        assert_eq!(http_post(address,Some(token),join,&join_order).0,200);
+    }
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+      &json!({"p_room":room_order,"p_action":"confirm","p_input":{}})).0,200);
+    let control_order=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&code_order).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":room_order,"p_action":action,
+          "p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(control_order("start")["phase"],"countdown");
+    assert_eq!(control_order("next")["phase"],"question");
+    let player_o=http_post(address,Some(&stranger),read,&code_order).1;
+    let projector_o=http_post(address,None,screen,&code_order).1;
+    for audience in [&player_o,&projector_o]{
+        assert_eq!(audience["question"]["kind"],"order");
+        assert_eq!(audience["question"]["options"],json!(["Третье","Первое","Второе"]));
+        assert!(audience["question"].get("solution").is_none());
+        assert!(audience["answer"].is_null());
+    }
+    let gen_o=player_o["question_generation"].as_str().unwrap();
+    let invalid=fenced(json!({"items":["Первое","Второе"]}),gen_o);
+    assert_eq!(http_rpc(address,Some(&stranger),room_order,&invalid).0,400);
+    let reversed=fenced(json!({"items":["Третье","Второе","Первое"]}),gen_o);
+    let correct=fenced(json!({"items":["Первое","Второе","Третье"]}),gen_o);
+    assert_eq!(http_rpc(address,Some(&stranger),room_order,&reversed).0,200);
+    assert_eq!(http_rpc(address,Some(&other),room_order,&correct).0,200);
+    let reveal_o=http_post(address,None,screen,&code_order).1;
+    assert_eq!(reveal_o["phase"],"result");
+    assert_eq!(reveal_o["answer"]["text"],"Первое → Второе → Третье");
+    assert!(reveal_o["question"].get("solution").is_none());
+    assert!(reveal_o["answer"]["indices"]==json!([]));
+    assert_eq!(control_order("next")["phase"],"intermission");
+    assert_eq!(control_order("next")["phase"],"finished");
+    let saved_order=public_state(db,room_order);
+    assert_eq!(saved_order["score"],10);
+    assert_eq!(saved_order["raw_receipts"],2);
+    let receipts=saved_order["receipts"].as_array().unwrap();
+    assert!(receipts.iter().any(|r|r[1]==false && r[2]==0 && r[3]["items"]==reversed["items"]));
+    assert!(receipts.iter().any(|r|r[1]==true && r[2]==10 && r[3]["items"]==correct["items"]));
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_ORDER invalid_key_denied=1 no_early_key=1 original_options=1 incomplete_no_receipt=1 reverse_zero=1 canonical_revealed=1 durable_score=10");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -1771,17 +1828,20 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(state["phase"],"finished");
         assert_eq!(state["phase_events"],7);
 
-        // Original full pages: retain both choice modes and text, then add number.
+        // Original full pages: retain both choice modes, text and number, then add order.
         let mut second_browser=multiple_choice.clone();
         second_browser["round_index"]=json!(1);
         let mut third_browser=text_card.clone();
         third_browser["round_index"]=json!(2);
         let mut fourth_browser=numeric_card.clone();
         fourth_browser["round_index"]=json!(3);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser]);
+        let mut fifth_browser=ordering_card.clone();
+        fifth_browser["round_index"]=json!(4);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":4,"settings":{},"title":"Order"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -1806,8 +1866,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],4);
-        assert_eq!(full_state["score"],40);
+        assert_eq!(full_state["raw_receipts"],5);
+        assert_eq!(full_state["score"],50);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

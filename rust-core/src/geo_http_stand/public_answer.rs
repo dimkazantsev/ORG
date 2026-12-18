@@ -120,11 +120,17 @@ fn numeric_value(value:&Value)->Option<std::borrow::Cow<'_,str>> {
 }
 fn supported_question(q:&Value)->bool {
     let kind=q["kind"].as_str().unwrap_or("");
-    if !matches!(kind,"text"|"number") {return choice_indices(q).is_some();}
+    if !matches!(kind,"text"|"number"|"order") {return choice_indices(q).is_some();}
     if ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()) {
         return false;
     }
     let solution=&q["solution"];
+    if kind=="order" {
+        let (Some(options),Some(order))=(q["options"].as_array(),solution["order"].as_array()) else{return false;};
+        let valid=|v:&Value|v.as_str().is_some_and(|s|!s.trim().is_empty());
+        return !options.is_empty() && options.len()==order.len() &&
+            options.iter().all(valid) && order.iter().all(valid);
+    }
     if kind=="number" {
         use crate::round::{Decimal,GradeError};
         let valid=|v:&Value|numeric_value(v).is_some_and(|n|
@@ -229,7 +235,12 @@ impl PublicAnswer {
         };
         let answer=if phase=="result" {
             let explanation=source["explanation"].as_str().unwrap_or("");
-            if matches!(source["kind"].as_str(),Some("text"|"number")) {
+            if source["kind"]=="order" {
+                let order=source["solution"]["order"].as_array().ok_or(Error::Unsupported)?;
+                let label=order.iter().map(Value::as_str).collect::<Option<Vec<_>>>()
+                    .ok_or(Error::Unsupported)?.join(" → ");
+                json!({"indices":[],"text":label,"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
+            }else if matches!(source["kind"].as_str(),Some("text"|"number")) {
                 let canonical=numeric_value(&source["solution"]["answer"]).ok_or(Error::Unsupported)?;
                 json!({"indices":[],"text":canonical.as_ref(),"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
             }else{

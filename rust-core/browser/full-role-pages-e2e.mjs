@@ -173,7 +173,7 @@ try{
  await wait(()=>control('start')===1,'host Start did not reach Rust');
  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
- for(let round=0;round<4;round++){
+ for(let round=0;round<5;round++){
   if(round===0){
    const choice=phone.locator('#gameContent [data-answer="1"]');
    await choice.waitFor({state:'visible',timeout:12000});
@@ -186,6 +186,15 @@ try{
    await first.check();
    assert.equal(submissions().length,1,'checking boxes must not submit');
    await phone.locator('#gameContent [data-submit-rich]').click();
+  }else if(round===4){
+   const positions=phone.locator('#gameContent select.rich-order');
+   await positions.first().waitFor({state:'visible',timeout:12000});
+   assert.equal(await positions.count(),3);
+   await positions.nth(0).selectOption({label:'Первое'});
+   await positions.nth(1).selectOption({label:'Второе'});
+   await positions.nth(2).selectOption({label:'Третье'});
+   assert.equal(submissions().length,round,'selecting positions must not submit');
+   await phone.getByRole('button',{name:'Отправить порядок →'}).click();
   }else{
    const input=phone.locator('#richTextAnswer');
    await input.waitFor({state:'visible',timeout:12000});
@@ -227,15 +236,16 @@ try{
  }
  await phase(host,'finished');
  await visible(screen,'.projection-finale');
- assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'40');
- assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3]);
+ assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'50');
+ assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3,4]);
  assert.deepEqual(submissions()[1].args.p_payload.indices,[0,2]);
  assert.equal(submissions()[1].args.p_payload.index,undefined);
  assert.equal(submissions()[2].args.p_payload.text,'РОССИЙСКАЯ   ФЕДЕРАЦИЯ');
  assert.equal(submissions()[3].args.p_payload.text,'1,30');
+ assert.deepEqual(submissions()[4].args.p_payload.items,['Первое','Второе','Третье']);
  assert.notEqual(submissions()[0].args.p_payload.expected_question_generation,submissions()[1].args.p_payload.expected_question_generation);
  assert.equal(seen.filter(x=>x.method==='org_next_join').length,1);
- assert.equal(control('next'),8);
+ assert.equal(control('next'),10);
  assert.ok(seen.some(x=>x.method==='qwiz_party_projection_read'&&x.authorized===false));
  assert.ok((await phone.evaluate(()=>document.documentElement.scrollWidth))<=392);
  assert.deepEqual(errors,[]);
@@ -248,7 +258,8 @@ try{
  console.log('PUBLIC_ANSWER_BROWSER_MULTI original_checkboxes=2 one_post=1 round_score=10');
  console.log('PUBLIC_ANSWER_BROWSER_TEXT original_input=1 one_post=1 normalized_alias=1 round_score=10');
  console.log('PUBLIC_ANSWER_BROWSER_NUMBER original_input=1 decimal_comma=1 one_post=1 round_score=10');
- console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=4 distinct_generations=1 score_each=10 final_score=40 answers=4 host_next=8 external_requests=0');
+ console.log('PUBLIC_ANSWER_BROWSER_ORDER original_selects=3 one_post=1 round_score=10');
+ console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=5 distinct_generations=1 score_each=10 final_score=50 answers=5 host_next=10 external_requests=0');
 }catch(error){
  const ui={};
  for(const [role,page] of Object.entries(rolePages||{})){
