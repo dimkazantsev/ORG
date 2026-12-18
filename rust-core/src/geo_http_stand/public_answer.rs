@@ -57,6 +57,8 @@ pub struct PublicAnswer {
     intro_start:Statement,
     intro_open:Statement,
     prepared_tick:Statement,
+    event_page:Statement,
+    event_ticket:Statement,
     grader: Grader,
     sessions_required: bool,
 }
@@ -128,6 +130,8 @@ impl PublicAnswer {
             intro_start:db.prepare("SELECT public.qwiz_fixture_intro_start($1::text::uuid)")?,
             intro_open:db.prepare("SELECT public.qwiz_fixture_intro_open($1::text::uuid,$2::integer,$3::boolean)")?,
             prepared_tick:db.prepare("SELECT public.qwiz_fixture_prepared_tick($1::text::uuid,$2::text,$3::integer)")?,
+            event_page:db.prepare("SELECT public.qwiz_fixture_event_page($1::text::uuid,$2::bigint,$3::text::uuid,$4::text::uuid,$5::bigint,$6::bytea)")?,
+            event_ticket:db.prepare("SELECT public.qwiz_fixture_event_ticket($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -361,6 +365,19 @@ impl PublicAnswer {
         let reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new])?.get(0);
         tx.commit()?;
         Ok(reply)
+    }
+    pub(super) fn events(&self,db:&mut Client,room:&str,after:i64,who:Option<&Verified>,ticket:Option<&[u8;32]>)->Result<Value,Error> {
+        let subject=who.map(|w|w.sub.as_str());
+        let session=who.map(|w|w.session_id.as_str());
+        let expiry=who.map(|w|i64::try_from(w.exp).map_err(|_|Error::Session)).transpose()?;
+        let ticket=ticket.map(|t|t.as_slice());
+        let value:Option<Value>=db.query_one(&self.event_page,&[&room,&after,&subject,&session,&expiry,&ticket])?.get(0);
+        value.ok_or(Error::Denied)
+    }
+    pub(super) fn projector_ticket(&self,db:&mut Client,room:&str,who:&Verified)->Result<Value,Error> {
+        let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
+        let value:Option<Value>=db.query_one(&self.event_ticket,&[&room,&who.sub,&who.session_id,&expiry])?.get(0);
+        value.ok_or(Error::Denied)
     }
     pub(super) fn host_control(&self, db:&mut Client, who:&Verified, room:&str,
         revision:&str, requested:&str)->Result<Value,Error> {

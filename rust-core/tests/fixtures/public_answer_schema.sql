@@ -2010,4 +2010,92 @@ REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_join_context(text,uuid,uuid,bigin
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_join_context(text,uuid,uuid,bigint,uuid,uuid),
  public.qwiz_fixture_join_save(uuid,uuid,uuid,uuid,text,text,int) TO qwiz_fixture_answer_runtime;
 
+-- Opt-in room journal for the disposable public-schema Realtime tests.
+CREATE TABLE public.qwiz_fixture_event_rooms (room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id));
+CREATE TABLE public.qwiz_fixture_events (
+ room_id uuid REFERENCES public.qwiz_fixture_event_rooms(room_id),
+ seq bigint NOT NULL, transaction_id text NOT NULL,
+ PRIMARY KEY(room_id,seq), UNIQUE(room_id,transaction_id)
+);
+CREATE TABLE public.qwiz_fixture_event_tickets (
+ room_id uuid REFERENCES public.qwiz_fixture_event_rooms(room_id),
+ digest bytea PRIMARY KEY, expires_at timestamptz NOT NULL
+);
+CREATE FUNCTION public.qwiz_fixture_log_event()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $log_event$
+DECLARE rid uuid; tx text; n bigint;
+BEGIN
+ rid:=((CASE WHEN TG_OP='DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END)->>TG_ARGV[0])::uuid;
+ IF NOT EXISTS(SELECT FROM public.qwiz_fixture_event_rooms e WHERE e.room_id=rid) THEN RETURN NULL;END IF;
+ -- One invalidation per committed room mutation, even when confirmation
+ -- updates many players. The gated room row is the canonical writer lock.
+ PERFORM r.id FROM public.org_next_rooms r WHERE r.id=rid FOR UPDATE;
+ tx:=pg_current_xact_id()::text;
+ IF EXISTS(SELECT FROM public.qwiz_fixture_events e WHERE e.room_id=rid AND e.transaction_id=tx) THEN RETURN NULL;END IF;
+ SELECT coalesce(max(e.seq),0)+1 INTO n FROM public.qwiz_fixture_events e WHERE e.room_id=rid;
+ INSERT INTO public.qwiz_fixture_events VALUES(rid,n,tx);
+ DELETE FROM public.qwiz_fixture_events e WHERE e.room_id=rid AND e.seq<=n-256;
+ PERFORM pg_notify('qwiz_room_events_v1',rid::text);
+ RETURN NULL;
+END
+$log_event$;
+CREATE TRIGGER qwiz_fixture_event_phase AFTER UPDATE OF phase,question_index,ends_at ON public.org_next_rooms
+ FOR EACH ROW WHEN ((OLD.phase,OLD.question_index,OLD.ends_at) IS DISTINCT FROM (NEW.phase,NEW.question_index,NEW.ends_at))
+ EXECUTE FUNCTION public.qwiz_fixture_log_event('id');
+CREATE TRIGGER qwiz_fixture_event_team AFTER INSERT OR UPDATE OF team_id ON public.org_next_players
+ FOR EACH ROW EXECUTE FUNCTION public.qwiz_fixture_log_event('room_id');
+CREATE TRIGGER qwiz_fixture_event_lobby AFTER UPDATE OF confirmed_at,election_enabled,captain_started_at ON public.qwiz_lobby_config
+ FOR EACH ROW EXECUTE FUNCTION public.qwiz_fixture_log_event('room_id');
+CREATE TRIGGER qwiz_fixture_event_pause AFTER INSERT OR DELETE ON public.qwiz_room_pauses
+ FOR EACH ROW EXECUTE FUNCTION public.qwiz_fixture_log_event('room_id');
+
+CREATE FUNCTION public.qwiz_fixture_event_ticket(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $issue_ticket$
+DECLARE at timestamptz:=clock_timestamp(); expiry timestamptz; t text;
+BEGIN
+ IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
+   OR NOT EXISTS(SELECT FROM public.qwiz_fixture_event_rooms e JOIN public.org_next_rooms r ON r.id=e.room_id
+       JOIN public.qwiz_fixture_host_acl h ON h.user_id=r.owner_id WHERE r.id=p_room AND r.owner_id=p_sub)
+ THEN RETURN NULL;END IF;
+ expiry:=least(at+interval '5 minutes',to_timestamp(p_exp::double precision));
+ t:=replace(gen_random_uuid()::text||gen_random_uuid()::text,'-','');
+ DELETE FROM public.qwiz_fixture_event_tickets x WHERE x.room_id=p_room AND x.expires_at<=at;
+ INSERT INTO public.qwiz_fixture_event_tickets VALUES(p_room,sha256(decode(t,'hex')),expiry);
+ RETURN jsonb_build_object('room',p_room,'ticket',t,'expires_at',floor(extract(epoch FROM expiry))::bigint);
+END
+$issue_ticket$;
+CREATE FUNCTION public.qwiz_fixture_event_page(p_room uuid,p_after bigint,p_sub uuid,p_sid uuid,p_exp bigint,p_ticket bytea)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $event_page$
+DECLARE at timestamptz:=clock_timestamp(); result jsonb;
+BEGIN
+ IF p_after<0 OR NOT EXISTS(SELECT FROM public.qwiz_fixture_event_rooms e WHERE e.room_id=p_room) THEN RETURN NULL;END IF;
+ IF p_ticket IS NOT NULL THEN
+  IF octet_length(p_ticket)<>32 OR NOT EXISTS(SELECT FROM public.qwiz_fixture_event_tickets t
+     WHERE t.room_id=p_room AND t.digest=sha256(p_ticket) AND t.expires_at>at) THEN RETURN NULL;END IF;
+ ELSIF p_sid IS NULL OR p_sub IS NULL OR p_exp IS NULL OR at>=to_timestamp(p_exp::double precision)
+    OR NOT EXISTS(SELECT FROM auth.sessions s WHERE s.id=p_sid AND s.user_id=p_sub AND (s.not_after IS NULL OR s.not_after>at))
+    OR NOT (EXISTS(SELECT FROM public.org_next_rooms r JOIN public.qwiz_fixture_host_acl h ON h.user_id=r.owner_id
+                   WHERE r.id=p_room AND r.owner_id=p_sub)
+        OR EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=p_room AND p.user_id=p_sub)
+        OR EXISTS(SELECT FROM public.qwiz_player_device_access a JOIN public.org_next_players p
+             ON p.room_id=a.room_id AND p.id=a.player_id WHERE a.room_id=p_room AND a.user_id=p_sub))
+ THEN RETURN NULL;END IF;
+ WITH b AS MATERIALIZED(SELECT coalesce(min(e.seq),1) lo,coalesce(max(e.seq),0) hi
+   FROM public.qwiz_fixture_events e WHERE e.room_id=p_room),
+ page AS (SELECT seq FROM public.qwiz_fixture_events e,b WHERE e.room_id=p_room
+   AND p_after BETWEEN b.lo-1 AND b.hi AND e.seq>p_after ORDER BY e.seq LIMIT 32),
+ data AS (SELECT coalesce(max(seq),p_after) last,
+    coalesce(jsonb_agg(jsonb_build_object('seq',seq,'kind','state_changed','source','ordinary') ORDER BY seq),'[]') events FROM page)
+ SELECT jsonb_build_object('room',p_room,'head',hi,
+   'next',CASE WHEN p_after NOT BETWEEN lo-1 AND hi THEN hi ELSE last END,
+   'more',p_after BETWEEN lo-1 AND hi AND last<hi,'reset',p_after NOT BETWEEN lo-1 AND hi,'events',data.events)
+ INTO result FROM b,data;
+ RETURN result;
+END
+$event_page$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_log_event(),public.qwiz_fixture_event_ticket(uuid,uuid,uuid,bigint),
+ public.qwiz_fixture_event_page(uuid,bigint,uuid,uuid,bigint,bytea) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_event_ticket(uuid,uuid,uuid,bigint),
+ public.qwiz_fixture_event_page(uuid,bigint,uuid,uuid,bigint,bytea) TO qwiz_fixture_answer_runtime;
+
 COMMIT;

@@ -1,3 +1,11 @@
+# Public-schema checkpoint: real WebSocket invalidation and dropped-player replay
+
+Resumed ce0ebc74cd47601953acfc2b2e216d339020e7b1; full original pages passed 155357575851 with synthetic wake delivery. The disposable public-schema listener now has an opt-in room journal via committed PostgreSQL NOTIFY and the existing Rust WebSocket transport, with a separate bounded read queue. Each cursor read requires a verified live member/host session or a short-lived room-bound projector ticket. Messages contain only state_changed sequence numbers, not answer data or player records. Original role pages use the existing native socket path and HTTP snapshots. During a real disconnect the leading player resumes its last cursor and receives missed changes without resending the first answer. No shipped layout, live database or production routing changes.
+
+Require PUBLIC_ANSWER_HTTP_REALTIME_TICKET and PUBLIC_ANSWER_REALTIME_PAGES with the original two-round full-page result. Real user login, host-to-popup ticket handoff and hosting are not tested by this fixture. Next: run native Realtime under sustained multi-role load and add the next non-ordinary cards against this acceptance suite. Public release still requires remaining game modes, hosting and rollback.
+
+---
+
 # Public-schema checkpoint: two rounds on the untouched role pages
 
 Resumed c4e586b4491202bef540ceeb0c0f93ffdf40d7c3; release public-answer 155350477152 proved two rounds over HTTP and a single round through focused renderers. Extend acceptance to original next/workspace.html, next/index.html and next/presenter.html with all local assets. Synthetic identities and lightweight Supabase SDK shim provide only app boot and simulated channel wakes; actual team confirmation, room reads, answer writes and checked host transitions go to the isolated Rust HTTP listener and PostgreSQL. Match the original question prompt schema (earlier fixture only returned text). No shipped interface changes.

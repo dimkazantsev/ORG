@@ -455,6 +455,9 @@ use qwiz_core::geo_http_stand::public_answer_http::{AnswerProfile, AnswerSample}
 type TestServer = (std::net::SocketAddr, tokio::sync::oneshot::Sender<()>, std::thread::JoinHandle<()>, AnswerProfile);
 
 fn start_answer_http(cfg: postgres::Config, key_cache: std::sync::Arc<qwiz_core::geo_http_stand::KeyCache>, oracle: bool, workers: usize) -> TestServer {
+    start_answer_http_mode(cfg,key_cache,oracle,workers,false)
+}
+fn start_answer_http_mode(cfg: postgres::Config, key_cache: std::sync::Arc<qwiz_core::geo_http_stand::KeyCache>, oracle: bool, workers: usize,realtime:bool) -> TestServer {
     use qwiz_core::geo_http_stand::public_answer_http;
     use std::{sync::mpsc, thread, time::Duration};
     let profile=AnswerProfile::default();
@@ -463,7 +466,8 @@ fn start_answer_http(cfg: postgres::Config, key_cache: std::sync::Arc<qwiz_core:
     let (stop, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let service = thread::spawn(move || {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let bound=public_answer_http::bind_profiled(key_cache,cfg,0,workers,oracle,samples).await.unwrap();
+            let bound=if realtime{public_answer_http::bind_realtime(key_cache,cfg,0,workers).await}
+                else{public_answer_http::bind_profiled(key_cache,cfg,0,workers,oracle,samples).await}.unwrap();
             address_tx.send(bound.address().unwrap()).unwrap();
             bound.serve(async { let _ = stop_rx.await; }).await.unwrap();
         });
@@ -609,7 +613,7 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     oracle_cfg.user("qwiz_fixture_answer_oracle").password("rust-oracle-fixture-only");
     rust_profile.drain();
     let (oracle_addr, oracle_stop, oracle_thread,sql_profile) = start_answer_http(oracle_cfg,key_cache.clone(),true,4);
-    let (rust_two_addr,rust_two_stop,rust_two_thread,rust_two_profile)=start_answer_http(cfg,key_cache,false,2);
+    let (rust_two_addr,rust_two_stop,rust_two_thread,rust_two_profile)=start_answer_http(cfg.clone(),key_cache.clone(),false,2);
     let mut paired = Vec::new();
     for _ in 0..3 {
         let (r,_) = public_seed(db,&q,&roster);
@@ -738,7 +742,7 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     report_answer_profile("rust4-two-rooms",&rust_profile.drain(),240);
     report_answer_profile("rust2-two-rooms",&rust_two_profile.drain(),240);
     report_answer_profile("sql4-two-rooms",&sql_profile.drain(),240);
-    mixed_public_roles(db,k,rust_two_addr);
+    mixed_public_roles(db,k,rust_two_addr,cfg,key_cache);
     let _ = rust_two_stop.send(());
     rust_two_thread.join().unwrap();
     let _ = oracle_stop.send(());
@@ -801,7 +805,8 @@ fn report_answer_profile(engine: &str, samples: &[AnswerSample], expected: usize
         pct(|s|s.lock_us),pct(|s|s.grade_us),pct(|s|s.persist_us),pct(|s|s.commit_us));
 }
 
-fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net::SocketAddr) {
+fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net::SocketAddr,
+    cfg:postgres::Config,key_cache:std::sync::Arc<qwiz_core::geo_http_stand::KeyCache>) {
     let second="e0000000-0000-4000-8000-000000000001";
     let host="d4444444-4444-4444-8444-444444444444";
     let outsider="e0000000-0000-4000-8000-000000000002";
@@ -1614,12 +1619,23 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let launch=http_post(address,Some(&builder_token),prep,&body);
         assert_eq!(launch.0,200);
         let full_room=launch.1["room_id"].as_str().unwrap();
-        let full=json!({"rust":format!("http://{address}"),"room":full_room,"code":launch.1["code"],
-            "host":builder_token,"player":linked,"host_user":builder,"player_user":DEVICE,"build":build});
+        db.execute("INSERT INTO public.qwiz_fixture_event_rooms VALUES($1::text::uuid)",&[&full_room]).unwrap();
+        let (live,live_stop,live_server,_)=start_answer_http_mode(cfg,key_cache,false,4,true);
+        let ticket_request=json!({"p_room":full_room});
+        assert_eq!(http_post(live,None,"qwiz_room_projector_ticket",&ticket_request).0,401);
+        assert_eq!(http_post(live,Some(&stranger),"qwiz_room_projector_ticket",&ticket_request).0,403);
+        let ticket=http_post(live,Some(&builder_token),"qwiz_room_projector_ticket",&ticket_request);
+        assert_eq!(ticket.0,200);
+        let full=json!({"rust":format!("http://{live}"),"room":full_room,"code":launch.1["code"],
+            "host":builder_token,"player":linked,"host_user":builder,"player_user":DEVICE,"build":build,
+            "projector":ticket.1,"outsider":stranger});
+        println!("PUBLIC_ANSWER_HTTP_REALTIME_TICKET host_issued=1 anonymous_denied=1 outsider_denied=1");
         let full_result=std::process::Command::new("node")
             .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/full-role-pages-e2e.mjs"))
             .env("QWIZ_FULL_BROWSER_FIXTURE",full.to_string())
             .output().unwrap();
+        let _=live_stop.send(());
+        live_server.join().unwrap();
         assert!(full_result.status.success(),"full browser fixture: {}",String::from_utf8_lossy(&full_result.stderr));
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);

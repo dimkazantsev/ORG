@@ -1,5 +1,5 @@
 // Original HTML, CSS and application scripts. Only Auth, ancillary catalog,
-// and the delivery of a Realtime wake are synthetic; every game RPC is Rust.
+// are synthetic; game RPCs and WebSocket frames are real Rust I/O.
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
@@ -15,7 +15,7 @@ assert.equal(upstream.hostname,'127.0.0.1');
 const root=fileURLToPath(new URL('../../next/',import.meta.url));
 const game=new Set(['org_next_join','qwiz_lobby_action','qwiz_party_state_read','qwiz_party_projection_read',
  'qwiz_party_control_checked','qwiz_submit_answer']);
-const seen=[],bad=[],errors=[],external=[],stubs=[],unexpected=[];
+const seen=[],bad=[],errors=[],external=[],stubs=[],unexpected=[],subscriptions=[],frames=[];
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
  '.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json',
  '.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpeg':'image/jpeg','.jpg':'image/jpeg','.ico':'image/x-icon','.woff2':'font/woff2'};
@@ -61,7 +61,6 @@ const sdk=String.raw`
  const game=new Set(["org_next_join","qwiz_lobby_action","qwiz_party_state_read","qwiz_party_projection_read",
    "qwiz_party_control_checked","qwiz_submit_answer"]);
  const channels=new Set();
- window.__rustPulse=()=>{for(const c of channels){for(const [e,cb] of c.handlers)if(e==="phase"||e==="team")cb({payload:{changed:true}});}};
  window.supabase={createClient:()=>({
   auth:{getSession:async()=>({data:{session},error:null})},
   rpc(method,args={}){
@@ -89,7 +88,7 @@ const sdk=String.raw`
   channel(name){
    const c={topic:"realtime:"+name,handlers:[],
      on(_type,filter,cb){c.handlers.push([filter.event,cb]);return c;},
-     subscribe(cb){channels.add(c);queueMicrotask(()=>cb?.("SUBSCRIBED"));return c;},
+     subscribe(){channels.add(c);return c;},
      async send(){return "ok";},async unsubscribe(){channels.delete(c);return "ok";}};
    return c;
   },
@@ -105,8 +104,15 @@ try{
   const c=await browser.newContext({viewport,serviceWorkers:'block',reducedMotion:'reduce'});
   await c.addInitScript(value=>{
    window.__rustFixture=value;
+   window.QwizRustRealtime={enabled:true,nativeRpc:true,endpoint:value.endpoint,projectorCredential:async()=>value.projector};
+   const sockets=new Set(),Original=window.WebSocket;
+   window.WebSocket=class extends Original{
+    constructor(...args){super(...args);sockets.add(this);this.addEventListener('close',()=>sockets.delete(this));}
+   };
+   window.__rustDropSocket=()=>{for(const ws of sockets)ws.close();};
    if(value.role==='host')window.open=url=>{window.__rustProjectedUrl=url;return null;};
-  },{role,token,user});
+  },{role,token,user,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
+    projector:role==='projector'?fixture.projector:null});
   await c.exposeBinding('__rustStub',(_src,method)=>stubs.push({role,method}));
   await c.exposeBinding('__rustUnexpected',(_src,method)=>unexpected.push({role,method}));
   await c.route('**/*',r=>{
@@ -121,6 +127,15 @@ try{
   });
   const page=await c.newPage();
   page.on('pageerror',err=>errors.push(role+': '+err.message));
+  page.on('websocket',socket=>{
+   if(socket.url()!=='ws://'+upstream.host+'/stand/room-events/ws'){external.push('unexpected socket '+new URL(socket.url()).origin);return;}
+   socket.on('framesent',({payload})=>{
+    try{const p=JSON.parse(payload.toString());subscriptions.push({role,after:p.after,kind:p.auth?.kind});}catch{}
+   });
+   socket.on('framereceived',({payload})=>{
+    try{const p=JSON.parse(payload.toString());frames.push({role,next:p.next,events:p.events,reset:p.reset});}catch{}
+   });
+  });
   const result=await page.goto(origin+'/next/'+href[role]+'?room='+fixture.code,{waitUntil:'domcontentloaded'});
   assert.equal(result.status(),200);
   return page;
@@ -136,20 +151,26 @@ try{
   for(let n=0;n<100;n++){if(await check())return;await new Promise(r=>setTimeout(r,100));}
   throw Error(message+'; errors='+JSON.stringify(errors)+' unexpected='+JSON.stringify(unexpected));
  };
- const pulse=()=>Promise.all([host,phone,screen].map(page=>page.evaluate(()=>window.__rustPulse())));
  const control=action=>seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.args.p_action===action&&x.status===200).length;
  const submissions=()=>seen.filter(x=>x.method==='qwiz_submit_answer'&&x.status===200);
  const phase=(page,expected)=>page.locator('#liveConsole[data-host-phase="'+expected+'"]').waitFor({state:'visible',timeout:12000});
  await phone.locator('#joinName').fill('Контрольный игрок');
  await phone.locator('#joinButton').click();
  await wait(()=>seen.some(x=>x.method==='org_next_join'&&x.status===200),'join did not reach Rust');
- await pulse();
  await phase(host,'lobby');
+ await wait(()=>frames.some(x=>x.role==='player')&&frames.some(x=>x.role==='host')&&frames.some(x=>x.role==='projector'),'all original pages must open a Rust WebSocket');
+ const denied=await screen.evaluate(({room,token,endpoint})=>new Promise((resolve,reject)=>{
+  const ws=new WebSocket(endpoint);
+  const timeout=setTimeout(()=>{ws.close();reject(Error('outsider not rejected'));},5000);
+  ws.onopen=()=>ws.send(JSON.stringify({room,after:0,auth:{kind:'member',token}}));
+  ws.onmessage=()=>{clearTimeout(timeout);reject(Error('outsider received a room event page'));};
+  ws.onclose=e=>{clearTimeout(timeout);resolve(e.code);};
+ }),{room:fixture.room,token:fixture.outsider,endpoint:'ws://'+upstream.host+'/stand/room-events/ws'});
+ assert.equal(denied,1008);
  await host.locator('#confirmTeams').click({timeout:8000});
  await wait(()=>seen.some(x=>x.method==='qwiz_lobby_action'&&x.args.p_action==='confirm'&&x.status===200),'host did not confirm teams');
  await host.locator('#liveStart').click();
  await wait(()=>control('start')===1,'host Start did not reach Rust');
- await pulse();
  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
  for(let round=0;round<2;round++){
@@ -157,19 +178,32 @@ try{
   await choice.waitFor({state:'visible',timeout:12000});
   await choice.click();
   await wait(()=>submissions().length===round+1,'answer did not reach Rust');
-  await pulse();
   await phase(host,'result');
   const prior=control('next');
   await host.locator('#liveNext').click();
   await wait(()=>control('next')===prior+1,'host Next did not reach Rust');
-  await pulse();
   await Promise.all([phase(host,'intermission'),visible(screen,'.projection-round-results')]);
   assert.equal(await screen.locator('.projection-round-results .team-matrix-score').first().textContent(),'10');
   assert.equal(await screen.getByText('Контрольный игрок',{exact:true}).count(),0);
+  let phoneBefore=0,framesBefore=0;
+  if(round===0){
+   phoneBefore=subscriptions.filter(x=>x.role==='player').length;
+   framesBefore=frames.length;
+   await phone.context().setOffline(true);
+   await phone.evaluate(()=>window.__rustDropSocket());
+   assert.equal(await phone.evaluate(()=>navigator.onLine),false);
+  }
   await host.locator('#liveNext').click();
   await wait(()=>control('next')===prior+2,'host did not close the round standings');
-  await pulse();
-  if(round===0)await Promise.all([phase(host,'countdown'),visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber')]);
+  if(round===0){
+   await Promise.all([phase(host,'countdown'),visible(screen,'#countdownNumber')]);
+   assert.equal(submissions().length,1);
+   await phone.context().setOffline(false);
+   await wait(()=>subscriptions.filter(x=>x.role==='player').length>phoneBefore,'phone did not reconnect to Rust WebSocket');
+   const newest=subscriptions.filter(x=>x.role==='player').at(-1);
+   assert.ok(newest.after>0,'phone did not resume its acknowledged cursor');
+   await wait(()=>frames.slice(framesBefore).some(x=>x.role==='player'&&x.events?.some(e=>e.seq>newest.after)),'phone did not replay the missed phase');
+  }
  }
  await phase(host,'finished');
  await visible(screen,'.projection-finale');
@@ -184,13 +218,16 @@ try{
  assert.deepEqual(external,[]);
  assert.deepEqual(bad,[]);
  assert.deepEqual(unexpected,[]);
+ assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>
+   Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
+ console.log('PUBLIC_ANSWER_REALTIME_PAGES native_host=1 native_player=1 ticket_projector=1 outsider_denied=1 true_socket_reconnect=1 replay_cursor=1 no_duplicate_answer=1');
  console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=2 distinct_generations=1 score_each=10 final_score=20 answers=2 host_next=4 external_requests=0');
 }catch(error){
  const ui={};
  for(const [role,page] of Object.entries(rolePages||{})){
   ui[role]=await page.evaluate(()=>Object.fromEntries(['connText','liveMessage','launchMessage','livePhase','gameNotice','joinNotice','projectionStatus','activeRoomCode'].map(id=>[id,document.getElementById(id)?.textContent?.trim().slice(0,200)]))).catch(()=>null);
  }
- console.error(JSON.stringify({ui,errors,unexpected,external,bad,stubs:stubs.slice(-20),recent:seen.slice(-24).map(x=>[x.method,x.status,x.phase])}));
+ console.error(JSON.stringify({ui,errors,unexpected,external,bad,stubs:stubs.slice(-20),recent:seen.slice(-24).map(x=>[x.method,x.status,x.phase]),subscriptions,frames:frames.slice(-15).map(x=>[x.role,x.next,x.events?.length])}));
  throw error;
 }finally{
  await browser?.close();

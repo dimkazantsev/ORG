@@ -1,7 +1,7 @@
 //! Only for the disposable public-schema fixture. No fallback or public bind.
 use super::{authenticate_with, body_json, enqueue_on, failure, jwt, public_answer, response, rpc,
     Call, Job, KeyCache, Problem, Reply, StartError, WorkerMode, MAX_QUEUE_SLOTS};
-use axum::{extract::{Request, State}, http::StatusCode, response::Response, routing::post, Router};
+use axum::{extract::{Request, State, ws::WebSocketUpgrade}, http::{HeaderMap, StatusCode, Uri}, response::Response, routing::{get,post}, Router};
 use postgres::{Client, Config};
 use std::{future::Future, io, net::{Ipv4Addr, SocketAddr}, sync::{mpsc, Arc, Mutex}, time::Instant};
 use tokio::net::TcpListener;
@@ -47,11 +47,13 @@ pub(super) fn micros(start: Instant) -> u64 {
 struct Gate {
     verifier: Arc<KeyCache>,
     queue: mpsc::SyncSender<Job>,
+    socket: Option<super::Gate>,
 }
 
 pub struct Bound {
     listener: TcpListener,
     router: Router,
+    signal:Option<tokio::sync::watch::Sender<bool>>,
 }
 
 impl Bound {
@@ -60,32 +62,41 @@ impl Bound {
     }
 
     pub async fn serve(self, stop: impl Future<Output = ()> + Send + 'static) -> io::Result<()> {
-        axum::serve(self.listener, self.router).with_graceful_shutdown(stop).await
+        let signal=self.signal;
+        axum::serve(self.listener, self.router).with_graceful_shutdown(async move {
+            stop.await;
+            if let Some(signal)=signal {let _=signal.send(true);}
+        }).await
     }
 }
 
 /// Uses the existing RPC URL and JSON body on a separate IPv4 loopback listener.
 /// A disposable PG database and explicit fixture marker are mandatory.
 pub async fn bind(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: usize) -> Result<Bound, StartError> {
-    bind_backend(verifier, cfg, port, workers, WorkerMode::RustAnswer, None).await
+    bind_backend(verifier, cfg, port, workers, WorkerMode::RustAnswer, None,false).await
 }
 
 /// Comparison-only oracle: same TCP listener/decoder/queue, a distinct
 /// fixture-only login, and the original SQL implementation.
 pub async fn bind_legacy_oracle(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: usize) -> Result<Bound, StartError> {
-    bind_backend(verifier, cfg, port, workers, WorkerMode::LegacyOracle, None).await
+    bind_backend(verifier, cfg, port, workers, WorkerMode::LegacyOracle, None,false).await
 }
 
 pub async fn bind_profiled(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: usize,
     oracle: bool, profile: AnswerProfile) -> Result<Bound, StartError> {
     let mode=if oracle { WorkerMode::LegacyOracle } else { WorkerMode::RustAnswer };
-    bind_backend(verifier,cfg,port,workers,mode,Some(profile)).await
+    bind_backend(verifier,cfg,port,workers,mode,Some(profile),false).await
+}
+
+/// Separate disposable listener with real PostgreSQL notifications and WebSockets.
+pub async fn bind_realtime(verifier:Arc<KeyCache>,cfg:Config,port:u16,workers:usize)->Result<Bound,StartError>{
+    bind_backend(verifier,cfg,port,workers,WorkerMode::RustAnswer,None,true).await
 }
 
 async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: usize, mode: WorkerMode,
-    profile: Option<AnswerProfile>) -> Result<Bound, StartError> {
+    profile: Option<AnswerProfile>, realtime:bool) -> Result<Bound, StartError> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|_| StartError::Listener)?;
-    let queue = super::start_workers(cfg, workers, MAX_QUEUE_SLOTS, None, mode, profile)?;
+    let queue = super::start_workers(cfg.clone(), workers, MAX_QUEUE_SLOTS, None, mode, profile)?;
     let mut router=Router::new().route("/rest/v1/rpc/qwiz_submit_answer",post(submit));
     if matches!(mode,WorkerMode::RustAnswer) {
         router=router.route("/rest/v1/rpc/qwiz_party_state_read",post(member_view))
@@ -100,7 +111,39 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
             .route("/rest/v1/rpc/qwiz_prepare_room",post(prepare_room))
             .route("/rest/v1/rpc/qwiz_prepare_room_mode",post(prepare_mode));
     }
-    Ok(Bound { listener, router:router.with_state(Gate { verifier,queue }) })
+    let (signal,socket)=if realtime {
+        let event_queue=super::start_workers(cfg.clone(),2,32,None,mode,None)?;
+        let (signal,stop)=tokio::sync::watch::channel(false);
+        let port=listener.local_addr().map_err(|_|StartError::Listener)?.port();
+        let hub=super::realtime::start(cfg,stop,port)?;
+        router=router.route("/stand/room-events/ws",get(upgrade))
+            .route("/rest/v1/rpc/qwiz_room_projector_ticket",post(projector_ticket));
+        (Some(signal),Some(super::Gate{verifier:verifier.clone(),queue:queue.clone(),realtime:hub,event_queue}))
+    }else{(None,None)};
+    Ok(Bound { listener, router:router.with_state(Gate { verifier,queue,socket }),signal })
+}
+
+async fn upgrade(State(g):State<Gate>,uri:Uri,headers:HeaderMap,ws:WebSocketUpgrade)->Response{
+    let Some(socket)=g.socket else{return failure(Problem::Denied);};
+    super::realtime::upgrade(State(socket),uri,headers,ws).await
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TicketRoom {p_room:String}
+async fn projector_ticket(State(g):State<Gate>,r:Request)->Response{
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers){
+        Ok(who)=>who,Err(error)=>return failure(error),
+    };
+    let p:TicketRoom=match body_json(&parts.headers,body).await{
+        Ok(p)=>p,Err(error)=>return failure(error),
+    };
+    if !jwt::uuid(&p.p_room){return failure(Problem::Input);}
+    match enqueue_on(&g.queue,Call::ProjectorTicket{room:p.p_room},Some(who)).await{
+        Ok(reply)=>response(StatusCode::OK,reply.value),
+        Err(error)=>failure(error),
+    }
 }
 
 async fn submit(State(g): State<Gate>, r: Request) -> Response {
@@ -359,6 +402,20 @@ pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Clie
     if let Call::StandPrepare{ref build,ref title,teams,force_new}=call {
         let who=identity.ok_or(Problem::Token)?;
         let value=adapter.prepare_room(conn,who,build,title.as_deref(),teams,force_new).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::RoomEvents{ref room,after}=call {
+        let who=identity.ok_or(Problem::Token)?;
+        let value=adapter.events(conn,room,after,Some(who),None).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::ProjectorEvents{ref room,ref ticket,after}=call {
+        let value=adapter.events(conn,room,after,None,Some(ticket)).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::ProjectorTicket{ref room}=call {
+        let who=identity.ok_or(Problem::Token)?;
+        let value=adapter.projector_ticket(conn,room,who).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});
     }
     if let Call::Host { ref selector, revision:Some(ref revision),action:Some(ref action) }=call {
