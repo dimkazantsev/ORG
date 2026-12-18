@@ -1029,4 +1029,22 @@ CREATE POLICY qwiz_answer_runtime_read ON public.qwiz_answer_details FOR SELECT 
 CREATE POLICY qwiz_answer_runtime_write ON public.qwiz_answer_details FOR INSERT TO qwiz_fixture_answer_runtime WITH CHECK (true);
 CREATE POLICY qwiz_answer_runtime_read ON public.org_next_teams FOR SELECT TO qwiz_fixture_answer_runtime USING (true);
 CREATE POLICY qwiz_answer_runtime_score ON public.org_next_teams FOR UPDATE TO qwiz_fixture_answer_runtime USING (true) WITH CHECK (true);
+CREATE ROLE qwiz_fixture_answer_oracle LOGIN PASSWORD 'rust-oracle-fixture-only'
+ NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE FUNCTION public.qwiz_fixture_legacy_answer(p_room uuid,p_payload jsonb,p_sid uuid,p_sub uuid,p_exp bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $oracle$
+DECLARE now_at timestamptz := clock_timestamp();
+BEGIN
+ IF now_at>=to_timestamp(p_exp::double precision)
+    OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,now_at) THEN
+   RAISE SQLSTATE '28000' USING MESSAGE='Fixture session is invalid';
+ END IF;
+ PERFORM set_config('request.jwt.claim.sub',p_sub::text,true);
+ RETURN public.qwiz_submit_answer(p_room,p_payload);
+END
+$oracle$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_legacy_answer(uuid,jsonb,uuid,uuid,bigint) FROM PUBLIC,anon,authenticated;
+GRANT USAGE ON SCHEMA public TO qwiz_fixture_answer_oracle;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_legacy_answer(uuid,jsonb,uuid,uuid,bigint) TO qwiz_fixture_answer_oracle;
+
 COMMIT;

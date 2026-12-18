@@ -1,3 +1,13 @@
+# Public answer checkpoint: paired four-question HTTP comparison
+
+Resumed 39df66a166d7dc18b6bae437a3de66e1a51ce14b. Push public-answer job 155211468488 passed under the restricted PostgreSQL login: six denied privileges, logout/expiry/reconnect/rollback, 100 HTTP calls, 80 unique answers, 20 repeat/closed, p95 202579 us. UI polish browser job 155211346772 passed. No production switch.
+
+Added an oracle fixture-only HTTP binder using the genuine old SQL submission function, separate restricted login, and the same JWT decoder, bounded HTTP queues, TCP listener type, PostgreSQL fixture, and four workers per engine. Compares alternating execution order across four successive questions, 100 simultaneous calls each (80 primary, 20 linked) with exact room/receipt/score/reveal parity and stale/nonparticipant write checks. Both compare server paths on IPv4 loopback, not a hosted game. Real presenter/projector reads and complete UI workflow remain unverified in this paired harness. No changes to shipped layout, assets, requests or databases.
+
+Resume on the actual head: check PUBLIC_ANSWER_HTTP_PAIR_WAVE and PUBLIC_ANSWER_HTTP_PAIRED in public-answer job, fix real failures. Quote comparable measurements without extrapolating to the whole game. If Rust is behind, isolate DB round trips/lock wait by the same workload; then hosted mixed-role gameplay, full route parity, rollback and release readiness. Do not copy fixture credentials or grants into production.
+
+---
+
 # Public answer checkpoint: restricted database runtime
 
 Previous exact head 1fa192ef7f06383aba8218dcc1b041058b8ae588 passed public-answer job 155208296155. Login and deletion/logout semantics passed; 100 actual loopback HTTP calls, 80 unique durable answers, 20 repeat/closed, p95 228019 us, max 242881 us. One burst, synthetic local accounts only.

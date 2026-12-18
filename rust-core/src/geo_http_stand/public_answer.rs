@@ -187,3 +187,41 @@ impl PublicAnswer {
         Ok(json!({"accepted":true}))
     }
 }
+
+pub(super) struct LegacyOracle(Statement);
+
+impl LegacyOracle {
+    pub(super) fn attach(db: &mut Client) -> Result<Self, Error> {
+        let isolated: bool = db.query_one(
+          "SELECT current_database()='qwiz_geo_stand' AND inet_server_addr() IS NOT DISTINCT FROM '127.0.0.1'::inet
+           AND to_regclass('public.qwiz_rust_public_answer_fixture') IS NOT NULL AND current_user='qwiz_fixture_answer_oracle'",
+          &[])?.get(0);
+        if !isolated { return Err(Error::NotIsolated); }
+        Ok(Self(db.prepare("SELECT public.qwiz_fixture_legacy_answer($1::text::uuid,$2::jsonb,$3::text::uuid,$4::text::uuid,$5::bigint)")?))
+    }
+
+    pub(super) fn submit(&self, db: &mut Client, who: &Verified, room: &str, p: &Value) -> Result<Value, Error> {
+        let expiry = i64::try_from(who.exp).map_err(|_|Error::Session)?;
+        let result = db.query_one(&self.0,&[&room,p,&who.session_id,&who.sub,&expiry]);
+        match result {
+            Ok(row) => Ok(row.get(0)),
+            Err(e) => {
+                if let Some(pg) = e.as_db_error() {
+                    match pg.code().code() {
+                        "28000" => return Err(Error::Session),
+                        "22023" => return Err(Error::Stale),
+                        _ => {}
+                    }
+                    match pg.message() {
+                        "Время ответа завершено" => return Err(Error::Closed),
+                        "Ответ уже принят" => return Err(Error::Duplicate),
+                        "Участник не найден" => return Err(Error::Denied),
+                        "Этот раунд вам недоступен" => return Err(Error::Ineligible),
+                        _ => {}
+                    }
+                }
+                Err(Error::Database)
+            }
+        }
+    }
+}

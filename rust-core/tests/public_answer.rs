@@ -417,9 +417,29 @@ fn http_rpc(address: std::net::SocketAddr, token: Option<&str>, room: &str, payl
     (status, serde_json::from_str(body).unwrap())
 }
 
+type TestServer = (std::net::SocketAddr, tokio::sync::oneshot::Sender<()>, std::thread::JoinHandle<()>);
+
+fn start_answer_http(cfg: postgres::Config, key_cache: std::sync::Arc<qwiz_core::geo_http_stand::KeyCache>, oracle: bool) -> TestServer {
+    use qwiz_core::geo_http_stand::public_answer_http;
+    use std::{sync::mpsc, thread, time::Duration};
+    let (address_tx, address_rx) = mpsc::channel();
+    let (stop, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let service = thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let bound = if oracle { public_answer_http::bind_legacy_oracle(key_cache,cfg,0,4).await }
+                else { public_answer_http::bind(key_cache,cfg,0,4).await }.unwrap();
+            address_tx.send(bound.address().unwrap()).unwrap();
+            bound.serve(async { let _ = stop_rx.await; }).await.unwrap();
+        });
+    });
+    let address = address_rx.recv_timeout(Duration::from_secs(15)).unwrap();
+    assert!(address.ip().is_loopback());
+    (address,stop,service)
+}
+
 fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: &[String]) {
-    use qwiz_core::geo_http_stand::{public_answer_http, KeyCache};
-    use std::{sync::{mpsc, Arc, Barrier}, thread, time::{Duration, Instant}};
+    use qwiz_core::geo_http_stand::KeyCache;
+    use std::{sync::Arc, time::Duration};
     let mut cfg = config();
     cfg.user("qwiz_fixture_answer_runtime").password("rust-answer-fixture-only");
     let mut restricted = cfg.connect(postgres::NoTls).unwrap();
@@ -438,17 +458,7 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     drop(restricted);
     let snapshot = json!({"issuer":ISS,"fetched_at":now(),"jwks":serde_json::from_str::<Value>(&keys(k)).unwrap()});
     let key_cache = Arc::new(KeyCache::new(ISS, &snapshot.to_string(), Duration::from_secs(120)).unwrap());
-    let (address_tx, address_rx) = mpsc::channel();
-    let (stop, stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let service = thread::spawn(move || {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let bound = public_answer_http::bind(key_cache, cfg, 0, 4).await.unwrap();
-            address_tx.send(bound.address().unwrap()).unwrap();
-            bound.serve(async { let _ = stop_rx.await; }).await.unwrap();
-        });
-    });
-    let address = address_rx.recv_timeout(Duration::from_secs(15)).unwrap();
-    assert!(address.ip().is_loopback());
+    let (address,stop,service) = start_answer_http(cfg, key_cache.clone(), false);
     let q = json!({"kind":"single","options":["A","B"],"correct":1});
     let last = users[0].as_str();
     let outsider = users[1].as_str();
@@ -524,6 +534,79 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
         token(&sid,sub,None)
     }).collect::<Vec<_>>();
     let sent = fenced(json!({"index":1}),&bulk_generation);
+    let (elapsed,accepted,already) = http_answer_burst(address,&bulk_room,&sent,&tokens);
+    let state = public_state(db,&bulk_room);
+    assert_eq!(state["raw_receipts"],80);
+    assert_eq!(state["score"],800);
+    assert_eq!(state["phase"],"result");
+    assert_eq!(state["phase_events"],1);
+    println!("PUBLIC_ANSWER_HTTP_BURST count=100 accepted={accepted} already={already} workers=4 p95_us={} max_us={}",elapsed[94],elapsed[99]);
+    // Run paired, alternating waves across successive questions in two isolated
+    // rooms. Same HTTP parsing, JWT verifier, queue, fixtures and worker count.
+    let mut oracle_cfg = config();
+    oracle_cfg.user("qwiz_fixture_answer_oracle").password("rust-oracle-fixture-only");
+    let (oracle_addr, oracle_stop, oracle_thread) = start_answer_http(oracle_cfg,key_cache,true);
+    let mut paired = Vec::new();
+    for _ in 0..2 {
+        let (r,_) = public_seed(db,&q,&roster);
+        db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$2::jsonb,$2::jsonb,$2::jsonb)
+            WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)", &[&r,&q]).unwrap();
+        for i in 0..20 {
+            db.execute("INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id)
+                SELECT room_id,id,$3::text::uuid FROM public.org_next_players
+                WHERE room_id=$1::text::uuid AND user_id=$2::text::uuid",
+                &[&r,&users[i],&users[80+i]]).unwrap();
+        }
+        paired.push(r);
+    }
+    let observer = "d4444444-4444-4444-8444-444444444444";
+    let observer_sid = "78888888-8888-4888-8888-888888888888";
+    // Distinct valid identities absent from both paired rosters. This does
+    // not claim presenter or projector read coverage.
+    insert(db,observer_sid,observer);
+    let non_players = [token(renewed_sid,SUB,None),token(observer_sid,observer,None)];
+    let engines = [address,oracle_addr];
+    let mut timings = [Vec::new(),Vec::new()];
+    let mut previous = Vec::new();
+    for question in 0i32..4 {
+        let order = if question%2==0 {[0,1]} else {[1,0]};
+        let mut next = vec![Value::Null,Value::Null];
+        for engine in order {
+            let r = &paired[engine];
+            let generation: String = db.query_one("UPDATE public.org_next_rooms SET phase='question',question_index=$2,
+              ends_at=clock_timestamp()+interval '60 seconds',qwiz_question_generation=gen_random_uuid()
+              WHERE id=$1::text::uuid RETURNING qwiz_question_generation::text", &[&r,&question]).unwrap().get(0);
+            let mut answer = fenced(json!({"index":1}),&generation);
+            answer["expected_question_index"] = json!(question);
+            for spectator in &non_players {
+                assert_eq!(http_rpc(engines[engine],Some(spectator),r,&answer),(403,json!({"error":"forbidden"})));
+            }
+            if question>0 {
+                assert_eq!(http_rpc(engines[engine],Some(&tokens[0]),r,&previous[engine]),(409,json!({"error":"stale_question"})));
+            }
+            let (times,_,_) = http_answer_burst(engines[engine],r,&answer,&tokens);
+            println!("PUBLIC_ANSWER_HTTP_PAIR_WAVE question={question} engine={engine} p95_us={}",times[94]);
+            timings[engine].extend(times);
+            next[engine] = answer;
+        }
+        previous = next;
+        let rust = public_state(db,&paired[0]);
+        let sql = public_state(db,&paired[1]);
+        assert_eq!(rust,sql,"question {question}");
+        assert_eq!(rust["raw_receipts"],(question+1)*80);
+        assert_eq!(rust["score"],(question+1)*800);
+    }
+    for samples in &mut timings { samples.sort_unstable(); }
+    println!("PUBLIC_ANSWER_HTTP_PAIRED waves=4 per_engine=400 rust_p50_us={} rust_p95_us={} sql_p50_us={} sql_p95_us={} exact_states=4",
+        timings[0][199],timings[0][379],timings[1][199],timings[1][379]);
+    let _ = oracle_stop.send(());
+    oracle_thread.join().unwrap();
+    let _ = stop.send(());
+    service.join().unwrap();
+}
+
+fn http_answer_burst(address: std::net::SocketAddr, room: &str, sent: &Value, tokens: &[String]) -> (Vec<u128>,usize,usize) {
+    use std::{sync::Barrier, thread, time::Instant};
     let barrier = Barrier::new(tokens.len()+1);
     let launch = std::sync::OnceLock::<Instant>::new();
     let mut elapsed = Vec::new();
@@ -531,10 +614,10 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     let mut already = 0;
     thread::scope(|scope| {
         let jobs = tokens.iter().map(|token| {
-            let (bulk_room,sent,barrier,launch) = (&bulk_room,&sent,&barrier,&launch);
+            let (barrier,launch) = (&barrier,&launch);
             scope.spawn(move || {
                 barrier.wait();
-                let reply = http_rpc(address,Some(token),bulk_room,sent);
+                let reply = http_rpc(address,Some(token),room,sent);
                 (reply,launch.get().unwrap().elapsed().as_micros())
             })
         }).collect::<Vec<_>>();
@@ -552,12 +635,6 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     });
     elapsed.sort_unstable();
     assert_eq!((accepted,already,elapsed.len()),(80,20,100));
-    let state = public_state(db,&bulk_room);
-    assert_eq!(state["raw_receipts"],80);
-    assert_eq!(state["score"],800);
-    assert_eq!(state["phase"],"result");
-    assert_eq!(state["phase_events"],1);
-    let _ = stop.send(());
-    service.join().unwrap();
-    println!("PUBLIC_ANSWER_HTTP_BURST count=100 accepted={accepted} already={already} workers=4 p95_us={} max_us={}",elapsed[94],elapsed[99]);
+
+    (elapsed,accepted,already)
 }

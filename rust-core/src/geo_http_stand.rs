@@ -194,12 +194,19 @@ fn failure(problem: Problem) -> Response {
 // One queued request per target client; the four workers remain bounded.
 const MAX_QUEUE_SLOTS: usize = 100;
 
+#[derive(Clone, Copy)]
+enum WorkerMode {
+    Stand,
+    RustAnswer,
+    LegacyOracle,
+}
+
 fn start_workers(
     mut cfg: Config,
     workers: usize,
     queue_slots: usize,
     started_reads:Option<Arc<AtomicU64>>,
-    public_answers_only: bool,
+    mode: WorkerMode,
 ) -> Result<mpsc::SyncSender<Job>, StartError> {
     if !(1..=8).contains(&workers)
         || !(1..=MAX_QUEUE_SLOTS).contains(&queue_slots)
@@ -223,22 +230,26 @@ fn start_workers(
             .spawn(move || {
                 enum Backend<'a> {
                     Public(public_answer::PublicAnswer, &'a mut postgres::Client),
+                    Oracle(public_answer::LegacyOracle, &'a mut postgres::Client),
                     Stand(Adapter<'a>),
                 }
                 let Ok(mut conn) = cfg.connect(NoTls) else {
                     let _ = ready.send(false);
                     return;
                 };
-                let mut backend = if public_answers_only {
-                    match public_answer::PublicAnswer::attach_sessions(&mut conn) {
+                let mut backend = match mode {
+                    WorkerMode::RustAnswer => match public_answer::PublicAnswer::attach_sessions(&mut conn) {
                         Ok(adapter) => Backend::Public(adapter, &mut conn),
                         Err(_) => { let _ = ready.send(false); return; }
-                    }
-                } else {
-                    match Adapter::attach(&mut conn) {
+                    },
+                    WorkerMode::LegacyOracle => match public_answer::LegacyOracle::attach(&mut conn) {
+                        Ok(adapter) => Backend::Oracle(adapter, &mut conn),
+                        Err(_) => { let _ = ready.send(false); return; }
+                    },
+                    WorkerMode::Stand => match Adapter::attach(&mut conn) {
                         Ok(adapter) => Backend::Stand(adapter),
                         Err(_) => { let _ = ready.send(false); return; }
-                    }
+                    },
                 };
                 if ready.send(true).is_err() {
                     return;
@@ -264,7 +275,11 @@ fn start_workers(
                     let r = match &mut backend {
                         Backend::Stand(api) => dispatch(api, job.identity.as_ref(), job.call),
                         Backend::Public(adapter, conn) =>
-                            public_answer_http::dispatch(adapter, conn, job.identity.as_ref(), job.call),
+                            public_answer_http::dispatch(conn, job.identity.as_ref(), job.call,
+                                |conn, who, room, payload| adapter.submit(conn, who, room, payload)),
+                        Backend::Oracle(adapter, conn) =>
+                            public_answer_http::dispatch(conn, job.identity.as_ref(), job.call,
+                                |conn, who, room, payload| adapter.submit(conn, who, room, payload)),
                     };
                     // Disconnecting the HTTP client does not undo a committed answer.
                     let _ = job.done.send(r);
@@ -617,12 +632,12 @@ pub async fn bind_with_queue(
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .await
         .map_err(|_| StartError::Listener)?;
-    let queue = start_workers(cfg.clone(), workers, queue_slots, None, false)?;
+    let queue = start_workers(cfg.clone(), workers, queue_slots, None, WorkerMode::Stand)?;
     // Separate bounded read admission: socket fanout cannot occupy mutation slots.
     let mut event_cfg=cfg.clone();
     event_cfg.application_name(&format!("qwiz-room-read-{}",listener.local_addr().map_err(|_|StartError::Listener)?.port()));
     let started=Arc::new(AtomicU64::new(0));
-    let event_queue=start_workers(event_cfg, 2, 4, Some(started.clone()), false)?;
+    let event_queue=start_workers(event_cfg, 2, 4, Some(started.clone()), WorkerMode::Stand)?;
     let (stop,signal)=tokio::sync::watch::channel(false);
     let realtime=realtime::start(cfg,signal,listener.local_addr().map_err(|_|StartError::Listener)?.port())?;
     let diagnostics=RealtimeDiagnostics{started,slots:realtime.connection_slots()};
