@@ -36,11 +36,11 @@ WITH wall AS MATERIALIZED (SELECT clock_timestamp() AS at),
   SELECT r.*,d.code,d.title,d.total,d.pause_remaining_us,d.control_epoch,d.sound_enabled,d.volume,d.music_enabled,d.cinema_key,w.at,
      (extract(epoch FROM w.at)*1000000)::bigint AS at_us,
      coalesce(s.user_id=d.owner_id AND a_admin.user_id IS NOT NULL,false) AS host,
-     a.player,(p.eligible AND p.entry_question<=greatest(r.question_index,0)
+     a.player,CASE WHEN p.id IS NULL THEN NULL ELSE (p.eligible AND p.entry_question<=greatest(r.question_index,0)
        AND (r.phase<>'question' OR NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=r.id)
           OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_runs v
              WHERE (v.room,v.question_index,v.generation)=(r.id,r.question_index,r.generation)
-               AND v.closed_us IS NULL AND m.player IS NOT NULL))) AS eligible,
+               AND v.closed_us IS NULL AND m.player IS NOT NULL))) END AS eligible,
      qwiz_round_stand.roulette_skipped(r.id,p.id,coalesce((SELECT ca.card FROM qwiz_round_stand.ordinary_activity ca WHERE ca.room=r.id),(r.question->>'round_index')::int)) AS roulette_skip,
      coalesce(m.cut_micros,p.cut_seconds::bigint*1000000,0) AS cut,coalesce(m.blind_indices,p.blind_indices) AS blind_indices,m.penalty_remaining
   FROM qwiz_round_stand.display d

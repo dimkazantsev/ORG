@@ -1,3 +1,13 @@
+# Current checkpoint / repeated ordinary answer acceptance verified
+
+Commit f0e2c0de1b08d57bfb5ae87fa932631aa32877b6, push QA 50289302996: contract 155115118295 and disposable-http 155115118637 both succeeded. 47 HTTP/PG tests, 1 standalone clock; 6 consecutive 100-client mixed waves (600 mixed requests, zero busy/unexpected responses), combined P95 133865 us, max 153121 us. Per visit accepted 56,56,57,57,57,57; final 419 durable answers and 3800 total score including the preceding atomic gate. In this run 80 slots: 8 busy, accepted P95 156573 us; 100 slots: zero busy, accepted P95 122416 us. Different previous run measured 170857 us at 100 slots, so do not assert stable speedup. Local Node contract/regression suite 39/39, git diff --check passed. No production test session.
+
+Follow-up preserves non-player host eligibility projection (SQL NULL before existing coalesce), asserts it in each mixed wave, matches nonnegative entry_question production constraint and checks equal-join-time cap ordering by public UUID. Exact follow-up CI pending. Read-only production catalog also confirmed RLS on all six involved tables, SECURITY DEFINER authenticated-only submit (anon EXECUTE denied), UUID room/player/team identity, unique room/player/question receipt, separate qwiz_answer_details FK and unique answer_id, choice range 0..5 and nonnegative score. No production writes. Import, auth/authorization equivalence and transaction mapping to actual public schema remain necessary. No source UI assets changed.
+
+Resume at final follow-up head: verify CI logs for ORDINARY_ANSWER_REPEAT_GATE and host/tie assertions, repair any concrete failure. Then implement production-compatible transactional adapter for qwiz_submit_answer against an isolated copy of actual public schema, including authorized session identity, exact key/constraint and eligibility semantics, atomic detail + score + advance; verify staged compatibility, rollback, sustained realistic session and native hosting before switch. Do not add unrelated RPC methods. Do not claim release from green disposable fixtures.
+
+---
+
 # Current checkpoint / ordinary answer eligibility and repeated mixed-role waves
 
 Resumed actual draft PR #276 at d280a86c18f069dfb4aee220bc10695d86047140. Push 50243237488 and PR 50243241633 succeeded; all 16 runs for this head were green. Push disposable-http 154960593096 passed 47 tests plus 1 standalone clock. ORDINARY_ANSWER_BURST: 80 queue slots, 6 busy responses, accepted p95 127754 us; 100 slots, 0 busy, accepted p95 170857 us. Both admitted 78 answers before the final rollback test; atomic gate passed. Larger queue improved admission, not latency on this run. Original UI browser test covered 30 cases / 21 kinds / zero legacy replays.

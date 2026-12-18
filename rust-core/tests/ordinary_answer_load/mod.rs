@@ -261,6 +261,7 @@ async fn ordinary_answer_hundred_clients_and_atomic_rollback() {
                         assert!(body["question"].get("correct").is_none());
                         assert!(body["question"].get("solution").is_none());
                         if client==74{assert_eq!(body["has_answer"],false);}
+                        if client==CLIENTS-2{assert_eq!(body["eligible"],true);}
                     }else if client>=PLAYERS{
                         assert_eq!((status,body["error"].as_str()),(409,Some("stale_question")),"visit {visit}, client {client}: {body}");
                     }else if eligible(client+1){
@@ -285,7 +286,7 @@ async fn ordinary_answer_hundred_clients_and_atomic_rollback() {
                     (SELECT count(*) FROM qwiz_round_stand.phase_events e WHERE e.room=r.id),
                     (SELECT count(*) FROM qwiz_round_stand.ordinary_runs v WHERE v.room=r.id AND v.closed_us IS NOT NULL)
                     FROM qwiz_round_stand.rooms r WHERE r.id=$1::text::uuid",&[&room]).unwrap();
-                for (col,want) in [(0,total_answers),(1,total_score),(2,total_score),(3,visit as i64+1),(4,visit as i64+1)]{
+                for (col,want) in [(0_usize,total_answers),(1,total_score),(2,total_score),(3,visit as i64+1),(4,visit as i64+1)]{
                     assert_eq!(durable.get::<_,i64>(col),want,"visit {visit} durable column {col}");
                 }
                 times.sort_unstable();
@@ -293,6 +294,12 @@ async fn ordinary_answer_hundred_clients_and_atomic_rollback() {
                 all_times.extend(times);
                 previous=current;
             }
+            // Tie at the cap boundary: production uses (joined_at,id), not
+            // the synthetic bigint. Move player 76 ahead of 75 by public UUID.
+            // Player 76 is still excluded by team cap and must consume a rank.
+            db.execute("UPDATE qwiz_round_stand.player_display SET joined_us=75,public_id=CASE WHEN id=75 THEN 'ffffffff-ffff-4fff-8fff-ffffffffffff'::uuid ELSE '00000000-0000-4000-8000-000000000001'::uuid END WHERE room=$1::text::uuid AND id IN (75,76)",&[&room]).unwrap();
+            let tied:Vec<i64>=db.query_one("SELECT ARRAY(SELECT player FROM qwiz_round_stand.ordinary_roster($1::text::uuid,$2,0) ORDER BY player)",&[&room,&VISITS]).unwrap().get(0);
+            assert_eq!(tied,(1..75_usize).filter(|p|p%4!=0).map(|p|p as i64).collect::<Vec<_>>());
             all_times.sort_unstable();
             println!("ORDINARY_ANSWER_REPEAT_GATE visits={VISITS} mixed_requests={} p95_us={} max_us={} durable_answers={total_answers} score={total_score}",
                 all_times.len(),all_times[(all_times.len()*95).div_ceil(100)-1],all_times.last().unwrap());

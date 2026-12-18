@@ -584,7 +584,7 @@ $fixture$;
 -- Freeze once at question opening, using the public UUID to break join-time
 -- ties just as org_next_players.id does. Rank all room participants before
 -- filtering by team, entry question or roulette exclusion.
-ALTER TABLE qwiz_round_stand.players ADD COLUMN IF NOT EXISTS entry_question int NOT NULL DEFAULT 0;
+ALTER TABLE qwiz_round_stand.players ADD COLUMN IF NOT EXISTS entry_question int NOT NULL DEFAULT 0 CHECK(entry_question>=0);
 ALTER TABLE qwiz_round_stand.ordinary_cards ADD COLUMN IF NOT EXISTS team_cap int CHECK(team_cap>=0);
 ALTER TABLE qwiz_round_stand.ordinary_cards ADD COLUMN IF NOT EXISTS player_cap int CHECK(player_cap>=0);
 CREATE OR REPLACE FUNCTION qwiz_round_stand.ordinary_roster(p_room uuid,p_index int,p_card int)
