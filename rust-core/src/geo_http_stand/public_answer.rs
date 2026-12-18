@@ -96,6 +96,7 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let index=|i:&Value|i.as_u64().filter(|n|*n<=5 && *n<options.len() as u64).map(|n|n as usize);
     match q["kind"].as_str()? {
         "single"=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
+        "boolean" if options.len()==2=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
         "multi"=>{
             if options.len()>6 {return None;}
             let key=q["solution"]["correct_indices"].as_array()?;

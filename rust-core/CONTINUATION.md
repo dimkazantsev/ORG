@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared true/false card
+
+Resumed fe98f05eabe5f97359aab58c39121da744ec10f8; public-answer 155411336061 verified matching. The existing `boolean` card now uses the established indexed-choice grader. It requires two original text labels and a valid authored index. The index is not exposed to participant/projector until reveal. The fixture verifies that choosing “Неверно” can be the correct answer, that the other option gets zero, and that an out-of-range index receives no receipt. The original two-button UI sends one existing RPC; no frontend asset or request flow changed.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_BOOLEAN, PUBLIC_ANSWER_BROWSER_BOOLEAN, seven-round full-page acceptance and retained load/replay markers at exact head. Next existing unsupported ordinary format: unscored poll (`poll`), preserving vote counts and not assigning points. Production site unchanged.
+
+---
+
 # Public-schema checkpoint: prepared matching card
 
 Resumed cf190e6905288452cb055afd3067a32a01802acd; release public-answer 155396198896 verified ordering. The existing `match` card now uses the established ordered grader. The participant and projector see the authored left labels and unchanged public choice bank (including distractors) but not the mapping. Reveal reproduces the SQL display as left → right pairs, in the authored row order. Preparation rejects malformed shapes; incomplete submissions leave no receipt and swapped answers score zero. The actual phone selectors and confirmation button send one existing answer request across six prepared rounds, with no frontend changes.
