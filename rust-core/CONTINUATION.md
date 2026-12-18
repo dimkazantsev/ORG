@@ -1,3 +1,11 @@
+# Public answer checkpoint: native start in the minimal lobby lane
+
+Initial lifecycle candidate f3fecddb3cb1e9e937eaeff05a89fdae125941bf failed in release CI 155246539980 at the valid host Start (503). The shared legacy advance function requires public.qwiz_room_snapshot_issue for Start, which is not present in the intentionally minimal fixture and governs much broader prepared room-build semantics. The basic fixture never admits those room builds. Instead of stubbing the check, Rust now chooses the first permitted question and bounded duration, and a narrow fixture persistence helper starts only a locked lobby that still has a seated participant and no compiled build. The original opening trigger rotates the generation and records stage state. No change to production behavior.
+
+Recheck exact-head HTTP and Chromium lifecycle markers. After green, the next boundary is replacing prepared participants with the existing authenticated join-by-code flow and correct team/reconnect behavior in the same fixture.
+
+---
+
 # Public answer checkpoint: ordinary lobby-to-finale role lane
 
 Resumed 77d57dce246f4545c6cd5a93c6ffdd41b2e84724. Release CI 155241938641 passed checked host Next, freeze/resume across all three roles, stale-generations and existing two-question Chromium fixture. Production Pages deploy was skipped.

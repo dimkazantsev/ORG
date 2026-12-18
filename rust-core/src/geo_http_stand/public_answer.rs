@@ -41,6 +41,7 @@ pub struct PublicAnswer {
     persist: Statement,
     view: Statement,
     host_context: Statement,
+    host_start: Statement,
     host_advance: Statement,
     grader: Grader,
     sessions_required: bool,
@@ -83,6 +84,7 @@ impl PublicAnswer {
             persist: db.prepare(PERSIST)?,
             view: db.prepare("SELECT public.qwiz_fixture_role_lane($1::text,$2::bool,$3::text::uuid,$4::text::uuid,$5::bigint)")?,
             host_context:db.prepare("SELECT public.qwiz_fixture_host_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
+            host_start:db.prepare("SELECT public.qwiz_fixture_host_start($1::text::uuid,$2::integer)")?,
             host_advance:db.prepare("SELECT public.qwiz_fixture_host_advance($1::text::uuid,$2::text)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
@@ -167,7 +169,15 @@ impl PublicAnswer {
             ("question"|"result","pause"|"resume",_)=>(requested,current),
             _=>return Err(Error::Unsupported),
         };
-        let phase:String=tx.query_one(&self.host_advance,&[&room,&action])?.get(0);
+        let phase:String=if action=="start" {
+            let duration=&ctx["first"]["duration"];
+            let seconds = if duration.is_null() {30} else {
+                duration.as_i64().or_else(||duration.as_str().and_then(|v|v.parse().ok())).ok_or(Error::Unsupported)?
+            }.clamp(10,120) as i32;
+            tx.query_one(&self.host_start,&[&room,&seconds])?.get(0)
+        } else {
+            tx.query_one(&self.host_advance,&[&room,&action])?.get(0)
+        };
         if phase!=expected {return Err(Error::Database);}
         tx.commit()?;
         Ok(json!({"phase":phase,"paused":action=="pause"}))

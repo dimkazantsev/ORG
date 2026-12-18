@@ -1173,11 +1173,27 @@ BEGIN
    'paused',public.qwiz_party_paused(r.id));
 END
 $host_context$;
+-- Persist the bounded Rust start decision without invoking the legacy
+-- room-snapshot gate, whose broader room-build dependencies are not admitted
+-- by this plain fixture. The existing opening trigger creates the generation.
+CREATE FUNCTION public.qwiz_fixture_host_start(p_room uuid,p_duration integer)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $host_start$
+BEGIN
+ IF p_duration NOT BETWEEN 10 AND 120 THEN RAISE EXCEPTION 'Invalid fixture start duration'; END IF;
+ UPDATE public.org_next_rooms r
+ SET phase='question',question_index=0,ends_at=clock_timestamp()+make_interval(secs=>p_duration)
+ WHERE r.id=p_room AND r.phase='lobby'
+   AND NOT EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
+   AND EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=r.id AND p.team_id IS NOT NULL);
+ IF NOT FOUND THEN RAISE EXCEPTION 'Fixture room is not ready'; END IF;
+ RETURN 'question';
+END
+$host_start$;
 CREATE FUNCTION public.qwiz_fixture_host_advance(p_room uuid,p_action text)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $host_advance$
 DECLARE r public.org_next_rooms%rowtype; remaining bigint;
 BEGIN
- IF p_action IN ('start','reveal','next','finish') THEN RETURN public.qwiz_advance_room(p_room,p_action); END IF;
+ IF p_action IN ('reveal','next','finish') THEN RETURN public.qwiz_advance_room(p_room,p_action); END IF;
  SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room FOR UPDATE;
  IF r.phase NOT IN ('question','result') OR NOT FOUND THEN RAISE EXCEPTION 'Unsupported fixture transition'; END IF;
  IF p_action='pause' THEN
@@ -1199,10 +1215,10 @@ BEGIN
 END
 $host_advance$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_host_context(uuid,uuid,uuid,bigint),
- public.qwiz_fixture_host_advance(uuid,text)
+ public.qwiz_fixture_host_start(uuid,integer), public.qwiz_fixture_host_advance(uuid,text)
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_host_context(uuid,uuid,uuid,bigint),
- public.qwiz_fixture_host_advance(uuid,text) TO qwiz_fixture_answer_runtime;
+ public.qwiz_fixture_host_start(uuid,integer), public.qwiz_fixture_host_advance(uuid,text) TO qwiz_fixture_answer_runtime;
 
 CREATE FUNCTION public.qwiz_fixture_role_lane(p_code text,p_projector bool,p_sub uuid,p_sid uuid,p_exp bigint)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $lane$
