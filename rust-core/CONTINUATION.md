@@ -1,3 +1,13 @@
+# Public answer checkpoint: make and confirm teams from empty lobbies
+
+Resumed at 634eb3935c2a8e871c23c4b45077db5c9b302846; team QR passed release CI 155277008794.
+
+In the disposable public-schema lane, the original code join now admits a pending player for a configured random/captain lobby. The original lobby RPC accepts only the tested claim and confirm actions. A captain claim preserves first-arrival eligibility and is idempotent; random confirmation preserves existing placements and fills only empty seats. A previously pending player can accept a valid captain QR without losing their ID. Opening a configured room remains locked until the lobby is ready. Role views retain the existing team_lobby contract (private roster/captains not exposed to the projector). No production browser assets/wires changed.
+
+Require PUBLIC_ANSWER_HTTP_LOBBY and PUBLIC_ANSWER_BROWSER_LOBBY on the exact new head. The browser uses the original captain action and QR code paths, not full-page acceptance. Next: port lobby team rename and captain transfer including invalidating old QR and migrating active memory duel ownership; implement election/manual modes only with parity fixtures and test unchanged full UI. Linked student-account join, countdown/advanced modes, stable staging, sustained multi-role load and safe cutover still outstanding.
+
+---
+
 # Public answer checkpoint: team QR acceptance in a locked lobby
 
 Resumed 97206f4612d97591097997c7d9fbb9d6c6c23809 after successful release CI 50331067398. No same-lane late-join work repeated.

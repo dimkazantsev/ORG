@@ -26,7 +26,10 @@ function section(a,b){const x=app.indexOf(a),y=app.indexOf(b,x);assert.ok(x>=0&&
 const code=[section('function flagOptionHtml(','function gameRichResult('),
  section('function questionGeneration(','function dataState('),
  section('async function submitAnswer(','function exportResults(')].join('\n');
-const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','org_next_join','qwiz_join_team']);
+const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','org_next_join','qwiz_join_team','qwiz_lobby_action']);
+const lobbyFrom=app.indexOf('let lobbyActionBusy=false;'),lobbyUntil=app.indexOf('function paintCaptainTimers(',lobbyFrom);
+assert.ok(lobbyFrom>=0&&lobbyUntil>lobbyFrom);
+const lobbyHandler=app.slice(lobbyFrom,lobbyUntil);
 const seen=[],bad=[];
 const server=createServer(async(req,res)=>{
  try{
@@ -234,7 +237,34 @@ try{
  await invited.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
  const tab=await invited.newPage();tab.on('pageerror',()=>errors.push(true));
  await tab.goto(base+'/roles');
- const entry=await tab.evaluate(({code,team,via})=>QwizTeams.url(code,team,via),fixture.invite);
+ const fromLobby=seen.length;
+ const captain=await tab.evaluate(async({invite,token,lobbyHandler})=>{
+  const {nativeRpc}=await import('/native-rpc.mjs');
+  const client=nativeRpc({enabled:true,disposable:true,origin:location.origin,role:'player',room:invite.room,code:invite.code,
+    client:{rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:{access_token:token}}})}}});
+  const claimable=QwizTeams.joinRequest(invite.code,'Browser captain','Fixture group');
+  const join=await client.rpc(claimable.method,claimable.args);
+  if(join.error||join.data.team_id!==null)throw Error('captain must begin without a team');
+  const ctx={client,room:{room_id:invite.room}};
+  const refresh=async()=>{
+   const state=await client.rpc('qwiz_party_state_read',{p_code:invite.code});
+   if(state.error)throw Error('lobby state '+state.error.code);
+   ctx.room=state.data;
+  };
+  await refresh();
+  if(!ctx.room.team_lobby.can_claim)throw Error('first player cannot claim captain');
+  let error;
+  new Function('ctx','notice','signal','refreshRoom',lobbyHandler)(ctx,(_target,message,kind)=>{
+    if(kind==='error')error=message;
+  },()=>{},refresh);
+  await window.QwizLobbyAction('claim');
+  if(error||!ctx.room.team_lobby.my_captain||!ctx.room.team_lobby.captains_ready)throw Error(error||'captain not ready');
+  return {via:ctx.room.me.id,team:ctx.room.team_lobby.captain_team};
+ },{invite:fixture.invite,token:fixture.player,lobbyHandler});
+ assert.equal(captain.team,fixture.invite.team);
+ assert.deepEqual(seen.slice(fromLobby).map(x=>x.method),['org_next_join','qwiz_party_state_read','qwiz_lobby_action','qwiz_party_state_read']);
+ const invite={...fixture.invite,...captain};
+ const entry=await tab.evaluate(({code,team,via})=>QwizTeams.url(code,team,via),invite);
  const url=new URL(entry);
  await tab.goto(base+'/roles'+url.search);
  const qr=await tab.evaluate(async({invite,token})=>{
@@ -246,13 +276,13 @@ try{
   const reply=await client.rpc(req.method,req.args);
   if(reply.error)throw Error('QR join '+reply.error.code);
   return reply.data;
- },{invite:fixture.invite,token:fixture.player});
+ },{invite,token:fixture.second});
  assert.equal(qr.team_id,fixture.invite.team);
  assert.equal(qr.code,fixture.invite.code);
  assert.ok(qr.player_id);
  assert.equal(seen.filter(x=>x.method==='qwiz_join_team'&&x.status===200).length,1);
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
- console.log('PUBLIC_ANSWER_BROWSER_TEAM_QR original_url=1 original_request=1 team_match=1 join_requests=1 external_requests=0');
+ console.log('PUBLIC_ANSWER_BROWSER_LOBBY original_claim_handler=1 from_empty_room=1 pending_identity=1 claim_requests=1 original_qr=1 qr_requests=1 external_requests=0');
  console.log('PUBLIC_ANSWER_BROWSER_LIFECYCLE role_clients=4 original_join_requests=2 choice_handlers=3 original_host_controls=6 original_projector_finale=1 score=30 pause_resume=1 reconnect=1 replay=0 external_requests=0');
 }finally{
  await browser?.close();

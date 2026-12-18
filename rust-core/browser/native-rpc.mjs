@@ -7,8 +7,8 @@ const readMethods=Object.freeze({
  profile:new Set(['qwiz_student_identity'])
 });
 const writeMethods=Object.freeze({
- player:new Set(['qwiz_submit_answer','qwiz_secret_code_submit','qwiz_consensus_vote','qwiz_arcade_play','qwiz_roulette_pick','qwiz_vote_boost','qwiz_geo_play','org_next_join','qwiz_join_team']),
- host:new Set(['qwiz_cinema_ready','qwiz_party_control_checked','qwiz_room_projector_ticket','qwiz_projector_settings','qwiz_projector_music']),
+ player:new Set(['qwiz_submit_answer','qwiz_secret_code_submit','qwiz_consensus_vote','qwiz_arcade_play','qwiz_roulette_pick','qwiz_vote_boost','qwiz_geo_play','org_next_join','qwiz_join_team','qwiz_lobby_action']),
+ host:new Set(['qwiz_cinema_ready','qwiz_party_control_checked','qwiz_lobby_action','qwiz_room_projector_ticket','qwiz_projector_settings','qwiz_projector_music']),
  projector:new Set(['qwiz_cinema_ready']),
  profile:new Set(['qwiz_student_identity'])
 });
@@ -116,6 +116,8 @@ export function nativeRpc({enabled=false,disposable=false,origin,role,room,code,
    return Object.hasOwn(shapes,args.p_action)&&exact(args.p_data,shapes[args.p_action])&&
     Object.values(args.p_data).every(v=>typeof v==='string');
   }
+  if(method==='qwiz_lobby_action')return exact(args,['p_room','p_action','p_input'])&&args.p_room===room&&
+   ((role==='host'&&args.p_action==='confirm')||(role==='player'&&args.p_action==='claim'))&&args.p_input!==null&&typeof args.p_input==='object'&&!Array.isArray(args.p_input)&&exact(args.p_input,[]);
   if(method==='org_next_join'||method==='qwiz_join_team'){
    const keys=method==='org_next_join'?['p_code','p_name','p_group']:['p_code','p_name','p_group','p_team','p_inviter'];
    return role==='player'&&exact(args,keys)&&args.p_code===code&&typeof args.p_name==='string'&&

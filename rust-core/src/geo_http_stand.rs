@@ -79,6 +79,7 @@ enum Call {
         payload: serde_json::Value,
     },
     OrdinaryJoin {code:String,name:String,group:String,team:Option<String>,inviter:Option<String>},
+    StandLobby {room:String,action:String},
     OrdinaryVerdict {room:String,index:i32},
     StudentIdentity {action:crate::student_identity::Action},
     AudienceActiveRoom,
@@ -431,6 +432,7 @@ fn dispatch(
                 tag: read.context.map(|c| rpc::tag(&room, c)),
             });
         }
+        Call::StandLobby {..} => return Err(Problem::Legacy),
         Call::OrdinaryJoin {code,name,group,team,inviter} => return Ok(Reply{
             value:api.ordinary_join_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&code,&name,&group,team.as_deref(),inviter.as_deref())?,
             replayed:None,tag:None

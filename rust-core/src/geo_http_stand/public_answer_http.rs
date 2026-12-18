@@ -92,7 +92,8 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
             .route("/rest/v1/rpc/qwiz_party_projection_read",post(projector_view))
             .route("/rest/v1/rpc/qwiz_party_control_checked",post(host_control))
             .route("/rest/v1/rpc/org_next_join",post(join_by_code))
-            .route("/rest/v1/rpc/qwiz_join_team",post(join_team));
+            .route("/rest/v1/rpc/qwiz_join_team",post(join_team))
+            .route("/rest/v1/rpc/qwiz_lobby_action",post(lobby_action));
     }
     Ok(Bound { listener, router:router.with_state(Gate { verifier,queue }) })
 }
@@ -176,6 +177,28 @@ async fn enroll(g:Gate,r:Request,invitation:bool)->Response {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LobbyAction { p_room:String,p_action:String,#[serde(default="empty_input")] p_input:serde_json::Value }
+fn empty_input()->serde_json::Value { serde_json::json!({}) }
+async fn lobby_action(State(g):State<Gate>,r:Request)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some() {return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers) {
+        Ok(who)=>who,Err(error)=>return failure(error),
+    };
+    let p:LobbyAction=match body_json(&parts.headers,body).await {
+        Ok(p)=>p,Err(error)=>return failure(error),
+    };
+    if !jwt::uuid(&p.p_room) || p.p_input.as_object().is_none_or(|o|!o.is_empty()) {
+        return failure(Problem::Input);
+    }
+    let call=Call::StandLobby{room:p.p_room,action:p.p_action};
+    match enqueue_on(&g.queue,call,Some(who)).await {
+        Ok(reply)=>response(StatusCode::OK,reply.value),
+        Err(error)=>failure(error),
+    }
+}
 async fn host_control(State(g):State<Gate>,r:Request)->Response {
     let (parts,body)=r.into_parts();
     if parts.uri.query().is_some() {return failure(Problem::Input);}
@@ -207,6 +230,11 @@ pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Clie
             Ok(value)=>Ok(Reply{value,replayed:None,tag:None}),
             Err(error)=>Err(answer_problem(error)),
         };
+    }
+    if let Call::StandLobby { ref room,ref action }=call {
+        let who=identity.ok_or(Problem::Token)?;
+        let value=adapter.lobby_action(conn,who,room,action).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
     }
     if let Call::Host { ref selector, revision:Some(ref revision),action:Some(ref action) }=call {
         let who=identity.ok_or(Problem::Token)?;

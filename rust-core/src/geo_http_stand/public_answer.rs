@@ -46,6 +46,9 @@ pub struct PublicAnswer {
     host_advance: Statement,
     join_context: Statement,
     join_save: Statement,
+    lobby_context:Statement,
+    lobby_apply:Statement,
+    lobby_view:Statement,
     grader: Grader,
     sessions_required: bool,
 }
@@ -99,6 +102,9 @@ impl PublicAnswer {
             host_advance:db.prepare("SELECT public.qwiz_fixture_host_advance($1::text::uuid,$2::text)")?,
             join_context:db.prepare("SELECT public.qwiz_fixture_join_context($1::text,$2::text::uuid,$3::text::uuid,$4::bigint,$5::text::uuid,$6::text::uuid)")?,
             join_save:db.prepare("SELECT public.qwiz_fixture_join_save($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::text::uuid,$5::text,$6::text,$7::int)")?,
+            lobby_context:db.prepare("SELECT public.qwiz_fixture_lobby_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
+            lobby_apply:db.prepare("SELECT public.qwiz_fixture_lobby_apply($1::text::uuid,$2::text,$3::text::uuid,$4::text::uuid)")?,
+            lobby_view:db.prepare("SELECT public.qwiz_fixture_lobby_state($1::text::uuid,$2::text::uuid,$3::bool)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -139,6 +145,7 @@ impl PublicAnswer {
             "answer":answer,"teams":raw["teams"],"paused":raw["paused"],"activity":raw["activity"],
             "question_stats":raw["question_stats"]
         });
+        if !raw["team_lobby"].is_null() {response["team_lobby"]=raw["team_lobby"].clone();}
         if projector {
             response["player_count"]=raw["player_count"].clone();
         } else {
@@ -169,7 +176,7 @@ impl PublicAnswer {
         let room=ctx["room"].as_str().ok_or(Error::Database)?;
         if invited_team.is_some() {
             if ctx["invitation_valid"].as_bool()!=Some(true) {return Err(Error::Denied);}
-            if ctx["player"].is_string() && ctx["team"]!=ctx["requested_team"] {
+            if ctx["player"].is_string() && !ctx["team"].is_null() && ctx["team"]!=ctx["requested_team"] {
                 return Err(Error::Denied); // no reassignment in this migration lane
             }
         }
@@ -183,16 +190,44 @@ impl PublicAnswer {
             _=>return Err(Error::Unsupported),
         };
         let player=ctx["player"].as_str();
-        let team=ctx["team"].as_str();
+        let team=if invited_team.is_some() {ctx["requested_team"].as_str()} else {ctx["team"].as_str()};
         if player.is_none() {
             if ctx["count"].as_i64().ok_or(Error::Database)? >=80 {return Err(Error::Full);}
-            if team.is_none() {return Err(Error::Unsupported);}
+            if team.is_none() && ctx["pending_lane"]!=true {return Err(Error::Unsupported);}
         }
         let reply:Value=tx.query_one(&self.join_save,&[&room,&who.sub,&player,&team,&name,&group,&entry])?.get(0);
         tx.commit()?;
         Ok(reply)
     }
 
+    pub(super) fn lobby_action(&self,db:&mut Client,who:&Verified,room:&str,action:&str)->Result<Value,Error> {
+        if !matches!(action,"claim"|"confirm") {return Err(Error::Unsupported);}
+        let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
+        let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
+        let ctx:Value=tx.query_one(&self.lobby_context,&[&room,&who.sub,&who.session_id,&expiry])?.get(0);
+        if let Some(error)=ctx["error"].as_str() {
+            return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
+        }
+        let host=ctx["host"]==true;
+        let player=ctx["player"].as_str();
+        let occupied=ctx["my_team"].as_str();
+        let existing=ctx["already_captain"]==true;
+        let mut team=None;
+        let write=match (action,ctx["mode"].as_str(),host) {
+            ("claim",Some("captain"),false) if player.is_some() && existing=>false,
+            ("claim",Some("captain"),false) if player.is_some() && occupied.is_none() && ctx["can_claim"]==true=>{
+                team=ctx["next_team"].as_str();
+                if team.is_none(){return Err(Error::Denied);}
+                true
+            },
+            ("confirm",Some("random"),true) if ctx["has_players"]==true=>ctx["confirmed"]!=true,
+            _=>return Err(Error::Denied),
+        };
+        if write {tx.query_one(&self.lobby_apply,&[&room,&action,&player,&team])?;}
+        let reply:Value=tx.query_one(&self.lobby_view,&[&room,&player,&host])?.get(0);
+        tx.commit()?;
+        Ok(reply)
+    }
     pub(super) fn host_control(&self, db:&mut Client, who:&Verified, room:&str,
         revision:&str, requested:&str)->Result<Value,Error> {
         if !matches!(requested,"start"|"next"|"reveal"|"pause"|"resume"|"finish") {return Err(Error::Unsupported);}
@@ -207,7 +242,7 @@ impl PublicAnswer {
         let paused=ctx["paused"].as_bool().ok_or(Error::Database)?;
         if current!="lobby" && !plain_question(&ctx["current"]) {return Err(Error::Unsupported);}
         let (action,expected)=match (current,requested,paused) {
-            ("lobby","start",false) if plain_question(&ctx["first"]) && ctx["participants"].as_u64().unwrap_or(0)>0 =>("start","question"),
+            ("lobby","start",false) if plain_question(&ctx["first"]) && ctx["participants"].as_u64().unwrap_or(0)>0 && ctx["lobby_ready"]==true =>("start","question"),
             ("question","next"|"reveal",false)=>("reveal","result"),
             ("result","next",false) if plain_question(&ctx["successor"])=>("next","question"),
             ("result","next",false) if ctx["successor"].is_null()=>("next","finished"),

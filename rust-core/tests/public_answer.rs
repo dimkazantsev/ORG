@@ -1044,50 +1044,88 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(public_state(db,&active)["score"],30);
     println!("PUBLIC_ANSWER_HTTP_LATE_JOIN staged_index=1 initial_blocked=1 prior_reveal_not_held=1 next_accepted=1 identity_stable=1");
 
-    // Synthetic lobby configuration; do not activate real rooms or test against production.
+    // Start from actual empty team lobbies; fixtures create only the room/config/teams.
     let team_join="qwiz_join_team";
+    let lobby_action="qwiz_lobby_action";
     let (random_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
     let rand=db.query_one("SELECT r.code,t.id::text FROM public.org_next_rooms r
       JOIN public.org_next_teams t ON t.room_id=r.id WHERE r.id=$1::text::uuid",&[&random_room]).unwrap();
     let rand_code:String=rand.get(0);
     let rand_team:String=rand.get(1);
+    db.execute("INSERT INTO public.org_next_teams(room_id,position,name) VALUES($1::text::uuid,2,'Second team')",&[&random_room]).unwrap();
     db.execute("INSERT INTO public.qwiz_lobby_config(room_id) VALUES($1::text::uuid)",&[&random_room]).unwrap();
     let invite=json!({"p_code":rand_code,"p_name":"QR player","p_team":rand_team,"p_inviter":null});
     assert_eq!(http_post(address,None,team_join,&invite).0,401);
     assert_eq!(http_post(address,Some(&stranger),join,&invite).0,400);
     assert_eq!(http_post(address,Some(&stranger),team_join,&invite).0,403);
-    db.execute("UPDATE public.qwiz_lobby_config SET confirmed_at=clock_timestamp() WHERE room_id=$1::text::uuid",
-      &[&random_room]).unwrap();
-    let joined=http_post(address,Some(&stranger),team_join,&invite);
-    assert_eq!(joined.0,200);
-    assert_eq!(joined.1["team_id"],rand_team);
-    assert_eq!(http_post(address,Some(&stranger),team_join,&invite),joined);
+    let rand_enter=json!({"p_code":rand_code,"p_name":"Waiting player"});
+    let rand1=http_post(address,Some(&stranger),join,&rand_enter);
+    let rand2=http_post(address,Some(&other),join,&rand_enter);
+    assert_eq!(rand1.0,200);
+    assert_eq!(rand2.0,200);
+    assert_eq!(rand1.1["team_id"],Value::Null);
+    assert_eq!(rand2.1["team_id"],Value::Null);
+    assert_eq!(http_post(address,Some(&other),join,&rand_enter),rand2);
+    // Preserve a placement made independently by the teacher before confirming.
+    db.execute("UPDATE public.org_next_players SET team_id=$2::text::uuid WHERE id=$1::text::uuid",
+      &[&rand1.1["player_id"].as_str().unwrap(),&rand_team]).unwrap();
+    let pending=http_post(address,Some(&teacher),read,&json!({"p_code":rand_code})).1;
+    assert_eq!(pending["team_lobby"]["confirmed"],false);
+    let start=json!({"p_room":random_room,"p_action":"start","p_revision":pending["control_revision"]});
+    assert_eq!(http_post(address,Some(&teacher),checked,&start).0,409);
+    let confirm=json!({"p_room":random_room,"p_action":"confirm","p_input":{}});
+    assert_eq!(http_post(address,Some(&stranger),lobby_action,&confirm).0,403);
+    assert_eq!(http_post(address,Some(&teacher),lobby_action,&confirm).1["confirmed"],true);
+    let original=http_post(address,Some(&stranger),join,&rand_enter).1;
+    let assigned=http_post(address,Some(&other),join,&rand_enter).1;
+    assert_eq!(original["team_id"],rand_team);
+    assert_eq!(assigned["player_id"],rand2.1["player_id"]);
+    assert_ne!(assigned["team_id"],rand_team);
+    assert_eq!(http_post(address,Some(&teacher),lobby_action,&confirm).1["confirmed"],true);
+    assert_eq!(http_post(address,Some(&other),join,&rand_enter).1,assigned);
+    assert_eq!(http_post(address,Some(&linked),team_join,&invite).1["team_id"],rand_team);
+    assert_eq!(http_post(address,Some(&teacher),checked,&start).1["phase"],"question");
 
-    let (captain_room,_)=public_seed_owned(db,&q,host,&[SUB],"lobby");
-    let captain=db.query_one("SELECT r.code,p.team_id::text,p.id::text FROM public.org_next_rooms r
-      JOIN public.org_next_players p ON p.room_id=r.id WHERE r.id=$1::text::uuid",&[&captain_room]).unwrap();
+    let (captain_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
+    let captain=db.query_one("SELECT r.code,t.id::text FROM public.org_next_rooms r
+      JOIN public.org_next_teams t ON t.room_id=r.id WHERE r.id=$1::text::uuid",&[&captain_room]).unwrap();
     let captain_code:String=captain.get(0);
     let captain_team:String=captain.get(1);
-    let captain_id:String=captain.get(2);
     let other_team:String=db.query_one("INSERT INTO public.org_next_teams(room_id,position,name)
       VALUES($1::text::uuid,2,'Second team') RETURNING id::text",&[&captain_room]).unwrap().get(0);
-    let other_captain:String=db.query_one("INSERT INTO public.org_next_players(room_id,user_id,team_id,name)
-      VALUES($1::text::uuid,$2::text::uuid,$3::text::uuid,'Other captain') RETURNING id::text",
-      &[&captain_room,&second,&other_team]).unwrap().get(0);
     db.execute("UPDATE public.org_next_rooms SET team_mode='captain' WHERE id=$1::text::uuid",&[&captain_room]).unwrap();
     db.execute("INSERT INTO public.qwiz_lobby_config(room_id) VALUES($1::text::uuid)",&[&captain_room]).unwrap();
-    let select_captain="INSERT INTO public.qwiz_lobby_captains(room_id,team_id,player_id)
-      VALUES($1::text::uuid,$2::text::uuid,$3::text::uuid)";
-    db.execute(select_captain,&[&captain_room,&captain_team,&captain_id]).unwrap();
+    let cap_enter=json!({"p_code":captain_code,"p_name":"Captain candidate"});
+    let first=http_post(address,Some(&player),join,&cap_enter);
+    let second_cap=http_post(address,Some(&other),join,&cap_enter);
+    let guest=http_post(address,Some(&stranger),join,&cap_enter);
+    for seat in [&first,&second_cap,&guest] {
+        assert_eq!(seat.0,200);
+        assert!(seat.1["team_id"].is_null());
+    }
+    let captain_id=first.1["player_id"].as_str().unwrap();
+    let other_captain=second_cap.1["player_id"].as_str().unwrap();
+    let claim=json!({"p_room":captain_room,"p_action":"claim","p_input":{}});
+    assert_eq!(http_post(address,Some(&stranger),lobby_action,&claim).0,403);
+    assert_eq!(http_post(address,Some(&linked),lobby_action,&claim).0,403);
+    assert_eq!(http_post(address,Some(&teacher),lobby_action,&claim).0,403);
+    let chosen=http_post(address,Some(&player),lobby_action,&claim);
+    assert_eq!(chosen.0,200);
+    assert_eq!(chosen.1["captain_team"],captain_team);
+    assert_eq!(chosen.1["captains_ready"],false);
+    assert!(chosen.1["captain_started_at"].is_string());
+    assert_eq!(http_post(address,Some(&player),lobby_action,&claim),chosen);
     let mut captain_invite=json!({"p_code":captain_code,"p_name":"Captain guest","p_team":captain_team,"p_inviter":captain_id});
     assert_eq!(http_post(address,Some(&stranger),team_join,&captain_invite).0,403);
-    db.execute(select_captain,&[&captain_room,&other_team,&other_captain]).unwrap();
+    let cap_view=http_post(address,Some(&teacher),read,&json!({"p_code":captain_code})).1;
+    let cap_start=json!({"p_room":captain_room,"p_action":"start","p_revision":cap_view["control_revision"]});
+    assert_eq!(http_post(address,Some(&teacher),checked,&cap_start).0,409);
+    assert_eq!(http_post(address,Some(&other),lobby_action,&claim).1["captain_team"],other_team);
     let valid=http_post(address,Some(&stranger),team_join,&captain_invite);
     assert_eq!(valid.0,200);
     assert_eq!(valid.1["team_id"],captain_team);
+    assert_eq!(valid.1["player_id"],guest.1["player_id"]);
     assert_eq!(http_post(address,Some(&stranger),team_join,&captain_invite),valid);
-    // A selected captain from another team, a previously admitted guest, a
-    // missing inviter and a team from another lobby cannot grant membership.
     for bad_inviter in [json!(other_captain),valid.1["player_id"].clone(),Value::Null] {
         let mut bad=captain_invite.clone();
         bad["p_inviter"]=bad_inviter;
@@ -1097,9 +1135,12 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(http_post(address,Some(&linked),team_join,&captain_invite).0,403);
     let move_team=json!({"p_code":captain_code,"p_name":"Captain guest","p_team":other_team,"p_inviter":other_captain});
     assert_eq!(http_post(address,Some(&stranger),team_join,&move_team).0,403);
-    let count:i64=db.query_one("SELECT count(*) FROM public.org_next_players WHERE room_id=$1::text::uuid",&[&captain_room]).unwrap().get(0);
-    assert_eq!(count,3);
-    println!("PUBLIC_ANSWER_HTTP_TEAM_QR random_confirmation=1 all_captains_required=1 correct_team=1 replay_stable=1 foreign_team_rejected=1 invalid_inviter_rejected=1 transfer_rejected=1");
+    let public=http_post(address,None,screen,&json!({"p_code":captain_code})).1;
+    assert_eq!(public["team_lobby"]["captains_ready"],true);
+    assert_eq!(public["team_lobby"]["team_members"],json!([]));
+    assert_eq!(public["team_lobby"]["captains"],json!([]));
+    assert_eq!(http_post(address,Some(&teacher),checked,&cap_start).1["phase"],"question");
+    println!("PUBLIC_ANSWER_HTTP_LOBBY pending_join=1 preserved_placement=1 balanced_confirm=1 unauthorized_confirm_denied=1 captain_order=1 claims_idempotent=1 qr_preserves_seat=1 starts_after_ready=2 projector_private_roster=0");
 
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         let (browser_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
@@ -1110,9 +1151,15 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let (_,fresh)=token(db,6,DEVICE);
         let empty:i64=db.query_one("SELECT count(*) FROM public.org_next_players WHERE room_id=$1::text::uuid",&[&browser_room]).unwrap().get(0);
         assert_eq!(empty,0);
+        let (qr_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
+        let qr=db.query_one("UPDATE public.org_next_rooms r SET team_mode='captain' WHERE r.id=$1::text::uuid
+          RETURNING r.code,(SELECT id::text FROM public.org_next_teams WHERE room_id=r.id)",&[&qr_room]).unwrap();
+        let qr_code:String=qr.get(0);
+        let qr_team:String=qr.get(1);
+        db.execute("INSERT INTO public.qwiz_lobby_config(room_id) VALUES($1::text::uuid)",&[&qr_room]).unwrap();
         let fixture=json!({"rust":format!("http://{address}"),"room":browser_room,"code":browser_code,
             "host":teacher,"player":linked,"rejoined":fresh,"second":other,
-            "invite":{"room":captain_room,"code":captain_code,"team":captain_team,"via":captain_id}});
+            "invite":{"room":qr_room,"code":qr_code,"team":qr_team}});
         let output=std::process::Command::new("node")
             .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/public-role-lane-e2e.mjs"))
             .env("QWIZ_ROLE_BROWSER_FIXTURE",fixture.to_string())
