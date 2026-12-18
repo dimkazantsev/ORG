@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared puzzle card
+
+Resumed cc78ada02daeb6e90d805ec7b8f64ab22f27cd25, all jobs green in 50397456403. Prepared puzzle reuses the established text grader and redaction rules. HTTP validation and the original browser input are exercised in the same suite as earlier formats. No application assets or production routing changed.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_PUZZLE, PUBLIC_ANSWER_BROWSER_PUZZLE and 12-round full-page acceptance at exact head. Continue with remaining ordinary formats after verification, preserving the distinction between ordinary cards and timed mini-games.
+
+---
+
 # Public-schema checkpoint: prepared riddle card
 
 Resumed ee797cb0fe8e3bb2acaf9918b56760b438ad62e5, with push CI 50389958433 green. Prepared ordinary riddle now follows the text grader and redaction rules. The isolated HTTP test exercises date and riddle through identical validation, alias normalization, hidden alternatives, canonical reveal, and saved scoring checks.

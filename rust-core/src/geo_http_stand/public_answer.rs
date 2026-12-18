@@ -121,7 +121,7 @@ fn numeric_value(value:&Value)->Option<std::borrow::Cow<'_,str>> {
 }
 fn supported_question(q:&Value)->bool {
     let kind=q["kind"].as_str().unwrap_or("");
-    if !matches!(kind,"text"|"date"|"riddle"|"number"|"estimate"|"order"|"match"|"poll") {return choice_indices(q).is_some();}
+    if !matches!(kind,"text"|"date"|"riddle"|"puzzle"|"number"|"estimate"|"order"|"match"|"poll") {return choice_indices(q).is_some();}
     if ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()) {
         return false;
     }
@@ -242,7 +242,7 @@ impl PublicAnswer {
             shown
         }else{
             let mut shown=json!({"kind":source["kind"],"text":source["text"],"prompt":prompt,
-                "options":if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"number"|"estimate")) { json!([]) } else {source["options"].clone()},
+                "options":if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"puzzle"|"number"|"estimate")) { json!([]) } else {source["options"].clone()},
                 "duration":raw["duration"]});
             if source["kind"]=="match" {shown["match_choices"]=source["match_choices"].clone();}
             shown
@@ -267,7 +267,7 @@ impl PublicAnswer {
                 let label=order.iter().map(Value::as_str).collect::<Option<Vec<_>>>()
                     .ok_or(Error::Unsupported)?.join(" → ");
                 json!({"indices":[],"text":label,"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
-            }else if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"number"|"estimate")) {
+            }else if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"puzzle"|"number"|"estimate")) {
                 let canonical=numeric_value(&source["solution"]["answer"]).ok_or(Error::Unsupported)?;
                 json!({"indices":[],"text":canonical.as_ref(),"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
             }else{
