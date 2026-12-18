@@ -1,3 +1,13 @@
+# Public answer checkpoint: team QR acceptance in a locked lobby
+
+Resumed 97206f4612d97591097997c7d9fbb9d6c6c23809 after successful release CI 50331067398. No same-lane late-join work repeated.
+
+The disposable Rust listener accepts the existing qwiz_join_team contract for open lobbies. Preserve authenticated identity, canonical room lock, 80 cap, and response fields. Configured random invites require confirmation. Captain invites require a current selected captain of the same team and a valid captain for every room team. A valid retry returns one stable seat; out-of-room teams, stale inviters and switching an assigned team are rejected. The synthetic fixture stages team selection and confirmation; it does not migrate those host/leader actions. No shipped assets, extra browser network traffic or live database changes.
+
+Require PUBLIC_ANSWER_HTTP_TEAM_QR and PUBLIC_ANSWER_BROWSER_TEAM_QR on this exact head. Chromium uses the unchanged QR URL generator and original join request builder in a role fixture, not the complete hosted game. Next: port lobby team confirmation and captain claim/selection before testing the full sequence from an empty lobby, compare unassigned participants and identity-linked profile cases with the legacy flow, then verify release gates.
+
+---
+
 # Public answer checkpoint: late entry without backdated answers
 
 Resumed ac53ec1ba799200a952aa54e4d79e3f25642f833. Release public-answer CI 155257061406 verified normalized/authenticated join by code, concurrent repeat returning one stable ID, two balanced teams, limit of 80, and real Chromium using the original QwizTeams join request twice into an initially empty roster through the original two-question finale. No production changes.

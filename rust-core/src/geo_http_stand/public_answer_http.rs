@@ -91,7 +91,8 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
         router=router.route("/rest/v1/rpc/qwiz_party_state_read",post(member_view))
             .route("/rest/v1/rpc/qwiz_party_projection_read",post(projector_view))
             .route("/rest/v1/rpc/qwiz_party_control_checked",post(host_control))
-            .route("/rest/v1/rpc/org_next_join",post(join_by_code));
+            .route("/rest/v1/rpc/org_next_join",post(join_by_code))
+            .route("/rest/v1/rpc/qwiz_join_team",post(join_team));
     }
     Ok(Bound { listener, router:router.with_state(Gate { verifier,queue }) })
 }
@@ -151,7 +152,9 @@ async fn read_view(g:Gate,r:Request,projector:bool)->Response {
     }
 }
 
-async fn join_by_code(State(g):State<Gate>,r:Request)->Response {
+async fn join_by_code(State(g):State<Gate>,r:Request)->Response { enroll(g,r,false).await }
+async fn join_team(State(g):State<Gate>,r:Request)->Response { enroll(g,r,true).await }
+async fn enroll(g:Gate,r:Request,invitation:bool)->Response {
     let (parts,body)=r.into_parts();
     if parts.uri.query().is_some() {return failure(Problem::Input);}
     let who=match authenticate_with(&g.verifier,&parts.headers) {
@@ -162,8 +165,11 @@ async fn join_by_code(State(g):State<Gate>,r:Request)->Response {
     };
     let code=p.p_code.trim().to_ascii_uppercase();
     if code.len()!=8||!code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F'))
-        ||p.p_team.is_some()||p.p_inviter.is_some(){return failure(Problem::Input);}
-    let call=Call::OrdinaryJoin{code,name:p.p_name,group:p.p_group,team:None,inviter:None};
+        || (invitation && !p.p_team.as_deref().is_some_and(jwt::uuid))
+        || (!invitation && (p.p_team.is_some()||p.p_inviter.is_some()))
+        || p.p_inviter.as_deref().is_some_and(|p|!jwt::uuid(p))
+    {return failure(Problem::Input);}
+    let call=Call::OrdinaryJoin{code,name:p.p_name,group:p.p_group,team:p.p_team,inviter:p.p_inviter};
     match enqueue_on(&g.queue,call,Some(who)).await {
         Ok(reply)=>response(StatusCode::OK,reply.value),
         Err(error)=>failure(error),
@@ -195,9 +201,9 @@ pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Clie
         let value=adapter.role_view(conn,code,projector,identity).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});
     }
-    if let Call::OrdinaryJoin{ref code,ref name,ref group,team:None,inviter:None}=call {
+    if let Call::OrdinaryJoin{ref code,ref name,ref group,ref team,ref inviter}=call {
         let who=identity.ok_or(Problem::Token)?;
-        return match adapter.join_by_code(conn,who,code,name,group) {
+        return match adapter.enroll(conn,who,code,name,group,team.as_deref(),inviter.as_deref()) {
             Ok(value)=>Ok(Reply{value,replayed:None,tag:None}),
             Err(error)=>Err(answer_problem(error)),
         };

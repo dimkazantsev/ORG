@@ -97,7 +97,7 @@ impl PublicAnswer {
             host_context:db.prepare("SELECT public.qwiz_fixture_host_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             host_start:db.prepare("SELECT public.qwiz_fixture_host_start($1::text::uuid,$2::integer)")?,
             host_advance:db.prepare("SELECT public.qwiz_fixture_host_advance($1::text::uuid,$2::text)")?,
-            join_context:db.prepare("SELECT public.qwiz_fixture_join_context($1::text,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
+            join_context:db.prepare("SELECT public.qwiz_fixture_join_context($1::text,$2::text::uuid,$3::text::uuid,$4::bigint,$5::text::uuid,$6::text::uuid)")?,
             join_save:db.prepare("SELECT public.qwiz_fixture_join_save($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::text::uuid,$5::text,$6::text,$7::int)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
@@ -155,17 +155,24 @@ impl PublicAnswer {
         Ok(response)
     }
 
-    pub(super) fn join_by_code(&self, db:&mut Client, who:&Verified, code:&str, name:&str, group:&str)->Result<Value,Error> {
+    pub(super) fn enroll(&self, db:&mut Client, who:&Verified, code:&str, name:&str, group:&str,
+        invited_team:Option<&str>, inviter:Option<&str>)->Result<Value,Error> {
         let name=name.trim_matches(' ');
         if !(2..=100).contains(&name.chars().count()) {return Err(Error::Invalid);}
         let group:String=group.trim_matches(' ').chars().take(50).collect();
         let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
         let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
-        let ctx:Value=tx.query_one(&self.join_context,&[&code,&who.sub,&who.session_id,&expiry])?.get(0);
+        let ctx:Value=tx.query_one(&self.join_context,&[&code,&who.sub,&who.session_id,&expiry,&invited_team,&inviter])?.get(0);
         if let Some(error)=ctx["error"].as_str() {
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
         let room=ctx["room"].as_str().ok_or(Error::Database)?;
+        if invited_team.is_some() {
+            if ctx["invitation_valid"].as_bool()!=Some(true) {return Err(Error::Denied);}
+            if ctx["player"].is_string() && ctx["team"]!=ctx["requested_team"] {
+                return Err(Error::Denied); // no reassignment in this migration lane
+            }
+        }
         let entry=match ctx["phase"].as_str() {
             Some("lobby")=>0,
             Some("question"|"result") if plain_question(&ctx["question"])=>{

@@ -1301,20 +1301,51 @@ GRANT EXECUTE ON FUNCTION public.qwiz_fixture_role_lane(text,bool,uuid,uuid,bigi
 
 -- Prepared random room, lobby and plain-question phases only. Enrollment, selection and capacity stay under a
 -- single room lock, the actual request still uses the original org_next_join.
-CREATE FUNCTION public.qwiz_fixture_join_context(p_code text,p_sub uuid,p_sid uuid,p_exp bigint)
+-- Staged lobby fixtures; never installed on the live database.
+CREATE TABLE public.qwiz_lobby_config (
+ room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id), confirmed_at timestamptz
+);
+CREATE TABLE public.qwiz_lobby_captains (
+ room_id uuid REFERENCES public.qwiz_lobby_config(room_id),
+ team_id uuid REFERENCES public.org_next_teams(id),
+ player_id uuid NOT NULL REFERENCES public.org_next_players(id),
+ PRIMARY KEY(room_id,team_id), UNIQUE(room_id,player_id)
+);
+CREATE FUNCTION public.qwiz_fixture_join_context(p_code text,p_sub uuid,p_sid uuid,p_exp bigint,p_team uuid,p_inviter uuid)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $join_context$
 DECLARE r public.org_next_rooms%rowtype; at timestamptz; candidates jsonb; team uuid; n bigint; context jsonb;
+        invitation_valid boolean:=false; confirmed timestamptz; configured boolean;
 BEGIN
  SELECT * INTO r FROM public.org_next_rooms x WHERE x.code=p_code FOR UPDATE;
  IF NOT FOUND THEN RETURN jsonb_build_object('error','denied'); END IF;
  at:=clock_timestamp();
  IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
  THEN RETURN jsonb_build_object('error','session'); END IF;
- IF r.phase NOT IN ('lobby','question','result') OR r.team_mode<>'random' OR r.cinema_mode IS NOT NULL
+ IF r.phase NOT IN ('lobby','question','result') OR r.team_mode NOT IN ('random','captain') OR r.cinema_mode IS NOT NULL
    OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
    OR EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id)
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ SELECT c.confirmed_at INTO confirmed FROM public.qwiz_lobby_config c WHERE c.room_id=r.id;
+ configured:=FOUND;
+ IF p_team IS NULL AND (r.team_mode<>'random' OR (configured AND confirmed IS NULL))
+    OR p_team IS NOT NULL AND r.phase<>'lobby'
+ THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ IF p_team IS NOT NULL THEN
+   invitation_valid:=
+     EXISTS(SELECT FROM public.org_next_teams t WHERE t.id=p_team AND t.room_id=r.id)
+     AND (p_inviter IS NULL OR EXISTS(SELECT FROM public.org_next_players p
+       WHERE p.id=p_inviter AND p.room_id=r.id AND p.team_id=p_team))
+     AND CASE WHEN r.team_mode='random' THEN NOT configured OR confirmed IS NOT NULL
+       ELSE configured
+         AND EXISTS(SELECT FROM public.qwiz_lobby_captains c WHERE (c.room_id,c.team_id,c.player_id)=(r.id,p_team,p_inviter))
+         AND NOT EXISTS(SELECT FROM public.org_next_teams t WHERE t.room_id=r.id AND NOT EXISTS(
+           SELECT FROM public.qwiz_lobby_captains c JOIN public.org_next_players p
+             ON (p.room_id,p.team_id,p.id)=(c.room_id,c.team_id,c.player_id)
+           WHERE (c.room_id,c.team_id)=(r.id,t.id)))
+       END;
+ END IF;
  SELECT jsonb_build_object('room',r.id,'phase',r.phase,'index',r.question_index,
+   'requested_team',p_team,'invitation_valid',invitation_valid,
    'question',CASE WHEN r.phase<>'lobby' THEN q.questions->r.question_index END) INTO context
    FROM public.org_next_quizzes q WHERE q.id=r.quiz_id;
  SELECT coalesce(jsonb_agg(jsonb_build_object('player',x.id,'team',x.team_id)),'[]')
@@ -1326,6 +1357,11 @@ BEGIN
  IF jsonb_array_length(candidates)>1 THEN RETURN jsonb_build_object('error','denied'); END IF;
  IF jsonb_array_length(candidates)=1 THEN
    RETURN (candidates->0)||context;
+ END IF;
+ IF p_team IS NOT NULL THEN
+   IF NOT invitation_valid THEN RETURN context; END IF;
+   SELECT count(*) INTO n FROM public.org_next_players p WHERE p.room_id=r.id;
+   RETURN context||jsonb_build_object('team',p_team,'count',n);
  END IF;
  WITH occupancy AS MATERIALIZED (
    SELECT p.team_id,count(*) AS members FROM public.org_next_players p WHERE p.room_id=r.id GROUP BY p.team_id
@@ -1361,9 +1397,9 @@ BEGIN
  RETURN jsonb_build_object('code',code,'player_id',player,'team_id',team);
 END
 $join_save$;
-REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_join_context(text,uuid,uuid,bigint),
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_join_context(text,uuid,uuid,bigint,uuid,uuid),
  public.qwiz_fixture_join_save(uuid,uuid,uuid,uuid,text,text,int) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.qwiz_fixture_join_context(text,uuid,uuid,bigint),
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_join_context(text,uuid,uuid,bigint,uuid,uuid),
  public.qwiz_fixture_join_save(uuid,uuid,uuid,uuid,text,text,int) TO qwiz_fixture_answer_runtime;
 
 COMMIT;

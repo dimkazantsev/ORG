@@ -26,14 +26,14 @@ function section(a,b){const x=app.indexOf(a),y=app.indexOf(b,x);assert.ok(x>=0&&
 const code=[section('function flagOptionHtml(','function gameRichResult('),
  section('function questionGeneration(','function dataState('),
  section('async function submitAnswer(','function exportResults(')].join('\n');
-const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','org_next_join']);
+const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','org_next_join','qwiz_join_team']);
 const seen=[],bad=[];
 const server=createServer(async(req,res)=>{
  try{
   if(req.url==='/native-rpc.mjs')return res.writeHead(200,{'content-type':'text/javascript'}).end(native);
   if(req.url==='/stage.js')return res.writeHead(200,{'content-type':'text/javascript'}).end(stage);
   if(req.url==='/teams.js')return res.writeHead(200,{'content-type':'text/javascript'}).end(teams);
-  if(req.url==='/roles')return res.writeHead(200,{'content-type':'text/html; charset=utf-8'}).end(
+  if(req.url==='/roles'||req.url?.startsWith('/roles?'))return res.writeHead(200,{'content-type':'text/html; charset=utf-8'}).end(
    '<!doctype html><meta charset="utf-8"><main id="gameContent"></main><aside id="hostActions"></aside><div id="projectionMain"></div><script src="/stage.js"></script><script src="/teams.js"></script>');
   const method=req.url?.split('/').at(-1);
   if(req.method!=='POST'||req.url!='/rest/v1/rpc/'+method||!methods.has(method))return res.writeHead(404).end();
@@ -229,7 +229,30 @@ try{
  assert.equal(seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.status===200).length,6);
  assert.equal(seen.filter(x=>x.method==='org_next_join'&&x.status===200).length,2);
  assert.ok(seen.some(x=>x.anonymous&&x.method==='qwiz_party_projection_read'&&x.status===200));
+ // Drive the original QR URL and original team-request builder at phone width.
+ const invited=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
+ await invited.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
+ const tab=await invited.newPage();tab.on('pageerror',()=>errors.push(true));
+ await tab.goto(base+'/roles');
+ const entry=await tab.evaluate(({code,team,via})=>QwizTeams.url(code,team,via),fixture.invite);
+ const url=new URL(entry);
+ await tab.goto(base+'/roles'+url.search);
+ const qr=await tab.evaluate(async({invite,token})=>{
+  const {nativeRpc}=await import('/native-rpc.mjs');
+  const client=nativeRpc({enabled:true,disposable:true,origin:location.origin,role:'player',room:invite.room,code:invite.code,
+    client:{rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:{access_token:token}}})}}});
+  const req=QwizTeams.joinRequest(invite.code,'Browser QR guest','Fixture group');
+  if(req.method!=='qwiz_join_team'||req.args.p_team!==invite.team||req.args.p_inviter!==invite.via)throw Error('wrong invitation contract');
+  const reply=await client.rpc(req.method,req.args);
+  if(reply.error)throw Error('QR join '+reply.error.code);
+  return reply.data;
+ },{invite:fixture.invite,token:fixture.player});
+ assert.equal(qr.team_id,fixture.invite.team);
+ assert.equal(qr.code,fixture.invite.code);
+ assert.ok(qr.player_id);
+ assert.equal(seen.filter(x=>x.method==='qwiz_join_team'&&x.status===200).length,1);
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
+ console.log('PUBLIC_ANSWER_BROWSER_TEAM_QR original_url=1 original_request=1 team_match=1 join_requests=1 external_requests=0');
  console.log('PUBLIC_ANSWER_BROWSER_LIFECYCLE role_clients=4 original_join_requests=2 choice_handlers=3 original_host_controls=6 original_projector_finale=1 score=30 pause_resume=1 reconnect=1 replay=0 external_requests=0');
 }finally{
  await browser?.close();
