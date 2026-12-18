@@ -173,7 +173,7 @@ try{
  await wait(()=>control('start')===1,'host Start did not reach Rust');
  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
- for(let round=0;round<9;round++){
+ for(let round=0;round<10;round++){
   if(round===0){
    const choice=phone.locator('#gameContent [data-answer="1"]');
    await choice.waitFor({state:'visible',timeout:12000});
@@ -185,6 +185,12 @@ try{
    await last.check();
    await first.check();
    assert.equal(submissions().length,1,'checking boxes must not submit');
+   await phone.locator('#gameContent [data-submit-rich]').click();
+  }else if(round===9){
+   const date=phone.getByPlaceholder('Введите дату',{exact:true});
+   await date.waitFor({state:'visible',timeout:12000});
+   await date.fill('12 апреля 1961');
+   assert.equal(submissions().length,round,'typing a date must not submit');
    await phone.locator('#gameContent [data-submit-rich]').click();
   }else if(round===7){
    const choices=phone.locator('#gameContent [data-answer]');
@@ -269,8 +275,8 @@ try{
  }
  await phase(host,'finished');
  await visible(screen,'.projection-finale');
- assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'80');
- assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3,4,5,6,7,8]);
+ assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'90');
+ assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3,4,5,6,7,8,9]);
  assert.deepEqual(submissions()[1].args.p_payload.indices,[0,2]);
  assert.equal(submissions()[1].args.p_payload.index,undefined);
  assert.equal(submissions()[2].args.p_payload.text,'РОССИЙСКАЯ   ФЕДЕРАЦИЯ');
@@ -280,10 +286,11 @@ try{
  assert.equal(submissions()[6].args.p_payload.index,1);
  assert.equal(submissions()[7].args.p_payload.index,1);
  assert.equal(submissions()[8].args.p_payload.text,'-12,25');
- assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer').length,9);
- assert.equal(new Set(submissions().map(a=>a.args.p_payload.expected_question_generation)).size,9);
+ assert.equal(submissions()[9].args.p_payload.text,'12 апреля 1961');
+ assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer').length,10);
+ assert.equal(new Set(submissions().map(a=>a.args.p_payload.expected_question_generation)).size,10);
  assert.equal(seen.filter(x=>x.method==='org_next_join').length,1);
- assert.equal(control('next'),18);
+ assert.equal(control('next'),20);
  assert.ok(seen.some(x=>x.method==='qwiz_party_projection_read'&&x.authorized===false));
  assert.ok((await phone.evaluate(()=>document.documentElement.scrollWidth))<=392);
  assert.deepEqual(errors,[]);
@@ -301,7 +308,8 @@ try{
  console.log('PUBLIC_ANSWER_BROWSER_BOOLEAN original_buttons=2 one_post=1 round_score=10');
  console.log('PUBLIC_ANSWER_BROWSER_POLL original_buttons=3 one_post=1 round_score=0');
  console.log('PUBLIC_ANSWER_BROWSER_ESTIMATE original_input=1 signed_decimal_comma=1 one_post=1 round_score=10');
- console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=9 distinct_generations=1 scored_rounds=8 poll_score=0 final_score=80 answers=9 host_next=18 external_requests=0');
+ console.log('PUBLIC_ANSWER_BROWSER_DATE original_input=1 authored_text_date=1 one_post=1 round_score=10');
+ console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=10 distinct_generations=1 scored_rounds=9 poll_score=0 final_score=90 answers=10 host_next=20 external_requests=0');
 }catch(error){
  const ui={};
  for(const [role,page] of Object.entries(rolePages||{})){

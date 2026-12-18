@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared date card
+
+Resumed 8cb651bf1283d741b1c015c36b737e08f21b58ea; public-answer 155452997828 verified estimate. The editor’s distinct `date` type now reuses the established normalized text grader rather than introducing a new calendar parser. The authored canonical date is revealed; alternative forms are never disclosed, and only the authored forms (after the existing case/space normalization) score. The original phone date field submits one existing RPC; no frontend asset or request flow changed.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_DATE, PUBLIC_ANSWER_BROWSER_DATE, ten-round full-page acceptance and retained load/replay markers at exact head. Next existing unsupported ordinary format: riddle (`riddle`), preserving its author-provided aliases without conflating it with a timed mini-game. Production site unchanged.
+
+---
+
 # Public-schema checkpoint: prepared estimate card
 
 Resumed e0aab7d64889167da870869ca98cc51068b8f570; public-answer 155444264895 verified the unscored poll. The editor’s distinct `estimate` type now reuses the established exact numeric grader and the same public redaction as `number`. Acceptance covers a signed author-provided decimal string with numeric tolerance, both inclusive boundaries, an exact long decimal outside the lower boundary, invalid input without a receipt, and reveal without tolerance or solution leakage. The original signed comma entry submits one existing RPC; no frontend asset or request flow changed.

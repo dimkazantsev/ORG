@@ -2018,6 +2018,67 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       &[&build,&ordered_questions]).unwrap();
     println!("PUBLIC_ANSWER_HTTP_PREPARED_ESTIMATE invalid_key_denied=1 no_early_key=1 malformed_no_receipt=1 negative_edges_inclusive=1 exact_outside_zero=1 canonical_revealed=1 durable_score=20");
 
+    let date_card=json!({"kind":"date","prompt":"Когда состоялся первый полёт человека в космос?","options":[],
+      "solution":{"answer":"12.04.1961","alternatives":["1961-04-12","12 апреля 1961"]}});
+    let broken_date=json!([{"kind":"date","prompt":"Fixture","solution":{"answer":"12.04.1961","alternatives":[42]}}]);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&broken_date]).unwrap();
+    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,409);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([date_card])]).unwrap();
+    let t=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(t.0,200);
+    let room_date=t.1["room_id"].as_str().unwrap();
+    let code_date=json!({"p_code":t.1["code"]});
+    let join_date=json!({"p_code":t.1["code"],"p_name":"Date participant"});
+    assert_eq!(http_post(address,Some(&stranger),join,&join_date).0,200);
+    assert_eq!(http_post(address,Some(&other),join,&join_date).0,200);
+    assert_eq!(http_post(address,Some(&linked),join,&join_date).0,200);
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+      &json!({"p_room":room_date,"p_action":"confirm","p_input":{}})).0,200);
+    let control_date=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&code_date).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":room_date,"p_action":action,"p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(control_date("start")["phase"],"countdown");
+    assert_eq!(control_date("next")["phase"],"question");
+    let player_d=http_post(address,Some(&stranger),read,&code_date).1;
+    let projector_d=http_post(address,None,screen,&code_date).1;
+    for audience in [&player_d,&projector_d] {
+        assert_eq!(audience["question"]["kind"],"date");
+        assert_eq!(audience["question"]["prompt"],"Когда состоялся первый полёт человека в космос?");
+        assert!(audience["question"].get("solution").is_none());
+        assert!(audience["answer"].is_null());
+        assert!(!audience.to_string().contains("12 апреля 1961"));
+        assert!(!audience.to_string().contains("1961-04-12"));
+    }
+    let gen_d=player_d["question_generation"].as_str().unwrap();
+    let bad_text=fenced(json!({"text":"12/04/1961"}),gen_d);
+    let synonym=fenced(json!({"text":"  12   АПРЕЛЯ  1961  "}),gen_d);
+    assert_eq!(http_rpc(address,Some(&stranger),room_date,&bad_text),(200,json!({"accepted":true})));
+    assert_eq!(http_rpc(address,Some(&other),room_date,&synonym),(200,json!({"accepted":true})));
+    let iso=fenced(json!({"text":"1961-04-12"}),gen_d);
+    assert_eq!(http_rpc(address,Some(&linked),room_date,&iso),(200,json!({"accepted":true})));
+    let reveal_d=http_post(address,None,screen,&code_date).1;
+    assert_eq!(reveal_d["phase"],"result");
+    assert_eq!(reveal_d["answer"]["text"],"12.04.1961");
+    assert_eq!(reveal_d["answer"]["indices"],json!([]));
+    assert!(reveal_d["question"].get("solution").is_none());
+    assert!(!reveal_d.to_string().contains("12 апреля 1961"));
+    assert!(!reveal_d.to_string().contains("1961-04-12"));
+    assert_eq!(control_date("next")["phase"],"intermission");
+    assert_eq!(control_date("next")["phase"],"finished");
+    let saved_date=public_state(db,room_date);
+    assert_eq!(saved_date["score"],20);
+    assert_eq!(saved_date["raw_receipts"],3);
+    let dates=saved_date["receipts"].as_array().unwrap();
+    for (payload,points) in [(&bad_text,0),(&synonym,10),(&iso,10)] {
+        assert!(dates.iter().any(|r|r[2]==points && r[3]["text"]==payload["text"]));
+    }
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_DATE invalid_key_denied=1 aliases_hidden=1 normalized_alias_accepted=1 authored_iso_accepted=1 unlisted_format_zero=1 canonical_revealed=1 durable_score=20");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -2063,7 +2124,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(state["phase"],"finished");
         assert_eq!(state["phase_events"],7);
 
-        // Original full pages: retain the eight prior modes, then add an estimate.
+        // Original full pages: retain the nine prior modes, then add a date.
         let mut second_browser=multiple_choice.clone();
         second_browser["round_index"]=json!(1);
         let mut third_browser=text_card.clone();
@@ -2080,7 +2141,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         eighth_browser["round_index"]=json!(7);
         let mut ninth_browser=estimate_card.clone();
         ninth_browser["round_index"]=json!(8);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser]);
+        let mut tenth_browser=date_card.clone();
+        tenth_browser["round_index"]=json!(9);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2089,6 +2152,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":6,"settings":{},"title":"True or false"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":7,"settings":{},"title":"Poll"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":8,"settings":{},"title":"Estimate"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":9,"settings":{},"title":"Date"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2113,8 +2177,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],9);
-        assert_eq!(full_state["score"],80);
+        assert_eq!(full_state["raw_receipts"],10);
+        assert_eq!(full_state["score"],90);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");
