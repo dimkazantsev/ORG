@@ -78,6 +78,18 @@ fn fenced(mut p: Value,generation:&str)->Value {
     p["expected_question_index"]=json!(0);
     p
 }
+fn oracle_submit(db: &mut postgres::Client, room: &str, payload: &Value) -> Result<Value, postgres::Error> {
+    let mut tx = db.transaction()?;
+    tx.batch_execute("SET LOCAL ROLE authenticated")?;
+    tx.query_one("SELECT set_config('request.jwt.claim.sub',$1,true)", &[&SUB])?;
+    let result = tx.query_one("SELECT public.qwiz_submit_answer($1::text::uuid,$2)",
+        &[&room, payload]).map(|row| row.get::<_, Value>(0));
+    match result {
+        Ok(value) => { tx.commit()?; Ok(value) }
+        Err(error) => { tx.rollback()?; Err(error) }
+    }
+}
+
 fn public_state(db:&mut postgres::Client,room:&str)->Value {
     db.query_one("SELECT jsonb_build_object('phase',r.phase,'score',t.score,'credits',coalesce((SELECT credits FROM public.qwiz_arcade_wallets WHERE (room_id,team_id)=(r.id,t.id)),0),
       'awards',(SELECT count(*) FROM public.qwiz_arcade_achievements WHERE room_id=r.id),
@@ -179,6 +191,69 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
         assert_eq!(public_state(&mut db, &legacy), baseline);
     }
     println!("PUBLIC_ANSWER_NUMERIC_COMPAT accepted_shapes=3 rejected_shapes=5");
+
+
+    // Exercise both sides of the real clock gates without wall-clock sleeps.
+    // Once unlocked, ordinary/flag/fog reveals; cinema wait has no deadline
+    // and may persist a receipt but must not advance the phase.
+    for (mode, kind, rejected, phase) in [
+        ("flag-memory", "flag", Error::FlagLocked, "result"),
+        ("time-fog", "single", Error::TimeFog, "result"),
+        ("cinema-wait", "video", Error::Closed, "question"),
+    ] {
+        let mut q = json!({"kind":kind,"options":["A","B"],"correct":1,"duration":60});
+        if mode == "flag-memory" {
+            q["flag_memory"] = json!({"seconds":20});
+        }
+        let (native, ng) = public_seed(&mut db, &q, &[SUB]);
+        let (legacy, lg) = public_seed(&mut db, &q, &[SUB]);
+        let np = fenced(json!({"index":1}), &ng);
+        let lp = fenced(json!({"index":1}), &lg);
+        let configure = |db: &mut postgres::Client, room: &str, allowed: bool| {
+            let time = match (mode, allowed) {
+                ("time-fog", false) => 10,
+                ("time-fog", true) => 60,
+                ("flag-memory", false) => 60,
+                ("flag-memory", true) => 15,
+                ("cinema-wait", false) => -20,
+                ("cinema-wait", true) => 60,
+                _ => unreachable!(),
+            };
+            if mode == "cinema-wait" {
+                db.execute("UPDATE public.org_next_rooms SET ends_at=NULL,cinema_mode='waiting',
+                    cinema_wait_until=clock_timestamp()+make_interval(secs=>$2::int)
+                    WHERE id=$1::text::uuid", &[&room, &time]).unwrap();
+            } else {
+                db.execute("UPDATE public.org_next_rooms SET ends_at=clock_timestamp()+make_interval(secs=>$2::int)
+                    WHERE id=$1::text::uuid", &[&room, &time]).unwrap();
+            }
+        };
+        for room in [&native, &legacy] {
+            if mode == "time-fog" {
+                db.execute("INSERT INTO public.qwiz_round_boosts(room_id,card_position,team_id,choice,
+                    round_index,applied_at,first_question)
+                    SELECT room_id,0,id,'time_fog',0,clock_timestamp(),0 FROM public.org_next_teams
+                    WHERE room_id=$1::text::uuid", &[room]).unwrap();
+            }
+            configure(&mut db, room, false);
+        }
+        let baseline = public_state(&mut db, &native);
+        assert!(oracle_submit(&mut db, &legacy, &lp).is_err(), "{mode}");
+        assert_eq!(adapter.submit(&mut db, &primary, &native, &np), Err(rejected), "{mode}");
+        assert_eq!(public_state(&mut db, &native), baseline, "{mode}");
+        assert_eq!(public_state(&mut db, &legacy), baseline, "{mode}");
+        for room in [&native, &legacy] {
+            configure(&mut db, room, true);
+        }
+        let reply = oracle_submit(&mut db, &legacy, &lp).unwrap();
+        assert_eq!(adapter.submit(&mut db, &primary, &native, &np), Ok(reply), "{mode}");
+        let state = public_state(&mut db, &native);
+        assert_eq!(state, public_state(&mut db, &legacy), "{mode}");
+        assert_eq!(state["phase"], phase);
+        assert_eq!(state["score"], 10);
+        assert_eq!(state["raw_receipts"], 1);
+    }
+    println!("PUBLIC_ANSWER_CLOCK_COMPAT rejected_without_writes=3 accepted=3 cinema_wait_stays_open=1");
 
     let (room,g)=public_seed(&mut db,&cases[0].0,&[SUB,other]);
     let p=fenced(json!({"index":1}),&g);

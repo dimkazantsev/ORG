@@ -1,3 +1,9 @@
+# Public answer checkpoint: clock gate comparisons
+
+Extended the public-schema integration suite to compare authenticated legacy SQL and Rust before and after the flag-memory, time-fog and cinema-wait gates. All denied submissions must leave identical state and no receipt; the accepted cinema-wait submission must persist without revealing before the answer clock begins. No sleeps, no changed implementation or frontend assets. Verify markers PUBLIC_ANSWER_NUMERIC_COMPAT and PUBLIC_ANSWER_CLOCK_COMPAT on the exact new head. Then continue isolated session/ACL routing, additional penalty boundary parity, hosted sustained load and visual/rollback proof. Do not repeat the confirmed signed-batch gate as a new task.
+
+---
+
 # Public answer checkpoint: numeric wire compatibility
 
 Resumed draft PR #276 at 4e063999ceb24b10b748b69f2aeacc9e8f8822af. Push QA 50306772802 passed all three jobs. Isolated public-answer job 155174441557 confirmed 21 question-kind comparisons, duplicate protection, atomic overflow and milestone rollback, and one final reveal. 100 signed calls through eight database workers: 80 durable answers, 20 closed after settlement, p95 448861 us and max 454216 us. This measured the direct adapter, not HTTP, not production, and not a before/after speedup.
