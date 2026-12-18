@@ -44,12 +44,13 @@ pub struct PublicAnswer {
     sessions_required: bool,
 }
 
-const LOCK: &str = "SELECT 1 FROM public.org_next_rooms WHERE id=$1::text::uuid FOR UPDATE";
+const LOCK: &str = "SELECT public.qwiz_fixture_lock_answer_room($1::text::uuid)";
 // Read under a fresh READ COMMITTED statement snapshot after acquiring the
 // canonical room lock; never take eligibility/deadline from the waiter's old snapshot.
 const CONTEXT: &str = r#"
 WITH r AS MATERIALIZED (
- SELECT r.*,q.questions->r.question_index AS question,
+ SELECT r.id,r.phase,r.question_index,r.ends_at,r.cinema_mode,r.cinema_wait_until,
+        r.qwiz_question_generation,q.questions->r.question_index AS question,
         clock_timestamp() AS at
  FROM public.org_next_rooms r JOIN public.org_next_quizzes q ON q.id=r.quiz_id
  WHERE r.id=$1::text::uuid
@@ -78,12 +79,8 @@ SELECT phase='question' AND NOT public.qwiz_party_paused(id)
  coalesce(penalty->>'kind'='time_fog' AND at>=ends_at-make_interval(secs=>(penalty->>'cut_seconds')::double precision),false),
  CASE WHEN penalty->>'kind'='blind_zone' THEN penalty->'allowed_indices' END,
  pg_column_size($3::jsonb), at<to_timestamp($4::bigint::double precision),ends_at IS NOT NULL,
- CASE WHEN $5::text IS NULL THEN true ELSE EXISTS (
-   SELECT 1 FROM auth.sessions s
-   WHERE s.id=$5::text::uuid AND s.user_id=$2::text::uuid
-     AND (s.not_after IS NULL OR s.not_after>at)
-   FOR SHARE OF s
- ) END
+ CASE WHEN $5::text IS NULL THEN true
+   ELSE public.qwiz_fixture_answer_session_valid($5::text::uuid,$2::text::uuid,at) END
 FROM c
 "#;
 
@@ -107,8 +104,7 @@ WITH details AS (
 SELECT EXISTS(SELECT FROM details),($3=0 OR EXISTS(SELECT FROM awarded))
 "#;
 const FINISH: &str = r#"
-SELECT CASE WHEN public.qwiz_stage_everyone_done($1::text::uuid)
- THEN public.qwiz_advance_room($1::text::uuid,'reveal') END
+SELECT public.qwiz_fixture_finish_answer($1::text::uuid)
 "#;
 const NORM: &str = r#"
 SELECT coalesce(array_agg(CASE WHEN $2::bool THEN lower(btrim(item))
@@ -128,7 +124,7 @@ impl PublicAnswer {
 
     fn attach_inner(db: &mut Client, sessions_required: bool) -> Result<Self, Error> {
         let isolated: bool = db.query_one(
-          "SELECT current_database()='qwiz_geo_stand' AND inet_server_addr() IS NOT DISTINCT FROM '127.0.0.1'::inet AND to_regclass('public.qwiz_rust_public_answer_fixture') IS NOT NULL", &[]
+          "SELECT current_database()='qwiz_geo_stand' AND inet_server_addr() IS NOT DISTINCT FROM '127.0.0.1'::inet AND to_regclass('public.qwiz_rust_public_answer_fixture') IS NOT NULL AND (NOT $1::bool OR current_user='qwiz_fixture_answer_runtime')", &[&sessions_required]
         )?.get(0);
         if !isolated { return Err(Error::NotIsolated); }
         Ok(Self {
@@ -148,7 +144,8 @@ impl PublicAnswer {
         if !jwt::uuid(room) || !payload.is_object() { return Err(Error::Invalid); }
         let expiry = i64::try_from(who.exp).map_err(|_| Error::Denied)?;
         let mut tx = db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
-        if tx.query_opt(&self.lock, &[&room])?.is_none() { return Err(Error::Closed); }
+        let locked: bool = tx.query_one(&self.lock, &[&room])?.get(0);
+        if !locked { return Err(Error::Closed); }
         // The extra check lives in the existing fresh context query. A share
         // lock serializes answer admission with revocation until commit.
         let sid = self.sessions_required.then_some(who.session_id.as_str());

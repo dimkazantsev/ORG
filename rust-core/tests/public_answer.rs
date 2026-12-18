@@ -420,7 +420,22 @@ fn http_rpc(address: std::net::SocketAddr, token: Option<&str>, room: &str, payl
 fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: &[String]) {
     use qwiz_core::geo_http_stand::{public_answer_http, KeyCache};
     use std::{sync::{mpsc, Arc, Barrier}, thread, time::{Duration, Instant}};
-    let cfg = config();
+    let mut cfg = config();
+    cfg.user("qwiz_fixture_answer_runtime").password("rust-answer-fixture-only");
+    let mut restricted = cfg.connect(postgres::NoTls).unwrap();
+    let role = restricted.query_one("SELECT current_user::text,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user",&[]).unwrap();
+    assert_eq!(role.get::<_,String>(0),"qwiz_fixture_answer_runtime");
+    assert!(!role.get::<_,bool>(1) && !role.get::<_,bool>(2));
+    // Check ACLs without performing any write, even if a future grant regresses.
+    let rights = restricted.query_one("SELECT
+        has_table_privilege(current_user,(SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='auth' AND c.relname='sessions'),'SELECT'),
+        has_any_column_privilege(current_user,'public.org_next_rooms','UPDATE'),
+        has_table_privilege(current_user,'public.org_next_answers','DELETE'),
+        has_function_privilege(current_user,'public.qwiz_advance_room(uuid,text)','EXECUTE'),
+        has_function_privilege('authenticated','public.qwiz_fixture_answer_session_valid(uuid,uuid,timestamptz)','EXECUTE'),
+        has_function_privilege('anon','public.qwiz_fixture_answer_session_valid(uuid,uuid,timestamptz)','EXECUTE')", &[]).unwrap();
+    for index in 0usize..6 { assert!(!rights.get::<_,bool>(index), "unexpected fixture privilege {index}"); }
+    drop(restricted);
     let snapshot = json!({"issuer":ISS,"fetched_at":now(),"jwks":serde_json::from_str::<Value>(&keys(k)).unwrap()});
     let key_cache = Arc::new(KeyCache::new(ISS, &snapshot.to_string(), Duration::from_secs(120)).unwrap());
     let (address_tx, address_rx) = mpsc::channel();
@@ -493,7 +508,7 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     assert_eq!(final_state["raw_receipts"],2);
     assert_eq!(final_state["score"],20);
     assert_eq!(final_state["phase_events"],1);
-    println!("PUBLIC_ANSWER_HTTP_SESSION logout_delete=1 session_expiry=1 nullable_expiry=1 reauth_no_duplicate=1 wrong_subject=1 foreign_room=1 atomic_overflow=1 single_reveal=1");
+    println!("PUBLIC_ANSWER_HTTP_SESSION restricted_login=1 forbidden_privileges=6 logout_delete=1 session_expiry=1 nullable_expiry=1 reauth_no_duplicate=1 wrong_subject=1 foreign_room=1 atomic_overflow=1 single_reveal=1");
 
     let roster = users[..80].iter().map(String::as_str).collect::<Vec<_>>();
     let (bulk_room, bulk_generation) = public_seed(db, &q, &roster);

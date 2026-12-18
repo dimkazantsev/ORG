@@ -984,7 +984,49 @@ begin
  return new;
 end $function$;
 CREATE TRIGGER qwiz_stage_deadline BEFORE UPDATE ON public.org_next_rooms FOR EACH ROW EXECUTE FUNCTION public.qwiz_stage_deadline();
+-- Disposable login used only by the HTTP binder, never by the direct oracle.
+CREATE ROLE qwiz_fixture_answer_runtime LOGIN PASSWORD 'rust-answer-fixture-only'
+ NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE FUNCTION public.qwiz_fixture_lock_answer_room(p_room uuid)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $
+ SELECT EXISTS(SELECT 1 FROM public.org_next_rooms r WHERE r.id=p_room FOR UPDATE OF r)
+$;
+CREATE FUNCTION public.qwiz_fixture_answer_session_valid(p_sid uuid,p_sub uuid,p_at timestamptz)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $
+ SELECT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p_sid AND s.user_id=p_sub
+   AND (s.not_after IS NULL OR s.not_after>p_at) FOR SHARE OF s)
+$;
+CREATE FUNCTION public.qwiz_fixture_finish_answer(p_room uuid)
+RETURNS text LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $
+ SELECT CASE WHEN public.qwiz_stage_everyone_done(p_room) THEN public.qwiz_advance_room(p_room,'reveal') END
+$;
+
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC,anon,authenticated;
-REVOKE EXECUTE ON FUNCTION public.qwiz_submit_answer(uuid,jsonb) FROM PUBLIC,anon;
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_submit_answer(uuid,jsonb) TO authenticated;
+GRANT USAGE ON SCHEMA public TO qwiz_fixture_answer_runtime;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_lock_answer_room(uuid),
+ public.qwiz_fixture_answer_session_valid(uuid,uuid,timestamptz), public.qwiz_fixture_finish_answer(uuid),
+ public.qwiz_party_paused(uuid), public.qwiz_answer_eligible(uuid,uuid,integer),
+ public.qwiz_penalty_for_question(uuid,uuid,integer), public.qwiz_normalize_answer(text)
+ TO qwiz_fixture_answer_runtime;
+GRANT SELECT(id,quiz_id,phase,question_index,ends_at,cinema_mode,cinema_wait_until,qwiz_question_generation)
+ ON public.org_next_rooms TO qwiz_fixture_answer_runtime;
+GRANT SELECT(id,questions) ON public.org_next_quizzes TO qwiz_fixture_answer_runtime;
+GRANT SELECT(id,room_id,user_id,team_id) ON public.org_next_players TO qwiz_fixture_answer_runtime;
+GRANT SELECT(room_id,player_id,user_id) ON public.qwiz_player_device_access TO qwiz_fixture_answer_runtime;
+GRANT INSERT(room_id,player_id,question_index,choice,correct,points), SELECT(id,room_id,player_id,question_index)
+ ON public.org_next_answers TO qwiz_fixture_answer_runtime;
+GRANT INSERT(answer_id,response), SELECT(answer_id) ON public.qwiz_answer_details TO qwiz_fixture_answer_runtime;
+GRANT SELECT(id,room_id,score), UPDATE(score) ON public.org_next_teams TO qwiz_fixture_answer_runtime;
+CREATE POLICY qwiz_answer_runtime_read ON public.org_next_rooms FOR SELECT TO qwiz_fixture_answer_runtime USING (true);
+CREATE POLICY qwiz_answer_runtime_read ON public.org_next_quizzes FOR SELECT TO qwiz_fixture_answer_runtime USING (true);
+CREATE POLICY qwiz_answer_runtime_read ON public.org_next_players FOR SELECT TO qwiz_fixture_answer_runtime USING (true);
+CREATE POLICY qwiz_answer_runtime_read ON public.qwiz_player_device_access FOR SELECT TO qwiz_fixture_answer_runtime USING (true);
+CREATE POLICY qwiz_answer_runtime_read ON public.org_next_answers FOR SELECT TO qwiz_fixture_answer_runtime USING (true);
+CREATE POLICY qwiz_answer_runtime_write ON public.org_next_answers FOR INSERT TO qwiz_fixture_answer_runtime WITH CHECK (true);
+CREATE POLICY qwiz_answer_runtime_read ON public.qwiz_answer_details FOR SELECT TO qwiz_fixture_answer_runtime USING (true);
+CREATE POLICY qwiz_answer_runtime_write ON public.qwiz_answer_details FOR INSERT TO qwiz_fixture_answer_runtime WITH CHECK (true);
+CREATE POLICY qwiz_answer_runtime_read ON public.org_next_teams FOR SELECT TO qwiz_fixture_answer_runtime USING (true);
+CREATE POLICY qwiz_answer_runtime_score ON public.org_next_teams FOR UPDATE TO qwiz_fixture_answer_runtime USING (true) WITH CHECK (true);
 COMMIT;

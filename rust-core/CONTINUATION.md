@@ -1,3 +1,13 @@
+# Public answer checkpoint: restricted database runtime
+
+Previous exact head 1fa192ef7f06383aba8218dcc1b041058b8ae588 passed public-answer job 155208296155. Login and deletion/logout semantics passed; 100 actual loopback HTTP calls, 80 unique durable answers, 20 repeat/closed, p95 228019 us, max 242881 us. One burst, synthetic local accounts only.
+
+The isolated HTTP binder now refuses any database login except a dedicated fixture runtime role with no superuser or RLS bypass. The PostgreSQL role has narrow column grants and exact helper permissions, but no direct Auth-session read, no room write, no answer delete and no broad room-control execution. Narrow session/room-lock/reveal helpers are fixture-only and run in the existing transaction and statements; legacy oracle remains independent. CI will exercise the full HTTP session gate and 100 requests through this actual role, not the database owner. Local-only; no production grants or UI changes.
+
+Resume by confirming PUBLIC_ANSWER_HTTP_SESSION restricted_login and forbidden_privileges plus HTTP_BURST on the exact new head. Then gate an isolated hosted candidate with parity/rollback and sustained mixed-role traffic. Do not copy fixture credentials or grants into production. Release only after complete game coverage and visual/device parity, load, rollback, stable Rust hosting and no unfinished live game.
+
+---
+
 # Public answer checkpoint: live-compatible Auth session shape on the stand
 
 Predecessor a3cf4e1b5c51b268a58705cb5551eca40a7b6fec passed public-answer job 155207215508. Real loopback HTTP: 100 signed calls through four DB workers, 80 unique accepted, 20 repeat/closed, p95 201356 us and max 204635 us; rejected session and atomic overflow/retry controls passed. Single burst, not hosted or comparable to the prior direct-call runner.
