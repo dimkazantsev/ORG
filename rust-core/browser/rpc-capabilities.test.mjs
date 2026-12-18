@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {nativeRpcCapabilities} from './native-rpc.mjs';
+import {nativeRpc,nativeRpcCapabilities} from './native-rpc.mjs';
 const manifest=JSON.parse(await readFile(new URL('./rpc-capabilities.v1.json',import.meta.url),'utf8'));
 const literals=s=>[...new Set([...s.matchAll(/['"`]((?:qwiz|org_next)_[a-z0-9_]+)['"`]/g)].map(m=>m[1]))].sort();
 const excluded=new Set(['qwiz_party_projector','qwiz_party_public_screen','qwiz_party_question_preview','qwiz_block_ptr','qwiz_frame_ptr','qwiz_capture_add','qwiz_capture_base','qwiz_capture_diagnostic','qwiz_capture_init','qwiz_capture_invalidate','qwiz_capture_snapshot','qwiz_meter_peak','qwiz_meter_power','qwiz_meter_push','qwiz_meter_reset','qwiz_noise_clock_init','qwiz_noise_clock_phase']);
@@ -19,9 +19,29 @@ test('versioned application RPC inventory detects changed literal and dynamic br
 test('inventory classifications match native role allowlist and actual server router',async()=>{
  const implemented=new Set(['read','write','attempt'].flatMap(k=>Object.values(nativeRpcCapabilities[k]).flat()));
  const router=new Set(literals(await readFile(new URL('../src/geo_http_stand/rpc.rs',import.meta.url),'utf8')));
+ const publicSource=await readFile(new URL('../src/geo_http_stand/public_answer_http.rs',import.meta.url),'utf8');
+ const publicRouter=new Set([...publicSource.matchAll(/\/rest\/v1\/rpc\/([a-z0-9_]+)/g)].map(m=>m[1]));
  for(const [method,kind] of Object.entries(manifest.classification)){
   if(kind==='native_stand'||kind==='partial_native_stand'){assert.ok(implemented.has(method),method);assert.ok(router.has(method),method);}
   else{assert.ok(!implemented.has(method),method);if(kind==='separate_geo_transport')assert.ok(router.has(method),method);}
+  if(kind==='partial_public_schema_stand')assert.ok(nativeRpcCapabilities.publicLobby.includes(method)&&publicRouter.has(method),method);
  }
  for(const m of implemented)assert.ok(['native_stand','partial_native_stand'].includes(manifest.classification[m]),m);
+});
+
+test('lobby writes require explicit public-schema fixture mode, matching role and room',async()=>{
+ const room='10000000-0000-4000-8000-000000000001';
+ const sent=[];
+ const base={enabled:true,disposable:true,origin:'http://127.0.0.1:8080',room,code:'ABCDEF01',
+  client:{auth:{getSession:async()=>({data:{session:{access_token:'fixture'}}})}},
+  fetcher:async(url,request)=>{sent.push([url,JSON.parse(request.body)]);return {ok:true,json:async()=>({ok:true})};}};
+ const body={p_room:room,p_action:'claim',p_input:{}};
+ assert.equal((await nativeRpc({...base,role:'player'}).rpc('qwiz_lobby_action',body)).error.code,'unsupported_native_rpc');
+ const player=nativeRpc({...base,publicLobby:true,role:'player'});
+ assert.equal((await player.rpc('qwiz_lobby_action',{...body,p_action:'confirm'})).error.code,'unsupported_native_rpc');
+ assert.equal((await player.rpc('qwiz_lobby_action',{...body,p_room:'10000000-0000-4000-8000-000000000002'})).error.code,'unsupported_native_rpc');
+ assert.equal((await player.rpc('qwiz_lobby_action',body)).error,null);
+ const host=nativeRpc({...base,publicLobby:true,role:'host'});
+ assert.equal((await host.rpc('qwiz_lobby_action',{...body,p_action:'confirm'})).error,null);
+ assert.equal(sent.length,2);
 });

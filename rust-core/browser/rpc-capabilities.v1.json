@@ -110,7 +110,7 @@
     "qwiz_host_rooms": "native_stand",
     "qwiz_host_slide_deck": "uncovered",
     "qwiz_join_team": "partial_native_stand",
-    "qwiz_lobby_action": "uncovered",
+    "qwiz_lobby_action": "partial_public_schema_stand",
     "qwiz_my_question_result": "native_stand",
     "qwiz_noise_claim": "native_stand",
     "qwiz_noise_snapshot": "native_stand",

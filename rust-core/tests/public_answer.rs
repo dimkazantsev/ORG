@@ -1096,7 +1096,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     db.execute("UPDATE public.org_next_rooms SET team_mode='captain' WHERE id=$1::text::uuid",&[&captain_room]).unwrap();
     db.execute("INSERT INTO public.qwiz_lobby_config(room_id) VALUES($1::text::uuid)",&[&captain_room]).unwrap();
     let cap_enter=json!({"p_code":captain_code,"p_name":"Captain candidate"});
-    let first=http_post(address,Some(&player),join,&cap_enter);
+    let first=http_post(address,Some(&active_player),join,&cap_enter);
     let second_cap=http_post(address,Some(&other),join,&cap_enter);
     let guest=http_post(address,Some(&stranger),join,&cap_enter);
     for seat in [&first,&second_cap,&guest] {
@@ -1109,12 +1109,12 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(http_post(address,Some(&stranger),lobby_action,&claim).0,403);
     assert_eq!(http_post(address,Some(&linked),lobby_action,&claim).0,403);
     assert_eq!(http_post(address,Some(&teacher),lobby_action,&claim).0,403);
-    let chosen=http_post(address,Some(&player),lobby_action,&claim);
+    let chosen=http_post(address,Some(&active_player),lobby_action,&claim);
     assert_eq!(chosen.0,200);
     assert_eq!(chosen.1["captain_team"],captain_team);
     assert_eq!(chosen.1["captains_ready"],false);
     assert!(chosen.1["captain_started_at"].is_string());
-    assert_eq!(http_post(address,Some(&player),lobby_action,&claim),chosen);
+    assert_eq!(http_post(address,Some(&active_player),lobby_action,&claim),chosen);
     let mut captain_invite=json!({"p_code":captain_code,"p_name":"Captain guest","p_team":captain_team,"p_inviter":captain_id});
     assert_eq!(http_post(address,Some(&stranger),team_join,&captain_invite).0,403);
     let cap_view=http_post(address,Some(&teacher),read,&json!({"p_code":captain_code})).1;

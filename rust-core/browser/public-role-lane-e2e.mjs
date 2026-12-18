@@ -240,7 +240,7 @@ try{
  const fromLobby=seen.length;
  const captain=await tab.evaluate(async({invite,token,lobbyHandler})=>{
   const {nativeRpc}=await import('/native-rpc.mjs');
-  const client=nativeRpc({enabled:true,disposable:true,origin:location.origin,role:'player',room:invite.room,code:invite.code,
+  const client=nativeRpc({enabled:true,disposable:true,publicLobby:true,origin:location.origin,role:'player',room:invite.room,code:invite.code,
     client:{rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:{access_token:token}}})}}});
   const claimable=QwizTeams.joinRequest(invite.code,'Browser captain','Fixture group');
   const join=await client.rpc(claimable.method,claimable.args);
