@@ -1029,6 +1029,34 @@ CREATE POLICY qwiz_answer_runtime_read ON public.qwiz_answer_details FOR SELECT 
 CREATE POLICY qwiz_answer_runtime_write ON public.qwiz_answer_details FOR INSERT TO qwiz_fixture_answer_runtime WITH CHECK (true);
 CREATE POLICY qwiz_answer_runtime_read ON public.org_next_teams FOR SELECT TO qwiz_fixture_answer_runtime USING (true);
 CREATE POLICY qwiz_answer_runtime_score ON public.org_next_teams FOR UPDATE TO qwiz_fixture_answer_runtime USING (true) WITH CHECK (true);
+-- One IPC round trip for persistence. The commands remain distinct so
+-- the receipt's AFTER INSERT trigger completes before details/score/reveal.
+-- The caller (Rust) still owns validation, grading and transaction control.
+CREATE FUNCTION public.qwiz_fixture_persist_answer(p_room uuid,p_player uuid,p_index int,
+ p_choice int,p_correct bool,p_points int,p_payload jsonb,p_team uuid,p_can_reveal bool)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $persist$
+DECLARE answer uuid; revealed text;
+BEGIN
+ INSERT INTO public.org_next_answers(room_id,player_id,question_index,choice,correct,points)
+ VALUES(p_room,p_player,p_index,p_choice,p_correct,p_points)
+ ON CONFLICT(room_id,player_id,question_index) DO NOTHING RETURNING id INTO answer;
+ IF answer IS NULL THEN RETURN false; END IF;
+ INSERT INTO public.qwiz_answer_details(answer_id,response)
+ VALUES(answer,p_payload-'expected_question_generation'-'expected_question_index');
+ IF p_points>0 THEN
+   UPDATE public.org_next_teams SET score=score+p_points WHERE id=p_team AND room_id=p_room;
+   IF NOT FOUND THEN RAISE EXCEPTION 'Missing team for answer score'; END IF;
+ END IF;
+ IF p_can_reveal THEN
+   revealed:=public.qwiz_fixture_finish_answer(p_room);
+   IF revealed IS NOT NULL AND revealed<>'result' THEN RAISE EXCEPTION 'Unexpected answer reveal'; END IF;
+ END IF;
+ RETURN true;
+END
+$persist$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_persist_answer(uuid,uuid,int,int,bool,int,jsonb,uuid,bool) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_persist_answer(uuid,uuid,int,int,bool,int,jsonb,uuid,bool) TO qwiz_fixture_answer_runtime;
+
 CREATE ROLE qwiz_fixture_answer_oracle LOGIN PASSWORD 'rust-oracle-fixture-only'
  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE FUNCTION public.qwiz_fixture_legacy_answer(p_room uuid,p_payload jsonb,p_sid uuid,p_sub uuid,p_exp bigint)

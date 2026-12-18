@@ -1,3 +1,13 @@
+# Public answer checkpoint: batch database persistence, not grading
+
+Confirmed baseline commit 9f9596ea8c43cbd3a00ecb42b3e2a3a859785149, public-answer job 155214283013. Four paired questions, 400 HTTP calls per engine, equivalent durable scores/receipts/phase. Combined Rust p50 138496 us / p95 242918 us; legacy SQL p50 82230 us / p95 150430 us. Rust was slower in this matched loopback workload, not release-ready.
+
+Reduce answer persistence from up to three database protocol calls to one while the room lock is held. This remains a volatile invoker function with the existing narrow DB privileges, not expanded browser requests. Keep separate SQL statements inside the same transaction so the receipt's AFTER INSERT trigger completes before details/score and normal reveal. Rust retains authentication/validation/grading and owns the transaction; no change to deployed SQL, browser or design. Use the same paired harness and verify numeric/clock, auth/ACL, rollback, single reveal and throughput on the exact new head. Compare Rust and SQL in each same-run pair; cross-job before/after is indicative only.
+
+If a measurable gap remains, don't publish; profile the other room-lock work, confirm hosted authenticated role/playback and finish missing methods according to the current inventory.
+
+---
+
 # Public answer checkpoint: paired four-question HTTP comparison
 
 Resumed 39df66a166d7dc18b6bae437a3de66e1a51ce14b. Push public-answer job 155211468488 passed under the restricted PostgreSQL login: six denied privileges, logout/expiry/reconnect/rollback, 100 HTTP calls, 80 unique answers, 20 repeat/closed, p95 202579 us. UI polish browser job 155211346772 passed. No production switch.

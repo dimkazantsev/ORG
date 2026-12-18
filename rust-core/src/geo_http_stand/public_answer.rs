@@ -37,9 +37,7 @@ impl From<GradeError> for Error {
 pub struct PublicAnswer {
     lock: Statement,
     context: Statement,
-    write: Statement,
-    settle: Statement,
-    finish: Statement,
+    persist: Statement,
     grader: Grader,
     sessions_required: bool,
 }
@@ -84,27 +82,10 @@ SELECT phase='question' AND NOT public.qwiz_party_paused(id)
 FROM c
 "#;
 
-const WRITE: &str = r#"
-INSERT INTO public.org_next_answers(room_id,player_id,question_index,choice,correct,points)
-VALUES($1::text::uuid,$2::text::uuid,$3,$4,$5,$6)
-ON CONFLICT(room_id,player_id,question_index) DO NOTHING RETURNING id::text
-"#;
-// The INSERT statement above must finish first so its production AFTER
-// INSERT knowledge-milestone trigger has the same ordering as the legacy RPC.
-const SETTLE: &str = r#"
-WITH details AS (
- INSERT INTO public.qwiz_answer_details(answer_id,response)
- VALUES($1::text::uuid,$2::jsonb-'expected_question_generation'-'expected_question_index')
- RETURNING answer_id
-), awarded AS (
- UPDATE public.org_next_teams SET score=score+$3
- WHERE id=$4::text::uuid AND room_id=$5::text::uuid AND $3>0
- RETURNING id
-)
-SELECT EXISTS(SELECT FROM details),($3=0 OR EXISTS(SELECT FROM awarded))
-"#;
-const FINISH: &str = r#"
-SELECT public.qwiz_fixture_finish_answer($1::text::uuid)
+// Only persistence is batched. Rust still validates the request and grades
+// before passing typed values while the canonical room lock is held.
+const PERSIST: &str = r#"
+SELECT public.qwiz_fixture_persist_answer($1::text::uuid,$2::text::uuid,$3,$4,$5,$6,$7::jsonb,$8::text::uuid,$9)
 "#;
 const NORM: &str = r#"
 SELECT coalesce(array_agg(CASE WHEN $2::bool THEN lower(btrim(item))
@@ -130,9 +111,7 @@ impl PublicAnswer {
         Ok(Self {
             lock: db.prepare(LOCK)?,
             context: db.prepare(CONTEXT)?,
-            write: db.prepare(WRITE)?,
-            settle: db.prepare(SETTLE)?,
-            finish: db.prepare(FINISH)?,
+            persist: db.prepare(PERSIST)?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -172,17 +151,10 @@ impl PublicAnswer {
         }).transpose()?;
         let verdict = self.grader.grade(&mut tx,&q,payload,blind.as_deref())?;
         let index: i32 = row.get(1);
-        let receipt = tx.query_opt(&self.write,&[&room,&player,&index,
-            &(verdict.choice as i32),&verdict.correct,&(verdict.points as i32)])?.ok_or(Error::Duplicate)?;
-        let answer_id: String=receipt.get(0);
-        let settled=tx.query_one(&self.settle,&[&answer_id,&payload,&(verdict.points as i32),&team,&room])?;
-        if !settled.get::<_,bool>(0) || !settled.get::<_,bool>(1) { return Err(Error::Database); }
-        // Separate statement sees the inserted receipt, details and score.
-        // Shared reveal primitive still runs in this transaction, under the same room lock.
-        if row.get::<_,bool>(12) {
-            let phase: Option<String> = tx.query_one(&self.finish,&[&room])?.get(0);
-            if phase.as_deref().is_some_and(|p|p!="result") { return Err(Error::Database); }
-        }
+        let persisted: bool = tx.query_one(&self.persist,&[&room,&player,&index,
+            &(verdict.choice as i32),&verdict.correct,&(verdict.points as i32),
+            &payload,&team,&row.get::<_,bool>(12)])?.get(0);
+        if !persisted { return Err(Error::Duplicate); }
         tx.commit()?;
         Ok(json!({"accepted":true}))
     }
