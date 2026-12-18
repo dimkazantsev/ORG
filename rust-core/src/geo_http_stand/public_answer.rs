@@ -79,9 +79,9 @@ SELECT phase='question' AND NOT public.qwiz_party_paused(id)
  CASE WHEN penalty->>'kind'='blind_zone' THEN penalty->'allowed_indices' END,
  pg_column_size($3::jsonb), at<to_timestamp($4::bigint::double precision),ends_at IS NOT NULL,
  CASE WHEN $5::text IS NULL THEN true ELSE EXISTS (
-   SELECT 1 FROM public.qwiz_fixture_answer_sessions s
-   WHERE s.session_id=$5::text::uuid AND s.user_id=$2::text::uuid
-     AND s.revoked_at IS NULL AND s.not_after>at
+   SELECT 1 FROM auth.sessions s
+   WHERE s.id=$5::text::uuid AND s.user_id=$2::text::uuid
+     AND (s.not_after IS NULL OR s.not_after>at)
    FOR SHARE OF s
  ) END
 FROM c

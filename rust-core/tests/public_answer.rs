@@ -440,7 +440,7 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     let (room, generation) = public_seed(db, &q, &[SUB,last]);
     let p = fenced(json!({"index":1}), &generation);
     let insert = |db: &mut postgres::Client, sid: &str, sub: &str| {
-        db.execute("INSERT INTO public.qwiz_fixture_answer_sessions(session_id,user_id,not_after)
+        db.execute("INSERT INTO auth.sessions(id,user_id,not_after)
             VALUES($1::text::uuid,$2::text::uuid,clock_timestamp()+interval '10 minutes')", &[&sid,&sub]).unwrap();
     };
     let token = |sid: &str, sub: &str, expires: Option<u64>| {
@@ -458,6 +458,10 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     insert(db,SID,SUB);
     let expired = token(SID,SUB,Some(now()-120));
     assert_eq!(request(Some(&expired),&p), (401,json!({"error":"invalid_session"})));
+    db.execute("UPDATE auth.sessions SET not_after=clock_timestamp()-interval '1 minute'
+        WHERE id=$1::text::uuid", &[&SID]).unwrap();
+    assert_eq!(request(Some(&first),&p), (401,json!({"error":"invalid_session"})));
+    db.execute("UPDATE auth.sessions SET not_after=NULL WHERE id=$1::text::uuid", &[&SID]).unwrap();
     assert_eq!(request(Some(&token(SID,last,None)),&p), (401,json!({"error":"invalid_session"})));
     let outsider_sid = "75555555-5555-4555-8555-555555555555";
     insert(db,outsider_sid,outsider);
@@ -468,8 +472,7 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     let accepted = public_state(db,&room);
     assert_eq!(accepted["raw_receipts"],1);
     assert_eq!(accepted["phase"],"question");
-    db.execute("UPDATE public.qwiz_fixture_answer_sessions SET revoked_at=clock_timestamp()
-        WHERE session_id=$1::text::uuid", &[&SID]).unwrap();
+    db.execute("DELETE FROM auth.sessions WHERE id=$1::text::uuid", &[&SID]).unwrap();
     assert_eq!(request(Some(&first),&p), (401,json!({"error":"invalid_session"})));
     let renewed_sid = "76666666-6666-4666-8666-666666666666";
     insert(db,renewed_sid,SUB);
@@ -490,7 +493,7 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     assert_eq!(final_state["raw_receipts"],2);
     assert_eq!(final_state["score"],20);
     assert_eq!(final_state["phase_events"],1);
-    println!("PUBLIC_ANSWER_HTTP_SESSION revoke=1 reauth_no_duplicate=1 wrong_subject=1 foreign_room=1 atomic_overflow=1 single_reveal=1");
+    println!("PUBLIC_ANSWER_HTTP_SESSION logout_delete=1 session_expiry=1 nullable_expiry=1 reauth_no_duplicate=1 wrong_subject=1 foreign_room=1 atomic_overflow=1 single_reveal=1");
 
     let roster = users[..80].iter().map(String::as_str).collect::<Vec<_>>();
     let (bulk_room, bulk_generation) = public_seed(db, &q, &roster);

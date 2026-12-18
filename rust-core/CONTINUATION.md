@@ -1,3 +1,15 @@
+# Public answer checkpoint: live-compatible Auth session shape on the stand
+
+Predecessor a3cf4e1b5c51b268a58705cb5551eca40a7b6fec passed public-answer job 155207215508. Real loopback HTTP: 100 signed calls through four DB workers, 80 unique accepted, 20 repeat/closed, p95 201356 us and max 204635 us; rejected session and atomic overflow/retry controls passed. Single burst, not hosted or comparable to the prior direct-call runner.
+
+Verified production catalog metadata read-only: auth.sessions uses UUID id/user_id and nullable timestamptz not_after, no revoked_at; anon/authenticated cannot read that table. Only authenticated executes the legacy submit RPC. Per the Supabase session lifecycle documentation, sign-out removes the session row. Read no user rows and made no live changes.
+
+Replaced synthetic revocation columns with the minimal matching auth.sessions schema in the isolated fixture. The existing context query guards the verified JWT subject, absent/expired sessions, and a NULL (no database-imposed expiry). Test checks deletion as on sign-out, legacy column shape, expired and nullable deadlines, without changing browser requests. Production roles, real Auth issuance and cutover remain separate gated work; this still cannot attach outside the disposable fixture.
+
+Resume exact new-head PUBLIC_ANSWER_HTTP_SESSION and PUBLIC_ANSWER_HTTP_BURST; on green, prove a least-privilege hosted QA runtime role and run the complete original screen/reconnect and sustained role-mixed test. Verify rollback and no live unfinished rooms before the eventual release. Don't repeat accepted numeric/clock slices.
+
+---
+
 # Public answer checkpoint: authenticated loopback HTTP
 
 Resumed 86e20c24181d1e9bfbe63fe6808e341d310b59c9. Public answer CI 155204449336 confirmed numeric/clock parity, 100 direct adapter calls, 80 unique answers, one final reveal. UI polish browser job 155204288154 passed; Pages build was successful but production deploy was skipped.
