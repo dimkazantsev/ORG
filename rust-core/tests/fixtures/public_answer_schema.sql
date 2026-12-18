@@ -1138,6 +1138,60 @@ GRANT EXECUTE ON FUNCTION public.qwiz_fixture_legacy_answer(uuid,jsonb,uuid,uuid
 -- projector read URLs. It is not the full production read RPC implementation.
 CREATE TABLE public.qwiz_fixture_host_acl(user_id uuid PRIMARY KEY REFERENCES auth.users(id));
 ALTER TABLE public.qwiz_fixture_host_acl ENABLE ROW LEVEL SECURITY;
+-- In this restricted no-activity/no-geo lane the revision inputs match the
+-- live checked-control contract, with no active card or geography step.
+CREATE FUNCTION public.qwiz_fixture_lane_revision(r public.org_next_rooms)
+RETURNS text LANGUAGE sql STABLE SET search_path TO '' AS $revision$
+ SELECT md5(concat_ws('|',r.id::text,r.phase,coalesce(r.question_index::text,'-'),
+   coalesce(extract(epoch from r.ends_at)::text,'-'),'-','0','running'))
+$revision$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_lane_revision(public.org_next_rooms) FROM PUBLIC,anon,authenticated;
+CREATE FUNCTION public.qwiz_fixture_rotate_open_question()
+RETURNS trigger LANGUAGE plpgsql SET search_path TO '' AS $generation$
+BEGIN
+ IF new.phase='question' AND (old.phase<>'question' OR old.question_index IS DISTINCT FROM new.question_index)
+   AND new.qwiz_question_generation IS NOT DISTINCT FROM old.qwiz_question_generation
+ THEN new.qwiz_question_generation:=gen_random_uuid(); END IF;
+ RETURN new;
+END
+$generation$;
+CREATE TRIGGER qwiz_fixture_rotate_open_question BEFORE UPDATE OF phase,question_index
+ ON public.org_next_rooms FOR EACH ROW EXECUTE FUNCTION public.qwiz_fixture_rotate_open_question();
+CREATE FUNCTION public.qwiz_fixture_host_context(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $host_context$
+DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz;
+BEGIN
+ IF NOT public.qwiz_fixture_lock_answer_room(p_room) THEN
+   RETURN jsonb_build_object('error','denied');
+ END IF;
+ at:=clock_timestamp();
+ IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
+ THEN RETURN jsonb_build_object('error','session'); END IF;
+ SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room;
+ IF r.owner_id IS DISTINCT FROM p_sub OR NOT EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub)
+ THEN RETURN jsonb_build_object('error','denied'); END IF;
+ IF r.phase NOT IN ('question','result') OR r.cinema_mode IS NOT NULL OR public.qwiz_party_paused(r.id)
+   OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
+   OR EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id)
+ THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ SELECT q.questions INTO questions FROM public.org_next_quizzes q WHERE q.id=r.quiz_id;
+ RETURN jsonb_build_object('phase',r.phase,'revision',public.qwiz_fixture_lane_revision(r),
+   'current',questions->r.question_index,'successor',questions->(r.question_index+1));
+END
+$host_context$;
+CREATE FUNCTION public.qwiz_fixture_host_advance(p_room uuid,p_action text)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $host_advance$
+BEGIN
+ IF p_action NOT IN ('reveal','next') THEN RAISE EXCEPTION 'Unsupported fixture transition'; END IF;
+ RETURN public.qwiz_advance_room(p_room,p_action);
+END
+$host_advance$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_host_context(uuid,uuid,uuid,bigint),
+ public.qwiz_fixture_host_advance(uuid,text), public.qwiz_fixture_rotate_open_question()
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_host_context(uuid,uuid,uuid,bigint),
+ public.qwiz_fixture_host_advance(uuid,text) TO qwiz_fixture_answer_runtime;
+
 CREATE FUNCTION public.qwiz_fixture_role_lane(p_code text,p_projector bool,p_sub uuid,p_sid uuid,p_exp bigint)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $lane$
 DECLARE r public.org_next_rooms%rowtype; q jsonb; candidate jsonb; me jsonb; host bool:=false;
@@ -1181,6 +1235,7 @@ BEGIN
  INTO teams FROM public.org_next_teams WHERE room_id=r.id;
  RETURN jsonb_build_object('role',role_name,'room_id',r.id,'code',r.code,'title',r.title,
    'phase',r.phase,'index',r.question_index,'total',size,'raw_question',q,'generation',r.qwiz_question_generation,
+   'revision',CASE WHEN host THEN public.qwiz_fixture_lane_revision(r) ELSE NULL END,
    'server_now',at,'ends_at',r.ends_at,'duration',CASE WHEN r.phase='result'
       THEN greatest(5,least(30,coalesce((q->>'answer_duration')::int,10)))
       ELSE coalesce((q->>'duration')::int,30) END,'teams',teams,'me',me,

@@ -89,7 +89,8 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
     let mut router=Router::new().route("/rest/v1/rpc/qwiz_submit_answer",post(submit));
     if matches!(mode,WorkerMode::RustAnswer) {
         router=router.route("/rest/v1/rpc/qwiz_party_state_read",post(member_view))
-            .route("/rest/v1/rpc/qwiz_party_projection_read",post(projector_view));
+            .route("/rest/v1/rpc/qwiz_party_projection_read",post(projector_view))
+            .route("/rest/v1/rpc/qwiz_party_control_checked",post(host_control));
     }
     Ok(Bound { listener, router:router.with_state(Gate { verifier,queue }) })
 }
@@ -149,10 +150,34 @@ async fn read_view(g:Gate,r:Request,projector:bool)->Response {
     }
 }
 
+async fn host_control(State(g):State<Gate>,r:Request)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some() {return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers) {
+        Ok(who)=>who,Err(error)=>return failure(error),
+    };
+    let p:rpc::Control=match body_json(&parts.headers,body).await {
+        Ok(p)=>p,Err(error)=>return failure(error),
+    };
+    if !jwt::uuid(&p.p_room)||jwt::hex::<16>(&p.p_revision).is_none() {
+        return failure(Problem::Input);
+    }
+    let call=Call::Host{selector:p.p_room,revision:Some(p.p_revision),action:Some(p.p_action)};
+    match enqueue_on(&g.queue,call,Some(who)).await {
+        Ok(reply)=>response(StatusCode::OK,reply.value),
+        Err(error)=>failure(error),
+    }
+}
+
 pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Client,
     identity:Option<&jwt::Verified>,call:Call, sample:Option<&mut AnswerSample>)->Result<Reply,Problem> {
     if let Call::OrdinaryView { ref code, projector }=call {
         let value=adapter.role_view(conn,code,projector,identity).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::Host { ref selector, revision:Some(ref revision),action:Some(ref action) }=call {
+        let who=identity.ok_or(Problem::Token)?;
+        let value=adapter.host_control(conn,who,selector,revision,action).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});
     }
     dispatch(conn,identity,call,|conn,who,room,payload|adapter.submit_measured(conn,who,room,payload,sample))
@@ -177,6 +202,7 @@ fn answer_problem(e:public_answer::Error)->Problem {
         Error::Invalid => Problem::Input,
         Error::Closed => Problem::RoundClosed,
         Error::Stale => Problem::Stale,
+        Error::StaleControl => Problem::StaleControl,
         Error::FlagLocked => Problem::RoundFlag,
         Error::TimeFog => Problem::RoundTimeFog,
         Error::Duplicate => Problem::RoundDuplicate,

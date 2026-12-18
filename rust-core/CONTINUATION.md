@@ -1,3 +1,13 @@
+# Public answer checkpoint: native checked presenter Next on the role lane
+
+Resumed b026ccdf7406afc6344f556ffbee7741979478b4 (release public-answer job 155235005481: presenter, player, anonymous projector, original Chromium answer control, linked reconnect without replay; UI polish succeeded, Pages deployment skipped).
+
+Added the existing checked host RPC to the isolated plain single-choice lane. Rust validates the current revision/action after obtaining the room lock and verifying the live fixture session and owner/admin role. The shared persistence primitive reveals the current question or opens only a supported successor; generation rotation occurs on the same row update. Preserve score and old receipts, reject stale/double transitions and old answers. Browser harness now invokes the original workspace host handler for Next and Reveal and the original player answer control for three sends across two questions. Separate role panes are fixture-only, not a full-page hosted acceptance test. Layout and production system untouched.
+
+Resume by confirming PUBLIC_ANSWER_HTTP_HOST_NEXT and PUBLIC_ANSWER_BROWSER_HOST_NEXT on the exact new head, along with existing performance/ACL regressions. Then continue pause/resume, other phases and hosted end-to-end coverage. No public release yet.
+
+---
+
 # Public answer checkpoint: real Chromium for the one-question role lane
 
 Predecessor d2d851326bcfe3503f5068ee364317f52d477d01 passed release public-answer 155233062458: presenter, authenticated player, anonymous projector, linked reconnect, no early key, one reveal. Native/WASM contract also passed. No released site changes.

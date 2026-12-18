@@ -794,6 +794,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     let q=json!({"kind":"single","text":"Pick an option","options":["A","B"],"correct":1,
         "solution":{"private_fixture":"host-only"},"explanation":"hidden until reveal"});
     let (room,generation)=public_seed(db,&q,&[SUB,second]);
+    let q2=json!({"kind":"single","text":"Pick an option again","options":["A","B"],"correct":0});
+    db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$3::jsonb)
+        WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)", &[&room,&q,&q2]).unwrap();
     let code:String=db.query_one("UPDATE public.org_next_rooms SET owner_id=$2::text::uuid WHERE id=$1::text::uuid RETURNING code",
         &[&room,&host]).unwrap().get(0);
     db.execute("INSERT INTO public.qwiz_fixture_host_acl(user_id) VALUES($1::text::uuid)",&[&host]).unwrap();
@@ -866,8 +869,35 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(view(screen,None).1["player_count"],2);
     assert_eq!(public_state(db,&room)["phase_events"],1);
     println!("PUBLIC_ANSWER_HTTP_ROLE_LANE presenter=1 authenticated_player=1 anonymous_projector=1 linked_reconnect=1 no_early_key=1 one_reveal=1");
+    let checked="qwiz_party_control_checked";
+    let stale=json!({"p_room":room,"p_action":"next","p_revision":h["control_revision"]});
+    assert_eq!(http_post(address,Some(&teacher),checked,&stale),(409,json!({"error":"stale_control_revision"})));
+    let host_result=view(read,Some(&teacher)).1;
+    let next=json!({"p_room":room,"p_action":"next","p_revision":host_result["control_revision"]});
+    assert_eq!(http_post(address,Some(&linked),checked,&next),(403,json!({"error":"forbidden"})));
+    let responses=std::thread::scope(|scope|{
+        let first=scope.spawn(||http_post(address,Some(&teacher),checked,&next));
+        let second=scope.spawn(||http_post(address,Some(&teacher),checked,&next));
+        [first.join().unwrap(),second.join().unwrap()]
+    });
+    assert!(responses.contains(&(200,json!({"phase":"question","paused":false}))));
+    assert!(responses.contains(&(409,json!({"error":"stale_control_revision"}))));
+    let next_player=view(read,Some(&linked)).1;
+    let next_screen=view(screen,None).1;
+    assert_eq!(next_player["index"],1);
+    assert_eq!(next_screen["index"],1);
+    assert_eq!(next_screen["phase"],"question");
+    assert_ne!(next_player["question_generation"],generation);
+    assert_eq!(next_player["has_answer"],false);
+    assert_eq!(view(read,Some(&teacher)).1["teams"][0]["score"],20);
+    assert_eq!(http_rpc(address,Some(&linked),&room,&p),(409,json!({"error":"stale_question"})));
+    assert_eq!(public_state(db,&room)["raw_receipts"],2);
+    println!("PUBLIC_ANSWER_HTTP_HOST_NEXT proposal=1 duplicate_stale=1 generation_rotated=1 stale_answer=1 score_retained=1");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         let (browser_room,_)=public_seed(db,&q,&[SUB,second]);
+        db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$3::jsonb)
+            WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)", &[&browser_room,&q,&q2]).unwrap();
         let browser_code:String=db.query_one("UPDATE public.org_next_rooms SET owner_id=$2::text::uuid WHERE id=$1::text::uuid RETURNING code",
             &[&browser_room,&host]).unwrap().get(0);
         db.execute("INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id)
@@ -883,8 +913,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert!(output.status.success(),"browser role fixture: {}",String::from_utf8_lossy(&output.stderr));
         print!("{}",String::from_utf8_lossy(&output.stdout));
         let state=public_state(db,&browser_room);
-        assert_eq!(state["raw_receipts"],2);
-        assert_eq!(state["score"],20);
-        assert_eq!(state["phase_events"],1);
+        assert_eq!(state["raw_receipts"],3);
+        assert_eq!(state["score"],30);
+        assert_eq!(state["phase_events"],3);
     }
 }

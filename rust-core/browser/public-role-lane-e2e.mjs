@@ -13,18 +13,22 @@ assert.equal(upstream.hostname,'127.0.0.1');
 const read=name=>readFile(new URL('../../next/'+name,import.meta.url),'utf8');
 const app=await read('app.js'),stage=await read('stage.js');
 const native=await readFile(new URL('./native-rpc.mjs',import.meta.url),'utf8');
+const workspace=await read('workspace.js');
+const hostFrom=workspace.indexOf('const pendingRoomControls=new Set();'), hostUntil=workspace.indexOf('let audienceWindow=',hostFrom);
+assert.ok(hostFrom>=0&&hostUntil>hostFrom);
+const hostCode=workspace.slice(hostFrom,hostUntil);
 function section(a,b){const x=app.indexOf(a),y=app.indexOf(b,x);assert.ok(x>=0&&y>x);return app.slice(x,y);}
 const code=[section('function flagOptionHtml(','function gameRichResult('),
  section('function questionGeneration(','function dataState('),
  section('async function submitAnswer(','function exportResults(')].join('\n');
-const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer']);
+const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked']);
 const seen=[],bad=[];
 const server=createServer(async(req,res)=>{
  try{
   if(req.url==='/native-rpc.mjs')return res.writeHead(200,{'content-type':'text/javascript'}).end(native);
   if(req.url==='/stage.js')return res.writeHead(200,{'content-type':'text/javascript'}).end(stage);
   if(req.url==='/roles')return res.writeHead(200,{'content-type':'text/html; charset=utf-8'}).end(
-   '<!doctype html><meta charset="utf-8"><main id="gameContent"></main><script src="/stage.js"></script>');
+   '<!doctype html><meta charset="utf-8"><main id="gameContent"></main><aside id="hostActions"></aside><script src="/stage.js"></script>');
   const method=req.url?.split('/').at(-1);
   if(req.method!=='POST'||req.url!='/rest/v1/rpc/'+method||!methods.has(method))return res.writeHead(404).end();
   let body='';for await(const chunk of req){body+=chunk;if(body.length>8192)throw Error('body limit');}
@@ -45,7 +49,7 @@ try{
   await c.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
   const page=await c.newPage();page.on('pageerror',()=>errors.push(true));
   await page.goto(base+'/roles');
-  const configure=async next=>page.evaluate(async({fixture,role,token,code})=>{
+  const configure=async next=>page.evaluate(async({fixture,role,token,code,hostCode})=>{
    const {nativeRpc}=await import('/native-rpc.mjs');
    const client=nativeRpc({enabled:true,disposable:true,origin:location.origin,role,room:fixture.room,code:fixture.code,
     client:{rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:token?{access_token:token}:null}})}}});
@@ -77,8 +81,22 @@ try{
     return ctx.room;
    };
    window.readRole=refresh;
+   if(role==='host'){
+    const state={room:null,roomCode:fixture.code,roomChannelGeneration:1};
+    const refreshLive=async()=>{state.room=await refresh();return state.room;};
+    const disable=(id,v)=>{const b=document.getElementById(id);if(b)b.disabled=v};
+    const msg=(_where,value,isError)=>{if(isError)throw Error(value)};
+    const {control}=new Function('state','disable','boundedRoomRpc','refreshLive','msg','renderLive','roomReadiness','QwizStage',
+      hostCode+'\nreturn {control};')(state,disable,call,refreshLive,msg,()=>{},()=>{},QwizStage);
+    const pane=document.getElementById('hostActions');
+    pane.innerHTML='<button id="liveNext">Далее</button><button id="liveReveal">Показать ответ</button>';
+    pane.querySelector('#liveNext').onclick=()=>{window.controlling=control('next');};
+    pane.querySelector('#liveReveal').onclick=()=>{window.controlling=control('reveal');};
+    window.readRole=refreshLive;
+    return refreshLive();
+   }
    return refresh();
-  },{fixture:{room:fixture.room,code:fixture.code},role,token:next,code});
+  },{fixture:{room:fixture.room,code:fixture.code},role,token:next,code,hostCode});
   return {c,page,configure,initial:await configure(token)};
  }
  const [teacher,p1,p2,screen]=await Promise.all([
@@ -115,10 +133,36 @@ try{
   assert.equal(state.answer.text,'B');
  }
  assert.equal(await screen.page.locator('#gameContent').textContent(),'B');
- assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer'&&x.status===200).length,2);
+ await teacher.page.locator('#liveNext').click();
+ await teacher.page.evaluate(()=>window.controlling);
+ for(const role of [teacher,p1,p2,screen]){
+  const state=await role.page.evaluate(()=>window.readRole());
+  assert.equal(state.phase,'question');
+  assert.equal(state.index,1);
+  assert.equal(state.answer,null);
+  if(role===p1){
+   assert.notEqual(state.question_generation,p1.initial.question_generation);
+   assert.equal(state.has_answer,false);
+  }
+  if(role===teacher)assert.equal(state.teams[0].score,20);
+ }
+ assert.equal(await p1.page.locator('[data-answer="1"]').isEnabled(),true);
+ await p2.page.locator('[data-answer="0"]').click();
+ await p2.page.evaluate(()=>window.submitting);
+ await teacher.page.locator('#liveReveal').click();
+ await teacher.page.evaluate(()=>window.controlling);
+ for(const role of [teacher,p1,p2,screen]){
+  const state=await role.page.evaluate(()=>window.readRole());
+  assert.equal(state.phase,'result');
+  assert.equal(state.index,1);
+  assert.equal(state.teams[0].score,30);
+  assert.equal(state.answer.text,'A');
+ }
+ assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer'&&x.status===200).length,3);
+ assert.equal(seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.status===200).length,2);
  assert.ok(seen.some(x=>x.anonymous&&x.method==='qwiz_party_projection_read'&&x.status===200));
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
- console.log('PUBLIC_ANSWER_BROWSER_ROLE_LANE role_clients=4 original_choice_handlers=2 reconnect=1 replay=0 external_requests=0');
+ console.log('PUBLIC_ANSWER_BROWSER_HOST_NEXT role_clients=4 choice_handlers=3 original_host_controls=2 reconnect=1 replay=0 external_requests=0');
 }finally{
  await browser?.close();
  server.closeAllConnections();

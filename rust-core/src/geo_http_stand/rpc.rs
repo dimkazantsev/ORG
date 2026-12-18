@@ -54,10 +54,10 @@ struct Projection {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Control {
-    p_room: String,
-    p_action: String,
-    p_revision: String,
+pub(super) struct Control {
+    pub(super) p_room: String,
+    pub(super) p_action: String,
+    pub(super) p_revision: String,
 }
 
 #[derive(Deserialize)]

@@ -13,6 +13,7 @@ pub enum Error {
     Denied,
     Closed,
     Stale,
+    StaleControl,
     Invalid,
     Session,
     Ineligible,
@@ -39,6 +40,8 @@ pub struct PublicAnswer {
     context: Statement,
     persist: Statement,
     view: Statement,
+    host_context: Statement,
+    host_advance: Statement,
     grader: Grader,
     sessions_required: bool,
 }
@@ -79,6 +82,8 @@ impl PublicAnswer {
             context: db.prepare(CONTEXT)?,
             persist: db.prepare(PERSIST)?,
             view: db.prepare("SELECT public.qwiz_fixture_role_lane($1::text,$2::bool,$3::text::uuid,$4::text::uuid,$5::bigint)")?,
+            host_context:db.prepare("SELECT public.qwiz_fixture_host_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
+            host_advance:db.prepare("SELECT public.qwiz_fixture_host_advance($1::text::uuid,$2::text)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -126,11 +131,40 @@ impl PublicAnswer {
             response["me"]=raw["me"].clone();
             response["has_answer"]=raw["has_answer"].clone();
             response["eligible"]=raw["eligible"].clone();
+            if host { response["control_revision"]=raw["revision"].clone(); }
             if !host && phase=="question" {
                 response["question_generation"]=raw["generation"].clone();
             }
         }
         Ok(response)
+    }
+
+    pub(super) fn host_control(&self, db:&mut Client, who:&Verified, room:&str,
+        revision:&str, requested:&str)->Result<Value,Error> {
+        if !matches!(requested,"next"|"reveal") {return Err(Error::Unsupported);}
+        let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
+        let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
+        let ctx: Value=tx.query_one(&self.host_context,&[&room,&who.sub,&who.session_id,&expiry])?.get(0);
+        if let Some(error)=ctx["error"].as_str() {
+            return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
+        }
+        if ctx["revision"].as_str()!=Some(revision) {return Err(Error::StaleControl);}
+        let plain=|q:&Value| q["kind"]=="single"
+            && q["options"].as_array().is_some_and(|options|
+                !options.is_empty() && options.iter().all(Value::is_string) &&
+                q["correct"].as_u64().is_some_and(|i|i<options.len() as u64 && i<=5))
+            && ["flag_memory","flag_assembly","media_url","round_sound"].iter().all(|field|q.get(*field).is_none());
+        if !plain(&ctx["current"]) {return Err(Error::Unsupported);}
+        let action=match (ctx["phase"].as_str(),requested) {
+            (Some("question"),"next"|"reveal")=>"reveal",
+            (Some("result"),"next") if plain(&ctx["successor"])=>"next",
+            _=>return Err(Error::Unsupported),
+        };
+        let phase:String=tx.query_one(&self.host_advance,&[&room,&action])?.get(0);
+        let expected=if action=="reveal" {"result"} else {"question"};
+        if phase!=expected {return Err(Error::Database);}
+        tx.commit()?;
+        Ok(json!({"phase":phase,"paused":false}))
     }
 
     /// The caller can only obtain Verified through the existing pinned JWT verifier.
