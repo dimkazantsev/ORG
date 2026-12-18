@@ -1,5 +1,6 @@
 //! Loopback HTTP boundary for the experimental geography adapter.
 mod jwt;
+pub mod public_answer;
 mod rpc;
 mod realtime;
 use crate::geo_pg_stand::{Adapter, Error as DbError, QuestionContext, RpcPlay, Submission};

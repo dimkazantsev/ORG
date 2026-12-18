@@ -91,7 +91,7 @@ jobs:
           echo "QWIZ_PLAYWRIGHT_MODULE=$RUNNER_TEMP/qwiz-browser/node_modules/playwright" >> "$GITHUB_ENV"
           echo "QWIZ_WS_MODULE=$RUNNER_TEMP/qwiz-browser/node_modules/ws" >> "$GITHUB_ENV"
       - name: Run real TCP and PostgreSQL contracts
-        run: cargo +stable test --locked --features http-stand --manifest-path rust-core/Cargo.toml --test geography_http_stand -- --include-ignored --nocapture --test-threads=1
+        run: cargo +stable test --locked --features http-stand --manifest-path rust-core/Cargo.toml --test geography_http_stand --test public_answer -- --include-ignored --nocapture --test-threads=1
       - name: Verify standalone ordinary clock
         run: cargo +stable test --locked --features pg-stand --manifest-path rust-core/Cargo.toml --test ordinary_clock -- --ignored --nocapture --test-threads=1
       - name: Remove disposable database

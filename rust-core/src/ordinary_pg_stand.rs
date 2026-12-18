@@ -45,7 +45,12 @@ pub(crate) struct Submission<'a> {
 pub(crate) struct Ordinary {
     lock: Statement,
     write: Statement,
+    grader: Grader,
+}
+
+pub(crate) struct Grader {
     norm: Statement,
+    strict_prepared: bool,
 }
 
 const LOCK: &str = r#"
@@ -132,7 +137,7 @@ impl Ordinary {
         Ok(Some(Self {
             lock: db.prepare(LOCK)?,
             write: db.prepare(WRITE)?,
-            norm: db.prepare(NORM)?,
+            grader: Grader::attach(db, NORM, true)?,
         }))
     }
 
@@ -196,7 +201,7 @@ impl Ordinary {
                     .collect::<Result<Vec<_>, _>>()
             })
             .transpose()?;
-        let verdict = self.grade(&mut tx, &q, a.answer, blind.as_deref())?;
+        let verdict = self.grader.grade(&mut tx, &q, a.answer, blind.as_deref())?;
         let seconds = match q.get("answer_duration") {
             None | Some(Value::Null) => 8,
             Some(Value::Number(_)) => q["answer_duration"].as_i64().ok_or(Error::Legacy)?,
@@ -228,6 +233,13 @@ impl Ordinary {
         Ok(json!({"accepted":true}))
     }
 
+}
+
+impl Grader {
+    pub(crate) fn attach(db: &mut Client, norm: &str, strict_prepared: bool) -> Result<Self, postgres::Error> {
+        Ok(Self { norm: db.prepare(norm)?, strict_prepared })
+    }
+
     fn normalized(
         &self,
         tx: &mut Transaction<'_>,
@@ -237,7 +249,7 @@ impl Ordinary {
         Ok(tx.query_one(&self.norm, &[&values, &color])?.get(0))
     }
 
-    fn grade(
+    pub(crate) fn grade(
         &self,
         tx: &mut Transaction<'_>,
         q: &Value,
@@ -246,7 +258,7 @@ impl Ordinary {
     ) -> Result<Verdict, Error> {
         let kind = q["kind"].as_str().unwrap_or("single");
         let sol = &q["solution"];
-        if !crate::ordinary_clock::active_flag_shape(q)||!q["flag_assembly"].is_null()&&crate::ordinary_clock::assembly_view(q,kind).is_none(){
+        if self.strict_prepared && (!crate::ordinary_clock::active_flag_shape(q)||!q["flag_assembly"].is_null()&&crate::ordinary_clock::assembly_view(q,kind).is_none()){
             return Err(Error::Legacy)
         }
         let count = || {
