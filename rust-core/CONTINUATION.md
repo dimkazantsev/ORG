@@ -1,3 +1,11 @@
+# Public-schema checkpoint: browser captain elections and late entrants
+
+Resumed dc1282aaa43dd2091e4674aba5a2a572e0bb5ed5 (all three jobs in CI 50345494459 green; HTTP election preserved the frozen electorate and strict majority). The prepared-election lane now admits a normal late participant into an existing team without modifying confirmed ballots. Neither a late participant nor the anonymous projector sees the candidate list. The original mobile ballot markup and submission handler are exercised in real Chromium; two eligible votes elect a captain and unlock Start. Host confirm and Start use existing RPC shapes in the role fixture, not the full host page. No changes to shipped frontend, requests, database or production routing.
+
+Require PUBLIC_ANSWER_HTTP_ELECTION with late_guest_seated=1 and late_guest_can_vote=0 plus PUBLIC_ANSWER_BROWSER_ELECTION on the exact new head. Next: manual team assignment with the existing org_next_assign contract and verify election settings from actual room creation. Linked sign-in, full UI, arcade, Realtime, sustained load, native hosting and rollback still gate cutover.
+
+---
+
 # Public-schema checkpoint: prepared captain election HTTP lane
 
 Resumed 043e887c05558f197c9e527420041cd204495ff1. Push QA 50344700027 public-answer and contract jobs succeeded. This slice adds the prepared election lobby (regular join before confirmation, reconnect of an existing member, host confirmation and ballot reset, member vote, projector-safe projection and Start readiness). The authorized Rust dispatch holds the existing canonical room lock across context, write and response; the disposable fixture reuses the legacy roster, ballot and projection helpers. Lobby settings, browser election transport and enrollment of new arrivals after confirmation remain outside this slice.

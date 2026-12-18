@@ -30,6 +30,9 @@ const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwi
 const lobbyFrom=app.indexOf('let lobbyActionBusy=false;'),lobbyUntil=app.indexOf('function paintCaptainTimers(',lobbyFrom);
 assert.ok(lobbyFrom>=0&&lobbyUntil>lobbyFrom);
 const lobbyHandler=app.slice(lobbyFrom,lobbyUntil);
+const ballotFrom=app.indexOf("  if(lb.mode==='election'&&lb.confirmed){"),ballotUntil=app.indexOf("  let title='',desc='';",ballotFrom);
+assert.ok(ballotFrom>=0&&ballotUntil>ballotFrom);
+const ballotBlock=app.slice(ballotFrom,ballotUntil);
 const seen=[],bad=[];
 const server=createServer(async(req,res)=>{
  try{
@@ -317,6 +320,81 @@ try{
   ['qwiz_join_team',403],['qwiz_join_team',200]
  ]);
  console.log('PUBLIC_ANSWER_BROWSER_CAPTAIN_HANDOFF original_rename=1 original_transfer=1 old_qr_denied=1 new_qr_accepted=1 same_seat=1');
+ // Render the untouched player's ballot block in separate mobile contexts.
+ const election=fixture.election;
+ const electionStart=seen.length;
+ async function ballotRole(role,token){
+  const c=await browser.newContext({serviceWorkers:'block',viewport:{width:role==='player'?390:1366,height:844}});
+  await c.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
+  const page=await c.newPage();page.on('pageerror',()=>errors.push(true));
+  await page.goto(base+'/roles');
+  const joined=await page.evaluate(async({election,role,token,lobbyHandler,ballotBlock})=>{
+   const {nativeRpc}=await import('/native-rpc.mjs');
+   const client=nativeRpc({enabled:true,disposable:true,publicLobby:true,origin:location.origin,
+    role,room:election.room,code:election.code,
+    client:{rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:token?{access_token:token}:null}})}}});
+   const call=async(method,args)=>{
+    const r=await client.rpc(method,args);
+    if(r.error)throw Error(method+' '+r.error.code);
+    return r.data;
+   };
+   const ctx={client,room:{room_id:election.room}};
+   const el=document.getElementById('gameContent');
+   const render=new Function('s','lb','el','me','myTeam','esc','text',ballotBlock);
+   const read=async()=>{
+    ctx.room=await call(role==='projector'?'qwiz_party_projection_read':'qwiz_party_state_read',{p_code:election.code});
+    if(role==='player'){
+     const me=ctx.room.me;
+     render(ctx.room,ctx.room.team_lobby,el,me,ctx.room.teams.find(t=>t.id===me?.team_id),QwizStage.esc,()=>{});
+    }
+    return ctx.room;
+   };
+   new Function('ctx','notice','signal','refreshRoom',lobbyHandler)(ctx,(_target,message,kind)=>{
+    if(kind==='error')window.ballotFailure=message;
+   },()=>{},read);
+   const original=window.QwizLobbyAction;
+   window.QwizLobbyAction=(...args)=>(window.ballotPending=original(...args));
+   window.ballotRead=read;
+   window.electionHostAction=p_action=>call('qwiz_lobby_action',{p_room:election.room,p_action,p_input:{}});
+   window.electionStart=async()=>{
+    const s=await read();
+    return call('qwiz_party_control_checked',{p_room:election.room,p_action:'start',p_revision:s.control_revision});
+   };
+   if(role!=='player')return null;
+   const req=QwizTeams.joinRequest(election.code,'Browser voter','Fixture group');
+   return call(req.method,req.args);
+  },{election:{room:election.room,code:election.code},role,token,lobbyHandler,ballotBlock});
+  return {page,joined};
+ }
+ const v1=await ballotRole('player',fixture.player),v2=await ballotRole('player',fixture.second);
+ const teacherElection=await ballotRole('host',fixture.host);
+ const projectorElection=await ballotRole('projector',null);
+ assert.equal(v1.joined.team_id,null);
+ assert.equal(v2.joined.team_id,null);
+ assert.equal((await teacherElection.page.evaluate(()=>window.electionHostAction('confirm'))).mode,'election');
+ const lateVoter=await ballotRole('player',election.late);
+ assert.ok(lateVoter.joined.team_id);
+ const lateState=await lateVoter.page.evaluate(()=>window.ballotRead());
+ assert.equal(lateState.team_lobby.can_vote,false);
+ assert.equal(await lateVoter.page.locator('[data-captain-election]').count(),0);
+ const choose=async ({page},id)=>{
+  await page.evaluate(()=>window.ballotRead());
+  const form=page.locator('[data-captain-election]');
+  await form.locator('select').selectOption(id);
+  await form.getByRole('button').click();
+  await page.evaluate(()=>window.ballotPending);
+  assert.equal(await page.evaluate(()=>window.ballotFailure??null),null);
+ };
+ await choose(v1,v1.joined.player_id);
+ assert.equal((await v1.page.evaluate(()=>window.ballotRead())).team_lobby.captains_ready,false);
+ await choose(v2,v1.joined.player_id);
+ const completed=await projectorElection.page.evaluate(()=>window.ballotRead());
+ assert.equal(completed.team_lobby.captains_ready,true);
+ assert.deepEqual(completed.team_lobby.candidates,[]);
+ assert.equal((await teacherElection.page.evaluate(()=>window.electionStart())).phase,'question');
+ const requests=seen.slice(electionStart);
+ assert.equal(requests.filter(x=>x.method==='qwiz_lobby_action'&&x.status===200).length,3);
+ console.log('PUBLIC_ANSWER_BROWSER_ELECTION original_ballot=1 original_submit=1 strict_majority=1 late_guest_without_ballot=1 projector_candidates=0 starts=1 lobby_posts=3');
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
  console.log('PUBLIC_ANSWER_BROWSER_LOBBY original_claim_handler=1 from_empty_room=1 pending_identity=1 claim_requests=1 original_qr=1 qr_requests=1 external_requests=0');
  console.log('PUBLIC_ANSWER_BROWSER_LIFECYCLE role_clients=4 original_join_requests=2 choice_handlers=3 original_host_controls=6 original_projector_finale=1 score=30 pause_resume=1 reconnect=1 replay=0 external_requests=0');

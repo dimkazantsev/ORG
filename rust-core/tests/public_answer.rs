@@ -1064,7 +1064,14 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(election.1["mode"],"election");
     assert_eq!(election.1["captains_ready"],false);
     assert_eq!(http_post(address,Some(&teacher),lobby,&confirm_election),election);
+    let late=http_post(address,Some(&linked),join,&json!({"p_code":election_code,"p_name":"Late guest"}));
+    assert_eq!(late.0,200);
+    assert!(late.1["team_id"].is_string());
     let election_view=json!({"p_code":election_code});
+    let late_view=http_post(address,Some(&linked),read,&election_view);
+    assert_eq!(late_view.0,200);
+    assert_eq!(late_view.1["team_lobby"]["can_vote"],false);
+    assert_eq!(late_view.1["team_lobby"]["candidates"],json!([]));
     let view_before_vote=http_post(address,Some(&stranger),read,&election_view).1;
     assert_eq!(view_before_vote["team_lobby"]["can_vote"],true);
     assert_eq!(view_before_vote["team_lobby"]["candidates"].as_array().unwrap().len(),2);
@@ -1076,6 +1083,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     let vote=json!({"p_room":election_room,"p_action":"elect",
         "p_input":{"player_id":first_voter.1["player_id"]}});
     assert_eq!(http_post(address,Some(&teacher),lobby,&vote).0,403);
+    assert_eq!(http_post(address,Some(&linked),lobby,&vote).0,403);
+    let ballots:i64=db.query_one("SELECT count(*) FROM public.qwiz_captain_ballots WHERE room_id=$1::text::uuid",&[&election_room]).unwrap().get(0);
+    assert_eq!(ballots,2);
     assert_eq!(http_post(address,Some(&stranger),lobby,&vote).1["my_vote"],first_voter.1["player_id"]);
     let restart=json!({"p_room":election_room,"p_action":"restart_election","p_input":{}});
     assert_eq!(http_post(address,Some(&stranger),lobby,&restart).0,403);
@@ -1086,7 +1096,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(http_post(address,Some(&teacher),lobby,&restart).1["captains_ready"],true);
     assert_eq!(http_post(address,Some(&stranger),join,&enter_election).1["player_id"],first_voter.1["player_id"]);
     assert_eq!(http_post(address,Some(&teacher),checked,&election_start).1["phase"],"question");
-    println!("PUBLIC_ANSWER_HTTP_ELECTION frozen=2 strict_majority=1 projector_candidates=0 captain_survives_reset=1");
+    println!("PUBLIC_ANSWER_HTTP_ELECTION frozen=2 strict_majority=1 projector_candidates=0 captain_survives_reset=1 late_guest_seated=1 late_guest_can_vote=0");
 
     // Start from actual empty team lobbies; fixtures create only the room/config/teams.
     let team_join="qwiz_join_team";
@@ -1255,9 +1265,15 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let qr_code:String=qr.get(0);
         let qr_team:String=qr.get(1);
         db.execute("INSERT INTO public.qwiz_lobby_config(room_id) VALUES($1::text::uuid)",&[&qr_room]).unwrap();
+        let (vote_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
+        let vote_code:String=db.query_one("SELECT code FROM public.org_next_rooms WHERE id=$1::text::uuid",
+          &[&vote_room]).unwrap().get(0);
+        db.execute("INSERT INTO public.qwiz_lobby_config(room_id,election_enabled) VALUES($1::text::uuid,true)",
+          &[&vote_room]).unwrap();
         let fixture=json!({"rust":format!("http://{address}"),"room":browser_room,"code":browser_code,
             "host":teacher,"player":linked,"rejoined":fresh,"second":other,
-            "invite":{"room":qr_room,"code":qr_code,"team":qr_team}});
+            "invite":{"room":qr_room,"code":qr_code,"team":qr_team},
+            "election":{"room":vote_room,"code":vote_code,"late":stranger}});
         let output=std::process::Command::new("node")
             .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/public-role-lane-e2e.mjs"))
             .env("QWIZ_ROLE_BROWSER_FIXTURE",fixture.to_string())

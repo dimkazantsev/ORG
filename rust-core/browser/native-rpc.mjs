@@ -120,11 +120,11 @@ export function nativeRpc({enabled=false,disposable=false,publicLobby=false,orig
    if(publicLobby!==true||!exact(args,['p_room','p_action','p_input'])||args.p_room!==room)return false;
    const input=args.p_input;
    if(!input||typeof input!=='object'||Array.isArray(input))return false;
-   if(role==='host')return args.p_action==='confirm'&&exact(input,[]);
+   if(role==='host')return (args.p_action==='confirm'||args.p_action==='restart_election')&&exact(input,[]);
    if(role!=='player')return false;
    if(args.p_action==='claim')return exact(input,[]);
    if(args.p_action==='rename')return exact(input,['name'])&&typeof input.name==='string'&&[...input.name].length<=120;
-   return args.p_action==='transfer'&&exact(input,['player_id'])&&typeof input.player_id==='string'&&uuid.test(input.player_id);
+   return (args.p_action==='transfer'||args.p_action==='elect')&&exact(input,['player_id'])&&typeof input.player_id==='string'&&uuid.test(input.player_id);
   }
   if(method==='org_next_join'||method==='qwiz_join_team'){
    const keys=method==='org_next_join'?['p_code','p_name','p_group']:['p_code','p_name','p_group','p_team','p_inviter'];

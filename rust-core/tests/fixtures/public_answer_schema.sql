@@ -1640,9 +1640,8 @@ BEGIN
  IF jsonb_array_length(candidates)=1 THEN
    RETURN (candidates->0)||context;
  END IF;
- IF coalesce(election,false) AND confirmed IS NOT NULL THEN
-   RETURN jsonb_build_object('error','unsupported');
- END IF;
+ -- After confirmation regular entrants receive an existing team, but never
+ -- receive a ballot: the electorate was snapshotted at confirmation.
  IF p_team IS NOT NULL THEN
    IF NOT invitation_valid THEN RETURN context; END IF;
    SELECT count(*) INTO n FROM public.org_next_players p WHERE p.room_id=r.id;
