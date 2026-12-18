@@ -893,6 +893,34 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(http_rpc(address,Some(&linked),&room,&p),(409,json!({"error":"stale_question"})));
     assert_eq!(public_state(db,&room)["raw_receipts"],2);
     println!("PUBLIC_ANSWER_HTTP_HOST_NEXT proposal=1 duplicate_stale=1 generation_rotated=1 stale_answer=1 score_retained=1");
+    let phase2=view(read,Some(&teacher)).1;
+    let freeze=json!({"p_room":room,"p_action":"pause","p_revision":phase2["control_revision"]});
+    assert_eq!(http_post(address,Some(&teacher),checked,&freeze),(200,json!({"phase":"question","paused":true})));
+    for (method,identity) in [(read,Some(teacher.as_str())),(read,Some(linked.as_str())),(screen,None)] {
+        let v=view(method,identity).1;
+        assert_eq!(v["paused"],true);
+        assert!(v["ends_at"].is_string());
+    }
+    let paused=view(read,Some(&teacher)).1;
+    assert_ne!(paused["control_revision"],phase2["control_revision"]);
+    assert_eq!(http_post(address,Some(&teacher),checked,&freeze),(409,json!({"error":"stale_control_revision"})));
+    let g2=next_player["question_generation"].as_str().unwrap();
+    let mut second_payload=fenced(json!({"index":0}),g2);
+    second_payload["expected_question_index"]=json!(1);
+    assert_eq!(http_rpc(address,Some(&linked),&room,&second_payload),(409,json!({"error":"round_closed"})));
+    let resume=json!({"p_room":room,"p_action":"resume","p_revision":paused["control_revision"]});
+    assert_eq!(http_post(address,Some(&teacher),checked,&resume),(200,json!({"phase":"question","paused":false})));
+    for (method,identity) in [(read,Some(teacher.as_str())),(read,Some(linked.as_str())),(screen,None)] {
+        let v=view(method,identity).1;
+        assert_eq!(v["paused"],false);
+        assert!(v["ends_at"].is_string());
+    }
+    let resumed=view(read,Some(&linked)).1;
+    assert_eq!(resumed["question_generation"],g2);
+    assert_eq!(public_state(db,&room)["score"],20);
+    assert_eq!(http_rpc(address,Some(&linked),&room,&second_payload),(200,json!({"accepted":true})));
+    assert_eq!(public_state(db,&room)["score"],30);
+    println!("PUBLIC_ANSWER_HTTP_HOST_PAUSE three_roles=1 frozen=1 denied_while_paused=1 valid_after_resume=1 generation_preserved=1");
 
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         let (browser_room,_)=public_seed(db,&q,&[SUB,second]);
@@ -915,6 +943,6 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let state=public_state(db,&browser_room);
         assert_eq!(state["raw_receipts"],3);
         assert_eq!(state["score"],30);
-        assert_eq!(state["phase_events"],3);
+        assert_eq!(state["phase_events"],5);
     }
 }

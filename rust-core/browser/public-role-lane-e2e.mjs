@@ -73,7 +73,7 @@ try{
        if(name!=='qwiz_submit_answer'||args.p_payload.expected_question_generation!==ctx.room.question_generation)throw Error('wrong submit transport');
        const r=await call(name,args);if(!r.accepted)throw Error('not accepted');onAccepted();
       },()=>{throw Error('unexpected notice')},()=>{throw Error('unexpected stale connection')});
-     root.innerHTML=ui.gameRichMarkup({...ctx.room.question,_phase:ctx.room.phase},ctx.room.has_answer||ctx.room.phase!=='question');
+     root.innerHTML=ui.gameRichMarkup({...ctx.room.question,_phase:ctx.room.phase},ctx.room.paused||ctx.room.has_answer||ctx.room.phase!=='question');
      for(const b of root.querySelectorAll('[data-answer]'))b.onclick=()=>{window.submitting=ui.submitAnswer(Number(b.dataset.answer));};
     }else{
      root.textContent=ctx.room.phase==='result'?ctx.room.answer.text:String(ctx.room.answers_count);
@@ -86,12 +86,18 @@ try{
     const refreshLive=async()=>{state.room=await refresh();return state.room;};
     const disable=(id,v)=>{const b=document.getElementById(id);if(b)b.disabled=v};
     const msg=(_where,value,isError)=>{if(isError)throw Error(value)};
+    // Match the original host renderer for the two admitted phases. Its
+    // regular Next button reveals an open question; the legacy Reveal button is hidden.
+    const renderLive=room=>{
+     disable('liveNext',!['question','result'].includes(room.phase));
+     disable('livePause',!['question','result'].includes(room.phase));
+    };
     const {control}=new Function('state','disable','boundedRoomRpc','refreshLive','msg','renderLive','roomReadiness','QwizStage',
-      hostCode+'\nreturn {control};')(state,disable,call,refreshLive,msg,()=>{},()=>{},QwizStage);
+      hostCode+'\nreturn {control};')(state,disable,call,refreshLive,msg,renderLive,()=>{},QwizStage);
     const pane=document.getElementById('hostActions');
-    pane.innerHTML='<button id="liveNext">Далее</button><button id="liveReveal">Показать ответ</button>';
+    pane.innerHTML='<button id="liveNext">Далее</button><button id="livePause">Пауза</button>';
     pane.querySelector('#liveNext').onclick=()=>{window.controlling=control('next');};
-    pane.querySelector('#liveReveal').onclick=()=>{window.controlling=control('reveal');};
+    pane.querySelector('#livePause').onclick=()=>{window.controlling=control(state.room.paused?'resume':'pause');};
     window.readRole=refreshLive;
     return refreshLive();
    }
@@ -147,9 +153,27 @@ try{
   if(role===teacher)assert.equal(state.teams[0].score,20);
  }
  assert.equal(await p1.page.locator('[data-answer="1"]').isEnabled(),true);
+ await teacher.page.locator('#livePause').click();
+ await teacher.page.evaluate(()=>window.controlling);
+ let pausedGeneration;
+ for(const role of [teacher,p1,p2,screen]){
+  const state=await role.page.evaluate(()=>window.readRole());
+  assert.equal(state.phase,'question');
+  assert.equal(state.paused,true);
+  if(role===p1)pausedGeneration=state.question_generation;
+ }
+ assert.equal(await p2.page.locator('[data-answer="0"]').isDisabled(),true);
+ await teacher.page.locator('#livePause').click();
+ await teacher.page.evaluate(()=>window.controlling);
+ for(const role of [teacher,p1,p2,screen]){
+  const state=await role.page.evaluate(()=>window.readRole());
+  assert.equal(state.paused,false);
+  if(role===p1)assert.equal(state.question_generation,pausedGeneration);
+ }
+ assert.equal(await p2.page.locator('[data-answer="0"]').isEnabled(),true);
  await p2.page.locator('[data-answer="0"]').click();
  await p2.page.evaluate(()=>window.submitting);
- await teacher.page.locator('#liveReveal').click();
+ await teacher.page.locator('#liveNext').click();
  await teacher.page.evaluate(()=>window.controlling);
  for(const role of [teacher,p1,p2,screen]){
   const state=await role.page.evaluate(()=>window.readRole());
@@ -159,10 +183,10 @@ try{
   assert.equal(state.answer.text,'A');
  }
  assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer'&&x.status===200).length,3);
- assert.equal(seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.status===200).length,2);
+ assert.equal(seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.status===200).length,4);
  assert.ok(seen.some(x=>x.anonymous&&x.method==='qwiz_party_projection_read'&&x.status===200));
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
- console.log('PUBLIC_ANSWER_BROWSER_HOST_NEXT role_clients=4 choice_handlers=3 original_host_controls=2 reconnect=1 replay=0 external_requests=0');
+ console.log('PUBLIC_ANSWER_BROWSER_HOST_NEXT role_clients=4 choice_handlers=3 original_host_controls=4 pause_resume=1 reconnect=1 replay=0 external_requests=0');
 }finally{
  await browser?.close();
  server.closeAllConnections();

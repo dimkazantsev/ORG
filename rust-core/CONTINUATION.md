@@ -1,3 +1,13 @@
+# Public answer checkpoint: reliable host Next and pause/resume
+
+Predecessor 68e6bb615ca0ee1219ee47a79facf36dbc252a40 public-answer CI 155239370548 passed the real TCP host race, score preservation, and stale-answer protection, and failed Chromium on the test-only host pane: its mock renderer did not re-enable a button after the genuine workspace control function disabled it, and the fixture attempted to click legacy Reveal even though the original workspace hides it and uses Next. No production UI issue was inferred.
+
+The isolated host pane now follows the original workspace Next behavior and re-enables buttons after receiving the new state. Extend the restricted ordinary lane with checked pause/resume: freeze the existing deadline, block answers during pause, preserve generation and score, and expose paused state consistently to host, player and projector. Both direct HTTP and Chromium test it through the same candidate and existing contract; nothing changed in the shipped frontend or live database.
+
+Resume exact new head: require PUBLIC_ANSWER_HTTP_HOST_NEXT, PUBLIC_ANSWER_HTTP_HOST_PAUSE and PUBLIC_ANSWER_BROWSER_HOST_NEXT with pause_resume. Repair exact failures only. Continue with the remaining phases (lobby/start and legitimate finale), broader game modes and hosted whole-game acceptance/rollback once the two-question lane is verified. Full Rust release is not yet live.
+
+---
+
 # Public answer checkpoint: native checked presenter Next on the role lane
 
 Resumed b026ccdf7406afc6344f556ffbee7741979478b4 (release public-answer job 155235005481: presenter, player, anonymous projector, original Chromium answer control, linked reconnect without replay; UI polish succeeded, Pages deployment skipped).

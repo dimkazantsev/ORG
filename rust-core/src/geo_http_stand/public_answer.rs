@@ -121,7 +121,7 @@ impl PublicAnswer {
             "code":raw["code"],"title":raw["title"],"phase":phase,"index":raw["index"],"total":raw["total"],
             "server_now":raw["server_now"],"ends_at":raw["ends_at"],"duration":raw["duration"],
             "answers_count":raw["answers_count"],"question":if host { source.clone() } else { safe_question },
-            "answer":answer,"teams":raw["teams"]
+            "answer":answer,"teams":raw["teams"],"paused":raw["paused"]
         });
         if projector {
             response["player_count"]=raw["player_count"].clone();
@@ -141,7 +141,7 @@ impl PublicAnswer {
 
     pub(super) fn host_control(&self, db:&mut Client, who:&Verified, room:&str,
         revision:&str, requested:&str)->Result<Value,Error> {
-        if !matches!(requested,"next"|"reveal") {return Err(Error::Unsupported);}
+        if !matches!(requested,"next"|"reveal"|"pause"|"resume") {return Err(Error::Unsupported);}
         let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
         let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
         let ctx: Value=tx.query_one(&self.host_context,&[&room,&who.sub,&who.session_id,&expiry])?.get(0);
@@ -155,16 +155,18 @@ impl PublicAnswer {
                 q["correct"].as_u64().is_some_and(|i|i<options.len() as u64 && i<=5))
             && ["flag_memory","flag_assembly","media_url","round_sound"].iter().all(|field|q.get(*field).is_none());
         if !plain(&ctx["current"]) {return Err(Error::Unsupported);}
-        let action=match (ctx["phase"].as_str(),requested) {
-            (Some("question"),"next"|"reveal")=>"reveal",
-            (Some("result"),"next") if plain(&ctx["successor"])=>"next",
+        let current=ctx["phase"].as_str().ok_or(Error::Unsupported)?;
+        let paused=ctx["paused"].as_bool().ok_or(Error::Database)?;
+        let (action,expected)=match (current,requested,paused) {
+            ("question","next"|"reveal",false)=>("reveal","result"),
+            ("result","next",false) if plain(&ctx["successor"])=>("next","question"),
+            ("question"|"result","pause"|"resume",_)=>(requested,current),
             _=>return Err(Error::Unsupported),
         };
         let phase:String=tx.query_one(&self.host_advance,&[&room,&action])?.get(0);
-        let expected=if action=="reveal" {"result"} else {"question"};
         if phase!=expected {return Err(Error::Database);}
         tx.commit()?;
-        Ok(json!({"phase":phase,"paused":false}))
+        Ok(json!({"phase":phase,"paused":action=="pause"}))
     }
 
     /// The caller can only obtain Verified through the existing pinned JWT verifier.
