@@ -1165,7 +1165,7 @@ BEGIN
  THEN RETURN jsonb_build_object('error','denied'); END IF;
  prepared:=EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id);
  round_stats:=prepared AND r.phase='intermission' AND EXISTS(
-   SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id AND a.kind='round_stats' AND a.card_position=0);
+   SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id AND a.kind='round_stats');
  IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT round_stats) OR r.cinema_mode IS NOT NULL
    OR (NOT prepared AND EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id))
    OR (NOT round_stats AND EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id))
@@ -1175,6 +1175,9 @@ BEGIN
    'current',CASE WHEN r.question_index>=0 THEN questions->r.question_index END,
    'first',questions->0,'successor',questions->(r.question_index+1),
    'participants',(SELECT count(*) FROM public.org_next_players WHERE room_id=r.id AND team_id IS NOT NULL),
+   'round_boundary',prepared AND (questions->(r.question_index+1) IS NULL OR
+       coalesce(questions->r.question_index->>'round_index','0') <>
+       coalesce(questions->(r.question_index+1)->>'round_index','0')),
    'lobby_ready',public.qwiz_fixture_lobby_ready(r.id,r.team_mode),'prepared_intro',prepared,'round_stats',round_stats,
    'paused',public.qwiz_party_paused(r.id));
 END
@@ -1206,7 +1209,7 @@ BEGIN
  IF r.phase='intermission' AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id) THEN
    SELECT greatest(5,least(10,coalesce((a.settings->>'stats_seconds')::int,7))),a.entered_at
      INTO stats_seconds,deadline FROM public.qwiz_room_activity a
-     WHERE a.room_id=r.id AND a.kind='round_stats' AND a.card_position=0;
+     WHERE a.room_id=r.id AND a.kind='round_stats';
    IF NOT FOUND THEN RAISE EXCEPTION 'Unsupported fixture intermission'; END IF;
    IF p_action='pause' THEN
      INSERT INTO public.qwiz_room_pauses(room_id,remaining_ms)
@@ -1307,15 +1310,15 @@ BEGIN
    INTO stats FROM jsonb_array_elements(deck) WITH ORDINALITY v(question,position)
    LEFT JOIN recorded a ON a.question_index=v.position-1 WHERE v.position<=r.question_index+1;
  ELSIF r.phase='countdown' THEN
-   SELECT b.timeline->0 INTO intro FROM public.qwiz_room_builds b
-     JOIN public.qwiz_fixture_prepared_rooms z ON z.room_id=b.room_id WHERE b.room_id=r.id AND r.question_index=0;
+   SELECT b.timeline->coalesce((deck->r.question_index->>'round_index')::int,0) INTO intro FROM public.qwiz_room_builds b
+     JOIN public.qwiz_fixture_prepared_rooms z ON z.room_id=b.room_id WHERE b.room_id=r.id;
    IF intro IS NULL THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  ELSIF r.phase='intermission' AND prepared THEN
-   SELECT * INTO activity_row FROM public.qwiz_room_activity x WHERE x.room_id=r.id AND x.kind='round_stats' AND x.card_position=0;
+   SELECT * INTO activity_row FROM public.qwiz_room_activity x WHERE x.room_id=r.id AND x.kind='round_stats';
    IF NOT FOUND THEN RETURN jsonb_build_object('error','unsupported'); END IF;
    show_seconds:=greatest(5,least(10,coalesce((activity_row.settings->>'stats_seconds')::int,7)));
    stage_deadline:=activity_row.entered_at+make_interval(secs=>show_seconds);
-   rounds:=public.qwiz_fixture_ordinary_round_results(r.id,(me->>'id')::uuid,host);
+   rounds:=public.qwiz_fixture_ordinary_round_results(r.id,(me->>'id')::uuid,host,activity_row.card_position);
  ELSIF r.phase<>'lobby' THEN RETURN jsonb_build_object('error','unsupported');
  END IF;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'position',position,
@@ -1328,7 +1331,7 @@ BEGIN
    'server_now',at,'ends_at',CASE WHEN frozen>=0 THEN at+make_interval(secs=>frozen/1000.0) ELSE stage_deadline END,
    'intro_due',intro IS NOT NULL AND frozen IS NULL AND stage_deadline<=at,
    'prepared_due',prepared AND r.phase IN ('question','result','intermission') AND frozen IS NULL AND stage_deadline<=at,
-   'intro_question_duration',CASE WHEN intro IS NOT NULL THEN deck->0->'duration' END,
+   'intro_question_duration',CASE WHEN intro IS NOT NULL THEN deck->r.question_index->'duration' END,
    'paused',frozen IS NOT NULL,'duration',CASE WHEN intro IS NOT NULL THEN 5 WHEN show_seconds IS NOT NULL THEN show_seconds WHEN r.phase='result'
       THEN greatest(5,least(30,coalesce((q->>'answer_duration')::int,10)))
       ELSE coalesce((q->>'duration')::int,30) END,'teams',teams,'me',me,
@@ -1346,7 +1349,7 @@ BEGIN
      jsonb_build_object('type','round_intro','title',coalesce(intro->>'title','Раунд'),
        'icon',CASE WHEN p_projector THEN coalesce(intro->>'icon','round') ELSE intro->>'icon' END)
      || CASE WHEN p_projector THEN jsonb_build_object('settings',intro->'settings')
-       ELSE jsonb_build_object('topic_name',nullif(deck->0->>'topic','')) END
+       ELSE jsonb_build_object('topic_name',nullif(deck->r.question_index->>'topic','')) END
      WHEN rounds IS NOT NULL THEN jsonb_build_object('type','round_stats','title',activity_row.title,'settings',activity_row.settings)
      WHEN r.phase='finished' THEN jsonb_build_object('type','finale','title',coalesce(finale_title,'Финал игры')) END);
 END
@@ -1739,7 +1742,7 @@ BEGIN
  -- expired observer cannot decide from different versions of the same room.
  PERFORM r.id FROM public.org_next_rooms r WHERE r.id=p_room FOR UPDATE;
  UPDATE public.org_next_rooms r SET phase='question',ends_at=clock_timestamp()+make_interval(secs=>p_seconds)
- WHERE r.id=p_room AND r.phase='countdown' AND r.question_index=0 AND r.ends_at IS NOT NULL
+ WHERE r.id=p_room AND r.phase='countdown' AND r.ends_at IS NOT NULL
    AND (p_skip OR r.ends_at<=clock_timestamp())
    AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id)
    AND NOT public.qwiz_party_paused(r.id);
@@ -1751,12 +1754,18 @@ REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_intro_start(uuid),public.qwiz_fix
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_intro_start(uuid),public.qwiz_fixture_intro_open(uuid,integer,boolean)
  TO qwiz_fixture_answer_runtime;
 
-CREATE FUNCTION public.qwiz_fixture_ordinary_round_results(p_room uuid,p_player uuid,p_host boolean)
+CREATE FUNCTION public.qwiz_fixture_ordinary_round_results(p_room uuid,p_player uuid,p_host boolean,p_card integer)
 RETURNS jsonb LANGUAGE sql STABLE SET search_path TO '' AS $round_results$
- WITH per_player AS MATERIALIZED (
+ WITH bounds AS (
+   SELECT (b.timeline->p_card->>'first_question')::int AS first_index,
+     coalesce((b.timeline->(p_card+1)->>'first_question')::int,2147483647) AS end_index
+   FROM public.qwiz_room_builds b WHERE b.room_id=p_room
+ ), per_player AS MATERIALIZED (
    SELECT p.id,p.name,p.team_id,coalesce(sum(a.points),0) score,count(a.id) answers,
           count(a.id) FILTER(WHERE a.correct) correct
-   FROM public.org_next_players p LEFT JOIN public.org_next_answers a ON a.room_id=p.room_id AND a.player_id=p.id
+   FROM public.org_next_players p CROSS JOIN bounds
+   LEFT JOIN public.org_next_answers a ON a.room_id=p.room_id AND a.player_id=p.id
+     AND a.question_index>=bounds.first_index AND a.question_index<bounds.end_index
    WHERE p.room_id=p_room GROUP BY p.id,p.name,p.team_id
  ), per_team AS (
    SELECT t.id,t.name,t.position,t.score total_score,coalesce(sum(p.score),0) score,
@@ -1783,14 +1792,14 @@ BEGIN
  deadline:=r.ends_at;
  IF r.phase='intermission' THEN
    SELECT a.entered_at+make_interval(secs=>greatest(5,least(10,coalesce((a.settings->>'stats_seconds')::int,7))))
-    INTO deadline FROM public.qwiz_room_activity a WHERE a.room_id=r.id AND a.kind='round_stats' AND a.card_position=0;
+    INTO deadline FROM public.qwiz_room_activity a WHERE a.room_id=r.id AND a.kind='round_stats';
  END IF;
  IF deadline IS NULL OR deadline>clock_timestamp() THEN RETURN false; END IF;
  PERFORM public.qwiz_advance_room(r.id,CASE WHEN r.phase='question' THEN 'reveal' ELSE 'next' END);
  RETURN true;
 END
 $prepared_tick$;
-REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_ordinary_round_results(uuid,uuid,boolean),
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_ordinary_round_results(uuid,uuid,boolean,integer),
  public.qwiz_fixture_prepared_tick(uuid,text,integer) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_prepared_tick(uuid,text,integer) TO qwiz_fixture_answer_runtime;
 

@@ -1515,6 +1515,49 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,200);
     println!("PUBLIC_ANSWER_HTTP_PREPARED_FINALE expiry_reveal=1 next_index=1 stale_generation_denied=1 round_stats=1 aggregate_score=30 private_rows=1 stats_pause_resume=1 concurrent_finale=1 durable_receipts=3");
 
+    let mut second_round=q2.clone();
+    second_round["round_index"]=json!(1);
+    let multiple=json!([q,second_round]);
+    let cards=json!([
+        {"type":"round","first_question":0,"settings":{},"title":"First"},
+        {"type":"round","first_question":1,"settings":{},"title":"Second"}
+    ]);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
+        &[&build,&multiple,&cards]).unwrap();
+    let prepared=http_post(address,Some(&builder_token),prep,&body);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
+        &[&build,&questions,&compiled]).unwrap();
+    assert_eq!(prepared.0,200);
+    let room=prepared.1["room_id"].as_str().unwrap();
+    let code=prepared.1["code"].as_str().unwrap();
+    let read_args=json!({"p_code":code});
+    assert_eq!(http_post(address,Some(&stranger),join,&json!({"p_code":code,"p_name":"Round player"})).0,200);
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+        &json!({"p_room":room,"p_action":"confirm","p_input":{}})).0,200);
+    let advance=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&read_args).1;
+        http_post(address,Some(&builder_token),checked,
+            &json!({"p_room":room,"p_action":action,"p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(advance("start")["phase"],"countdown");
+    for (index,title) in ["First","Second"].into_iter().enumerate() {
+        let intro=http_post(address,None,screen,&read_args).1;
+        assert_eq!(intro["activity"]["title"],title);
+        assert!(intro["question"].is_null());
+        assert_eq!(advance("next")["phase"],"question");
+        let question=http_post(address,Some(&stranger),read,&read_args).1;
+        assert_eq!(question["index"],index);
+        let mut answer=fenced(json!({"index":if index==0 {0}else{1}}),question["question_generation"].as_str().unwrap());
+        answer["expected_question_index"]=json!(index);
+        assert_eq!(http_rpc(address,Some(&stranger),room,&answer).0,200);
+        assert_eq!(advance("next")["phase"],"intermission");
+        let stats=http_post(address,None,screen,&read_args).1;
+        assert_eq!(stats["round_results"]["teams"][0]["answers"],1);
+    }
+    assert_eq!(advance("next")["phase"],"finished");
+    assert_eq!(public_state(db,room)["raw_receipts"],2);
+    println!("PUBLIC_ANSWER_HTTP_MULTIPLE_ROUNDS intro_per_card=1 question_index_preserved=1 round_answers_isolated=1");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         let (browser_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
         db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$3::jsonb)

@@ -1,3 +1,11 @@
+# Public-schema checkpoint: multiple prepared ordinary rounds
+
+Resumed cac8a36762613735ecef3182dbd20cb050a9cda0. Validated contiguous nonempty plain-choice cards, preserved the global question index, and reused the existing room-locked transition to open the next card after round standings. Standings filter receipts by the current card bounds and retain the cumulative team total. Existing design assets and production routes were not edited.
+
+Resume with exact-head public-answer CI and PUBLIC_ANSWER_HTTP_MULTIPLE_ROUNDS; then exercise the complete browser flow across cards and continue with prepared arcade modes, real Realtime, sustained load and live hosting. The new HTTP test is pending CI.
+
+---
+
 # Public-schema checkpoint: prepared question sequence, round stats and finale
 
 Resumed 0fc036bca7ef3144a1acff75c53ed7f61c6c85d7; prepared Intro, pause and first answer passed release public-answer 155340744274. The one-round plain-choice prepared lane now runs through further questions, timed ordinary round standings and finale using the existing checked control/state reads. Deadlines transition only under the canonical room lock and do not add browser requests. Statistics remain private (host all, player self, projector aggregates); scores/receipts are preserved, stale generations cannot submit. Original projector standings and finale are exercised in focused Chromium panes.

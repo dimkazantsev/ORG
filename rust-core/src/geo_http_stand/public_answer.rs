@@ -331,11 +331,24 @@ impl PublicAnswer {
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
         let deck=ctx["questions"].as_array().ok_or(Error::Unsupported)?;
-        if deck.is_empty() || !deck.iter().all(|q|plain_question(q) && (q["round_index"].is_null() || q["round_index"]==0))
-            || ctx["issues"]!=json!([]) {return Err(Error::Unsupported);}
+        if deck.is_empty() || !deck.iter().all(plain_question) || ctx["issues"]!=json!([]) {
+            return Err(Error::Unsupported);
+        }
         let timeline=ctx["timeline"].as_array().ok_or(Error::Unsupported)?;
-        if timeline.len()!=1 || timeline[0]["type"]!="round" || timeline[0]["first_question"]!=0 ||
-            timeline[0]["settings"]!=json!({}) {return Err(Error::Unsupported);}
+        if timeline.is_empty() {return Err(Error::Unsupported);}
+        let mut next=0;
+        for (index,card) in timeline.iter().enumerate() {
+            if card["type"]!="round" || card["first_question"]!=json!(next)
+                || card["settings"]!=json!({}) {return Err(Error::Unsupported);}
+            let start=next;
+            while let Some(question)=deck.get(next) {
+                let round=&question["round_index"];
+                if round!=&json!(index) && !(index==0 && round.is_null()) {break;}
+                next+=1;
+            }
+            if next==start {return Err(Error::Unsupported);}
+        }
+        if next!=deck.len() {return Err(Error::Unsupported);}
         let title=title.map(|t|t.trim_matches(' ')).filter(|t|!t.is_empty())
             .or_else(||ctx["title"].as_str()).ok_or(Error::Unsupported)?;
         let title:String=title.chars().take(140).collect();
@@ -363,9 +376,11 @@ impl PublicAnswer {
             ("countdown","next",false) if prepared=>("intro_next","question"),
             ("countdown","pause"|"resume",_) if prepared=>(requested,current),
             ("question","next"|"reveal",false)=>("reveal","result"),
+            ("result","next",false) if prepared && ctx["round_boundary"]==true=>("next","intermission"),
             ("result","next",false) if plain_question(&ctx["successor"])=>("next","question"),
             ("result","next",false) if prepared && ctx["successor"].is_null()=>("next","intermission"),
             ("result","next",false) if !prepared && ctx["successor"].is_null()=>("next","finished"),
+            ("intermission","next",false) if prepared && ctx["round_stats"]==true && ctx["successor"].is_object()=>("next","countdown"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true=>("next","finished"),
             ("intermission","pause"|"resume",_) if prepared && ctx["round_stats"]==true=>(requested,current),
             ("question"|"result","finish",false) if !prepared=>("finish","finished"),
