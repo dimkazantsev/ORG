@@ -281,6 +281,42 @@ try{
  assert.equal(qr.code,fixture.invite.code);
  assert.ok(qr.player_id);
  assert.equal(seen.filter(x=>x.method==='qwiz_join_team'&&x.status===200).length,1);
+ const beforeHandoff=seen.length;
+ const after=await tab.evaluate(async({invite,token,lobbyHandler,target})=>{
+  const {nativeRpc}=await import('/native-rpc.mjs');
+  const client=nativeRpc({enabled:true,disposable:true,publicLobby:true,origin:location.origin,role:'player',room:invite.room,code:invite.code,
+    client:{rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:{access_token:token}}})}}});
+  const ctx={client,room:{room_id:invite.room}};
+  const refresh=async()=>{
+   const state=await client.rpc('qwiz_party_state_read',{p_code:invite.code});
+   if(state.error)throw Error('lobby state '+state.error.code);
+   ctx.room=state.data;
+  };
+  let error;
+  new Function('ctx','notice','signal','refreshRoom',lobbyHandler)(ctx,(_target,message,kind)=>{
+    if(kind==='error')error=message;
+  },()=>{},refresh);
+  await window.QwizLobbyAction('rename',{name:'Северный ветер'});
+  if(error||!ctx.room.teams.some(t=>t.name==='Северный ветер'))throw Error(error||'new name missing');
+  await window.QwizLobbyAction('transfer',{player_id:target});
+  if(error||ctx.room.team_lobby.my_captain)throw Error(error||'old captain still active');
+  const stale=QwizTeams.joinRequest(invite.code,'Browser captain','Fixture group');
+  const refusal=await client.rpc(stale.method,stale.args);
+  if(refusal.error?.code!=='forbidden')throw Error('old QR still active');
+  const newer=new URL(QwizTeams.url(invite.code,invite.team,target));
+  history.replaceState(null,'','/roles'+newer.search);
+  const updated=QwizTeams.joinRequest(invite.code,'Browser captain','Fixture group');
+  const accepted=await client.rpc(updated.method,updated.args);
+  if(accepted.error||accepted.data.team_id!==invite.team||accepted.data.player_id!==ctx.room.me.id)
+    throw Error('new QR did not retain the original seat');
+  return accepted.data.team_id;
+ },{invite,token:fixture.player,lobbyHandler,target:qr.player_id});
+ assert.equal(after,invite.team);
+ assert.deepEqual(seen.slice(beforeHandoff).map(x=>[x.method,x.status]),[
+  ['qwiz_lobby_action',200],['qwiz_party_state_read',200],['qwiz_lobby_action',200],['qwiz_party_state_read',200],
+  ['qwiz_join_team',403],['qwiz_join_team',200]
+ ]);
+ console.log('PUBLIC_ANSWER_BROWSER_CAPTAIN_HANDOFF original_rename=1 original_transfer=1 old_qr_denied=1 new_qr_accepted=1 same_seat=1');
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
  console.log('PUBLIC_ANSWER_BROWSER_LOBBY original_claim_handler=1 from_empty_room=1 pending_identity=1 claim_requests=1 original_qr=1 qr_requests=1 external_requests=0');
  console.log('PUBLIC_ANSWER_BROWSER_LIFECYCLE role_clients=4 original_join_requests=2 choice_handlers=3 original_host_controls=6 original_projector_finale=1 score=30 pause_resume=1 reconnect=1 replay=0 external_requests=0');

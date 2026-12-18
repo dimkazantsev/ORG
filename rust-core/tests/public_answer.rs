@@ -1139,7 +1139,61 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(public["team_lobby"]["captains_ready"],true);
     assert_eq!(public["team_lobby"]["team_members"],json!([]));
     assert_eq!(public["team_lobby"]["captains"],json!([]));
+    let rename=json!({"p_room":captain_room,"p_action":"rename","p_input":{"name":"  Северный ветер  "}});
+    assert_eq!(http_post(address,Some(&stranger),lobby_action,&rename).0,403);
+    assert_eq!(http_post(address,Some(&teacher),lobby_action,&rename).0,403);
+    let collision=json!({"p_room":captain_room,"p_action":"rename","p_input":{"name":"second TEAM"}});
+    assert_eq!(http_post(address,Some(&active_player),lobby_action,&collision).0,403);
+    let bad_name=json!({"p_room":captain_room,"p_action":"rename","p_input":{"name":"Bad\tteam"}});
+    assert_eq!(http_post(address,Some(&active_player),lobby_action,&bad_name).0,400);
+    assert_eq!(http_post(address,Some(&active_player),lobby_action,&rename).0,200);
+    let name:String=db.query_one("SELECT name FROM public.org_next_teams WHERE id=$1::text::uuid",&[&captain_team]).unwrap().get(0);
+    assert_eq!(name,"Северный ветер");
+    let wrong_transfer=json!({"p_room":captain_room,"p_action":"transfer","p_input":{"player_id":other_captain}});
+    assert_eq!(http_post(address,Some(&active_player),lobby_action,&wrong_transfer).0,403);
+    let target=valid.1["player_id"].as_str().unwrap();
+    let transfer=json!({"p_room":captain_room,"p_action":"transfer","p_input":{"player_id":target}});
+    let mut statuses=std::thread::scope(|scope|{
+        let first=scope.spawn(||http_post(address,Some(&active_player),lobby_action,&transfer).0);
+        let retry=scope.spawn(||http_post(address,Some(&active_player),lobby_action,&transfer).0);
+        [first.join().unwrap(),retry.join().unwrap()]
+    });
+    statuses.sort();
+    assert_eq!(statuses,[200,403]);
+    let mut replaced=json!({"p_code":captain_code,"p_name":"New QR guest","p_team":captain_team,"p_inviter":captain_id});
+    assert_eq!(http_post(address,Some(&linked),team_join,&replaced).0,403);
+    assert_eq!(http_post(address,Some(&active_player),lobby_action,&rename).0,403);
+    replaced["p_inviter"]=json!(target);
+    assert_eq!(http_post(address,Some(&linked),team_join,&replaced).1["team_id"],captain_team);
     assert_eq!(http_post(address,Some(&teacher),checked,&cap_start).1["phase"],"question");
+
+    // Stage only persistence for an in-progress memory duel. Do not execute
+    // the whole arcade mode here. The board and current move must not restart.
+    db.execute("UPDATE public.org_next_rooms SET phase='intermission' WHERE id=$1::text::uuid",&[&captain_room]).unwrap();
+    db.execute("INSERT INTO public.qwiz_room_activity(room_id,card_position,title,kind,settings)
+      VALUES($1::text::uuid,4,'Captain memory','arcade','{\"arcade_mode\":\"captain\"}'::jsonb)",&[&captain_room]).unwrap();
+    db.execute("INSERT INTO public.qwiz_arcade_memory_players(room_id,card_position,team_id,player_id,deck,matched,first_tile,second_tile,hide_until,moves,completed_at) VALUES
+      ($1::text::uuid,4,$2::text::uuid,$3::text::uuid,'[\"A\",\"A\",\"B\",\"B\"]','[0,1]',2,NULL,clock_timestamp()+interval '2 seconds',7,NULL),
+      ($1::text::uuid,3,$2::text::uuid,$3::text::uuid,'[\"A\",\"A\"]','[0,1]',NULL,NULL,NULL,3,clock_timestamp()),
+      ($1::text::uuid,4,$4::text::uuid,$5::text::uuid,'[\"C\",\"C\"]','[]',0,NULL,NULL,1,NULL)",
+      &[&captain_room,&captain_team,&target,&other_team,&other_captain]).unwrap();
+    let memory_snapshot=|db:&mut postgres::Client| -> Value {
+        db.query_one("SELECT jsonb_agg(to_jsonb(m) ORDER BY card_position,team_id) FROM public.qwiz_arcade_memory_players m
+          WHERE room_id=$1::text::uuid",&[&captain_room]).unwrap().get(0)
+    };
+    let before=memory_snapshot(db);
+    let transfer_back=json!({"p_room":captain_room,"p_action":"transfer","p_input":{"player_id":captain_id}});
+    assert_eq!(http_post(address,Some(&stranger),lobby_action,&transfer_back).0,200);
+    let after=memory_snapshot(db);
+    let mut expected=before.clone();
+    for row in expected.as_array_mut().unwrap() {
+        if row["card_position"]==4 && row["team_id"]==captain_team {row["player_id"]=json!(captain_id);}
+    }
+    assert_eq!(after,expected);
+    assert_eq!(http_post(address,Some(&stranger),lobby_action,&transfer_back).0,403);
+    assert_eq!(memory_snapshot(db),expected);
+    println!("PUBLIC_ANSWER_HTTP_CAPTAIN_HANDOFF rename_acl=1 unique_casefold=1 one_concurrent_transfer=1 foreign_team_denied=1 old_qr_denied=1 new_qr_accepted=1 active_memory_only_owner_changed=1");
+
     println!("PUBLIC_ANSWER_HTTP_LOBBY pending_join=1 preserved_placement=1 balanced_confirm=1 unauthorized_confirm_denied=1 captain_order=1 claims_idempotent=1 qr_preserves_seat=1 starts_after_ready=2 projector_private_roster=0");
 
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {

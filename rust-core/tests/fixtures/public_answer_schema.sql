@@ -1357,7 +1357,33 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $sta
  WHERE r.id=p_room AND NOT c.election_enabled
 $state$;
 
-CREATE FUNCTION public.qwiz_fixture_lobby_context(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint)
+-- Exact persistence fields needed to rehearse captain transfer without running the arcade.
+CREATE TABLE public.qwiz_arcade_memory_players (
+ room_id uuid NOT NULL REFERENCES public.org_next_rooms(id),
+ card_position int NOT NULL,
+ team_id uuid NOT NULL REFERENCES public.org_next_teams(id),
+ player_id uuid NOT NULL REFERENCES public.org_next_players(id),
+ deck jsonb NOT NULL, matched jsonb NOT NULL DEFAULT '[]'::jsonb,
+ first_tile int, second_tile int, hide_until timestamptz, moves int NOT NULL DEFAULT 0,
+ completed_at timestamptz, PRIMARY KEY(room_id,card_position,team_id)
+);
+CREATE FUNCTION public.qwiz_fixture_lobby_phase_allowed(p_room uuid,p_phase text,p_action text)
+RETURNS boolean LANGUAGE sql STABLE SET search_path TO '' AS $phase$
+ SELECT
+ CASE WHEN p_action IN ('claim','confirm') THEN p_phase='lobby'
+          AND NOT EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=p_room)
+      WHEN p_action IN ('rename','transfer') THEN
+        (p_phase IN ('lobby','question','result') AND NOT EXISTS(
+          SELECT FROM public.qwiz_room_activity a WHERE a.room_id=p_room))
+        OR (p_phase='intermission' AND p_action='transfer' AND
+          (SELECT count(*) FROM public.qwiz_room_activity a WHERE a.room_id=p_room)=1 AND EXISTS(
+          SELECT FROM public.qwiz_room_activity a WHERE a.room_id=p_room AND a.kind='arcade'
+            AND a.settings->>'arcade_mode'='captain'))
+      ELSE false END
+$phase$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_lobby_phase_allowed(uuid,text,text) FROM PUBLIC,anon,authenticated;
+
+CREATE FUNCTION public.qwiz_fixture_lobby_context(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint,p_action text,p_target uuid)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $context$
 DECLARE r public.org_next_rooms%rowtype; config public.qwiz_lobby_config%rowtype;
         at timestamptz; is_host boolean; actors jsonb; pid uuid; v jsonb; next_team uuid;
@@ -1368,10 +1394,10 @@ BEGIN
  IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
  THEN RETURN jsonb_build_object('error','session'); END IF;
  SELECT * INTO config FROM public.qwiz_lobby_config c WHERE c.room_id=p_room;
- IF NOT FOUND OR config.election_enabled OR r.phase<>'lobby' OR r.cinema_mode IS NOT NULL
+ IF NOT FOUND OR config.election_enabled OR r.cinema_mode IS NOT NULL
    OR r.team_mode NOT IN ('captain','random')
    OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
-   OR EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id)
+   OR NOT public.qwiz_fixture_lobby_phase_allowed(r.id,r.phase,p_action)
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  is_host:=r.owner_id=p_sub AND EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub);
  IF NOT is_host THEN
@@ -1383,22 +1409,27 @@ BEGIN
    IF jsonb_array_length(actors)<>1 THEN RETURN jsonb_build_object('error','denied'); END IF;
    pid:=(actors->0->>'id')::uuid;
  END IF;
- SELECT t.id INTO next_team FROM public.org_next_teams t WHERE t.room_id=r.id
-  AND NOT EXISTS(SELECT FROM public.qwiz_lobby_captains c WHERE (c.room_id,c.team_id)=(r.id,t.id))
-  ORDER BY t.position,t.id LIMIT 1;
+ IF p_action='claim' THEN
+   SELECT t.id INTO next_team FROM public.org_next_teams t WHERE t.room_id=r.id
+    AND NOT EXISTS(SELECT FROM public.qwiz_lobby_captains c WHERE (c.room_id,c.team_id)=(r.id,t.id))
+    ORDER BY t.position,t.id LIMIT 1;
+ END IF;
  v:=public.qwiz_fixture_lobby_state(r.id,pid,is_host);
  RETURN jsonb_build_object('host',is_host,'player',pid,'my_team',actors->0->'team',
   'mode',r.team_mode,'confirmed',v->'confirmed','can_claim',v->'can_claim','already_captain',v->'my_captain',
-  'next_team',next_team,'has_players',EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=r.id));
+  'next_team',next_team,'has_players',p_action='confirm' AND EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=r.id),
+  'target_on_team',CASE WHEN p_action='transfer' THEN EXISTS(
+     SELECT FROM public.org_next_players p WHERE p.id=p_target AND p.room_id=r.id AND p.team_id=(actors->0->>'team')::uuid)
+     ELSE false END);
 END
 $context$;
 
-CREATE FUNCTION public.qwiz_fixture_lobby_apply(p_room uuid,p_action text,p_player uuid,p_team uuid)
+CREATE FUNCTION public.qwiz_fixture_lobby_apply(p_room uuid,p_action text,p_player uuid,p_team uuid,p_name text,p_target uuid)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $apply_lobby$
 DECLARE r public.org_next_rooms%rowtype; assigned uuid; team uuid;
 BEGIN
  SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room FOR UPDATE;
- IF NOT FOUND OR r.phase<>'lobby' OR NOT EXISTS(
+ IF NOT FOUND OR NOT public.qwiz_fixture_lobby_phase_allowed(r.id,r.phase,p_action) OR NOT EXISTS(
   SELECT FROM public.qwiz_lobby_config c WHERE c.room_id=p_room AND NOT c.election_enabled)
  THEN RAISE EXCEPTION 'Fixture lobby changed'; END IF;
  IF p_action='claim' AND r.team_mode='captain' THEN
@@ -1417,15 +1448,35 @@ BEGIN
      UPDATE public.org_next_players SET team_id=team WHERE id=assigned AND room_id=p_room AND team_id IS NULL;
    END LOOP;
    UPDATE public.qwiz_lobby_config SET confirmed_at=clock_timestamp() WHERE room_id=p_room AND confirmed_at IS NULL;
+ ELSIF p_action IN ('rename','transfer') THEN
+   IF NOT EXISTS(SELECT FROM public.qwiz_lobby_captains c JOIN public.org_next_players p
+       ON (p.room_id,p.team_id,p.id)=(c.room_id,c.team_id,c.player_id)
+       WHERE (c.room_id,c.team_id,c.player_id)=(p_room,p_team,p_player))
+   THEN RETURN false; END IF;
+   IF p_action='rename' THEN
+     IF p_name IS NULL OR char_length(p_name) NOT BETWEEN 3 AND 40 OR p_name ~ '[[:cntrl:]]'
+       OR EXISTS(SELECT FROM public.org_next_teams t WHERE t.room_id=p_room AND t.id<>p_team AND lower(t.name)=lower(p_name))
+     THEN RETURN false; END IF;
+     UPDATE public.org_next_teams SET name=p_name WHERE room_id=p_room AND id=p_team;
+   ELSE
+     IF NOT EXISTS(SELECT FROM public.org_next_players p WHERE (p.room_id,p.team_id,p.id)=(p_room,p_team,p_target))
+     THEN RETURN false; END IF;
+     UPDATE public.qwiz_lobby_captains SET player_id=p_target
+       WHERE (room_id,team_id,player_id)=(p_room,p_team,p_player);
+     UPDATE public.qwiz_arcade_memory_players m SET player_id=p_target
+       WHERE m.room_id=p_room AND m.team_id=p_team AND m.completed_at IS NULL
+         AND EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=p_room AND a.card_position=m.card_position
+           AND a.settings->>'arcade_mode'='captain');
+   END IF;
  ELSE RAISE EXCEPTION 'Fixture lobby action not supported'; END IF;
  RETURN true;
 END
 $apply_lobby$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_lobby_ready(uuid,text),
- public.qwiz_fixture_lobby_state(uuid,uuid,boolean),public.qwiz_fixture_lobby_context(uuid,uuid,uuid,bigint),
- public.qwiz_fixture_lobby_apply(uuid,text,uuid,uuid) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.qwiz_fixture_lobby_state(uuid,uuid,boolean),public.qwiz_fixture_lobby_context(uuid,uuid,uuid,bigint),
- public.qwiz_fixture_lobby_apply(uuid,text,uuid,uuid) TO qwiz_fixture_answer_runtime;
+ public.qwiz_fixture_lobby_state(uuid,uuid,boolean),public.qwiz_fixture_lobby_context(uuid,uuid,uuid,bigint,text,uuid),
+ public.qwiz_fixture_lobby_apply(uuid,text,uuid,uuid,text,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_lobby_state(uuid,uuid,boolean),public.qwiz_fixture_lobby_context(uuid,uuid,uuid,bigint,text,uuid),
+ public.qwiz_fixture_lobby_apply(uuid,text,uuid,uuid,text,uuid) TO qwiz_fixture_answer_runtime;
 
 CREATE FUNCTION public.qwiz_fixture_join_context(p_code text,p_sub uuid,p_sid uuid,p_exp bigint,p_team uuid,p_inviter uuid)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $join_context$

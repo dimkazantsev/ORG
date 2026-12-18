@@ -102,8 +102,8 @@ impl PublicAnswer {
             host_advance:db.prepare("SELECT public.qwiz_fixture_host_advance($1::text::uuid,$2::text)")?,
             join_context:db.prepare("SELECT public.qwiz_fixture_join_context($1::text,$2::text::uuid,$3::text::uuid,$4::bigint,$5::text::uuid,$6::text::uuid)")?,
             join_save:db.prepare("SELECT public.qwiz_fixture_join_save($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::text::uuid,$5::text,$6::text,$7::int)")?,
-            lobby_context:db.prepare("SELECT public.qwiz_fixture_lobby_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
-            lobby_apply:db.prepare("SELECT public.qwiz_fixture_lobby_apply($1::text::uuid,$2::text,$3::text::uuid,$4::text::uuid)")?,
+            lobby_context:db.prepare("SELECT public.qwiz_fixture_lobby_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint,$5::text,$6::text::uuid)")?,
+            lobby_apply:db.prepare("SELECT public.qwiz_fixture_lobby_apply($1::text::uuid,$2::text,$3::text::uuid,$4::text::uuid,$5::text,$6::text::uuid)")?,
             lobby_view:db.prepare("SELECT public.qwiz_fixture_lobby_state($1::text::uuid,$2::text::uuid,$3::bool)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
@@ -200,11 +200,22 @@ impl PublicAnswer {
         Ok(reply)
     }
 
-    pub(super) fn lobby_action(&self,db:&mut Client,who:&Verified,room:&str,action:&str)->Result<Value,Error> {
-        if !matches!(action,"claim"|"confirm") {return Err(Error::Unsupported);}
+    pub(super) fn lobby_action(&self,db:&mut Client,who:&Verified,room:&str,action:&str,input:Option<&str>)->Result<Value,Error> {
+        let (name,target)=match action {
+            "claim"|"confirm"=>(None,None),
+            "rename"=>{
+                let name=input.ok_or(Error::Invalid)?.trim_matches(' ');
+                if !(3..=40).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+                    return Err(Error::Invalid);
+                }
+                (Some(name),None)
+            },
+            "transfer"=>(None,Some(input.filter(|p|jwt::uuid(p)).ok_or(Error::Invalid)?)),
+            _=>return Err(Error::Unsupported),
+        };
         let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
         let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
-        let ctx:Value=tx.query_one(&self.lobby_context,&[&room,&who.sub,&who.session_id,&expiry])?.get(0);
+        let ctx:Value=tx.query_one(&self.lobby_context,&[&room,&who.sub,&who.session_id,&expiry,&action,&target])?.get(0);
         if let Some(error)=ctx["error"].as_str() {
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
@@ -221,9 +232,16 @@ impl PublicAnswer {
                 true
             },
             ("confirm",Some("random"),true) if ctx["has_players"]==true=>ctx["confirmed"]!=true,
+            ("rename"|"transfer",Some("captain"|"random"),false)
+                if existing && occupied.is_some() && (action=="rename" || ctx["target_on_team"]==true)=>{
+                team=occupied;
+                true
+            },
             _=>return Err(Error::Denied),
         };
-        if write {tx.query_one(&self.lobby_apply,&[&room,&action,&player,&team])?;}
+        if write && !tx.query_one(&self.lobby_apply,&[&room,&action,&player,&team,&name,&target])?.get::<_,bool>(0) {
+            return Err(Error::Denied);
+        }
         let reply:Value=tx.query_one(&self.lobby_view,&[&room,&player,&host])?.get(0);
         tx.commit()?;
         Ok(reply)

@@ -79,7 +79,7 @@ enum Call {
         payload: serde_json::Value,
     },
     OrdinaryJoin {code:String,name:String,group:String,team:Option<String>,inviter:Option<String>},
-    StandLobby {room:String,action:String},
+    StandLobby {room:String,action:String,input:Option<String>},
     OrdinaryVerdict {room:String,index:i32},
     StudentIdentity {action:crate::student_identity::Action},
     AudienceActiveRoom,

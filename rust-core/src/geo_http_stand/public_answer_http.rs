@@ -190,10 +190,20 @@ async fn lobby_action(State(g):State<Gate>,r:Request)->Response {
     let p:LobbyAction=match body_json(&parts.headers,body).await {
         Ok(p)=>p,Err(error)=>return failure(error),
     };
-    if !jwt::uuid(&p.p_room) || p.p_input.as_object().is_none_or(|o|!o.is_empty()) {
-        return failure(Problem::Input);
-    }
-    let call=Call::StandLobby{room:p.p_room,action:p.p_action};
+    if !jwt::uuid(&p.p_room) {return failure(Problem::Input);}
+    let Some(fields)=p.p_input.as_object() else {return failure(Problem::Input);};
+    let input=match p.p_action.as_str() {
+        "rename" if fields.len()==1=>match fields.get("name").and_then(serde_json::Value::as_str) {
+            Some(name)=>Some(name.to_owned()),None=>return failure(Problem::Input),
+        },
+        "transfer" if fields.len()==1=>match fields.get("player_id").and_then(serde_json::Value::as_str) {
+            Some(id) if jwt::uuid(id)=>Some(id.to_owned()),_=>return failure(Problem::Input),
+        },
+        "rename"|"transfer"=>return failure(Problem::Input),
+        _ if fields.is_empty()=>None,
+        _=>return failure(Problem::Input),
+    };
+    let call=Call::StandLobby{room:p.p_room,action:p.p_action,input};
     match enqueue_on(&g.queue,call,Some(who)).await {
         Ok(reply)=>response(StatusCode::OK,reply.value),
         Err(error)=>failure(error),
@@ -231,9 +241,9 @@ pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Clie
             Err(error)=>Err(answer_problem(error)),
         };
     }
-    if let Call::StandLobby { ref room,ref action }=call {
+    if let Call::StandLobby { ref room,ref action,ref input }=call {
         let who=identity.ok_or(Problem::Token)?;
-        let value=adapter.lobby_action(conn,who,room,action).map_err(answer_problem)?;
+        let value=adapter.lobby_action(conn,who,room,action,input.as_deref()).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});
     }
     if let Call::Host { ref selector, revision:Some(ref revision),action:Some(ref action) }=call {

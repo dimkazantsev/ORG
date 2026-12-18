@@ -1,3 +1,13 @@
+# Public answer checkpoint: captain rename and handoff, including an active board
+
+Resume from fcced12a33aac06a478eb9b217a69dea7f2f4799, release public-answer 155284493699 passed. Keep the existing lobby and role checks, without expanding the production client or public router.
+
+The isolated public-schema lobby lane admits the original rename and transfer inputs only for current captains. Names trimmed to 3–40 characters with case-insensitive uniqueness in the room. Transfers use the canonical room lock and verify same-room/same-team membership, so simultaneous repeats cannot leave two captains. A stale QR is denied and the successor QR admits a player. In a bounded captain-memory intermission fixture, the transfer and the unfinished board owner update share one transaction; the deck, moves, matched pairs, current tiles, timing, completed boards and other teams are preserved. No production changes. This is a persistence transfer test, not a fully playable memory duel on the new server.
+
+Require both PUBLIC_ANSWER_HTTP_CAPTAIN_HANDOFF and PUBLIC_ANSWER_BROWSER_CAPTAIN_HANDOFF on this exact head. Next use existing election and manual-lobby API shapes and exact SQL parity; separately exercise the real captain duel from opening to repeated play/cutover. Full browser UI, real Realtime, sustained load, hosting and rollback are still outside this checkpoint.
+
+---
+
 # Public answer checkpoint: make and confirm teams from empty lobbies
 
 Resumed at 634eb3935c2a8e871c23c4b45077db5c9b302846; team QR passed release CI 155277008794.
