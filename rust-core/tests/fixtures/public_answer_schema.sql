@@ -988,18 +988,18 @@ CREATE TRIGGER qwiz_stage_deadline BEFORE UPDATE ON public.org_next_rooms FOR EA
 CREATE ROLE qwiz_fixture_answer_runtime LOGIN PASSWORD 'rust-answer-fixture-only'
  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE FUNCTION public.qwiz_fixture_lock_answer_room(p_room uuid)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $fixture$
  SELECT EXISTS(SELECT 1 FROM public.org_next_rooms r WHERE r.id=p_room FOR UPDATE OF r)
-$;
+$fixture$;
 CREATE FUNCTION public.qwiz_fixture_answer_session_valid(p_sid uuid,p_sub uuid,p_at timestamptz)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $fixture$
  SELECT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p_sid AND s.user_id=p_sub
    AND (s.not_after IS NULL OR s.not_after>p_at) FOR SHARE OF s)
-$;
+$fixture$;
 CREATE FUNCTION public.qwiz_fixture_finish_answer(p_room uuid)
-RETURNS text LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $
+RETURNS text LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $fixture$
  SELECT CASE WHEN public.qwiz_stage_everyone_done(p_room) THEN public.qwiz_advance_room(p_room,'reveal') END
-$;
+$fixture$;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC,anon,authenticated;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC,anon,authenticated;
