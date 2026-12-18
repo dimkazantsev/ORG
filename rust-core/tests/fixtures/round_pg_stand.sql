@@ -580,6 +580,31 @@ CREATE OR REPLACE FUNCTION qwiz_round_stand.roulette_skipped(p_room uuid,p_playe
 RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $fixture$
  SELECT EXISTS(SELECT FROM qwiz_round_stand.roulette_members m WHERE (m.room,m.player,m.skip_card)=(p_room,p_player,p_card))
 $fixture$;
+-- Prepared ordinary card limits mirror the production eligibility catalog.
+-- Freeze once at question opening, using the public UUID to break join-time
+-- ties just as org_next_players.id does. Rank all room participants before
+-- filtering by team, entry question or roulette exclusion.
+ALTER TABLE qwiz_round_stand.players ADD COLUMN IF NOT EXISTS entry_question int NOT NULL DEFAULT 0;
+ALTER TABLE qwiz_round_stand.ordinary_cards ADD COLUMN IF NOT EXISTS team_cap int CHECK(team_cap>=0);
+ALTER TABLE qwiz_round_stand.ordinary_cards ADD COLUMN IF NOT EXISTS player_cap int CHECK(player_cap>=0);
+CREATE OR REPLACE FUNCTION qwiz_round_stand.ordinary_roster(p_room uuid,p_index int,p_card int)
+RETURNS TABLE(player bigint,team bigint) LANGUAGE sql STABLE SET search_path='' AS $fixture$
+ WITH ranked AS (
+   SELECT p.id,p.team,p.eligible,p.entry_question,d.public_id,
+          row_number() OVER (ORDER BY d.joined_us,d.public_id) AS join_pos,
+          bool_and(d.public_id IS NOT NULL) OVER () AS complete_identity
+   FROM qwiz_round_stand.players p
+   LEFT JOIN qwiz_round_stand.player_display d ON (d.room,d.id)=(p.room,p.id)
+   WHERE p.room=p_room
+ )
+ SELECT p.id,p.team FROM ranked p
+ LEFT JOIN qwiz_round_stand.ordinary_cards c ON (c.room,c.card)=(p_room,p_card)
+ LEFT JOIN qwiz_round_stand.team_display t ON (t.room,t.id)=(p_room,p.team)
+ WHERE p.eligible AND p.entry_question<=greatest(p_index,0)
+ AND (c.team_cap IS NULL OR t.position<=c.team_cap)
+ AND (c.player_cap IS NULL OR (p.complete_identity AND p.join_pos<=c.player_cap))
+ AND NOT qwiz_round_stand.roulette_skipped(p_room,p.id,p_card)
+$fixture$;
 CREATE TABLE IF NOT EXISTS qwiz_round_stand.roulette_config(
  room uuid PRIMARY KEY,card int NOT NULL,bet_seconds int NOT NULL DEFAULT 60 CHECK(bet_seconds BETWEEN 1 AND 120),
  FOREIGN KEY(room,card) REFERENCES qwiz_round_stand.ordinary_cards(room,card)

@@ -50,7 +50,7 @@ pub(crate) struct Ordinary {
 
 const LOCK: &str = r#"
 WITH scope AS MATERIALIZED (
- SELECT r.*,p.id AS player,p.team,p.eligible,coalesce(m.cut_micros,p.cut_seconds::bigint*1000000) AS cut_micros,coalesce(m.blind_indices,p.blind_indices) AS blind_indices,s.not_after
+ SELECT r.*,p.id AS player,p.team,p.eligible,p.entry_question,coalesce(m.cut_micros,p.cut_seconds::bigint*1000000) AS cut_micros,coalesce(m.blind_indices,p.blind_indices) AS blind_indices,s.not_after
  FROM qwiz_geo_stand.auth_sessions s
  JOIN qwiz_round_stand.access a ON a.user_id=s.user_id AND a.room=$3::text::uuid
  JOIN qwiz_round_stand.players p ON (p.room,p.id)=(a.room,a.player)
@@ -62,7 +62,7 @@ WITH scope AS MATERIALIZED (
  SELECT clock_timestamp() AS at FROM scope
 )
 SELECT phase,generation,question_index,paused,deadline_us,cinema_wait_us,flag_unlock_us,question,
- player,team,eligible AND NOT qwiz_round_stand.roulette_skipped(scope.id,scope.player,(scope.question->>'round_index')::int),cut_micros,blind_indices,
+ player,team,eligible AND scope.entry_question<=greatest(question_index,0) AND NOT qwiz_round_stand.roulette_skipped(scope.id,scope.player,(scope.question->>'round_index')::int),cut_micros,blind_indices,
  (extract(epoch FROM clock.at)*1000000)::bigint,
  pg_column_size($5::jsonb),
  (NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_cards c WHERE c.room=scope.id)
@@ -86,9 +86,9 @@ WITH accepted AS (
 ), revealed AS (
  UPDATE qwiz_round_stand.rooms r SET phase='result',deadline_us=clk.at+$10::bigint*1000000
  FROM accepted a,clk WHERE r.id=a.room AND r.deadline_us IS NOT NULL AND NOT EXISTS(
-   SELECT FROM qwiz_round_stand.players p LEFT JOIN qwiz_round_stand.ordinary_run_members m ON (m.room,m.question_index,m.player)=(p.room,$3,p.id) WHERE p.room=r.id AND p.id<>$2 AND p.eligible
+   SELECT FROM qwiz_round_stand.players p LEFT JOIN qwiz_round_stand.ordinary_run_members m ON (m.room,m.question_index,m.player)=(p.room,$3,p.id) WHERE p.room=r.id AND p.id<>$2 AND p.eligible AND p.entry_question<=greatest($3,0)
    AND (NOT EXISTS(SELECT FROM qwiz_round_stand.ordinary_runs v WHERE v.room=r.id AND v.question_index=$3)
-    OR EXISTS(SELECT FROM qwiz_round_stand.ordinary_run_members m WHERE m.room=r.id AND m.question_index=$3 AND m.player=p.id))
+    OR m.player IS NOT NULL)
    AND (coalesce(m.cut_micros,p.cut_seconds::bigint*1000000)=0 OR clk.at<r.deadline_us-coalesce(m.cut_micros,p.cut_seconds::bigint*1000000))
    AND NOT EXISTS(SELECT FROM qwiz_round_stand.answers x WHERE (x.room,x.player,x.question_index)=(r.id,p.id,$3))
  )

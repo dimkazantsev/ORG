@@ -75,8 +75,9 @@ WITH moved AS (
  RETURNING room,question_index
 )
 INSERT INTO qwiz_round_stand.ordinary_run_members(room,question_index,player,team)
-SELECT o.room,o.question_index,p.id,p.team FROM opened o JOIN qwiz_round_stand.players p ON p.room=o.room WHERE p.eligible
- AND NOT qwiz_round_stand.roulette_skipped(o.room,p.id,(SELECT (q.question->>'round_index')::int FROM qwiz_round_stand.rewind_questions q WHERE (q.room,q.question_index)=(o.room,o.question_index)))
+SELECT o.room,o.question_index,p.player,p.team FROM opened o
+ CROSS JOIN LATERAL qwiz_round_stand.ordinary_roster(o.room,o.question_index,
+   (SELECT (q.question->>'round_index')::int FROM qwiz_round_stand.rewind_questions q WHERE (q.room,q.question_index)=(o.room,o.question_index))) p
 "#;
 const START: &str = r#"
 WITH moved AS (
@@ -90,8 +91,9 @@ WITH moved AS (
  RETURNING room,question_index
 )
 INSERT INTO qwiz_round_stand.ordinary_run_members(room,question_index,player,team)
-SELECT o.room,o.question_index,p.id,p.team FROM opened o JOIN qwiz_round_stand.players p ON p.room=o.room WHERE p.eligible
- AND NOT qwiz_round_stand.roulette_skipped(o.room,p.id,(SELECT (q.question->>'round_index')::int FROM qwiz_round_stand.rewind_questions q WHERE (q.room,q.question_index)=(o.room,o.question_index)))
+SELECT o.room,o.question_index,p.player,p.team FROM opened o
+ CROSS JOIN LATERAL qwiz_round_stand.ordinary_roster(o.room,o.question_index,
+   (SELECT (q.question->>'round_index')::int FROM qwiz_round_stand.rewind_questions q WHERE (q.room,q.question_index)=(o.room,o.question_index))) p
 "#;
 
 #[derive(Clone, PartialEq, Eq)]
