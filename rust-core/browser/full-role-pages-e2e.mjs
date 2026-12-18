@@ -188,13 +188,15 @@ try{
    await phone.locator('#gameContent [data-submit-rich]').click();
   }else if(round===7){
    const choices=phone.locator('#gameContent [data-answer]');
-   await choices.first().waitFor({state:'visible',timeout:12000});
+   // The preceding choice buttons can still be visible while the next
+   // state crosses the socket. Wait for this question, not just any button.
+   const vote=choices.filter({hasText:'География'});
+   await vote.waitFor({state:'visible',timeout:12000});
    assert.equal(await choices.count(),3);
-   assert.match(await choices.nth(1).textContent(),/География/);
-   await choices.nth(1).click();
+   await vote.click();
   }else if(round===6){
    const choices=phone.locator('#gameContent [data-answer]');
-   await choices.first().waitFor({state:'visible',timeout:12000});
+   await choices.filter({hasText:'Неверно'}).waitFor({state:'visible',timeout:12000});
    assert.equal(await choices.count(),2);
    assert.match(await choices.nth(0).textContent(),/Верно/);
    assert.match(await choices.nth(1).textContent(),/Неверно/);
