@@ -96,7 +96,9 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
             .route("/rest/v1/rpc/qwiz_lobby_action",post(lobby_action))
             .route("/rest/v1/rpc/org_next_assign",post(assign_team))
             .route("/rest/v1/rpc/qwiz_team_admin",post(election_settings))
-            .route("/rest/v1/rpc/org_next_create_room",post(create_room));
+            .route("/rest/v1/rpc/org_next_create_room",post(create_room))
+            .route("/rest/v1/rpc/qwiz_prepare_room",post(prepare_room))
+            .route("/rest/v1/rpc/qwiz_prepare_room_mode",post(prepare_mode));
     }
     Ok(Bound { listener, router:router.with_state(Gate { verifier,queue }) })
 }
@@ -275,6 +277,38 @@ async fn create_room(State(g):State<Gate>,r:Request)->Response {
         Err(error)=>failure(error),
     }
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrepareRoom {p_build:String,p_title:Option<String>,#[serde(default="default_team_count")] p_teams:i32}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrepareMode {p_build:String,p_title:Option<String>,p_teams:i32,p_force_new:Option<bool>}
+async fn prepare_room(State(g):State<Gate>,r:Request)->Response {prepare(g,r,false).await}
+async fn prepare_mode(State(g):State<Gate>,r:Request)->Response {prepare(g,r,true).await}
+async fn prepare(g:Gate,r:Request,mode:bool)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers){
+        Ok(who)=>who,Err(error)=>return failure(error),
+    };
+    let (build,title,teams,force_new)=if mode {
+        let p:PrepareMode=match body_json(&parts.headers,body).await{
+            Ok(p)=>p,Err(error)=>return failure(error),
+        };
+        (p.p_build,p.p_title,p.p_teams,p.p_force_new.unwrap_or(false))
+    }else{
+        let p:PrepareRoom=match body_json(&parts.headers,body).await{
+            Ok(p)=>p,Err(error)=>return failure(error),
+        };
+        (p.p_build,p.p_title,p.p_teams,false)
+    };
+    if !jwt::uuid(&build)||!(1..=15).contains(&teams){return failure(Problem::Input);}
+    let call=Call::StandPrepare{build,title,teams,force_new};
+    match enqueue_on(&g.queue,call,Some(who)).await{
+        Ok(reply)=>response(StatusCode::OK,reply.value),
+        Err(error)=>failure(error),
+    }
+}
 async fn host_control(State(g):State<Gate>,r:Request)->Response {
     let (parts,body)=r.into_parts();
     if parts.uri.query().is_some() {return failure(Problem::Input);}
@@ -320,6 +354,11 @@ pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Clie
     if let Call::StandCreate{ref quiz,ref title,teams}=call {
         let who=identity.ok_or(Problem::Token)?;
         let value=adapter.create_room(conn,who,quiz,title.as_deref(),teams).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::StandPrepare{ref build,ref title,teams,force_new}=call {
+        let who=identity.ok_or(Problem::Token)?;
+        let value=adapter.prepare_room(conn,who,build,title.as_deref(),teams,force_new).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});
     }
     if let Call::Host { ref selector, revision:Some(ref revision),action:Some(ref action) }=call {

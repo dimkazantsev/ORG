@@ -1343,6 +1343,71 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(standard.get::<_,i64>(1),4);
     println!("PUBLIC_ANSWER_HTTP_CREATE owner_only=1 quiz_owner=1 canon_code=1 seeded_teams=1 same_owner_serialized=1 other_room_unchanged=1 legacy_phase_not_closed=1 invalid_deck_no_write=1 defaults=1");
 
+    let builder="e0000000-0000-4000-8000-000000000023";
+    let (other_build_lobby,_)=public_seed_owned(db,&q,builder,&[],"lobby");
+    db.execute("INSERT INTO public.qwiz_fixture_host_acl(user_id) VALUES($1::text::uuid)",&[&builder]).unwrap();
+    let (_,builder_token)=token(db,11,builder);
+    let build:String=db.query_one("INSERT INTO public.qwiz_builds VALUES(gen_random_uuid()) RETURNING id::text",&[]).unwrap().get(0);
+    let compiled=json!([{"type":"round","first_question":0,"settings":{},"title":"Fixture"}]);
+    let questions=json!([q,q2]);
+    db.execute("INSERT INTO public.qwiz_fixture_compiled_builds(build_id,owner_id,title,questions,timeline)
+        VALUES($1::text::uuid,$2::text::uuid,'Готовая сборка',$3::jsonb,$4::jsonb)",
+      &[&build,&builder,&questions,&compiled]).unwrap();
+    let body=json!({"p_build":build,"p_title":null,"p_teams":1});
+    let prep="qwiz_prepare_room";
+    let mode="qwiz_prepare_room_mode";
+    assert_eq!(http_post(address,None,prep,&body).0,401);
+    assert_eq!(http_post(address,Some(&teacher),prep,&body).0,403);
+    let pair=std::thread::scope(|scope|{
+        let first=scope.spawn(||http_post(address,Some(&builder_token),prep,&body));
+        let next=scope.spawn(||http_post(address,Some(&builder_token),prep,&body));
+        [first.join().unwrap(),next.join().unwrap()]
+    });
+    let mut reused=vec![];
+    for reply in &pair {
+        assert_eq!(reply.0,200);
+        assert_eq!(reply.1["total_questions"],2);
+        assert_eq!(reply.1["issues"],json!([]));
+        reused.push(reply.1["reused"].as_bool().unwrap());
+    }
+    reused.sort();
+    assert_eq!(reused,[false,true]);
+    let original=&pair[0].1;
+    assert_eq!(pair[1].1["room_id"],original["room_id"]);
+    assert_eq!(pair[1].1["code"],original["code"]);
+    let old_phase:String=db.query_one("SELECT phase FROM public.org_next_rooms WHERE id=$1::text::uuid",
+      &[&other_build_lobby]).unwrap().get(0);
+    assert_eq!(old_phase,"finished");
+    let new_questions=json!([q2]);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2::jsonb WHERE build_id=$1::text::uuid",
+        &[&build,&new_questions]).unwrap();
+    let refresh=json!({"p_build":build,"p_title":" Обновлённая сборка ","p_teams":1});
+    let refreshed=http_post(address,Some(&builder_token),prep,&refresh);
+    assert_eq!(refreshed.1["room_id"],original["room_id"]);
+    assert_eq!(refreshed.1["reused"],true);
+    assert_eq!(refreshed.1["total_questions"],1);
+    let args=json!({"p_code":original["code"]});
+    let open=http_post(address,Some(&builder_token),read,&args);
+    assert_eq!(open.1["title"],"Обновлённая сборка");
+    let joined=http_post(address,Some(&stranger),join,&json!({"p_code":original["code"],"p_name":"No room reuse"}));
+    assert_eq!(joined.0,200);
+    let not_playable=json!({"p_room":original["room_id"],"p_action":"start","p_revision":open.1["control_revision"]});
+    assert_eq!(http_post(address,Some(&builder_token),checked,&not_playable).0,409);
+    let occupied=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(occupied.0,200);
+    assert_ne!(occupied.1["room_id"],original["room_id"]);
+    assert_eq!(occupied.1["reused"],false);
+    let forced=http_post(address,Some(&builder_token),mode,&json!({"p_build":build,"p_title":null,"p_teams":1,"p_force_new":true}));
+    assert_eq!(forced.0,200);
+    assert_ne!(forced.1["room_id"],occupied.1["room_id"]);
+    let force_room=forced.1["room_id"].as_str().unwrap();
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET issues='[1]'::jsonb WHERE build_id=$1::text::uuid",&[&build]).unwrap();
+    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,409);
+    let phase:String=db.query_one("SELECT phase FROM public.org_next_rooms WHERE id=$1::text::uuid",&[&force_room]).unwrap().get(0);
+    assert_eq!(phase,"lobby");
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET issues='[]' WHERE build_id=$1::text::uuid",&[&build]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARE owner_only=1 concurrent_reuse=1 refreshed_empty=1 occupied_not_reused=1 force_new=1 invalid_no_write=1 unsupported_start_denied=1");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         let (browser_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
         db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$3::jsonb)
@@ -1367,7 +1432,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
             "host":teacher,"player":linked,"rejoined":fresh,"second":other,
             "invite":{"room":qr_room,"code":qr_code,"team":qr_team},
             "election":{"quiz":source_quiz,"host":create_token,"late":stranger},
-            "manual":{"room":ui_manual,"code":ui_manual_code,"team":ui_manual_team}});
+            "manual":{"room":ui_manual,"code":ui_manual_code,"team":ui_manual_team},
+            "prepared":{"build":build,"host":builder_token}});
         let output=std::process::Command::new("node")
             .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/public-role-lane-e2e.mjs"))
             .env("QWIZ_ROLE_BROWSER_FIXTURE",fixture.to_string())

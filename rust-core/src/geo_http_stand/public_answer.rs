@@ -52,6 +52,8 @@ pub struct PublicAnswer {
     room_setup:Statement,
     create_context:Statement,
     create_apply:Statement,
+    prepare_context:Statement,
+    prepare_apply:Statement,
     grader: Grader,
     sessions_required: bool,
 }
@@ -111,6 +113,8 @@ impl PublicAnswer {
             room_setup:db.prepare("SELECT public.qwiz_fixture_room_setup($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::int)")?,
             create_context:db.prepare("SELECT public.qwiz_fixture_create_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             create_apply:db.prepare("SELECT public.qwiz_fixture_create_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer)")?,
+            prepare_context:db.prepare("SELECT public.qwiz_fixture_prepare_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
+            prepare_apply:db.prepare("SELECT public.qwiz_fixture_prepare_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer,$5::boolean)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -289,6 +293,26 @@ impl PublicAnswer {
         let code:String=tx.query_one(&self.create_apply,&[&quiz,&who.sub,&title,&teams])?.get(0);
         tx.commit()?;
         Ok(json!(code))
+    }
+    pub(super) fn prepare_room(&self,db:&mut Client,who:&Verified,build:&str,title:Option<&str>,teams:i32,force_new:bool)->Result<Value,Error> {
+        if !(1..=15).contains(&teams) {return Err(Error::Invalid);}
+        let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
+        let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
+        let ctx:Value=tx.query_one(&self.prepare_context,&[&build,&who.sub,&who.session_id,&expiry])?.get(0);
+        if let Some(error)=ctx["error"].as_str(){
+            return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
+        }
+        let deck=ctx["questions"].as_array().ok_or(Error::Unsupported)?;
+        if deck.is_empty() || !deck.iter().all(plain_question) || ctx["issues"]!=json!([]) {return Err(Error::Unsupported);}
+        let timeline=ctx["timeline"].as_array().ok_or(Error::Unsupported)?;
+        if timeline.len()!=1 || timeline[0]["type"]!="round" || timeline[0]["first_question"]!=0 ||
+            timeline[0]["settings"]!=json!({}) {return Err(Error::Unsupported);}
+        let title=title.map(|t|t.trim_matches(' ')).filter(|t|!t.is_empty())
+            .or_else(||ctx["title"].as_str()).ok_or(Error::Unsupported)?;
+        let title:String=title.chars().take(140).collect();
+        let reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new])?.get(0);
+        tx.commit()?;
+        Ok(reply)
     }
     pub(super) fn host_control(&self, db:&mut Client, who:&Verified, room:&str,
         revision:&str, requested:&str)->Result<Value,Error> {

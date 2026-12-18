@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared ordinary build reuse and force-new
+
+Resumed d7cfecf841a1d5684f0d82911f60e96052d71a03; ordinary room creation and election start passed release public-answer 155331300133. The isolated Rust listener now serves the existing qwiz_prepare_room and qwiz_prepare_room_mode requests for a validated precompiled plain-choice snapshot. It uses the owner lock and locked lobbies to reuse/refresh only an empty room with the same build and team count, create a new room for an occupied lobby or an explicit restart, and refuse unsupported content without mutating rooms. The original workspace launch handler is exercised for both actions on real Chromium. No deployed assets, production data or routing changes.
+
+Require PUBLIC_ANSWER_HTTP_PREPARE and PUBLIC_ANSWER_BROWSER_PREPARE plus the original creation and election checks. The production compiler itself is not replaced; the input is a synthetic precompiled snapshot. Start for prepared builds is still blocked rather than skipping the existing intro/timeline semantics. Resume by porting the initial prepared timeline transition/intro and its projector/controller behavior, then run the intact host interface. Full arcade, Realtime, sustained load, hosting and rollback still gate cutover.
+
+---
+
 # Public-schema checkpoint: create a real ordinary room then run captain elections
 
 Resumed 0edd1a3f3b31139b7ac2766ebaf770ead37609a6, release public-answer 155327627617 verified the original assignment flow and election settings. The disposable Rust listener now accepts the original org_next_create_room contract for a bounded plain-choice quiz owned by a verified host. Within one serialized transaction it creates an eight-character code, writes the room and nonrepeating original team names, creates lobby settings, and closes older ordinary lobbies for that owner only. It refuses to displace an unsupported active room; no live data or published front end changes. Chromium invokes the original create handler and uses the resulting new room (not a preseeded lobby) for the existing election-to-Start acceptance.

@@ -1658,6 +1658,83 @@ REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_create_context(uuid,uuid,uuid,big
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_create_context(uuid,uuid,uuid,bigint),
  public.qwiz_fixture_create_apply(uuid,uuid,text,integer) TO qwiz_fixture_answer_runtime;
 
+-- Source snapshots stand in for the production compiler; only the narrow
+-- shape verified by the Rust adapter is admitted here.
+CREATE TABLE public.qwiz_fixture_compiled_builds (
+ build_id uuid PRIMARY KEY REFERENCES public.qwiz_builds(id), owner_id uuid NOT NULL REFERENCES auth.users(id),
+ title text NOT NULL, questions jsonb NOT NULL, timeline jsonb NOT NULL, issues jsonb NOT NULL DEFAULT '[]'
+);
+CREATE TABLE public.qwiz_fixture_prepared_rooms (
+ room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id)
+);
+CREATE TABLE public.qwiz_fixture_archived_rooms (
+ room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id)
+);
+CREATE FUNCTION public.qwiz_fixture_prepare_context(p_build uuid,p_sub uuid,p_sid uuid,p_exp bigint)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $prepare_context$
+DECLARE at timestamptz:=clock_timestamp(); compiled public.qwiz_fixture_compiled_builds%rowtype;
+BEGIN
+ IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
+ THEN RETURN jsonb_build_object('error','session'); END IF;
+ IF NOT EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub)
+ THEN RETURN jsonb_build_object('error','denied'); END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('qwiz-room-owner:'||p_sub::text,0));
+ SELECT * INTO compiled FROM public.qwiz_fixture_compiled_builds b WHERE b.build_id=p_build AND b.owner_id=p_sub FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('error','denied'); END IF;
+ IF jsonb_typeof(compiled.questions)<>'array' OR jsonb_array_length(compiled.questions)>100
+    OR pg_column_size(compiled.questions)>262144 OR pg_column_size(compiled.timeline)>16384
+ THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ PERFORM r.id FROM public.org_next_rooms r WHERE r.owner_id=p_sub AND r.phase<>'finished' ORDER BY r.id FOR UPDATE;
+ IF EXISTS(SELECT FROM public.org_next_rooms r WHERE r.owner_id=p_sub AND r.phase<>'finished'
+   AND (r.phase NOT IN ('lobby','question','result') OR r.cinema_mode IS NOT NULL
+       OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id AND
+           (r.phase<>'lobby' OR NOT EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms p WHERE p.room_id=r.id)))
+       OR EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id)))
+ THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ RETURN jsonb_build_object('title',compiled.title,'questions',compiled.questions,'timeline',compiled.timeline,'issues',compiled.issues);
+END
+$prepare_context$;
+CREATE FUNCTION public.qwiz_fixture_prepare_apply(p_build uuid,p_sub uuid,p_title text,p_teams integer,p_force_new boolean)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $prepare_apply$
+DECLARE compiled public.qwiz_fixture_compiled_builds%rowtype; v_quiz uuid; v_room uuid; v_code text; reused boolean:=false;
+BEGIN
+ SELECT * INTO STRICT compiled FROM public.qwiz_fixture_compiled_builds b WHERE b.build_id=p_build AND b.owner_id=p_sub;
+ IF NOT p_force_new THEN
+   SELECT r.id,r.code,r.quiz_id INTO v_room,v_code,v_quiz FROM public.org_next_rooms r
+     JOIN public.qwiz_room_builds rb ON rb.room_id=r.id AND rb.build_id=p_build
+     JOIN public.qwiz_fixture_prepared_rooms z ON z.room_id=r.id
+     WHERE r.owner_id=p_sub AND r.phase='lobby'
+       AND (SELECT count(*) FROM public.org_next_teams t WHERE t.room_id=r.id)=p_teams
+       AND NOT EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=r.id)
+       AND NOT EXISTS(SELECT FROM public.org_next_answers a WHERE a.room_id=r.id)
+       AND NOT EXISTS(SELECT FROM public.qwiz_fixture_archived_rooms a WHERE a.room_id=r.id)
+     ORDER BY r.created_at DESC,r.id DESC LIMIT 1;
+ END IF;
+ IF v_room IS NOT NULL THEN
+   reused:=true;
+   UPDATE public.org_next_rooms r SET phase='finished',ends_at=NULL
+     WHERE r.owner_id=p_sub AND r.id<>v_room AND r.phase<>'finished';
+   UPDATE public.org_next_quizzes SET title=p_title,questions=compiled.questions WHERE id=v_quiz AND owner_id=p_sub;
+   UPDATE public.qwiz_room_builds SET timeline=compiled.timeline WHERE room_id=v_room;
+   UPDATE public.org_next_rooms SET title=p_title,setup_issues=compiled.issues WHERE id=v_room;
+ ELSE
+   INSERT INTO public.org_next_quizzes(owner_id,title,questions)
+     VALUES(p_sub,p_title,compiled.questions) RETURNING id INTO v_quiz;
+   v_code:=public.qwiz_fixture_create_apply(v_quiz,p_sub,p_title,p_teams);
+   SELECT r.id INTO STRICT v_room FROM public.org_next_rooms r WHERE r.code=v_code AND r.owner_id=p_sub;
+   INSERT INTO public.qwiz_room_builds(room_id,build_id,timeline) VALUES(v_room,p_build,compiled.timeline);
+   INSERT INTO public.qwiz_fixture_prepared_rooms(room_id) VALUES(v_room);
+ END IF;
+ INSERT INTO public.qwiz_lobby_config(room_id) VALUES(v_room) ON CONFLICT DO NOTHING;
+ RETURN jsonb_build_object('code',v_code,'room_id',v_room,'total_questions',jsonb_array_length(compiled.questions),
+   'issues',compiled.issues,'reused',reused);
+END
+$prepare_apply$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_prepare_context(uuid,uuid,uuid,bigint),
+ public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_prepare_context(uuid,uuid,uuid,bigint),
+ public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean) TO qwiz_fixture_answer_runtime;
+
 CREATE FUNCTION public.qwiz_fixture_room_setup(p_room uuid,p_player uuid,p_team uuid,p_count integer)
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $setup$
 DECLARE r public.org_next_rooms%rowtype; cfg public.qwiz_lobby_config%rowtype; configured boolean; n integer;
@@ -1700,7 +1777,8 @@ BEGIN
  IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
  THEN RETURN jsonb_build_object('error','session'); END IF;
  IF r.phase NOT IN ('lobby','question','result') OR r.team_mode NOT IN ('random','captain','manual') OR r.cinema_mode IS NOT NULL
-   OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
+   OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id AND (
+     r.phase<>'lobby' OR p_team IS NOT NULL OR NOT EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms p WHERE p.room_id=r.id)))
    OR EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id)
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  SELECT c.confirmed_at,c.election_enabled INTO confirmed,election FROM public.qwiz_lobby_config c WHERE c.room_id=r.id;

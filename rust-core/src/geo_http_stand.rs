@@ -82,6 +82,7 @@ enum Call {
     StandLobby {room:String,action:String,input:Option<String>},
     StandRoomSetup {room:String,player:Option<String>,team:Option<String>,count:Option<i32>},
     StandCreate {quiz:String,title:Option<String>,teams:i32},
+    StandPrepare {build:String,title:Option<String>,teams:i32,force_new:bool},
     OrdinaryVerdict {room:String,index:i32},
     StudentIdentity {action:crate::student_identity::Action},
     AudienceActiveRoom,
@@ -434,7 +435,7 @@ fn dispatch(
                 tag: read.context.map(|c| rpc::tag(&room, c)),
             });
         }
-        Call::StandLobby {..} | Call::StandRoomSetup {..} | Call::StandCreate {..} => return Err(Problem::Legacy),
+        Call::StandLobby {..} | Call::StandRoomSetup {..} | Call::StandCreate {..} | Call::StandPrepare {..} => return Err(Problem::Legacy),
         Call::OrdinaryJoin {code,name,group,team,inviter} => return Ok(Reply{
             value:api.ordinary_join_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&code,&name,&group,team.as_deref(),inviter.as_deref())?,
             replayed:None,tag:None

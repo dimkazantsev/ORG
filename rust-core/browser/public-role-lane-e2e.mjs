@@ -14,6 +14,9 @@ const read=name=>readFile(new URL('../../next/'+name,import.meta.url),'utf8');
 const app=await read('app.js'),stage=await read('stage.js'),teams=await read('teams.js');
 const native=await readFile(new URL('./native-rpc.mjs',import.meta.url),'utf8');
 const workspace=await read('workspace.js');
+const launchFrom=workspace.indexOf('let launchRequestBusy=false;'),launchUntil=workspace.indexOf('let roomEventTimer=',launchFrom);
+assert.ok(launchFrom>=0&&launchUntil>launchFrom);
+const launchHandler=workspace.slice(launchFrom,launchUntil);
 const hostFrom=workspace.indexOf('const pendingRoomControls=new Set();'), hostUntil=workspace.indexOf('let audienceWindow=',hostFrom);
 assert.ok(hostFrom>=0&&hostUntil>hostFrom);
 const hostCode=workspace.slice(hostFrom,hostUntil);
@@ -26,7 +29,7 @@ function section(a,b){const x=app.indexOf(a),y=app.indexOf(b,x);assert.ok(x>=0&&
 const code=[section('function flagOptionHtml(','function gameRichResult('),
  section('function questionGeneration(','function dataState('),
  section('async function submitAnswer(','function exportResults(')].join('\n');
-const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','org_next_join','qwiz_join_team','qwiz_lobby_action','org_next_assign','qwiz_team_admin','org_next_create_room']);
+const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','org_next_join','qwiz_join_team','qwiz_lobby_action','org_next_assign','qwiz_team_admin','org_next_create_room','qwiz_prepare_room','qwiz_prepare_room_mode']);
 const lobbyFrom=app.indexOf('let lobbyActionBusy=false;'),lobbyUntil=app.indexOf('function paintCaptainTimers(',lobbyFrom);
 assert.ok(lobbyFrom>=0&&lobbyUntil>lobbyFrom);
 const lobbyHandler=app.slice(lobbyFrom,lobbyUntil);
@@ -499,6 +502,63 @@ try{
  const requests=seen.slice(electionStart);
  assert.equal(requests.filter(x=>x.method==='qwiz_lobby_action'&&x.status===200).length,3);
  console.log('PUBLIC_ANSWER_BROWSER_ELECTION original_ballot=1 original_submit=1 strict_majority=1 late_guest_without_ballot=1 projector_candidates=0 starts=1 lobby_posts=3');
+ const buildContext=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:840}});
+ await buildContext.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
+ const buildPage=await buildContext.newPage();buildPage.on('pageerror',()=>errors.push(true));
+ await buildPage.goto(base+'/roles');
+ await buildPage.evaluate(async({fixture,launchHandler})=>{
+  const {nativeRpc}=await import('/native-rpc.mjs');
+  const client=nativeRpc({enabled:true,disposable:true,publicLobby:true,origin:location.origin,role:'host',
+    client:{rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:{access_token:fixture.host}}})}}});
+  const el=document.createElement('section');
+  el.innerHTML='<select id="launchBuild"><option></option></select><input id="launchTitle">'+
+   '<button id="launchButton">Открыть сборку</button><button id="restartLaunchButton">Новая комната</button><p id="launchMessage"></p>';
+  document.body.appendChild(el);
+  const $=id=>document.getElementById(id);
+  $('launchBuild').options[0].value=fixture.build;
+  $('launchTitle').value='Браузерная сборка';
+  const state={buildId:null,room:null};
+  const rpc=async(method,args)=>{
+   const response=await client.rpc(method,args);
+   if(response.error)throw Error(method+' '+response.error.code);
+   window.latestLaunch=response.data;
+   return response.data;
+  };
+  const selectRoom=async(code)=>{
+   const response=await fetch('/rest/v1/rpc/qwiz_party_state_read',{method:'POST',
+    headers:{'content-type':'application/json',authorization:'Bearer '+fixture.host},body:JSON.stringify({p_code:code})});
+   if(!response.ok)throw Error('prepared room unavailable');
+   state.room=await response.json();window.latestPreparedState=state.room;
+  };
+  const launch=new Function('$','disable','msg','state','buildSignature','rpc','loadRooms','selectRoom','audienceWindow','bindAudienceRealtime',
+    launchHandler+'\nreturn launch;')($,(id,on)=>{$(id).disabled=on;},(id,value,err)=>{$(id).textContent=value;if(err)window.launchError=value;},
+      state,()=>'',rpc,async()=>{},selectRoom,null,()=>{});
+  $('launchButton').onclick=()=>{window.latestLaunchPending=launch(false);};
+  $('restartLaunchButton').onclick=()=>{window.latestLaunchPending=launch(true);};
+ },{fixture:fixture.prepared,launchHandler});
+ const browserPrepareStart=seen.length;
+ const invoke=async name=>{
+  await buildPage.getByRole('button',{name}).click();
+  await buildPage.evaluate(()=>window.latestLaunchPending);
+  assert.equal(await buildPage.evaluate(()=>window.launchError??null),null);
+  return buildPage.evaluate(()=>window.latestLaunch);
+ };
+ const reopened=await invoke('Открыть сборку');
+ assert.equal(reopened.reused,true);
+ const fresh=await invoke('Новая комната');
+ assert.equal(fresh.reused,false);
+ assert.notEqual(fresh.code,reopened.code);
+ const same=await invoke('Открыть сборку');
+ assert.equal(same.code,fresh.code);
+ assert.equal(same.reused,true);
+ const preparedState=await buildPage.evaluate(()=>window.latestPreparedState);
+ assert.equal(preparedState.title,'Браузерная сборка');
+ assert.equal(preparedState.phase,'lobby');
+ assert.deepEqual(seen.slice(browserPrepareStart).map(x=>[x.method,x.status]),[
+  ['qwiz_prepare_room',200],['qwiz_party_state_read',200],['qwiz_prepare_room_mode',200],['qwiz_party_state_read',200],
+  ['qwiz_prepare_room',200],['qwiz_party_state_read',200]
+ ]);
+ console.log('PUBLIC_ANSWER_BROWSER_PREPARE original_launch_handler=1 reuse=1 force_new=1 reopened_same_room=1 prepare_posts=3');
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
  console.log('PUBLIC_ANSWER_BROWSER_LOBBY original_claim_handler=1 from_empty_room=1 pending_identity=1 claim_requests=1 original_qr=1 qr_requests=1 external_requests=0');
  console.log('PUBLIC_ANSWER_BROWSER_LIFECYCLE role_clients=4 original_join_requests=2 choice_handlers=3 original_host_controls=6 original_projector_finale=1 score=30 pause_resume=1 reconnect=1 replay=0 external_requests=0');
