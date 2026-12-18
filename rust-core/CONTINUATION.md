@@ -1,3 +1,13 @@
+# Follow-up / production answer trigger parity and mixed signed batch
+
+Verified predecessor 47b3c9b4dcec0772c0dd8ab4ea985019005895b2 push QA 50305255745. Both jobs succeeded. Disposable-http 155169274626: 47 existing TCP/PG tests, 1 public adapter comparison (21 kinds, linked duplicate, score overflow rollback and final reveal), 1 standalone clock. Existing synthetic 600-request gate happened to measure P95 73186 us, max 79263 us, 419 answers and 3800 score. This is not a comparable production-adapter speedup. Contract job 155169275370 succeeded.
+
+Further read-only catalog review found actual AFTER INSERT achievement/wallet and room reveal deadline, cinema cleanup, question-run membership/closure, and change broadcast triggers. The follow-up clones ordinary-path trigger bodies and verified dependent table columns/constraints into the fixture; hosted realtime is explicitly a synthetic transactional event sink, other foreign-key targets are identity stubs. ACL exercise uses fixture roles anon/authenticated and legacy oracle runs under authenticated role. Receipt insertion is its own statement before settlement so actual answer AFTER INSERT trigger completes before detail/score. The new test exercises cap tie order, team cap, roulette skip, achievement credit and run/phase updates rolling back with overflow; plus 100 queued signed requests (80 primary, 20 linked) through eight independent PostgreSQL workers, exact 80 unique durable answers/800 score and one reveal. No HTTP load claim; new CI pending until logs verified. Mixed batch measures latency from batch release without retry, not physical devices or network.
+
+Resume exact new-head CI: PUBLIC_ANSWER_GATE and PUBLIC_ANSWER_BATCH in disposable-http; fix actual failures. Continue with invalid payload and penalty/cinema boundary differential cases, actual production ACL/session policy and route binding, host isolated staging, real HTTP 100-client and physical device visual tests. Native gameplay serving and production switching still not authorized by evidence, no UI files touched. Do not expand other methods.
+
+---
+
 # Current checkpoint / isolated public-schema ordinary answer transaction
 
 Resumed verified remote head 5d9e58a5ee8f1cd4cd8c1d854e7c60947d2983f3 (draft PR #276). The previous mixed 600-request gate and host/tie checks are not repeated. Local worktree was clean at this exact head.

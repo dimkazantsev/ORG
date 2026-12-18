@@ -37,6 +37,7 @@ pub struct PublicAnswer {
     lock: Statement,
     context: Statement,
     write: Statement,
+    settle: Statement,
     finish: Statement,
     grader: Grader,
 }
@@ -79,21 +80,23 @@ FROM c
 "#;
 
 const WRITE: &str = r#"
-WITH accepted AS (
- INSERT INTO public.org_next_answers(room_id,player_id,question_index,choice,correct,points)
- VALUES($1::text::uuid,$2::text::uuid,$3,$4,$5,$6)
- ON CONFLICT(room_id,player_id,question_index) DO NOTHING RETURNING id
-), details AS (
+INSERT INTO public.org_next_answers(room_id,player_id,question_index,choice,correct,points)
+VALUES($1::text::uuid,$2::text::uuid,$3,$4,$5,$6)
+ON CONFLICT(room_id,player_id,question_index) DO NOTHING RETURNING id::text
+"#;
+// The INSERT statement above must finish first so its production AFTER
+// INSERT knowledge-milestone trigger has the same ordering as the legacy RPC.
+const SETTLE: &str = r#"
+WITH details AS (
  INSERT INTO public.qwiz_answer_details(answer_id,response)
- SELECT id,$7::jsonb-'expected_question_generation'-'expected_question_index' FROM accepted
+ VALUES($1::text::uuid,$2::jsonb-'expected_question_generation'-'expected_question_index')
  RETURNING answer_id
 ), awarded AS (
- UPDATE public.org_next_teams SET score=score+$6
- WHERE id=$8::text::uuid AND room_id=$1::text::uuid AND $6>0 AND EXISTS(SELECT FROM accepted)
+ UPDATE public.org_next_teams SET score=score+$3
+ WHERE id=$4::text::uuid AND room_id=$5::text::uuid AND $3>0
  RETURNING id
 )
-SELECT EXISTS(SELECT FROM accepted),EXISTS(SELECT FROM details),
- ($6=0 OR EXISTS(SELECT FROM awarded))
+SELECT EXISTS(SELECT FROM details),($3=0 OR EXISTS(SELECT FROM awarded))
 "#;
 const FINISH: &str = r#"
 SELECT CASE WHEN public.qwiz_stage_everyone_done($1::text::uuid)
@@ -116,6 +119,7 @@ impl PublicAnswer {
             lock: db.prepare(LOCK)?,
             context: db.prepare(CONTEXT)?,
             write: db.prepare(WRITE)?,
+            settle: db.prepare(SETTLE)?,
             finish: db.prepare(FINISH)?,
             grader: Grader::attach(db, NORM, false)?,
         })
@@ -149,10 +153,11 @@ impl PublicAnswer {
         }).transpose()?;
         let verdict = self.grader.grade(&mut tx,&q,payload,blind.as_deref())?;
         let index: i32 = row.get(1);
-        let receipt = tx.query_one(&self.write,&[&room,&player,&index,
-            &(verdict.choice as i32),&verdict.correct,&(verdict.points as i32),&payload,&team])?;
-        if !receipt.get::<_,bool>(0) { return Err(Error::Duplicate); }
-        if !receipt.get::<_,bool>(1) || !receipt.get::<_,bool>(2) { return Err(Error::Database); }
+        let receipt = tx.query_opt(&self.write,&[&room,&player,&index,
+            &(verdict.choice as i32),&verdict.correct,&(verdict.points as i32)])?.ok_or(Error::Duplicate)?;
+        let answer_id: String=receipt.get(0);
+        let settled=tx.query_one(&self.settle,&[&answer_id,&payload,&(verdict.points as i32),&team,&room])?;
+        if !settled.get::<_,bool>(0) || !settled.get::<_,bool>(1) { return Err(Error::Database); }
         // Separate statement sees the inserted receipt, details and score.
         // Shared reveal primitive still runs in this transaction, under the same room lock.
         if row.get::<_,bool>(12) {

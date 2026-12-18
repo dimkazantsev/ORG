@@ -79,7 +79,11 @@ fn fenced(mut p: Value,generation:&str)->Value {
     p
 }
 fn public_state(db:&mut postgres::Client,room:&str)->Value {
-    db.query_one("SELECT jsonb_build_object('phase',r.phase,'score',t.score,'raw_receipts',(SELECT count(*) FROM public.org_next_answers WHERE room_id=r.id),
+    db.query_one("SELECT jsonb_build_object('phase',r.phase,'score',t.score,'credits',coalesce((SELECT credits FROM public.qwiz_arcade_wallets WHERE (room_id,team_id)=(r.id,t.id)),0),
+      'awards',(SELECT count(*) FROM public.qwiz_arcade_achievements WHERE room_id=r.id),
+      'closed_runs',(SELECT count(*) FROM public.qwiz_question_runs WHERE room_id=r.id AND closed_at IS NOT NULL),
+      'phase_events',(SELECT count(*) FROM public.qwiz_fixture_broadcasts WHERE topic='org-next-'||r.code AND event='phase'),
+      'raw_receipts',(SELECT count(*) FROM public.org_next_answers WHERE room_id=r.id),
       'receipts',coalesce((SELECT jsonb_agg(jsonb_build_array(a.choice,a.correct,a.points,d.response) ORDER BY a.created_at,a.id)
         FROM public.org_next_answers a JOIN public.qwiz_answer_details d ON d.answer_id=a.id WHERE a.room_id=r.id),'[]'::jsonb))
       FROM public.org_next_rooms r JOIN public.org_next_teams t ON t.room_id=r.id
@@ -93,6 +97,8 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
     assert!(matches!(PublicAnswer::attach(&mut db),Err(Error::NotIsolated)));
     db.batch_execute(include_str!("fixtures/public_answer_schema.sql")).unwrap();
     let adapter=PublicAnswer::attach(&mut db).unwrap();
+    let acl=db.query_one("SELECT has_function_privilege('anon','public.qwiz_submit_answer(uuid,jsonb)','EXECUTE'),has_function_privilege('authenticated','public.qwiz_submit_answer(uuid,jsonb)','EXECUTE'),has_table_privilege('authenticated','public.org_next_answers','INSERT')",&[]).unwrap();
+    assert!(!acl.get::<_,bool>(0));assert!(acl.get::<_,bool>(1));assert!(!acl.get::<_,bool>(2));
     let k=key();
     let verifier=JwtVerifier::new(ISS,&keys(&k)).unwrap();
     let primary=verifier.verify(&sign(&k,&claims(),"stand-1")).unwrap();
@@ -120,6 +126,7 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
         let ack=adapter.submit(&mut db,&primary,&native,&fenced(p.clone(),&ng)).unwrap();
         assert_eq!(ack,json!({"accepted":true}));
         let mut tx=db.transaction().unwrap();
+        tx.batch_execute("SET LOCAL ROLE authenticated").unwrap();
         tx.query_one("SELECT set_config('request.jwt.claim.sub',$1,true)",&[&SUB]).unwrap();
         let reply:Value=tx.query_one("SELECT public.qwiz_submit_answer($1::text::uuid,$2)",&[&legacy,&fenced(p.clone(),&lg)]).unwrap().get(0);
         tx.commit().unwrap();
@@ -164,5 +171,111 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
     db.execute("UPDATE public.org_next_rooms SET ends_at=clock_timestamp()-interval '1 second' WHERE id=$1::text::uuid",&[&gate]).unwrap();
     assert_eq!(adapter.submit(&mut db,&primary,&gate,&gp),Err(Error::Closed));
     assert_eq!(public_state(&mut db,&gate)["raw_receipts"],0);
-    println!("PUBLIC_ANSWER_GATE parity_cases={} linked_duplicate=1 atomic_overflow=1 final_reveal=1",cases.len());
+    let mut capped_q=cases[0].0.clone();capped_q["round_index"]=json!(0);
+    let (cap,cg)=public_seed(&mut db,&capped_q,&[SUB,other]);
+    let cp=fenced(json!({"index":1}),&cg);
+    db.execute(r#"INSERT INTO public.qwiz_room_builds(room_id,timeline) VALUES($1::text::uuid,'[{"settings":{"team_cap":1,"player_cap":1}}]'::jsonb)"#,&[&cap]).unwrap();
+    db.execute("UPDATE public.org_next_teams SET position=2 WHERE room_id=$1::text::uuid",&[&cap]).unwrap();
+    assert_eq!(adapter.submit(&mut db,&primary,&cap,&cp),Err(Error::Ineligible));
+    db.execute("UPDATE public.org_next_teams SET position=1 WHERE room_id=$1::text::uuid",&[&cap]).unwrap();
+    db.execute("UPDATE public.org_next_players SET joined_at='2026-01-01' WHERE room_id=$1::text::uuid",&[&cap]).unwrap();
+    let first:String=db.query_one("SELECT user_id::text FROM public.org_next_players WHERE room_id=$1::text::uuid ORDER BY joined_at,id LIMIT 1",&[&cap]).unwrap().get(0);
+    let (eligible,excluded)=if first==SUB{(&primary,&last)}else{(&last,&primary)};
+    assert_eq!(adapter.submit(&mut db,excluded,&cap,&cp),Err(Error::Ineligible));
+    db.execute("INSERT INTO public.qwiz_roulette_rounds VALUES($1::text::uuid,0)",&[&cap]).unwrap();
+    db.execute("INSERT INTO public.qwiz_roulette_picks(room_id,card_position,player_id,slot,skip_card)
+      SELECT room_id,0,id,1,0 FROM public.org_next_players WHERE room_id=$1::text::uuid AND user_id=$2::text::uuid",&[&cap,&first]).unwrap();
+    assert_eq!(adapter.submit(&mut db,eligible,&cap,&cp),Err(Error::Ineligible));
+    db.execute("DELETE FROM public.qwiz_roulette_picks WHERE room_id=$1::text::uuid",&[&cap]).unwrap();
+    assert_eq!(adapter.submit(&mut db,eligible,&cap,&cp).unwrap(),json!({"accepted":true}));
+    assert_eq!(public_state(&mut db,&cap)["phase"],"result");
+    // Actual AFTER INSERT milestone, wallet, run close and broadcast all roll
+    // back if the third correct answer fails to apply its ordinary score.
+    let (milestone,_)=public_seed(&mut db,&cases[0].0,&[SUB]);
+    db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$2::jsonb,$2::jsonb) WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)",&[&milestone,&cases[0].0]).unwrap();
+    let mg:String=db.query_one("UPDATE public.org_next_rooms SET question_index=2 WHERE id=$1::text::uuid RETURNING qwiz_question_generation::text",&[&milestone]).unwrap().get(0);
+    for prev in 0i32..2 {
+        db.execute("WITH a AS (INSERT INTO public.org_next_answers(room_id,player_id,question_index,choice,correct,points)
+          SELECT room_id,id,$2,1,true,10 FROM public.org_next_players WHERE room_id=$1::text::uuid RETURNING id)
+          INSERT INTO public.qwiz_answer_details SELECT id,'{}'::jsonb FROM a",&[&milestone,&prev]).unwrap();
+    }
+    let mut mp=fenced(json!({"index":1}),&mg);mp["expected_question_index"]=json!(2);
+    db.execute("UPDATE public.org_next_teams SET score=2147483647 WHERE room_id=$1::text::uuid",&[&milestone]).unwrap();
+    let pre=public_state(&mut db,&milestone);
+    assert_eq!(pre["credits"],0);
+    assert_eq!(adapter.submit(&mut db,&primary,&milestone,&mp),Err(Error::Database));
+    assert_eq!(public_state(&mut db,&milestone),pre);
+    db.execute("UPDATE public.org_next_teams SET score=20 WHERE room_id=$1::text::uuid",&[&milestone]).unwrap();
+    assert_eq!(adapter.submit(&mut db,&primary,&milestone,&mp).unwrap(),json!({"accepted":true}));
+    let post=public_state(&mut db,&milestone);
+    assert_eq!(post["score"],30);
+    assert_eq!(post["credits"],10);
+    assert_eq!(post["awards"],1);
+    assert_eq!(post["closed_runs"],1);
+    assert_eq!(post["phase_events"].as_i64().unwrap(),pre["phase_events"].as_i64().unwrap()+1);
+    assert_eq!(post["raw_receipts"],3);
+    // One simultaneous batch of 100 signed submissions through eight
+    // independent PG connections. This measures the new adapter, not HTTP.
+    let ids=(0..100).map(|i|format!("e0000000-0000-4000-8000-{:012x}",i+1)).collect::<Vec<_>>();
+    let users=ids[..80].iter().map(String::as_str).collect::<Vec<_>>();
+    let (burst,bg)=public_seed(&mut db,&cases[0].0,&users);
+    let bp=fenced(json!({"index":1}),&bg);
+    for i in 0..20 {
+        db.execute("INSERT INTO auth.users VALUES($1::text::uuid)",&[&ids[80+i]]).unwrap();
+        db.execute("INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id)
+          SELECT room_id,id,$3::text::uuid FROM public.org_next_players WHERE room_id=$1::text::uuid AND user_id=$2::text::uuid",&[&burst,&ids[i],&ids[80+i]]).unwrap();
+    }
+    let tokens=ids.iter().map(|id|{let mut c=claims();c["sub"]=json!(id);sign(&k,&c,"stand-1")}).collect::<Vec<_>>();
+    let jwks=keys(&k);
+    let (jobs,recv)=std::sync::mpsc::channel();
+    for token in tokens {jobs.send(token).unwrap();}
+    drop(jobs);
+    let recv=std::sync::Mutex::new(recv);
+    let (done,results)=std::sync::mpsc::channel();
+    let barrier=std::sync::Barrier::new(9);
+    let mut workers=Vec::new();
+    for _ in 0..8 {
+        let mut connection=config().connect(postgres::NoTls).unwrap();
+        let a=PublicAnswer::attach(&mut connection).unwrap();
+        let v=JwtVerifier::new(ISS,&jwks).unwrap();
+        workers.push((connection,a,v));
+    }
+    let started=std::sync::OnceLock::new();
+    std::thread::scope(|scope|{
+        for (mut connection,a,v) in workers {
+            let tx=done.clone();let recv=&recv;let barrier=&barrier;
+            let burst=&burst;let bp=&bp;let started=&started;
+            scope.spawn(move||{
+                // Initialize before taking tasks. No retries.
+                barrier.wait();
+                loop {
+                    let token=match recv.lock().unwrap().recv(){Ok(t)=>t,Err(_)=>break};
+                    let who=v.verify(&token).unwrap();
+                    let result=a.submit(&mut connection,&who,burst,bp);
+                    tx.send((result,started.get().unwrap().elapsed().as_micros())).unwrap();
+                }
+            });
+        }
+        started.set(std::time::Instant::now()).unwrap();
+        barrier.wait();
+    });
+    drop(done);
+    let mut times=Vec::new();let mut accepted=0;let mut duplicate=0;let mut closed=0;
+    for (r,elapsed) in results {
+        times.push(elapsed);
+        match r {
+            Ok(v)=>{assert_eq!(v,json!({"accepted":true}));accepted+=1;},
+            Err(Error::Duplicate)=>duplicate+=1,
+            Err(Error::Closed)=>closed+=1,
+            Err(e)=>panic!("unexpected public answer burst error {e:?}"),
+        }
+    }
+    times.sort_unstable();
+    assert_eq!(times.len(),100);assert_eq!(accepted,80);assert_eq!(duplicate+closed,20);
+    let bs=public_state(&mut db,&burst);
+    assert_eq!(bs["score"],800);assert_eq!(bs["raw_receipts"],80);
+    assert_eq!(bs["receipts"].as_array().unwrap().len(),80);
+    assert_eq!(bs["phase"],"result");assert_eq!(bs["phase_events"],1);
+    println!("PUBLIC_ANSWER_BATCH count=100 accepted={accepted} duplicate={duplicate} closed={closed} workers=8 p95_us={} max_us={}",times[94],times[99]);
+    println!("PUBLIC_ANSWER_GATE parity_cases={} linked_duplicate=1 atomic_overflow=1 milestone_rollback=1 final_reveal=1",cases.len());
 }

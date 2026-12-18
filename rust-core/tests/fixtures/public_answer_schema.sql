@@ -1,11 +1,13 @@
 -- Disposable public-schema fixture, catalog captured 2026-12-18.
 -- Only ordinary-answer paths are exercised. External foreign-key targets
--- are minimal identity stubs; production triggers/policies are not cloned.
+-- are minimal identity stubs; ordinary triggers copied below; production policies not cloned.
 BEGIN;
 DO $$ BEGIN
  IF current_database()<>'qwiz_geo_stand' OR inet_server_addr() IS DISTINCT FROM '127.0.0.1'::inet
  THEN RAISE EXCEPTION 'fixture refused'; END IF;
 END $$;
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
 CREATE SCHEMA auth;
 CREATE TABLE auth.users(id uuid PRIMARY KEY);
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
@@ -639,4 +641,342 @@ begin
  end if;
  return jsonb_build_object('accepted',true);
 end $function$;
+-- Ordinary-answer/reveal side effects from the production catalog.
+-- Realtime below is a transaction-local test sink, not the hosted service.
+CREATE SCHEMA realtime;
+CREATE TABLE public.qwiz_fixture_broadcasts(payload jsonb,event text,topic text,private boolean);
+CREATE FUNCTION realtime.send(jsonb,text,text,boolean) RETURNS void LANGUAGE sql AS $$ INSERT INTO public.qwiz_fixture_broadcasts VALUES($1,$2,$3,$4) $$;
+CREATE TABLE public.qwiz_topics(id uuid PRIMARY KEY,name text);
+ALTER TABLE public.qwiz_bank ADD COLUMN owner_id uuid, ADD COLUMN topic_id uuid,
+ ADD COLUMN kind text, ADD COLUMN solution jsonb, ADD COLUMN options jsonb;
+CREATE TABLE public.qwiz_arcade_achievements (
+ "room_id" uuid NOT NULL,
+ "card_position" integer NOT NULL,
+ "team_id" uuid NOT NULL,
+ "code" text NOT NULL,
+ "title" text NOT NULL,
+ "credits" integer NOT NULL,
+ "awarded_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL
+);
+CREATE TABLE public.qwiz_arcade_wallets (
+ "room_id" uuid NOT NULL,
+ "team_id" uuid NOT NULL,
+ "credits" integer DEFAULT 0 NOT NULL,
+ "turbo" integer DEFAULT 0 NOT NULL,
+ "grip" integer DEFAULT 0 NOT NULL,
+ "navigator" integer DEFAULT 0 NOT NULL
+);
+CREATE TABLE public.qwiz_cinema_projector_keys (
+ "room_id" uuid NOT NULL,
+ "control_key" uuid DEFAULT gen_random_uuid() NOT NULL
+);
+CREATE TABLE public.qwiz_question_runs (
+ "room_id" uuid NOT NULL,
+ "question_index" integer NOT NULL,
+ "started_at" timestamp with time zone NOT NULL,
+ "deadline" timestamp with time zone NOT NULL,
+ "closed_at" timestamp with time zone,
+ "answer_deadline" timestamp with time zone,
+ "duration" integer NOT NULL,
+ "answer_duration" integer DEFAULT 10 NOT NULL
+);
+CREATE TABLE public.qwiz_run_members (
+ "room_id" uuid NOT NULL,
+ "question_index" integer NOT NULL,
+ "player_id" uuid NOT NULL,
+ "team_id" uuid
+);
+ALTER TABLE public.qwiz_arcade_achievements ADD CONSTRAINT qwiz_arcade_achievements_pkey PRIMARY KEY (room_id, card_position, team_id, code);
+ALTER TABLE public.qwiz_arcade_wallets ADD CONSTRAINT qwiz_arcade_wallets_credits_check CHECK (((credits >= 0) AND (credits <= 1000)));
+ALTER TABLE public.qwiz_arcade_wallets ADD CONSTRAINT qwiz_arcade_wallets_grip_check CHECK (((grip >= 0) AND (grip <= 1)));
+ALTER TABLE public.qwiz_arcade_wallets ADD CONSTRAINT qwiz_arcade_wallets_navigator_check CHECK (((navigator >= 0) AND (navigator <= 1)));
+ALTER TABLE public.qwiz_arcade_wallets ADD CONSTRAINT qwiz_arcade_wallets_pkey PRIMARY KEY (room_id, team_id);
+ALTER TABLE public.qwiz_arcade_wallets ADD CONSTRAINT qwiz_arcade_wallets_turbo_check CHECK (((turbo >= 0) AND (turbo <= 1)));
+ALTER TABLE public.qwiz_cinema_projector_keys ADD CONSTRAINT qwiz_cinema_projector_keys_pkey PRIMARY KEY (room_id);
+ALTER TABLE public.qwiz_question_runs ADD CONSTRAINT qwiz_question_runs_answer_duration_check CHECK (((answer_duration >= 5) AND (answer_duration <= 30)));
+ALTER TABLE public.qwiz_question_runs ADD CONSTRAINT qwiz_question_runs_duration_check CHECK (((duration >= 10) AND (duration <= 120)));
+ALTER TABLE public.qwiz_question_runs ADD CONSTRAINT qwiz_question_runs_pkey PRIMARY KEY (room_id, question_index);
+ALTER TABLE public.qwiz_question_runs ADD CONSTRAINT qwiz_question_runs_question_index_check CHECK ((question_index >= 0));
+ALTER TABLE public.qwiz_run_members ADD CONSTRAINT qwiz_run_members_pkey PRIMARY KEY (room_id, question_index, player_id);
+ALTER TABLE public.qwiz_arcade_achievements ADD CONSTRAINT qwiz_arcade_achievements_room_id_fkey FOREIGN KEY (room_id) REFERENCES public.org_next_rooms(id) ON DELETE CASCADE;
+ALTER TABLE public.qwiz_arcade_achievements ADD CONSTRAINT qwiz_arcade_achievements_team_id_fkey FOREIGN KEY (team_id) REFERENCES public.org_next_teams(id) ON DELETE CASCADE;
+ALTER TABLE public.qwiz_arcade_wallets ADD CONSTRAINT qwiz_arcade_wallets_room_id_fkey FOREIGN KEY (room_id) REFERENCES public.org_next_rooms(id) ON DELETE CASCADE;
+ALTER TABLE public.qwiz_arcade_wallets ADD CONSTRAINT qwiz_arcade_wallets_team_id_fkey FOREIGN KEY (team_id) REFERENCES public.org_next_teams(id) ON DELETE CASCADE;
+ALTER TABLE public.qwiz_cinema_projector_keys ADD CONSTRAINT qwiz_cinema_projector_keys_room_id_fkey FOREIGN KEY (room_id) REFERENCES public.org_next_rooms(id) ON DELETE CASCADE;
+ALTER TABLE public.qwiz_question_runs ADD CONSTRAINT qwiz_question_runs_room_id_fkey FOREIGN KEY (room_id) REFERENCES public.org_next_rooms(id) ON DELETE CASCADE;
+ALTER TABLE public.qwiz_run_members ADD CONSTRAINT qwiz_run_members_player_id_fkey FOREIGN KEY (player_id) REFERENCES public.org_next_players(id) ON DELETE CASCADE;
+ALTER TABLE public.qwiz_run_members ADD CONSTRAINT qwiz_run_members_room_id_question_index_fkey FOREIGN KEY (room_id, question_index) REFERENCES public.qwiz_question_runs(room_id, question_index) ON DELETE CASCADE;
+ALTER TABLE public.qwiz_run_members ADD CONSTRAINT qwiz_run_members_team_id_fkey FOREIGN KEY (team_id) REFERENCES public.org_next_teams(id) ON DELETE CASCADE;
+ALTER TABLE public.qwiz_arcade_achievements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.qwiz_arcade_wallets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.qwiz_cinema_projector_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.qwiz_question_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.qwiz_run_members ENABLE ROW LEVEL SECURITY;
+CREATE OR REPLACE FUNCTION public.qwiz_arcade_award(p_room uuid, p_position integer, p_team uuid, p_code text, p_title text, p_credits integer)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare v_insert int;
+begin
+ if p_team is null or p_credits<1 or p_credits>40 then return;end if;
+ insert into public.qwiz_arcade_achievements(room_id,card_position,team_id,code,title,credits)
+ values(p_room,p_position,p_team,p_code,p_title,p_credits) on conflict do nothing;
+ get diagnostics v_insert=row_count;
+ if v_insert>0 then
+   insert into public.qwiz_arcade_wallets(room_id,team_id,credits) values(p_room,p_team,p_credits)
+   on conflict(room_id,team_id) do update set credits=least(1000,public.qwiz_arcade_wallets.credits+excluded.credits);
+ end if;
+end $function$;
+CREATE OR REPLACE FUNCTION public.qwiz_cinema_frame(q jsonb, owner_id uuid)
+ RETURNS text
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+ SELECT coalesce(
+  (SELECT b.solution->>'illustration_url'
+   FROM public.qwiz_bank b JOIN public.qwiz_topics t ON t.id=b.topic_id
+   WHERE b.owner_id=$2 AND t.name IN ('Кино и мультфильмы','Стоп-кадр: кино и мультфильмы')
+    AND b.kind='video' AND b.solution->>'media_url'=coalesce(nullif(q->>'media_url',''),q#>>'{solution,media_url}')
+    AND b.solution->>'illustration_url' ~ '^https://'
+    AND b.solution->>'illustration_url' !~ '/(altai-shukshin-house|solaris-set)[.]jpg$'
+   ORDER BY b.id LIMIT 1),
+  (SELECT f FROM (VALUES (nullif(q->>'illustration_url',''),1),(nullif(q#>>'{solution,illustration_url}',''),2)) AS a(f,priority)
+   WHERE f ~ '^https://' AND f !~ '/(altai-shukshin-house|solaris-set)[.]jpg$' ORDER BY priority LIMIT 1),
+  (SELECT b.solution->>'illustration_url'
+   FROM public.qwiz_bank b JOIN public.qwiz_topics t ON t.id=b.topic_id
+   WHERE b.owner_id=$2 AND t.name IN ('Кино и мультфильмы','Стоп-кадр: кино и мультфильмы')
+    AND b.kind='single' AND b.solution->>'cinema_media' IN ('still','frame')
+    AND b.solution->>'illustration_url' ~ '^https://'
+    AND CASE WHEN b.solution->>'correct' ~ '^[0-9]+$' THEN b.options->>((b.solution->>'correct')::int) END
+        = CASE WHEN coalesce(q#>>'{solution,correct}',q->>'correct') ~ '^[0-9]+$'
+            THEN q->'options'->>(coalesce(q#>>'{solution,correct}',q->>'correct')::int) END
+   ORDER BY b.id LIMIT 1)
+ )
+$function$;
+CREATE OR REPLACE FUNCTION public.qwiz_arcade_question_milestone()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare v_team uuid; v_distinct integer;
+begin
+ if new.correct is distinct from true then return new;end if;
+ select p.team_id into v_team from public.org_next_players p where p.id=new.player_id and p.room_id=new.room_id;
+ if v_team is null then return new;end if;
+ -- Once all milestones are credited, avoid rescanning all historic answers.
+ IF (SELECT count(*) FROM public.qwiz_arcade_achievements a
+     WHERE a.room_id=new.room_id AND a.card_position=-1 AND a.team_id=v_team
+       AND a.code IN ('knowledge_3','knowledge_7','knowledge_12'))=3 THEN RETURN NEW; END IF;
+ select count(distinct a.question_index)::integer into v_distinct
+ from public.org_next_answers a
+ join public.org_next_players p on p.id=a.player_id and p.room_id=a.room_id
+ where a.room_id=new.room_id and p.team_id=v_team and a.correct;
+ if v_distinct>=3 AND NOT EXISTS(SELECT 1 FROM public.qwiz_arcade_achievements a WHERE a.room_id=new.room_id AND a.card_position=-1 AND a.team_id=v_team AND a.code='knowledge_3') then perform public.qwiz_arcade_award(new.room_id,-1,v_team,'knowledge_3','Первые три верных вопроса',10);end if;
+ if v_distinct>=7 AND NOT EXISTS(SELECT 1 FROM public.qwiz_arcade_achievements a WHERE a.room_id=new.room_id AND a.card_position=-1 AND a.team_id=v_team AND a.code='knowledge_7') then perform public.qwiz_arcade_award(new.room_id,-1,v_team,'knowledge_7','Знатоки семи вопросов',15);end if;
+ if v_distinct>=12 AND NOT EXISTS(SELECT 1 FROM public.qwiz_arcade_achievements a WHERE a.room_id=new.room_id AND a.card_position=-1 AND a.team_id=v_team AND a.code='knowledge_12') then perform public.qwiz_arcade_award(new.room_id,-1,v_team,'knowledge_12','Интеллектуальный марафон',20);end if;
+ return new;
+end $function$;
+CREATE TRIGGER qwiz_arcade_knowledge_awards AFTER INSERT ON public.org_next_answers FOR EACH ROW WHEN ((new.correct IS TRUE)) EXECUTE FUNCTION public.qwiz_arcade_question_milestone();
+CREATE OR REPLACE FUNCTION public.qwiz_assign_room_avatar()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+BEGIN
+ -- The join RPC already takes this lock. Also take it for other insert paths so
+ -- competing inserts in the same room read the previous allocation after commit.
+ PERFORM r.id FROM public.org_next_rooms r WHERE r.id=NEW.room_id FOR NO KEY UPDATE;
+ SELECT coalesce(max(p.room_avatar_ordinal),0)+1
+ INTO NEW.room_avatar_ordinal FROM public.org_next_players p
+ WHERE p.room_id=NEW.room_id AND p.room_avatar_ordinal IS NOT NULL;
+ RETURN NEW;
+END
+$function$;
+CREATE TRIGGER qwiz_assign_room_avatar_before_insert BEFORE INSERT ON public.org_next_players FOR EACH ROW EXECUTE FUNCTION public.qwiz_assign_room_avatar();
+CREATE OR REPLACE FUNCTION public.qwiz_broadcast_player_join()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare code text; room_phase text; room_mode text;
+begin
+ select r.code,r.phase,r.team_mode into code,room_phase,room_mode from public.org_next_rooms r where r.id=new.room_id;
+ if code is null then return new;end if;
+ begin
+ -- 1 means an unassigned lobby insert, not a captain or team mutation.
+ -- Old clients ignore the payload value on the same legacy topic/event.
+ perform realtime.send(jsonb_build_object('changed',case
+   when room_phase='lobby' and room_mode='random' and new.team_id is null then '1'::jsonb
+   else 'true'::jsonb end),'team','org-next-'||code,false);
+ exception when others then null;
+ end;
+ return new;
+end $function$;
+CREATE TRIGGER qwiz_player_join_broadcast AFTER INSERT ON public.org_next_players FOR EACH ROW EXECUTE FUNCTION public.qwiz_broadcast_player_join();
+CREATE OR REPLACE FUNCTION public.qwiz_cinema_entry()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE q jsonb;
+BEGIN
+ IF NEW.phase IS NOT DISTINCT FROM OLD.phase AND NEW.question_index IS NOT DISTINCT FROM OLD.question_index THEN RETURN NEW; END IF;
+ NEW.cinema_wait_until:=NULL; NEW.cinema_mode:=NULL; NEW.cinema_frame_url:=NULL;
+ IF NEW.phase='question' THEN
+  NEW.qwiz_question_generation:=pg_catalog.gen_random_uuid();
+  SELECT z.questions->NEW.question_index INTO q FROM public.org_next_quizzes z WHERE z.id=NEW.quiz_id;
+  IF q->>'kind'='video' THEN
+   NEW.cinema_wait_until:=clock_timestamp()+interval '35 seconds';
+   NEW.cinema_mode:='waiting'; NEW.cinema_frame_url:=public.qwiz_cinema_frame(q,NEW.owner_id);
+   NEW.ends_at:=NULL;
+  END IF;
+ END IF;
+ RETURN NEW;
+END $function$;
+CREATE TRIGGER qwiz_cinema_entry BEFORE UPDATE OF phase, question_index ON public.org_next_rooms FOR EACH ROW EXECUTE FUNCTION public.qwiz_cinema_entry();
+CREATE OR REPLACE FUNCTION public.qwiz_cinema_projector_key_create()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+BEGIN
+ INSERT INTO public.qwiz_cinema_projector_keys(room_id) VALUES(NEW.id) ON CONFLICT DO NOTHING;
+ RETURN NEW;
+END $function$;
+CREATE TRIGGER qwiz_cinema_projector_key_create AFTER INSERT ON public.org_next_rooms FOR EACH ROW EXECUTE FUNCTION public.qwiz_cinema_projector_key_create();
+CREATE OR REPLACE FUNCTION public.qwiz_record_stage()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare q jsonb; secs int; start_time timestamptz; finish_time timestamptz;
+begin
+ if new.phase in ('question','result') and (old.phase is distinct from new.phase or old.question_index<>new.question_index) then
+  select x.questions->new.question_index into q from public.org_next_quizzes x where x.id=new.quiz_id;
+  secs:=greatest(10,least(120,coalesce((q->>'duration')::int,30)));
+  finish_time:=case when new.phase='question' then new.ends_at else old.ends_at end;
+
+  IF (new.phase='question' AND new.cinema_mode IS NOT NULL)
+     OR (new.phase='result' AND old.cinema_mode IS NOT NULL) THEN
+   finish_time:=coalesce(finish_time,clock_timestamp()+make_interval(secs=>secs));
+  END IF;
+  start_time:=finish_time-make_interval(secs=>secs);
+  insert into public.qwiz_question_runs(room_id,question_index,started_at,deadline,duration,answer_duration)
+   values(new.id,new.question_index,start_time,finish_time,secs,greatest(5,least(30,coalesce((q->>'answer_duration')::int,10))))
+   on conflict(room_id,question_index) do nothing;
+  insert into public.qwiz_run_members(room_id,question_index,player_id,team_id)
+   select new.id,new.question_index,p.id,p.team_id from public.org_next_players p
+   where p.room_id=new.id and public.qwiz_answer_eligible(new.id,p.id,new.question_index)
+   on conflict do nothing;
+  if new.phase='result' then
+   update public.qwiz_question_runs set closed_at=least(clock_timestamp(),deadline),answer_deadline=old.ends_at
+    where room_id=new.id and question_index=new.question_index;
+  end if;
+ elsif new.phase='finished' and old.phase='question' then
+  update public.qwiz_question_runs set closed_at=least(clock_timestamp(),deadline)
+   where room_id=new.id and question_index=new.question_index;
+ end if;
+ return new;
+end $function$;
+CREATE TRIGGER qwiz_record_stage AFTER UPDATE ON public.org_next_rooms FOR EACH ROW EXECUTE FUNCTION public.qwiz_record_stage();
+CREATE OR REPLACE FUNCTION public.qwiz_result_deadline()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare secs int;
+begin
+ if new.phase='result' and old.phase is distinct from new.phase and new.ends_at is null then
+   select greatest(5,least(30,coalesce((q.questions->new.question_index->>'answer_duration')::int,10)))
+   into secs from public.org_next_quizzes q where q.id=new.quiz_id;
+   update public.org_next_rooms set ends_at=clock_timestamp()+make_interval(secs=>coalesce(secs,10)) where id=new.id;
+ end if;
+ return new;
+end $function$;
+CREATE TRIGGER qwiz_result_deadline_auto AFTER UPDATE OF phase ON public.org_next_rooms FOR EACH ROW EXECUTE FUNCTION public.qwiz_result_deadline();
+CREATE OR REPLACE FUNCTION public.qwiz_broadcast_room_change()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+ begin
+ perform realtime.send(jsonb_build_object('changed',true),'phase','org-next-'||new.code,false);
+ exception when others then null;
+ end;
+ return new;
+end $function$;
+CREATE TRIGGER qwiz_room_change_broadcast AFTER UPDATE OF phase, question_index, ends_at ON public.org_next_rooms FOR EACH ROW WHEN (((old.phase IS DISTINCT FROM new.phase) OR (old.question_index IS DISTINCT FROM new.question_index) OR (old.ends_at IS DISTINCT FROM new.ends_at))) EXECUTE FUNCTION public.qwiz_broadcast_room_change();
+CREATE OR REPLACE FUNCTION public.qwiz_apply_round_boost()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE current_round int;b public.qwiz_round_boosts%rowtype;members int;points int;prior int;winner uuid;
+BEGIN
+ IF new.phase<>'question' OR (old.phase='question' AND old.question_index=new.question_index) THEN RETURN new;END IF;
+ SELECT coalesce((q.questions->new.question_index->>'round_index')::int,0)
+ INTO current_round FROM public.org_next_quizzes q WHERE q.id=new.quiz_id;
+ FOR b IN SELECT * FROM public.qwiz_round_boosts WHERE room_id=new.id AND round_index=current_round AND applied_at IS NULL FOR UPDATE LOOP
+ SELECT count(*) INTO members FROM public.org_next_players WHERE team_id=b.team_id;
+ SELECT score INTO prior FROM public.org_next_teams WHERE id=b.team_id FOR UPDATE;
+ IF b.choice IN ('time_fog','blind_zone') THEN
+  UPDATE public.qwiz_round_boosts SET applied_at=clock_timestamp(),first_question=new.question_index,points_awarded=0
+  WHERE room_id=b.room_id AND card_position=b.card_position AND team_id=b.team_id;
+  CONTINUE;
+ END IF;
+ IF b.choice='resource_intercept' THEN
+  SELECT winner_team INTO winner FROM public.qwiz_arcade_runs WHERE room_id=new.id AND card_position=b.card_position;
+  IF winner IS NOT NULL AND winner<>b.team_id AND EXISTS(SELECT 1 FROM public.org_next_teams WHERE id=winner AND room_id=new.id) THEN
+   points:=least(10,greatest(0,coalesce(prior,0)/10));
+   UPDATE public.org_next_teams SET score=score-points WHERE id=b.team_id AND room_id=new.id;
+   UPDATE public.org_next_teams SET score=score+points WHERE id=winner AND room_id=new.id;
+   UPDATE public.qwiz_round_boosts SET applied_at=clock_timestamp(),points_awarded=-points,first_question=new.question_index
+   WHERE room_id=b.room_id AND card_position=b.card_position AND team_id=b.team_id;
+  ELSE
+   UPDATE public.qwiz_round_boosts SET applied_at=clock_timestamp(),points_awarded=0 WHERE room_id=b.room_id AND card_position=b.card_position AND team_id=b.team_id;
+  END IF;
+  CONTINUE;
+ END IF;
+ points:=CASE b.choice WHEN 'headstart' THEN 12 WHEN 'teamwork' THEN least(24,3*members)
+ WHEN 'momentum' THEN least(30,greatest(5,round(coalesce(prior,0)*0.15)::int))
+ WHEN 'fog' THEN -5 WHEN 'storm' THEN -8 WHEN 'drain' THEN -12 ELSE 0 END;
+ UPDATE public.org_next_teams SET score=greatest(0,score+points) WHERE id=b.team_id AND room_id=new.id;
+ UPDATE public.qwiz_round_boosts SET applied_at=clock_timestamp(),points_awarded=CASE WHEN points<0 THEN -least(-points,coalesce(prior,0)) ELSE points END
+ WHERE room_id=b.room_id AND card_position=b.card_position AND team_id=b.team_id;
+ END LOOP;
+ RETURN new;
+END $function$;
+CREATE TRIGGER qwiz_round_boost_apply AFTER UPDATE OF phase, question_index ON public.org_next_rooms FOR EACH ROW EXECUTE FUNCTION public.qwiz_apply_round_boost();
+CREATE OR REPLACE FUNCTION public.qwiz_stage_deadline()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare q jsonb; secs int;
+begin
+ if new.phase='result' and old.phase='question' then
+  select x.questions->new.question_index into q from public.org_next_quizzes x where x.id=new.quiz_id;
+  secs:=greatest(5,least(30,coalesce((q->>'answer_duration')::int,10)));
+  new.ends_at:=clock_timestamp()+make_interval(secs=>secs);
+ end if;
+ return new;
+end $function$;
+CREATE TRIGGER qwiz_stage_deadline BEFORE UPDATE ON public.org_next_rooms FOR EACH ROW EXECUTE FUNCTION public.qwiz_stage_deadline();
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC,anon,authenticated;
+REVOKE EXECUTE ON FUNCTION public.qwiz_submit_answer(uuid,jsonb) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.qwiz_submit_answer(uuid,jsonb) TO authenticated;
 COMMIT;
