@@ -1251,7 +1251,7 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $lane$
 DECLARE r public.org_next_rooms%rowtype; q jsonb; candidate jsonb; me jsonb; host bool:=false;
  role_name text:='projector'; teams jsonb; size int; at timestamptz:=clock_timestamp(); choice_index int;
  frozen bigint; deck jsonb; participants bigint; stats jsonb:='[]'; intro jsonb;
- prepared boolean; rounds jsonb; a public.qwiz_room_activity%rowtype; show_seconds integer; stage_deadline timestamptz;
+ prepared boolean; rounds jsonb; activity_row public.qwiz_room_activity%rowtype; show_seconds integer; stage_deadline timestamptz;
  finale_title text;
 BEGIN
  IF NOT p_projector AND (p_exp IS NULL OR at>=to_timestamp(p_exp::double precision)
@@ -1311,10 +1311,10 @@ BEGIN
      JOIN public.qwiz_fixture_prepared_rooms z ON z.room_id=b.room_id WHERE b.room_id=r.id AND r.question_index=0;
    IF intro IS NULL THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  ELSIF r.phase='intermission' AND prepared THEN
-   SELECT * INTO a FROM public.qwiz_room_activity x WHERE x.room_id=r.id AND x.kind='round_stats' AND x.card_position=0;
+   SELECT * INTO activity_row FROM public.qwiz_room_activity x WHERE x.room_id=r.id AND x.kind='round_stats' AND x.card_position=0;
    IF NOT FOUND THEN RETURN jsonb_build_object('error','unsupported'); END IF;
-   show_seconds:=greatest(5,least(10,coalesce((a.settings->>'stats_seconds')::int,7)));
-   stage_deadline:=a.entered_at+make_interval(secs=>show_seconds);
+   show_seconds:=greatest(5,least(10,coalesce((activity_row.settings->>'stats_seconds')::int,7)));
+   stage_deadline:=activity_row.entered_at+make_interval(secs=>show_seconds);
    rounds:=public.qwiz_fixture_ordinary_round_results(r.id,(me->>'id')::uuid,host);
  ELSIF r.phase<>'lobby' THEN RETURN jsonb_build_object('error','unsupported');
  END IF;
@@ -1347,7 +1347,7 @@ BEGIN
        'icon',CASE WHEN p_projector THEN coalesce(intro->>'icon','round') ELSE intro->>'icon' END)
      || CASE WHEN p_projector THEN jsonb_build_object('settings',intro->'settings')
        ELSE jsonb_build_object('topic_name',nullif(deck->0->>'topic','')) END
-     WHEN rounds IS NOT NULL THEN jsonb_build_object('type','round_stats','title',a.title,'settings',a.settings)
+     WHEN rounds IS NOT NULL THEN jsonb_build_object('type','round_stats','title',activity_row.title,'settings',activity_row.settings)
      WHEN r.phase='finished' THEN jsonb_build_object('type','finale','title',coalesce(finale_title,'Финал игры')) END);
 END
 $lane$;
