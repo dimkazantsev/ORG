@@ -49,6 +49,7 @@ pub struct PublicAnswer {
     lobby_context:Statement,
     lobby_apply:Statement,
     lobby_view:Statement,
+    room_setup:Statement,
     grader: Grader,
     sessions_required: bool,
 }
@@ -105,6 +106,7 @@ impl PublicAnswer {
             lobby_context:db.prepare("SELECT public.qwiz_fixture_lobby_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint,$5::text,$6::text::uuid)")?,
             lobby_apply:db.prepare("SELECT public.qwiz_fixture_lobby_apply($1::text::uuid,$2::text,$3::text::uuid,$4::text::uuid,$5::text,$6::text::uuid)")?,
             lobby_view:db.prepare("SELECT public.qwiz_fixture_lobby_state($1::text::uuid,$2::text::uuid,$3::bool)")?,
+            room_setup:db.prepare("SELECT public.qwiz_fixture_room_setup($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::int)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -154,7 +156,10 @@ impl PublicAnswer {
             response["me"]=raw["me"].clone();
             response["has_answer"]=raw["has_answer"].clone();
             response["eligible"]=raw["eligible"].clone();
-            if host { response["control_revision"]=raw["revision"].clone(); }
+            if host {
+                response["control_revision"]=raw["revision"].clone();
+                response["players"]=raw["players"].clone();
+            }
             if !host && phase=="question" {
                 response["question_generation"]=raw["generation"].clone();
             }
@@ -249,6 +254,22 @@ impl PublicAnswer {
         let reply:Value=tx.query_one(&self.lobby_view,&[&room,&player,&host])?.get(0);
         tx.commit()?;
         Ok(reply)
+    }
+    pub(super) fn room_setup(&self, db:&mut Client,who:&Verified,room:&str,player:Option<&str>,team:Option<&str>,count:Option<i32>)->Result<Value,Error> {
+        let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
+        let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
+        let ctx:Value=tx.query_one(&self.host_context,&[&room,&who.sub,&who.session_id,&expiry])?.get(0);
+        if let Some(error)=ctx["error"].as_str(){
+            return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
+        }
+        if ctx["phase"]!="lobby" {return Err(Error::Denied);}
+        let result:String=tx.query_one(&self.room_setup,&[&room,&player,&team,&count])?.get(0);
+        match result.as_str(){
+            "ok"=>{tx.commit()?;Ok(if player.is_some(){json!(true)}else{json!({"ok":true})})},
+            "unsupported"=>Err(Error::Unsupported),
+            "denied"=>Err(Error::Denied),
+            _=>Err(Error::Database),
+        }
     }
     pub(super) fn host_control(&self, db:&mut Client, who:&Verified, room:&str,
         revision:&str, requested:&str)->Result<Value,Error> {

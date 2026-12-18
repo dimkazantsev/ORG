@@ -20,7 +20,7 @@ const attemptMethods=Object.freeze({
 });
 // Export immutable copies for the inventory contract; runtime sets stay private.
 const copySets=sets=>Object.freeze(Object.fromEntries(Object.entries(sets).map(([role,methods])=>[role,Object.freeze([...methods])])));
-export const nativeRpcCapabilities=Object.freeze({version:1,read:copySets(readMethods),write:copySets(writeMethods),attempt:copySets(attemptMethods),publicLobby:Object.freeze(['qwiz_lobby_action'])});
+export const nativeRpcCapabilities=Object.freeze({version:1,read:copySets(readMethods),write:copySets(writeMethods),attempt:copySets(attemptMethods),publicLobby:Object.freeze(['qwiz_lobby_action','org_next_assign','qwiz_team_admin'])});
 const fail=code=>({data:null,error:{code,message:code}});
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const roomCode=/^[A-F0-9]{8}$/;
@@ -115,6 +115,14 @@ export function nativeRpc({enabled=false,disposable=false,publicLobby=false,orig
    const shapes={update:['full_name','nickname','avatar'],register:['login','password','full_name','nickname','avatar'],login:['login','password'],change_password:['old_password','new_password'],pair_create:[],pair_claim:['token']};
    return Object.hasOwn(shapes,args.p_action)&&exact(args.p_data,shapes[args.p_action])&&
     Object.values(args.p_data).every(v=>typeof v==='string');
+  }
+  if(method==='org_next_assign')return publicLobby===true&&role==='host'&&exact(args,['p_room','p_player','p_team'])&&args.p_room===room&&
+   typeof args.p_player==='string'&&uuid.test(args.p_player)&&(args.p_team===null||typeof args.p_team==='string'&&uuid.test(args.p_team));
+  if(method==='qwiz_team_admin'){
+   if(publicLobby!==true||role!=='host'||!exact(args,['p_room','p_action','p_input'])||args.p_room!==room||args.p_action!=='settings')return false;
+   const input=args.p_input;
+   return !!input&&typeof input==='object'&&!Array.isArray(input)&&input.mode==='election'&&
+    (exact(input,['mode'])||exact(input,['mode','count'])&&Number.isInteger(input.count)&&input.count>=1&&input.count<=15);
   }
   if(method==='qwiz_lobby_action'){
    if(publicLobby!==true||!exact(args,['p_room','p_action','p_input'])||args.p_room!==room)return false;

@@ -26,13 +26,18 @@ function section(a,b){const x=app.indexOf(a),y=app.indexOf(b,x);assert.ok(x>=0&&
 const code=[section('function flagOptionHtml(','function gameRichResult('),
  section('function questionGeneration(','function dataState('),
  section('async function submitAnswer(','function exportResults(')].join('\n');
-const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','org_next_join','qwiz_join_team','qwiz_lobby_action']);
+const methods=new Set(['qwiz_party_state_read','qwiz_party_projection_read','qwiz_submit_answer','qwiz_party_control_checked','org_next_join','qwiz_join_team','qwiz_lobby_action','org_next_assign','qwiz_team_admin']);
 const lobbyFrom=app.indexOf('let lobbyActionBusy=false;'),lobbyUntil=app.indexOf('function paintCaptainTimers(',lobbyFrom);
 assert.ok(lobbyFrom>=0&&lobbyUntil>lobbyFrom);
 const lobbyHandler=app.slice(lobbyFrom,lobbyUntil);
 const ballotFrom=app.indexOf("  if(lb.mode==='election'&&lb.confirmed){"),ballotUntil=app.indexOf("  let title='',desc='';",ballotFrom);
 assert.ok(ballotFrom>=0&&ballotUntil>ballotFrom);
 const ballotBlock=app.slice(ballotFrom,ballotUntil);
+const rosterFrom=app.indexOf("$('hostPlayers').innerHTML="),rosterUntil=app.indexOf('\n}\nfunction renderResults',rosterFrom);
+const assignFrom=app.indexOf('async function assign('),assignUntil=app.indexOf('\nconst answerButtons',assignFrom);
+const listener=app.split('\n').find(l=>l.includes("hostPlayers').addEventListener('change'")&&l.includes('input.dataset.teamFor'));
+assert.ok(rosterFrom>=0&&rosterUntil>rosterFrom&&assignFrom>=0&&assignUntil>assignFrom&&listener);
+const rosterCode=app.slice(rosterFrom,rosterUntil),assignCode=app.slice(assignFrom,assignUntil);
 const seen=[],bad=[];
 const server=createServer(async(req,res)=>{
  try{
@@ -320,6 +325,47 @@ try{
   ['qwiz_join_team',403],['qwiz_join_team',200]
  ]);
  console.log('PUBLIC_ANSWER_BROWSER_CAPTAIN_HANDOFF original_rename=1 original_transfer=1 old_qr_denied=1 new_qr_accepted=1 same_seat=1');
+ const manual=fixture.manual;
+ const manualContext=await browser.newContext({serviceWorkers:'block',viewport:{width:1366,height:840}});
+ await manualContext.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
+ const manualPage=await manualContext.newPage();manualPage.on('pageerror',()=>errors.push(true));
+ await manualPage.goto(base+'/roles');
+ const initialManual=await manualPage.evaluate(async({manual,token,rosterCode,assignCode,listener})=>{
+  const {nativeRpc}=await import('/native-rpc.mjs');
+  const client=nativeRpc({enabled:true,disposable:true,publicLobby:true,origin:location.origin,
+    role:'host',room:manual.room,code:manual.code,
+    client:{rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:{access_token:token}}})}}});
+  const $=id=>document.getElementById(id);
+  const el=document.createElement('div');el.id='hostPlayers';document.body.appendChild(el);
+  const rpc=async(method,args)=>{
+   const reply=await client.rpc(method,args);
+   if(reply.error)throw Error(method+' '+reply.error.code);
+   return reply.data;
+  };
+  const ctx={room:null};
+  const paint=new Function('s','$','esc',rosterCode);
+  async function refreshRoom(){
+   ctx.room=await rpc('qwiz_party_state_read',{p_code:manual.code});
+   paint(ctx.room,$,QwizStage.esc);
+   window.manualRoster=ctx.room.players;
+  }
+  const assign=new Function('ctx','rpc','signal','refreshRoom','notice',assignCode+'\nreturn assign;')(
+   ctx,rpc,()=>{},refreshRoom,(_target,message)=>{window.manualError=message;});
+  new Function('$','assign',listener)($,(...args)=>(window.manualPending=assign(...args)));
+  await refreshRoom();
+  return ctx.room.players[0];
+ },{manual,token:fixture.host,rosterCode,assignCode,listener});
+ assert.notEqual(initialManual.team_id,manual.team);
+ const assignmentStart=seen.length;
+ await manualPage.locator('[data-team-for]').selectOption(manual.team);
+ await manualPage.evaluate(()=>window.manualPending);
+ assert.equal(await manualPage.evaluate(()=>window.manualError??null),null);
+ assert.equal(await manualPage.evaluate(()=>window.manualRoster[0].team_id),manual.team);
+ assert.deepEqual(seen.slice(assignmentStart).map(x=>[x.method,x.status]),[
+  ['org_next_assign',200],['qwiz_party_state_read',200]
+ ]);
+ console.log('PUBLIC_ANSWER_BROWSER_MANUAL original_roster=1 original_assignment=1 persisted_team=1 assign_posts=1');
+
  // Render the untouched player's ballot block in separate mobile contexts.
  const election=fixture.election;
  const electionStart=seen.length;
@@ -356,6 +402,7 @@ try{
    window.QwizLobbyAction=(...args)=>(window.ballotPending=original(...args));
    window.ballotRead=read;
    window.electionHostAction=p_action=>call('qwiz_lobby_action',{p_room:election.room,p_action,p_input:{}});
+   window.enableElection=()=>call('qwiz_team_admin',{p_room:election.room,p_action:'settings',p_input:{mode:'election',count:1}});
    window.electionStart=async()=>{
     const s=await read();
     return call('qwiz_party_control_checked',{p_room:election.room,p_action:'start',p_revision:s.control_revision});
@@ -371,6 +418,7 @@ try{
  const projectorElection=await ballotRole('projector',null);
  assert.equal(v1.joined.team_id,null);
  assert.equal(v2.joined.team_id,null);
+ assert.deepEqual(await teacherElection.page.evaluate(()=>window.enableElection()),{ok:true});
  assert.equal((await teacherElection.page.evaluate(()=>window.electionHostAction('confirm'))).mode,'election');
  const lateVoter=await ballotRole('player',election.late);
  assert.ok(lateVoter.joined.team_id);

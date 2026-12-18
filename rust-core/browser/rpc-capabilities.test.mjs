@@ -51,5 +51,11 @@ test('lobby writes require explicit public-schema fixture mode, matching role an
  assert.equal((await player.rpc('qwiz_lobby_action',{...body,p_action:'restart_election'})).error.code,'unsupported_native_rpc');
  assert.equal((await player.rpc('qwiz_lobby_action',{...body,p_action:'elect',p_input:{player_id:room}})).error,null);
  assert.equal((await host.rpc('qwiz_lobby_action',{...body,p_action:'restart_election'})).error,null);
- assert.equal(sent.length,6);
+ const manual={p_room:room,p_player:room,p_team:null};
+ const settings={p_room:room,p_action:'settings',p_input:{mode:'election',count:1}};
+ assert.equal((await player.rpc('org_next_assign',manual)).error.code,'unsupported_native_rpc');
+ assert.equal((await host.rpc('org_next_assign',manual)).error,null);
+ assert.equal((await player.rpc('qwiz_team_admin',settings)).error.code,'unsupported_native_rpc');
+ assert.equal((await host.rpc('qwiz_team_admin',settings)).error,null);
+ assert.equal(sent.length,8);
 });

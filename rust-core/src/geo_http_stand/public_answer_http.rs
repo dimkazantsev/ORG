@@ -93,7 +93,9 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
             .route("/rest/v1/rpc/qwiz_party_control_checked",post(host_control))
             .route("/rest/v1/rpc/org_next_join",post(join_by_code))
             .route("/rest/v1/rpc/qwiz_join_team",post(join_team))
-            .route("/rest/v1/rpc/qwiz_lobby_action",post(lobby_action));
+            .route("/rest/v1/rpc/qwiz_lobby_action",post(lobby_action))
+            .route("/rest/v1/rpc/org_next_assign",post(assign_team))
+            .route("/rest/v1/rpc/qwiz_team_admin",post(election_settings));
     }
     Ok(Bound { listener, router:router.with_state(Gate { verifier,queue }) })
 }
@@ -209,6 +211,47 @@ async fn lobby_action(State(g):State<Gate>,r:Request)->Response {
         Err(error)=>failure(error),
     }
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssignTeam {p_room:String,p_player:String,p_team:serde_json::Value}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ElectionSettings {p_room:String,p_action:String,p_input:ElectionInput}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ElectionInput {mode:String,count:Option<i32>}
+async fn assign_team(State(g):State<Gate>,r:Request)->Response {room_setup(g,r,false).await}
+async fn election_settings(State(g):State<Gate>,r:Request)->Response {room_setup(g,r,true).await}
+async fn room_setup(g:Gate,r:Request,settings:bool)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers){
+        Ok(who)=>who,Err(error)=>return failure(error),
+    };
+    let call=if settings {
+        let p:ElectionSettings=match body_json(&parts.headers,body).await{
+            Ok(p)=>p,Err(error)=>return failure(error),
+        };
+        if !jwt::uuid(&p.p_room) {return failure(Problem::Input);}
+        if p.p_action!="settings" || p.p_input.mode!="election" {return failure(Problem::Legacy);}
+        if p.p_input.count.is_some_and(|n|!(1..=15).contains(&n)) {return failure(Problem::Input);}
+        Call::StandRoomSetup{room:p.p_room,player:None,team:None,count:p.p_input.count}
+    }else{
+        let p:AssignTeam=match body_json(&parts.headers,body).await{
+            Ok(p)=>p,Err(error)=>return failure(error),
+        };
+        if !jwt::uuid(&p.p_room)||!jwt::uuid(&p.p_player)||
+            (!p.p_team.is_null() && !p.p_team.as_str().is_some_and(jwt::uuid)) {
+            return failure(Problem::Input);
+        }
+        let team=p.p_team.as_str().map(str::to_owned);
+        Call::StandRoomSetup{room:p.p_room,player:Some(p.p_player),team,count:None}
+    };
+    match enqueue_on(&g.queue,call,Some(who)).await{
+        Ok(reply)=>response(StatusCode::OK,reply.value),
+        Err(error)=>failure(error),
+    }
+}
 async fn host_control(State(g):State<Gate>,r:Request)->Response {
     let (parts,body)=r.into_parts();
     if parts.uri.query().is_some() {return failure(Problem::Input);}
@@ -244,6 +287,11 @@ pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Clie
     if let Call::StandLobby { ref room,ref action,ref input }=call {
         let who=identity.ok_or(Problem::Token)?;
         let value=adapter.lobby_action(conn,who,room,action,input.as_deref()).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::StandRoomSetup{ref room,ref player,ref team,count}=call {
+        let who=identity.ok_or(Problem::Token)?;
+        let value=adapter.room_setup(conn,who,room,player.as_deref(),team.as_deref(),count).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});
     }
     if let Call::Host { ref selector, revision:Some(ref revision),action:Some(ref action) }=call {

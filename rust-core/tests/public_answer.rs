@@ -1048,8 +1048,13 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     let election_code:String=db.query_one("SELECT code FROM public.org_next_rooms WHERE id=$1::text::uuid",
         &[&election_room]).unwrap().get(0);
     let lobby="qwiz_lobby_action";
-    db.execute("INSERT INTO public.qwiz_lobby_config(room_id,election_enabled) VALUES($1::text::uuid,true)",
-       &[&election_room]).unwrap();
+    db.execute("INSERT INTO public.qwiz_lobby_config(room_id) VALUES($1::text::uuid)",&[&election_room]).unwrap();
+    let settings=json!({"p_room":election_room,"p_action":"settings","p_input":{"mode":"election","count":1}});
+    assert_eq!(http_post(address,Some(&stranger),"qwiz_team_admin",&settings).0,403);
+    let resize=json!({"p_room":election_room,"p_action":"settings","p_input":{"mode":"election","count":2}});
+    assert_eq!(http_post(address,Some(&teacher),"qwiz_team_admin",&resize).0,409);
+    assert_eq!(http_post(address,Some(&teacher),"qwiz_team_admin",&settings),(200,json!({"ok":true})));
+    assert_eq!(http_post(address,Some(&teacher),"qwiz_team_admin",&settings),(200,json!({"ok":true})));
     let confirm_election=json!({"p_room":election_room,"p_action":"confirm","p_input":{}});
     assert_eq!(http_post(address,Some(&teacher),lobby,&confirm_election).0,403);
     let enter_election=json!({"p_code":election_code,"p_name":"Election player"});
@@ -1063,6 +1068,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(election.0,200);
     assert_eq!(election.1["mode"],"election");
     assert_eq!(election.1["captains_ready"],false);
+    assert_eq!(http_post(address,Some(&teacher),"qwiz_team_admin",&settings).0,403);
     assert_eq!(http_post(address,Some(&teacher),lobby,&confirm_election),election);
     let late=http_post(address,Some(&linked),join,&json!({"p_code":election_code,"p_name":"Late guest"}));
     assert_eq!(late.0,200);
@@ -1250,6 +1256,36 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
 
     println!("PUBLIC_ANSWER_HTTP_LOBBY pending_join=1 preserved_placement=1 balanced_confirm=1 unauthorized_confirm_denied=1 captain_order=1 claims_idempotent=1 qr_preserves_seat=1 starts_after_ready=2 projector_private_roster=0");
 
+    let (manual_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
+    let manual_code:String=db.query_one("UPDATE public.org_next_rooms SET team_mode='manual' WHERE id=$1::text::uuid RETURNING code",
+      &[&manual_room]).unwrap().get(0);
+    let id:String=db.query_one("SELECT id::text FROM public.org_next_teams WHERE room_id=$1::text::uuid",&[&manual_room]).unwrap().get(0);
+    let entry=json!({"p_code":manual_code,"p_name":"Manual participant","p_group":"G1"});
+    let seat=http_post(address,Some(&stranger),join,&entry);
+    assert_eq!(seat.0,200);
+    assert!(seat.1["team_id"].is_null());
+    let assign=json!({"p_room":manual_room,"p_player":seat.1["player_id"],"p_team":id});
+    assert_eq!(http_post(address,None,"org_next_assign",&assign).0,401);
+    assert_eq!(http_post(address,Some(&stranger),"org_next_assign",&assign).0,403);
+    let foreign=json!({"p_room":manual_room,"p_player":seat.1["player_id"],"p_team":rand_team});
+    assert_eq!(http_post(address,Some(&teacher),"org_next_assign",&foreign).0,403);
+    let manual_args=json!({"p_code":manual_code});
+    let before=http_post(address,Some(&teacher),read,&manual_args).1;
+    assert_eq!(before["players"][0]["group"],"G1");
+    assert!(http_post(address,None,screen,&manual_args).1.get("players").is_none());
+    assert!(http_post(address,Some(&stranger),read,&manual_args).1.get("players").is_none());
+    let start=json!({"p_room":manual_room,"p_action":"start","p_revision":before["control_revision"]});
+    assert_eq!(http_post(address,Some(&teacher),checked,&start).0,409);
+    assert_eq!(http_post(address,Some(&teacher),"org_next_assign",&assign),(200,json!(true)));
+    assert_eq!(http_post(address,Some(&teacher),read,&manual_args).1["players"][0]["team_id"],id);
+    let clear=json!({"p_room":manual_room,"p_player":seat.1["player_id"],"p_team":null});
+    assert_eq!(http_post(address,Some(&teacher),"org_next_assign",&clear),(200,json!(true)));
+    assert_eq!(http_post(address,Some(&stranger),join,&entry),seat);
+    assert_eq!(http_post(address,Some(&teacher),"org_next_assign",&assign),(200,json!(true)));
+    assert_eq!(http_post(address,Some(&teacher),checked,&start).1["phase"],"question");
+    assert_eq!(http_post(address,Some(&teacher),"org_next_assign",&clear).0,403);
+    println!("PUBLIC_ANSWER_HTTP_TEAM_SETUP election_toggle=1 election_lock=1 host_only=1 player_roster_private=1 foreign_team_denied=1 assign_clear_reassign=1 start_requires_assignment=1 live_room_locked=1");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         let (browser_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
         db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$3::jsonb)
@@ -1268,12 +1304,17 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let (vote_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
         let vote_code:String=db.query_one("SELECT code FROM public.org_next_rooms WHERE id=$1::text::uuid",
           &[&vote_room]).unwrap().get(0);
-        db.execute("INSERT INTO public.qwiz_lobby_config(room_id,election_enabled) VALUES($1::text::uuid,true)",
-          &[&vote_room]).unwrap();
+        db.execute("INSERT INTO public.qwiz_lobby_config(room_id) VALUES($1::text::uuid)",&[&vote_room]).unwrap();
+        let (ui_manual,_)=public_seed_owned(db,&q,host,&[SUB],"lobby");
+        let ui_manual_code:String=db.query_one("UPDATE public.org_next_rooms SET team_mode='manual' WHERE id=$1::text::uuid RETURNING code",
+          &[&ui_manual]).unwrap().get(0);
+        let ui_manual_team:String=db.query_one("INSERT INTO public.org_next_teams(room_id,position,name)
+          VALUES($1::text::uuid,2,'Browser manual destination') RETURNING id::text",&[&ui_manual]).unwrap().get(0);
         let fixture=json!({"rust":format!("http://{address}"),"room":browser_room,"code":browser_code,
             "host":teacher,"player":linked,"rejoined":fresh,"second":other,
             "invite":{"room":qr_room,"code":qr_code,"team":qr_team},
-            "election":{"room":vote_room,"code":vote_code,"late":stranger}});
+            "election":{"room":vote_room,"code":vote_code,"late":stranger},
+            "manual":{"room":ui_manual,"code":ui_manual_code,"team":ui_manual_team}});
         let output=std::process::Command::new("node")
             .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/public-role-lane-e2e.mjs"))
             .env("QWIZ_ROLE_BROWSER_FIXTURE",fixture.to_string())

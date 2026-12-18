@@ -1,3 +1,11 @@
+# Public-schema checkpoint: host team assignment and election settings
+
+Resumed 5f717746cf068b81cfacc81f123843540e5447fb; release public-answer 155313705808 passed. The isolated native listener preserves org_next_assign and the single qwiz_team_admin settings slice for turning on captain elections with the current team count in a prepared random room. Host session and owner/admin authorization use the room lock; assignments reject foreign teams/players, captains, confirmed teams and live stages. A legacy manual lobby can enroll pending participants and cannot advance with unassigned members. The authenticated host gets its roster; players and projector do not. Browser fixture exercises the original host roster/select handler and the existing election settings payload. No production or layout changes.
+
+Require PUBLIC_ANSWER_HTTP_TEAM_SETUP and PUBLIC_ANSWER_BROWSER_MANUAL plus retained PUBLIC_ANSWER_BROWSER_ELECTION. Next: connect actual new-room creation/preparation to these tested settings without extra requests, then exercise the complete host interface and carousel/arcade modes. Team resizing, shuffle, full public host app and cutover with Realtime/load/rollback have not been verified.
+
+---
+
 # Public-schema checkpoint: browser captain elections and late entrants
 
 Resumed dc1282aaa43dd2091e4674aba5a2a572e0bb5ed5 (all three jobs in CI 50345494459 green; HTTP election preserved the frozen electorate and strict majority). The prepared-election lane now admits a normal late participant into an existing team without modifying confirmed ballots. Neither a late participant nor the anonymous projector sees the candidate list. The original mobile ballot markup and submission handler are exercised in real Chromium; two eligible votes elect a captain and unlock Start. Host confirm and Start use existing RPC shapes in the role fixture, not the full host page. No changes to shipped frontend, requests, database or production routing.
