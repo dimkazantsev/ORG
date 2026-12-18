@@ -1,3 +1,13 @@
+# Public answer checkpoint: authenticated loopback HTTP
+
+Resumed 86e20c24181d1e9bfbe63fe6808e341d310b59c9. Public answer CI 155204449336 confirmed numeric/clock parity, 100 direct adapter calls, 80 unique answers, one final reveal. UI polish browser job 155204288154 passed; Pages build was successful but production deploy was skipped.
+
+Added an explicitly separate loopback HTTP binder for the existing qwiz_submit_answer URL and payload, reusing JWT authentication and bounded workers; the existing disposable game handler and production are unchanged. The binder requires an isolated Postgres fixture and enforces a valid non-revoked session tied to the verified subject inside the existing room-context query. No extra browser request, no fallback after a write, and no UI or production file changes. The integration checks actual TCP for expired/unknown/revoked/mismatched sessions, wrong participant, reconnect without duplicate credit, database failure rollback and single reveal; then 100 signed HTTP submissions with four PG workers and 80 distinct players plus 20 linked devices. This is a staged fixture, not the deployed auth system or the public game.
+
+Next exact step: inspect final-head CI, PUBLIC_ANSWER_HTTP_SESSION and PUBLIC_ANSWER_HTTP_BURST; repair concrete failures. Continue with repeatable mixed-role load, tested native hosting, actual deployed auth/session policy, whole-game visual and rollback proof before switching production. Do not duplicate numeric/clock work.
+
+---
+
 # Public answer checkpoint: clock gate comparisons
 
 Extended the public-schema integration suite to compare authenticated legacy SQL and Rust before and after the flag-memory, time-fog and cinema-wait gates. All denied submissions must leave identical state and no receipt; the accepted cinema-wait submission must persist without revealing before the answer clock begins. No sleeps, no changed implementation or frontend assets. Verify markers PUBLIC_ANSWER_NUMERIC_COMPAT and PUBLIC_ANSWER_CLOCK_COMPAT on the exact new head. Then continue isolated session/ACL routing, additional penalty boundary parity, hosted sustained load and visual/rollback proof. Do not repeat the confirmed signed-batch gate as a new task.

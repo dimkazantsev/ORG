@@ -89,9 +89,9 @@ struct SecretSubmit {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Ordinary {
-    p_room: String,
-    p_payload: serde_json::Value,
+pub(super) struct Ordinary {
+    pub(super) p_room: String,
+    pub(super) p_payload: serde_json::Value,
 }
 
 pub(super) fn tag(room: &str, c: QuestionContext) -> HeaderValue {

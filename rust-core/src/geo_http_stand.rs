@@ -1,6 +1,7 @@
 //! Loopback HTTP boundary for the experimental geography adapter.
 mod jwt;
 pub mod public_answer;
+pub mod public_answer_http;
 mod rpc;
 mod realtime;
 use crate::geo_pg_stand::{Adapter, Error as DbError, QuestionContext, RpcPlay, Submission};
@@ -198,6 +199,7 @@ fn start_workers(
     workers: usize,
     queue_slots: usize,
     started_reads:Option<Arc<AtomicU64>>,
+    public_answers_only: bool,
 ) -> Result<mpsc::SyncSender<Job>, StartError> {
     if !(1..=8).contains(&workers)
         || !(1..=MAX_QUEUE_SLOTS).contains(&queue_slots)
@@ -219,13 +221,24 @@ fn start_workers(
         thread::Builder::new()
             .name("qwiz-local-pg".into())
             .spawn(move || {
+                enum Backend<'a> {
+                    Public(public_answer::PublicAnswer, &'a mut postgres::Client),
+                    Stand(Adapter<'a>),
+                }
                 let Ok(mut conn) = cfg.connect(NoTls) else {
                     let _ = ready.send(false);
                     return;
                 };
-                let Ok(mut api) = Adapter::attach(&mut conn) else {
-                    let _ = ready.send(false);
-                    return;
+                let mut backend = if public_answers_only {
+                    match public_answer::PublicAnswer::attach_sessions(&mut conn) {
+                        Ok(adapter) => Backend::Public(adapter, &mut conn),
+                        Err(_) => { let _ = ready.send(false); return; }
+                    }
+                } else {
+                    match Adapter::attach(&mut conn) {
+                        Ok(adapter) => Backend::Stand(adapter),
+                        Err(_) => { let _ = ready.send(false); return; }
+                    }
                 };
                 if ready.send(true).is_err() {
                     return;
@@ -248,7 +261,11 @@ fn start_workers(
                         continue;
                     }
                     if let Some(count)=&started_reads{count.fetch_add(1,Ordering::Relaxed);}
-                    let r = dispatch(&mut api, job.identity.as_ref(), job.call);
+                    let r = match &mut backend {
+                        Backend::Stand(api) => dispatch(api, job.identity.as_ref(), job.call),
+                        Backend::Public(adapter, conn) =>
+                            public_answer_http::dispatch(adapter, conn, job.identity.as_ref(), job.call),
+                    };
                     // Disconnecting the HTTP client does not undo a committed answer.
                     let _ = job.done.send(r);
                 }
@@ -452,6 +469,10 @@ fn dispatch(
 }
 
 fn authenticate(g: &Gate, headers: &axum::http::HeaderMap) -> Result<jwt::Verified, Problem> {
+    authenticate_with(&g.verifier, headers)
+}
+
+fn authenticate_with(verifier: &KeyCache, headers: &axum::http::HeaderMap) -> Result<jwt::Verified, Problem> {
     let mut auth = headers.get_all(header::AUTHORIZATION).iter();
     let value = auth.next().and_then(|v| v.to_str().ok());
     if auth.next().is_some() {
@@ -463,7 +484,7 @@ fn authenticate(g: &Gate, headers: &axum::http::HeaderMap) -> Result<jwt::Verifi
     if !scheme.eq_ignore_ascii_case("Bearer") {
         return Err(Problem::Token);
     }
-    g.verifier.verify(bearer).map_err(|_| Problem::Token)
+    verifier.verify(bearer).map_err(|_| Problem::Token)
 }
 
 async fn body_json<T: serde::de::DeserializeOwned>(
@@ -596,12 +617,12 @@ pub async fn bind_with_queue(
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .await
         .map_err(|_| StartError::Listener)?;
-    let queue = start_workers(cfg.clone(), workers, queue_slots,None)?;
+    let queue = start_workers(cfg.clone(), workers, queue_slots, None, false)?;
     // Separate bounded read admission: socket fanout cannot occupy mutation slots.
     let mut event_cfg=cfg.clone();
     event_cfg.application_name(&format!("qwiz-room-read-{}",listener.local_addr().map_err(|_|StartError::Listener)?.port()));
     let started=Arc::new(AtomicU64::new(0));
-    let event_queue=start_workers(event_cfg,2,4,Some(started.clone()))?;
+    let event_queue=start_workers(event_cfg, 2, 4, Some(started.clone()), false)?;
     let (stop,signal)=tokio::sync::watch::channel(false);
     let realtime=realtime::start(cfg,signal,listener.local_addr().map_err(|_|StartError::Listener)?.port())?;
     let diagnostics=RealtimeDiagnostics{started,slots:realtime.connection_slots()};

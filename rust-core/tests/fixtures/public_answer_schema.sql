@@ -16,6 +16,13 @@ CREATE TABLE public.qwiz_bank(id uuid PRIMARY KEY);
 CREATE TABLE public.qwiz_builds(id uuid PRIMARY KEY);
 CREATE TABLE public.qwiz_roulette_rounds(room_id uuid,card_position integer,PRIMARY KEY(room_id,card_position));
 CREATE TABLE public.qwiz_rust_public_answer_fixture(marker boolean PRIMARY KEY CHECK(marker));
+CREATE TABLE public.qwiz_fixture_answer_sessions (
+ session_id uuid PRIMARY KEY,
+ user_id uuid NOT NULL REFERENCES auth.users(id),
+ not_after timestamptz NOT NULL,
+ revoked_at timestamptz
+);
+ALTER TABLE public.qwiz_fixture_answer_sessions ENABLE ROW LEVEL SECURITY;
 INSERT INTO public.qwiz_rust_public_answer_fixture VALUES(true);
 CREATE TABLE public.org_next_answers (
  "id" uuid DEFAULT gen_random_uuid() NOT NULL,

@@ -399,4 +399,147 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
     assert_eq!(bs["phase"],"result");assert_eq!(bs["phase_events"],1);
     println!("PUBLIC_ANSWER_BATCH count=100 accepted={accepted} duplicate={duplicate} closed={closed} workers=8 p95_us={} max_us={}",times[94],times[99]);
     println!("PUBLIC_ANSWER_GATE parity_cases={} linked_duplicate=1 atomic_overflow=1 milestone_rollback=1 final_reveal=1",cases.len());
+    test_http_public_answers(&mut db, &k, &ids);
+}
+
+fn http_rpc(address: std::net::SocketAddr, token: Option<&str>, room: &str, payload: &Value) -> (u16, Value) {
+    use std::{io::{Read, Write}, net::TcpStream, time::Duration};
+    let body = json!({"p_room":room,"p_payload":payload}).to_string();
+    let authorization = token.map(|token| format!("Authorization: Bearer {token}\r\n")).unwrap_or_default();
+    let mut socket = TcpStream::connect_timeout(&address, Duration::from_secs(8)).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
+    write!(socket, "POST /rest/v1/rpc/qwiz_submit_answer HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    let mut raw = String::new();
+    socket.read_to_string(&mut raw).unwrap();
+    let (headers, body) = raw.split_once("\r\n\r\n").unwrap();
+    assert!(headers.lines().any(|line| line.eq_ignore_ascii_case("cache-control: no-store")));
+    let status = headers.split_ascii_whitespace().nth(1).unwrap().parse().unwrap();
+    (status, serde_json::from_str(body).unwrap())
+}
+
+fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: &[String]) {
+    use qwiz_core::geo_http_stand::{public_answer_http, KeyCache};
+    use std::{sync::{mpsc, Arc, Barrier}, thread, time::{Duration, Instant}};
+    let cfg = config();
+    let snapshot = json!({"issuer":ISS,"fetched_at":now(),"jwks":serde_json::from_str::<Value>(&keys(k)).unwrap()});
+    let key_cache = Arc::new(KeyCache::new(ISS, &snapshot.to_string(), Duration::from_secs(120)).unwrap());
+    let (address_tx, address_rx) = mpsc::channel();
+    let (stop, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let service = thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let bound = public_answer_http::bind(key_cache, cfg, 0, 4).await.unwrap();
+            address_tx.send(bound.address().unwrap()).unwrap();
+            bound.serve(async { let _ = stop_rx.await; }).await.unwrap();
+        });
+    });
+    let address = address_rx.recv_timeout(Duration::from_secs(15)).unwrap();
+    assert!(address.ip().is_loopback());
+    let q = json!({"kind":"single","options":["A","B"],"correct":1});
+    let last = users[0].as_str();
+    let outsider = users[1].as_str();
+    let (room, generation) = public_seed(db, &q, &[SUB,last]);
+    let p = fenced(json!({"index":1}), &generation);
+    let insert = |db: &mut postgres::Client, sid: &str, sub: &str| {
+        db.execute("INSERT INTO public.qwiz_fixture_answer_sessions(session_id,user_id,not_after)
+            VALUES($1::text::uuid,$2::text::uuid,clock_timestamp()+interval '10 minutes')", &[&sid,&sub]).unwrap();
+    };
+    let token = |sid: &str, sub: &str, expires: Option<u64>| {
+        let mut c = claims();
+        c["session_id"] = json!(sid);
+        c["sub"] = json!(sub);
+        if let Some(exp) = expires { c["exp"] = json!(exp); }
+        sign(k, &c, "stand-1")
+    };
+    let request = |auth: Option<&str>, payload: &Value| http_rpc(address, auth, &room, payload);
+    let initial = public_state(db, &room);
+    let first = token(SID,SUB,None);
+    assert_eq!(request(None,&p), (401,json!({"error":"invalid_session"})));
+    assert_eq!(request(Some(&first),&p), (401,json!({"error":"invalid_session"})));
+    insert(db,SID,SUB);
+    let expired = token(SID,SUB,Some(now()-120));
+    assert_eq!(request(Some(&expired),&p), (401,json!({"error":"invalid_session"})));
+    assert_eq!(request(Some(&token(SID,last,None)),&p), (401,json!({"error":"invalid_session"})));
+    let outsider_sid = "75555555-5555-4555-8555-555555555555";
+    insert(db,outsider_sid,outsider);
+    assert_eq!(request(Some(&token(outsider_sid,outsider,None)),&p), (403,json!({"error":"forbidden"})));
+    assert_eq!(public_state(db,&room), initial);
+
+    assert_eq!(request(Some(&first),&p), (200,json!({"accepted":true})));
+    let accepted = public_state(db,&room);
+    assert_eq!(accepted["raw_receipts"],1);
+    assert_eq!(accepted["phase"],"question");
+    db.execute("UPDATE public.qwiz_fixture_answer_sessions SET revoked_at=clock_timestamp()
+        WHERE session_id=$1::text::uuid", &[&SID]).unwrap();
+    assert_eq!(request(Some(&first),&p), (401,json!({"error":"invalid_session"})));
+    let renewed_sid = "76666666-6666-4666-8666-666666666666";
+    insert(db,renewed_sid,SUB);
+    assert_eq!(request(Some(&token(renewed_sid,SUB,None)),&p), (409,json!({"error":"answer_already_accepted"})));
+    assert_eq!(public_state(db,&room), accepted);
+
+    let last_sid = "77777777-7777-4777-8777-777777777777";
+    insert(db,last_sid,last);
+    let last_token = token(last_sid,last,None);
+    db.execute("UPDATE public.org_next_teams SET score=2147483647 WHERE room_id=$1::text::uuid", &[&room]).unwrap();
+    let overflow = public_state(db,&room);
+    assert_eq!(request(Some(&last_token),&p), (503,json!({"error":"stand_unavailable"})));
+    assert_eq!(public_state(db,&room), overflow);
+    db.execute("UPDATE public.org_next_teams SET score=10 WHERE room_id=$1::text::uuid", &[&room]).unwrap();
+    assert_eq!(request(Some(&last_token),&p), (200,json!({"accepted":true})));
+    let final_state = public_state(db,&room);
+    assert_eq!(final_state["phase"],"result");
+    assert_eq!(final_state["raw_receipts"],2);
+    assert_eq!(final_state["score"],20);
+    assert_eq!(final_state["phase_events"],1);
+    println!("PUBLIC_ANSWER_HTTP_SESSION revoke=1 reauth_no_duplicate=1 wrong_subject=1 foreign_room=1 atomic_overflow=1 single_reveal=1");
+
+    let roster = users[..80].iter().map(String::as_str).collect::<Vec<_>>();
+    let (bulk_room, bulk_generation) = public_seed(db, &q, &roster);
+    for i in 0..20 {
+        db.execute("INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id)
+            SELECT room_id,id,$3::text::uuid FROM public.org_next_players
+            WHERE room_id=$1::text::uuid AND user_id=$2::text::uuid",
+            &[&bulk_room,&users[i],&users[80+i]]).unwrap();
+    }
+    let tokens = users.iter().enumerate().map(|(i,sub)| {
+        let sid = format!("90000000-0000-4000-8000-{:012x}", i+1);
+        insert(db,&sid,sub);
+        token(&sid,sub,None)
+    }).collect::<Vec<_>>();
+    let sent = fenced(json!({"index":1}),&bulk_generation);
+    let barrier = Barrier::new(tokens.len()+1);
+    let launch = std::sync::OnceLock::<Instant>::new();
+    let mut elapsed = Vec::new();
+    let mut accepted = 0;
+    let mut already = 0;
+    thread::scope(|scope| {
+        let jobs = tokens.iter().map(|token| {
+            let (bulk_room,sent,barrier,launch) = (&bulk_room,&sent,&barrier,&launch);
+            scope.spawn(move || {
+                barrier.wait();
+                let reply = http_rpc(address,Some(token),bulk_room,sent);
+                (reply,launch.get().unwrap().elapsed().as_micros())
+            })
+        }).collect::<Vec<_>>();
+        launch.set(Instant::now()).unwrap();
+        barrier.wait();
+        for job in jobs {
+            let ((status, body), time) = job.join().unwrap();
+            match status {
+                200 => { assert_eq!(body,json!({"accepted":true})); accepted+=1; }
+                409 if matches!(body["error"].as_str(),Some("answer_already_accepted"|"round_closed")) => already+=1,
+                _ => panic!("unexpected public HTTP response: {status} {body}"),
+            }
+            elapsed.push(time);
+        }
+    });
+    elapsed.sort_unstable();
+    assert_eq!((accepted,already,elapsed.len()),(80,20,100));
+    let state = public_state(db,&bulk_room);
+    assert_eq!(state["raw_receipts"],80);
+    assert_eq!(state["score"],800);
+    assert_eq!(state["phase"],"result");
+    assert_eq!(state["phase_events"],1);
+    let _ = stop.send(());
+    service.join().unwrap();
+    println!("PUBLIC_ANSWER_HTTP_BURST count=100 accepted={accepted} already={already} workers=4 p95_us={} max_us={}",elapsed[94],elapsed[99]);
 }

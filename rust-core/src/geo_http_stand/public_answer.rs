@@ -13,6 +13,7 @@ pub enum Error {
     Closed,
     Stale,
     Invalid,
+    Session,
     Ineligible,
     FlagLocked,
     TimeFog,
@@ -40,6 +41,7 @@ pub struct PublicAnswer {
     settle: Statement,
     finish: Statement,
     grader: Grader,
+    sessions_required: bool,
 }
 
 const LOCK: &str = "SELECT 1 FROM public.org_next_rooms WHERE id=$1::text::uuid FOR UPDATE";
@@ -75,7 +77,13 @@ SELECT phase='question' AND NOT public.qwiz_party_paused(id)
  at<ends_at-make_interval(secs=>(question->>'duration')::int-(question->'flag_memory'->>'seconds')::int),false),
  coalesce(penalty->>'kind'='time_fog' AND at>=ends_at-make_interval(secs=>(penalty->>'cut_seconds')::double precision),false),
  CASE WHEN penalty->>'kind'='blind_zone' THEN penalty->'allowed_indices' END,
- pg_column_size($3::jsonb), at<to_timestamp($4::bigint::double precision),ends_at IS NOT NULL
+ pg_column_size($3::jsonb), at<to_timestamp($4::bigint::double precision),ends_at IS NOT NULL,
+ CASE WHEN $5::text IS NULL THEN true ELSE EXISTS (
+   SELECT 1 FROM public.qwiz_fixture_answer_sessions s
+   WHERE s.session_id=$5::text::uuid AND s.user_id=$2::text::uuid
+     AND s.revoked_at IS NULL AND s.not_after>at
+   FOR SHARE OF s
+ ) END
 FROM c
 "#;
 
@@ -111,6 +119,14 @@ FROM unnest($1::text[]) WITH ORDINALITY AS s(item,pos)
 impl PublicAnswer {
     /// Deliberately refuse attachment outside the dedicated disposable fixture.
     pub fn attach(db: &mut Client) -> Result<Self, Error> {
+        Self::attach_inner(db, false)
+    }
+
+    pub(super) fn attach_sessions(db: &mut Client) -> Result<Self, Error> {
+        Self::attach_inner(db, true)
+    }
+
+    fn attach_inner(db: &mut Client, sessions_required: bool) -> Result<Self, Error> {
         let isolated: bool = db.query_one(
           "SELECT current_database()='qwiz_geo_stand' AND inet_server_addr() IS NOT DISTINCT FROM '127.0.0.1'::inet AND to_regclass('public.qwiz_rust_public_answer_fixture') IS NOT NULL", &[]
         )?.get(0);
@@ -122,6 +138,7 @@ impl PublicAnswer {
             settle: db.prepare(SETTLE)?,
             finish: db.prepare(FINISH)?,
             grader: Grader::attach(db, NORM, false)?,
+            sessions_required,
         })
     }
 
@@ -132,11 +149,16 @@ impl PublicAnswer {
         let expiry = i64::try_from(who.exp).map_err(|_| Error::Denied)?;
         let mut tx = db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
         if tx.query_opt(&self.lock, &[&room])?.is_none() { return Err(Error::Closed); }
-        let rows = tx.query(&self.context, &[&room,&who.sub,&payload,&expiry])?;
+        // The extra check lives in the existing fresh context query. A share
+        // lock serializes answer admission with revocation until commit.
+        let sid = self.sessions_required.then_some(who.session_id.as_str());
+        let rows = tx.query(&self.context, &[&room,&who.sub,&payload,&expiry,&sid])?;
         // Ambiguous device mapping must never pick an arbitrary player.
         if rows.len()!=1 { return Err(Error::Denied); }
         let row=&rows[0];
-        if !row.get::<_,bool>(11) { return Err(Error::Denied); }
+        if !row.get::<_,bool>(11) || !row.get::<_,bool>(13) {
+            return Err(if self.sessions_required { Error::Session } else { Error::Denied });
+        }
         if row.get::<_,i32>(10)>4096 { return Err(Error::Invalid); }
         if !row.get::<_,bool>(0) { return Err(Error::Closed); }
         let player: String = row.get::<_,Option<String>>(3).ok_or(Error::Denied)?;
