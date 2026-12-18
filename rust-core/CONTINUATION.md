@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared text-answer card
+
+Resumed 00b9d02a629e5b9272dac76b6aa9218093a64eb6; multiple-choice passed release public-answer 155371228015. Prepared ordinary cards now accept the existing text kind, canonical answer and optional equivalent forms through the already-tested grading path. Public snapshots never expose canonical text or alternatives before reveal; even after reveal only the canonical display answer is exposed. Malformed keys fail closed before preparation. The actual original phone input and confirmation button send one existing answer request. Original full-page acceptance now runs single choice, multiple choice and text in three consecutive rounds; the unchanged Realtime load rehearsal still follows.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_TEXT and PUBLIC_ANSWER_BROWSER_TEXT on exact-head CI. Next existing unsupported ordinary format is the numeric answer with its existing precision/tolerance and interface. No new UI, unrelated work, live writes or publication.
+
+---
+
 # Public-schema checkpoint: prepared multiple-choice card
 
 Resumed 82229642191692c48ad422da40c98762873ac3d0; the single-choice load rehearsal passed 155365765902. The new prepared lane accepts bounded text multiple-choice cards with at least two unique correct options. It reuses the established native set grader. Question snapshots preserve the original kind/prompt/options without the solution for players and projector; revealed answer indices and text follow the original contract. The exact original phone checkboxes and confirmation button send one existing answer request. The loaded 80-player single-choice benchmark and the original source assets are unchanged.

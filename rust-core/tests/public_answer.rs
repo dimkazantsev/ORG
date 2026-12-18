@@ -1619,6 +1619,58 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       &[&build,&ordered_questions]).unwrap();
     println!("PUBLIC_ANSWER_HTTP_PREPARED_MULTI invalid_key_denied=1 no_early_key=1 reversed_set_correct=1 subset_zero=1 original_label=1 durable_score=10");
 
+    let text_card=json!({"kind":"text","prompt":"Введите название государства","options":[],
+      "solution":{"answer":"Россия","alternatives":["Российская Федерация"]}});
+    let broken_text=json!([{"kind":"text","prompt":"Fixture","solution":{"answer":"Россия","alternatives":[42]}}]);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&broken_text]).unwrap();
+    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,409);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([text_card])]).unwrap();
+    let t=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(t.0,200);
+    let room_text=t.1["room_id"].as_str().unwrap();
+    let code_text=json!({"p_code":t.1["code"]});
+    let join_text=json!({"p_code":t.1["code"],"p_name":"Text participant"});
+    assert_eq!(http_post(address,Some(&stranger),join,&join_text).0,200);
+    assert_eq!(http_post(address,Some(&other),join,&join_text).0,200);
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+      &json!({"p_room":room_text,"p_action":"confirm","p_input":{}})).0,200);
+    let control_text=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&code_text).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":room_text,"p_action":action,"p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(control_text("start")["phase"],"countdown");
+    assert_eq!(control_text("next")["phase"],"question");
+    let player_t=http_post(address,Some(&stranger),read,&code_text).1;
+    let projector_t=http_post(address,None,screen,&code_text).1;
+    for audience in [&player_t,&projector_t] {
+        assert_eq!(audience["question"]["kind"],"text");
+        assert_eq!(audience["question"]["prompt"],"Введите название государства");
+        assert!(audience["question"].get("solution").is_none());
+        assert!(audience["answer"].is_null());
+        assert!(!audience.to_string().contains("Российская Федерация"));
+    }
+    let gen_t=player_t["question_generation"].as_str().unwrap();
+    let bad_text=fenced(json!({"text":"неверный ответ"}),gen_t);
+    let synonym=fenced(json!({"text":"  РОССИЙСКАЯ   ФЕДЕРАЦИЯ  "}),gen_t);
+    assert_eq!(http_rpc(address,Some(&stranger),room_text,&bad_text),(200,json!({"accepted":true})));
+    assert_eq!(http_rpc(address,Some(&other),room_text,&synonym),(200,json!({"accepted":true})));
+    let reveal_t=http_post(address,None,screen,&code_text).1;
+    assert_eq!(reveal_t["phase"],"result");
+    assert_eq!(reveal_t["answer"]["text"],"Россия");
+    assert_eq!(reveal_t["answer"]["indices"],json!([]));
+    assert!(reveal_t["question"].get("solution").is_none());
+    assert!(!reveal_t.to_string().contains("Российская Федерация"));
+    assert_eq!(control_text("next")["phase"],"intermission");
+    assert_eq!(control_text("next")["phase"],"finished");
+    let saved_text=public_state(db,room_text);
+    assert_eq!(saved_text["score"],10);
+    assert_eq!(saved_text["raw_receipts"],2);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_TEXT invalid_key_denied=1 aliases_hidden=1 normalized_alias_accepted=1 wrong_zero=1 canonical_revealed=1 durable_score=10");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -1664,12 +1716,16 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(state["phase"],"finished");
         assert_eq!(state["phase_events"],7);
 
-        // Original full pages: first card single, second card multiple choice.
+        // Original full pages: retain both choice modes and add text.
         let mut second_browser=multiple_choice.clone();
         second_browser["round_index"]=json!(1);
-        let browser_questions=json!([q,second_browser]);
+        let mut third_browser=text_card.clone();
+        third_browser["round_index"]=json!(2);
+        let browser_questions=json!([q,second_browser,third_browser]);
+        let mut browser_cards=cards.clone();
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
-          &[&build,&browser_questions,&cards]).unwrap();
+          &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
         assert_eq!(launch.0,200);
         let full_room=launch.1["room_id"].as_str().unwrap();
@@ -1692,8 +1748,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],2);
-        assert_eq!(full_state["score"],20);
+        assert_eq!(full_state["raw_receipts"],3);
+        assert_eq!(full_state["score"],30);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

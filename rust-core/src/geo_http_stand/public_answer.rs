@@ -114,7 +114,16 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
         _=>None,
     }
 }
-fn plain_question(q:&Value)->bool { choice_indices(q).is_some() }
+fn supported_question(q:&Value)->bool {
+    if q["kind"]!="text" {return choice_indices(q).is_some();}
+    if ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()) {
+        return false;
+    }
+    let valid=|answer:&Value|answer.as_str().is_some_and(|s|!s.trim().is_empty());
+    let solution=&q["solution"];
+    valid(&solution["answer"]) && (solution["alternatives"].is_null() ||
+        solution["alternatives"].as_array().is_some_and(|a|a.iter().all(valid)))
+}
 
 impl PublicAnswer {
     /// Deliberately refuse attachment outside the dedicated disposable fixture.
@@ -173,7 +182,7 @@ impl PublicAnswer {
             db.query_one(&self.intro_open,&[&room,&seconds,&false])?;
             raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
         } else if raw["prepared_due"]==true {
-            if matches!(raw["phase"].as_str(),Some("question"|"result")) && !plain_question(&raw["raw_question"]){
+            if matches!(raw["phase"].as_str(),Some("question"|"result")) && !supported_question(&raw["raw_question"]){
                 return Err(Error::Unsupported);
             }
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
@@ -193,7 +202,7 @@ impl PublicAnswer {
         let phase=raw["phase"].as_str().ok_or(Error::Database)?;
         let host=role=="host";
         let source=&raw["raw_question"];
-        let correct=if source.is_null(){None}else{Some(choice_indices(source).ok_or(Error::Unsupported)?)};
+        if !source.is_null() && !supported_question(source) {return Err(Error::Unsupported);}
         // Explicit allowlist: participants and projector never receive the
         // solution object, only the separately assembled revealed display.
         let prompt=source["prompt"].as_str().or_else(||source["text"].as_str()).unwrap_or("");
@@ -203,18 +212,24 @@ impl PublicAnswer {
             shown
         }else{
             json!({"kind":source["kind"],"text":source["text"],"prompt":prompt,
-                "options":source["options"],"duration":raw["duration"]})
+                "options":if source["kind"]=="text" { json!([]) } else {source["options"].clone()},
+                "duration":raw["duration"]})
         };
         let answer=if phase=="result" {
-            let (storage,len)=correct.ok_or(Error::Unsupported)?;
-            let indices=&storage[..len];
-            let label=indices.iter().map(|&i|{
-                if source["kind"]=="multi" {
-                    source["solution"]["option_labels"][i].as_str().or_else(||source["options"][i].as_str())
-                } else {source["options"][i].as_str()}
-            }).collect::<Option<Vec<_>>>().ok_or(Error::Unsupported)?.join(" · ");
-            json!({"indices":indices,"text":label,"explanation":source["explanation"].as_str().unwrap_or(""),
-                "image_url":null,"sources":[],"hotspot":null})
+            let explanation=source["explanation"].as_str().unwrap_or("");
+            if source["kind"]=="text" {
+                let canonical=source["solution"]["answer"].as_str().ok_or(Error::Unsupported)?;
+                json!({"indices":[],"text":canonical,"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
+            }else{
+                let (storage,len)=choice_indices(source).ok_or(Error::Unsupported)?;
+                let indices=&storage[..len];
+                let label=indices.iter().map(|&i|{
+                    if source["kind"]=="multi" {
+                        source["solution"]["option_labels"][i].as_str().or_else(||source["options"][i].as_str())
+                    } else {source["options"][i].as_str()}
+                }).collect::<Option<Vec<_>>>().ok_or(Error::Unsupported)?.join(" · ");
+                json!({"indices":indices,"text":label,"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
+            }
         } else { Value::Null };
         let mut response=json!({
             "code":raw["code"],"title":raw["title"],"phase":phase,"index":raw["index"],"total":raw["total"],
@@ -264,7 +279,7 @@ impl PublicAnswer {
         }
         let entry=match ctx["phase"].as_str() {
             Some("lobby")=>0,
-            Some("question"|"result") if plain_question(&ctx["question"])=>{
+            Some("question"|"result") if supported_question(&ctx["question"])=>{
                 let index=ctx["index"].as_i64().ok_or(Error::Database)?;
                 i32::try_from(index).map_err(|_|Error::Unsupported)?.checked_add(1)
                     .ok_or(Error::Unsupported)?.max(0)
@@ -358,7 +373,7 @@ impl PublicAnswer {
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
         let deck=ctx["questions"].as_array().ok_or(Error::Unsupported)?;
-        if deck.is_empty() || !deck.iter().all(plain_question) {return Err(Error::Unsupported);}
+        if deck.is_empty() || !deck.iter().all(supported_question) {return Err(Error::Unsupported);}
         let code:String=tx.query_one(&self.create_apply,&[&quiz,&who.sub,&title,&teams])?.get(0);
         tx.commit()?;
         Ok(json!(code))
@@ -372,7 +387,7 @@ impl PublicAnswer {
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
         let deck=ctx["questions"].as_array().ok_or(Error::Unsupported)?;
-        if deck.is_empty() || !deck.iter().all(plain_question) || ctx["issues"]!=json!([]) {
+        if deck.is_empty() || !deck.iter().all(supported_question) || ctx["issues"]!=json!([]) {
             return Err(Error::Unsupported);
         }
         let timeline=ctx["timeline"].as_array().ok_or(Error::Unsupported)?;
@@ -423,15 +438,15 @@ impl PublicAnswer {
         let current=ctx["phase"].as_str().ok_or(Error::Unsupported)?;
         let paused=ctx["paused"].as_bool().ok_or(Error::Database)?;
         let prepared=ctx["prepared_intro"]==true;
-        if current!="lobby" && !plain_question(&ctx["current"]) {return Err(Error::Unsupported);}
+        if current!="lobby" && !supported_question(&ctx["current"]) {return Err(Error::Unsupported);}
         let (action,expected)=match (current,requested,paused) {
-            ("lobby","start",false) if plain_question(&ctx["first"]) && ctx["participants"].as_u64().unwrap_or(0)>0 && ctx["lobby_ready"]==true =>
+            ("lobby","start",false) if supported_question(&ctx["first"]) && ctx["participants"].as_u64().unwrap_or(0)>0 && ctx["lobby_ready"]==true =>
                 if prepared {("intro_start","countdown")} else {("start","question")},
             ("countdown","next",false) if prepared=>("intro_next","question"),
             ("countdown","pause"|"resume",_) if prepared=>(requested,current),
             ("question","next"|"reveal",false)=>("reveal","result"),
             ("result","next",false) if prepared && ctx["round_boundary"]==true=>("next","intermission"),
-            ("result","next",false) if plain_question(&ctx["successor"])=>("next","question"),
+            ("result","next",false) if supported_question(&ctx["successor"])=>("next","question"),
             ("result","next",false) if prepared && ctx["successor"].is_null()=>("next","intermission"),
             ("result","next",false) if !prepared && ctx["successor"].is_null()=>("next","finished"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true && ctx["successor"].is_object()=>("next","countdown"),
