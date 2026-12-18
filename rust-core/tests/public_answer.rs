@@ -1397,8 +1397,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(occupied.0,200);
     assert_ne!(occupied.1["room_id"],original["room_id"]);
     assert_eq!(occupied.1["reused"],false);
+    let ordered_questions=json!([q2,q]);
     db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2::jsonb WHERE build_id=$1::text::uuid",
-      &[&build,&questions]).unwrap();
+      &[&build,&ordered_questions]).unwrap();
     let forced=http_post(address,Some(&builder_token),mode,&json!({"p_build":build,"p_title":null,"p_teams":1,"p_force_new":true}));
     assert_eq!(forced.0,200);
     assert_ne!(forced.1["room_id"],occupied.1["room_id"]);
@@ -1526,7 +1527,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         &[&build,&multiple,&cards]).unwrap();
     let prepared=http_post(address,Some(&builder_token),prep,&body);
     db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
-        &[&build,&questions,&compiled]).unwrap();
+        &[&build,&ordered_questions,&compiled]).unwrap();
     assert_eq!(prepared.0,200);
     let room=prepared.1["room_id"].as_str().unwrap();
     let code=prepared.1["code"].as_str().unwrap();
@@ -1547,12 +1548,16 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(advance("next")["phase"],"question");
         let question=http_post(address,Some(&stranger),read,&read_args).1;
         assert_eq!(question["index"],index);
-        let mut answer=fenced(json!({"index":if index==0 {0}else{1}}),question["question_generation"].as_str().unwrap());
+        let mut answer=fenced(json!({"index":if index==0 {1}else{0}}),question["question_generation"].as_str().unwrap());
         answer["expected_question_index"]=json!(index);
         assert_eq!(http_rpc(address,Some(&stranger),room,&answer).0,200);
         assert_eq!(advance("next")["phase"],"intermission");
         let stats=http_post(address,None,screen,&read_args).1;
-        assert_eq!(stats["round_results"]["teams"][0]["answers"],1);
+        let team=&stats["round_results"]["teams"][0];
+        assert_eq!(team["answers"],1);
+        assert_eq!(team["score"],10);
+        assert_eq!(team["total_score"],((index+1)*10) as i32);
+        if index==0 {assert_eq!(advance("next")["phase"],"countdown");}
     }
     assert_eq!(advance("next")["phase"],"finished");
     assert_eq!(public_state(db,room)["raw_receipts"],2);
