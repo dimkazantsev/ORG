@@ -1406,7 +1406,59 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     let phase:String=db.query_one("SELECT phase FROM public.org_next_rooms WHERE id=$1::text::uuid",&[&force_room]).unwrap().get(0);
     assert_eq!(phase,"lobby");
     db.execute("UPDATE public.qwiz_fixture_compiled_builds SET issues='[]' WHERE build_id=$1::text::uuid",&[&build]).unwrap();
-    println!("PUBLIC_ANSWER_HTTP_PREPARE owner_only=1 concurrent_reuse=1 refreshed_empty=1 occupied_not_reused=1 force_new=1 invalid_no_write=1 unsupported_start_denied=1");
+    println!("PUBLIC_ANSWER_HTTP_PREPARE owner_only=1 concurrent_reuse=1 refreshed_empty=1 occupied_not_reused=1 force_new=1 invalid_no_write=1 unconfirmed_start_denied=1");
+
+    let intro_code=forced.1["code"].as_str().unwrap();
+    let intro_code_args=json!({"p_code":intro_code});
+    let intro_join=json!({"p_code":intro_code,"p_name":"Intro player"});
+    assert_eq!(http_post(address,Some(&stranger),join,&intro_join).0,200);
+    assert_eq!(http_post(address,Some(&other),join,&intro_join).0,200);
+    let approve=json!({"p_room":force_room,"p_action":"confirm","p_input":{}});
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,&approve).1["confirmed"],true);
+    let ready=http_post(address,Some(&builder_token),read,&intro_code_args).1;
+    let start_intro=json!({"p_room":force_room,"p_action":"start","p_revision":ready["control_revision"]});
+    assert_eq!(http_post(address,Some(&builder_token),checked,&start_intro).1["phase"],"countdown");
+    assert_eq!(http_post(address,Some(&builder_token),checked,&start_intro).0,409);
+    let host_intro=http_post(address,Some(&builder_token),read,&intro_code_args).1;
+    let player_intro=http_post(address,Some(&stranger),read,&intro_code_args).1;
+    let screen_intro=http_post(address,None,screen,&intro_code_args).1;
+    for pane in [&host_intro,&player_intro,&screen_intro]{
+        assert_eq!(pane["phase"],"countdown");
+        assert_eq!(pane["activity"]["type"],"round_intro");
+        assert_eq!(pane["activity"]["title"],"Fixture");
+        assert!(pane["question"].is_null());
+        assert_eq!(pane["ends_at"],host_intro["ends_at"]);
+        assert_eq!(pane["duration"],5);
+    }
+    let early=fenced(json!({"index":0}),"55555555-5555-4555-8555-555555555555");
+    assert!(matches!(http_rpc(address,Some(&stranger),force_room,&early).0,403|409));
+    let pause=json!({"p_room":force_room,"p_action":"pause","p_revision":host_intro["control_revision"]});
+    assert_eq!(http_post(address,Some(&builder_token),checked,&pause).1["paused"],true);
+    let frozen=http_post(address,Some(&builder_token),read,&intro_code_args).1;
+    assert_eq!(frozen["phase"],"countdown");
+    assert_eq!(frozen["paused"],true);
+    let resume=json!({"p_room":force_room,"p_action":"resume","p_revision":frozen["control_revision"]});
+    assert_eq!(http_post(address,Some(&builder_token),checked,&resume).1["paused"],false);
+    db.execute("UPDATE public.org_next_rooms SET ends_at=clock_timestamp()-interval '1 second' WHERE id=$1::text::uuid",
+      &[&force_room]).unwrap();
+    let states=std::thread::scope(|scope|{
+        let p=scope.spawn(||http_post(address,Some(&stranger),read,&intro_code_args));
+        let s=scope.spawn(||http_post(address,None,screen,&intro_code_args));
+        [p.join().unwrap(),s.join().unwrap()]
+    });
+    let question=&states[0].1;
+    assert_eq!(question["phase"],"question");
+    assert_eq!(states[1].1["phase"],"question");
+    assert_eq!(question["ends_at"],states[1].1["ends_at"]);
+    assert!(question["question"].get("correct").is_none());
+    let generation=question["question_generation"].as_str().unwrap();
+    assert_eq!(http_rpc(address,Some(&stranger),force_room,&fenced(json!({"index":0}),generation)),(200,json!({"accepted":true})));
+    let count:i64=db.query_one("SELECT count(*) FROM public.org_next_answers WHERE room_id=$1::text::uuid",&[&force_room]).unwrap().get(0);
+    assert_eq!(count,1);
+    // End the synthetic partial run so the focused browser fixture can reopen a fresh prepared lobby.
+    db.execute("UPDATE public.org_next_rooms SET phase='finished',ends_at=NULL WHERE id=$1::text::uuid",&[&force_room]).unwrap();
+    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,200);
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_INTRO confirmed=1 shared_countdown=1 private_question=1 early_denied=1 pause_resume=1 concurrent_open=1 fresh_generation=1 first_answer_accepted=1");
 
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         let (browser_room,_)=public_seed_owned(db,&q,host,&[],"lobby");

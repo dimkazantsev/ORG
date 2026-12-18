@@ -25,6 +25,10 @@ const rankFrom=presenter.indexOf('function privateResultsNotice('), rankUntil=pr
 const finaleFrom=presenter.indexOf('function finalShow('), finaleUntil=presenter.indexOf('function projectionOption(',finaleFrom);
 assert.ok(rankFrom>=0&&rankUntil>rankFrom&&finaleFrom>=0&&finaleUntil>finaleFrom);
 const finaleCode=presenter.slice(rankFrom,rankUntil)+'\n'+presenter.slice(finaleFrom,finaleUntil);
+const phoneIntroFrom=app.indexOf('function roundIntroMarkup('),phoneIntroUntil=app.indexOf('function sharedGameStartMarkup(',phoneIntroFrom);
+const screenIntroFrom=presenter.indexOf('function roundIntroScene('),screenIntroUntil=presenter.indexOf('function finalShow(',screenIntroFrom);
+assert.ok(phoneIntroFrom>=0&&phoneIntroUntil>phoneIntroFrom&&screenIntroFrom>=0&&screenIntroUntil>screenIntroFrom);
+const phoneIntroCode=app.slice(phoneIntroFrom,phoneIntroUntil),screenIntroCode=presenter.slice(screenIntroFrom,screenIntroUntil);
 function section(a,b){const x=app.indexOf(a),y=app.indexOf(b,x);assert.ok(x>=0&&y>x);return app.slice(x,y);}
 const code=[section('function flagOptionHtml(','function gameRichResult('),
  section('function questionGeneration(','function dataState('),
@@ -559,6 +563,70 @@ try{
   ['qwiz_prepare_room',200],['qwiz_party_state_read',200]
  ]);
  console.log('PUBLIC_ANSWER_BROWSER_PREPARE original_launch_handler=1 reuse=1 force_new=1 reopened_same_room=1 prepare_posts=3');
+ const introScope={room:preparedState.room_id,code:preparedState.code};
+ async function introPane(role,token,viewport){
+  const c=await browser.newContext({serviceWorkers:'block',viewport});
+  await c.route('**/*',r=>{if(new URL(r.request().url()).origin===base)return r.continue();external.push(true);return r.abort();});
+  const page=await c.newPage();page.on('pageerror',()=>errors.push(true));
+  await page.goto(base+'/roles');
+  await page.evaluate(async({introScope,role,token,phoneIntroCode,screenIntroCode})=>{
+   const {nativeRpc}=await import('/native-rpc.mjs');
+   const client=nativeRpc({enabled:true,disposable:true,publicLobby:true,origin:location.origin,
+    role,room:introScope.room,code:introScope.code,
+    client:{rpc(){throw Error('legacy replay')},auth:{getSession:async()=>({data:{session:token?{access_token:token}:null}})}}});
+   const call=async(method,args)=>{
+    const r=await client.rpc(method,args);
+    if(r.error)throw Error(method+' '+r.error.code);
+    return r.data;
+   };
+   const $=id=>document.getElementById(id);
+   const seconds=iso=>Math.max(0,Math.ceil((Date.parse(iso)-Date.now())/1000));
+   const player=new Function('QwizStage','esc','remaining',phoneIntroCode+'\nreturn roundIntroMarkup;')(QwizStage,QwizStage.esc,seconds);
+   const screen=new Function('QwizStage','$','escapeText','seconds',screenIntroCode+'\nreturn roundIntroScene;')(QwizStage,$,QwizStage.esc,seconds);
+   window.introRead=async()=>{
+    const s=await call(role==='projector'?'qwiz_party_projection_read':'qwiz_party_state_read',{p_code:introScope.code});
+    if(s.phase==='countdown'&&role==='player')$('gameContent').innerHTML=player(s);
+    if(s.phase==='countdown'&&role==='projector')screen(s);
+    return s;
+   };
+   if(role==='host'){
+    window.introConfirm=()=>call('qwiz_lobby_action',{p_room:introScope.room,p_action:'confirm',p_input:{}});
+    window.introStart=async()=>{
+     const s=await window.introRead();
+     return call('qwiz_party_control_checked',{p_room:introScope.room,p_action:'start',p_revision:s.control_revision});
+    };
+   }
+   if(role==='player'){
+    const req=QwizTeams.joinRequest(introScope.code,'Browser intro','Fixture group');
+    await call(req.method,req.args);
+   }
+  },{introScope,role,token,phoneIntroCode,screenIntroCode});
+  return page;
+ }
+ const introHost=await introPane('host',fixture.prepared.host,{width:1366,height:840});
+ const phone=await introPane('player',fixture.player,{width:390,height:844});
+ const projector=await introPane('projector',null,{width:1440,height:900});
+ assert.equal((await introHost.evaluate(()=>window.introConfirm())).confirmed,true);
+ assert.equal((await introHost.evaluate(()=>window.introStart())).phase,'countdown');
+ const stageBegin=seen.length;
+ const initial=await Promise.all([introHost,phone,projector].map(p=>p.evaluate(()=>window.introRead())));
+ for(const pane of initial){
+  assert.equal(pane.phase,'countdown');
+  assert.equal(pane.question,null);
+  assert.equal(pane.ends_at,initial[0].ends_at);
+ }
+ assert.equal(await phone.locator('#playerCountdown').count(),1);
+ assert.equal(await projector.locator('#countdownNumber').count(),1);
+ await new Promise(resolve=>setTimeout(resolve,Math.max(0,Date.parse(initial[0].ends_at)-Date.now())+120));
+ const afterIntro=await Promise.all([introHost,phone,projector].map(p=>p.evaluate(()=>window.introRead())));
+ for(const pane of afterIntro){
+  assert.equal(pane.phase,'question');
+  assert.equal(pane.ends_at,afterIntro[0].ends_at);
+ }
+ assert.equal(afterIntro[1].question.correct,undefined);
+ assert.ok(afterIntro[1].question_generation);
+ assert.equal(seen.length-stageBegin,6);
+ console.log('PUBLIC_ANSWER_BROWSER_PREPARED_INTRO original_phone=1 original_projector=1 same_deadline=1 first_question=1 browser_reads=6');
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
  console.log('PUBLIC_ANSWER_BROWSER_LOBBY original_claim_handler=1 from_empty_room=1 pending_identity=1 claim_requests=1 original_qr=1 qr_requests=1 external_requests=0');
  console.log('PUBLIC_ANSWER_BROWSER_LIFECYCLE role_clients=4 original_join_requests=2 choice_handlers=3 original_host_controls=6 original_projector_finale=1 score=30 pause_resume=1 reconnect=1 replay=0 external_requests=0');

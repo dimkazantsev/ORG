@@ -1150,7 +1150,7 @@ REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_lane_revision(public.org_next_roo
 -- The copied qwiz_cinema_entry trigger already rotates the generation on every opening.
 CREATE FUNCTION public.qwiz_fixture_host_context(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $host_context$
-DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz;
+DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz; prepared boolean;
 BEGIN
  IF NOT public.qwiz_fixture_lock_answer_room(p_room) THEN
    RETURN jsonb_build_object('error','denied');
@@ -1161,8 +1161,9 @@ BEGIN
  SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room;
  IF r.owner_id IS DISTINCT FROM p_sub OR NOT EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub)
  THEN RETURN jsonb_build_object('error','denied'); END IF;
- IF r.phase NOT IN ('lobby','question','result') OR r.cinema_mode IS NOT NULL
-   OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
+ prepared:=EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id);
+ IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown')) OR r.cinema_mode IS NOT NULL
+   OR (NOT prepared AND EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id))
    OR EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id)
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  SELECT q.questions INTO questions FROM public.org_next_quizzes q WHERE q.id=r.quiz_id;
@@ -1170,7 +1171,7 @@ BEGIN
    'current',CASE WHEN r.question_index>=0 THEN questions->r.question_index END,
    'first',questions->0,'successor',questions->(r.question_index+1),
    'participants',(SELECT count(*) FROM public.org_next_players WHERE room_id=r.id AND team_id IS NOT NULL),
-   'lobby_ready',public.qwiz_fixture_lobby_ready(r.id,r.team_mode),
+   'lobby_ready',public.qwiz_fixture_lobby_ready(r.id,r.team_mode),'prepared_intro',prepared,
    'paused',public.qwiz_party_paused(r.id));
 END
 $host_context$;
@@ -1197,7 +1198,7 @@ DECLARE r public.org_next_rooms%rowtype; remaining bigint;
 BEGIN
  IF p_action IN ('reveal','next','finish') THEN RETURN public.qwiz_advance_room(p_room,p_action); END IF;
  SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room FOR UPDATE;
- IF r.phase NOT IN ('question','result') OR NOT FOUND THEN RAISE EXCEPTION 'Unsupported fixture transition'; END IF;
+ IF r.phase NOT IN ('countdown','question','result') OR NOT FOUND THEN RAISE EXCEPTION 'Unsupported fixture transition'; END IF;
  IF p_action='pause' THEN
    INSERT INTO public.qwiz_room_pauses(room_id,remaining_ms)
      VALUES(p_room,CASE WHEN r.ends_at IS NULL THEN -1
@@ -1226,7 +1227,7 @@ CREATE FUNCTION public.qwiz_fixture_role_lane(p_code text,p_projector bool,p_sub
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $lane$
 DECLARE r public.org_next_rooms%rowtype; q jsonb; candidate jsonb; me jsonb; host bool:=false;
  role_name text:='projector'; teams jsonb; size int; at timestamptz:=clock_timestamp(); choice_index int;
- frozen bigint; deck jsonb; participants bigint; stats jsonb:='[]';
+ frozen bigint; deck jsonb; participants bigint; stats jsonb:='[]'; intro jsonb;
 BEGIN
  IF NOT p_projector AND (p_exp IS NULL OR at>=to_timestamp(p_exp::double precision)
     OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)) THEN
@@ -1276,6 +1277,10 @@ BEGIN
       ORDER BY v.position),'[]')
    INTO stats FROM jsonb_array_elements(deck) WITH ORDINALITY v(question,position)
    LEFT JOIN recorded a ON a.question_index=v.position-1 WHERE v.position<=r.question_index+1;
+ ELSIF r.phase='countdown' THEN
+   SELECT b.timeline->0 INTO intro FROM public.qwiz_room_builds b
+     JOIN public.qwiz_fixture_prepared_rooms z ON z.room_id=b.room_id WHERE b.room_id=r.id AND r.question_index=0;
+   IF intro IS NULL THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  ELSIF r.phase<>'lobby' THEN RETURN jsonb_build_object('error','unsupported');
  END IF;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'position',position,
@@ -1286,7 +1291,9 @@ BEGIN
    'phase',r.phase,'index',r.question_index,'total',size,'raw_question',q,'generation',r.qwiz_question_generation,
    'revision',CASE WHEN host THEN public.qwiz_fixture_lane_revision(r) ELSE NULL END,
    'server_now',at,'ends_at',CASE WHEN frozen>=0 THEN at+make_interval(secs=>frozen/1000.0) ELSE r.ends_at END,
-   'paused',frozen IS NOT NULL,'duration',CASE WHEN r.phase='result'
+   'intro_due',intro IS NOT NULL AND frozen IS NULL AND r.ends_at<=at,
+   'intro_question_duration',CASE WHEN intro IS NOT NULL THEN deck->0->'duration' END,
+   'paused',frozen IS NOT NULL,'duration',CASE WHEN intro IS NOT NULL THEN 5 WHEN r.phase='result'
       THEN greatest(5,least(30,coalesce((q->>'answer_duration')::int,10)))
       ELSE coalesce((q->>'duration')::int,30) END,'teams',teams,'me',me,
    'eligible',CASE WHEN me IS NULL THEN host
@@ -1299,7 +1306,12 @@ BEGIN
      SELECT coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.name,'group',p.group_name,'team_id',p.team_id)
        ORDER BY p.joined_at,p.id),'[]'::jsonb) FROM public.org_next_players p WHERE p.room_id=r.id) END,
    'team_lobby',public.qwiz_fixture_lobby_state(r.id,(me->>'id')::uuid,host),
-   'activity',CASE WHEN r.phase='finished' THEN jsonb_build_object('type','finale','title','Финал игры') END);
+   'activity',CASE WHEN intro IS NOT NULL THEN
+     jsonb_build_object('type','round_intro','title',coalesce(intro->>'title','Раунд'),
+       'icon',CASE WHEN p_projector THEN coalesce(intro->>'icon','round') ELSE intro->>'icon' END)
+     || CASE WHEN p_projector THEN jsonb_build_object('settings',intro->'settings')
+       ELSE jsonb_build_object('topic_name',nullif(deck->0->>'topic','')) END
+     WHEN r.phase='finished' THEN jsonb_build_object('type','finale','title','Финал игры') END);
 END
 $lane$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_role_lane(text,bool,uuid,uuid,bigint) FROM PUBLIC,anon,authenticated;
@@ -1494,7 +1506,9 @@ BEGIN
    OR (config.election_enabled AND p_action NOT IN ('confirm','elect','restart_election'))
    OR (NOT config.election_enabled AND p_action IN ('elect','restart_election'))
    OR r.team_mode NOT IN ('captain','random')
-   OR EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
+   OR (EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id)
+      AND NOT (r.phase='lobby' AND p_action='confirm' AND EXISTS(
+         SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id)))
    OR NOT public.qwiz_fixture_lobby_phase_allowed(r.id,r.phase,p_action)
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  is_host:=r.owner_id=p_sub AND EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub);
@@ -1667,6 +1681,39 @@ CREATE TABLE public.qwiz_fixture_compiled_builds (
 CREATE TABLE public.qwiz_fixture_prepared_rooms (
  room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id)
 );
+CREATE FUNCTION public.qwiz_fixture_intro_start(p_room uuid)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $intro_start$
+BEGIN
+ UPDATE public.org_next_rooms r
+ SET phase='countdown',question_index=0,ends_at=clock_timestamp()+interval '5 seconds'
+ WHERE r.id=p_room AND r.phase='lobby'
+   AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id)
+   AND public.qwiz_fixture_lobby_ready(r.id,r.team_mode)
+   AND EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=r.id AND p.team_id IS NOT NULL);
+ IF NOT FOUND THEN RAISE EXCEPTION 'Fixture intro not ready'; END IF;
+ RETURN 'countdown';
+END
+$intro_start$;
+CREATE FUNCTION public.qwiz_fixture_intro_open(p_room uuid,p_seconds integer,p_skip boolean)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $intro_open$
+BEGIN
+ IF p_seconds NOT BETWEEN 10 AND 120 THEN RAISE EXCEPTION 'Invalid fixture question duration'; END IF;
+ -- Lock even when paused/disqualified so that a concurrent pause and an
+ -- expired observer cannot decide from different versions of the same room.
+ PERFORM r.id FROM public.org_next_rooms r WHERE r.id=p_room FOR UPDATE;
+ UPDATE public.org_next_rooms r SET phase='question',ends_at=clock_timestamp()+make_interval(secs=>p_seconds)
+ WHERE r.id=p_room AND r.phase='countdown' AND r.question_index=0 AND r.ends_at IS NOT NULL
+   AND (p_skip OR r.ends_at<=clock_timestamp())
+   AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id)
+   AND NOT public.qwiz_party_paused(r.id);
+ RETURN FOUND;
+END
+$intro_open$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_intro_start(uuid),public.qwiz_fixture_intro_open(uuid,integer,boolean)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_intro_start(uuid),public.qwiz_fixture_intro_open(uuid,integer,boolean)
+ TO qwiz_fixture_answer_runtime;
+
 CREATE TABLE public.qwiz_fixture_archived_rooms (
  room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id)
 );

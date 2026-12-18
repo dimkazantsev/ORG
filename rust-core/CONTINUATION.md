@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared round intro and shared countdown
+
+Resumed a6d88e38d03f49a3f600f97f016940e35d6a5dfd; original workspace prepare/reuse/force-new passed release public-answer 155335908066. Authorized host confirmation and Start now produce the five-second introductory phase for the bounded single-round prepared snapshot. Phone and projector use the original intro markup. During the countdown no question or answer key is exposed and submissions are rejected. The existing deadline state read may progress the room once under its row lock; no additional browser timer/request. Checked pause/resume and explicit host Next remain allowed with a fresh control revision; the existing opening trigger creates a question generation.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_INTRO and PUBLIC_ANSWER_BROWSER_PREPARED_INTRO on the exact new head. The browser has separate focused role panes, not the full pages. Next: port prepared next-round/round-stats and final transitions, then test intact pages and deployed Realtime. Production compiler, unsupported cards, sustained load, hosting and rollback still gate cutover.
+
+---
+
 # Public-schema checkpoint: prepared ordinary build reuse and force-new
 
 Resumed d7cfecf841a1d5684f0d82911f60e96052d71a03; ordinary room creation and election start passed release public-answer 155331300133. The isolated Rust listener now serves the existing qwiz_prepare_room and qwiz_prepare_room_mode requests for a validated precompiled plain-choice snapshot. It uses the owner lock and locked lobbies to reuse/refresh only an empty room with the same build and team count, create a new room for an occupied lobby or an explicit restart, and refuse unsupported content without mutating rooms. The original workspace launch handler is exercised for both actions on real Chromium. No deployed assets, production data or routing changes.

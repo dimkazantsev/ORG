@@ -54,6 +54,8 @@ pub struct PublicAnswer {
     create_apply:Statement,
     prepare_context:Statement,
     prepare_apply:Statement,
+    intro_start:Statement,
+    intro_open:Statement,
     grader: Grader,
     sessions_required: bool,
 }
@@ -74,6 +76,13 @@ SELECT coalesce(array_agg(CASE WHEN $2::bool THEN lower(btrim(item))
  ELSE public.qwiz_normalize_answer(item) END ORDER BY pos),'{}')
 FROM unnest($1::text[]) WITH ORDINALITY AS s(item,pos)
 "#;
+
+fn bounded_seconds(duration:&Value)->Result<i32,Error> {
+    let n=if duration.is_null(){30}else{
+        duration.as_i64().or_else(||duration.as_str().and_then(|v|v.parse().ok())).ok_or(Error::Unsupported)?
+    };
+    Ok(n.clamp(10,120) as i32)
+}
 
 fn plain_question(q:&Value)->bool {
     q["kind"]=="single"
@@ -115,6 +124,8 @@ impl PublicAnswer {
             create_apply:db.prepare("SELECT public.qwiz_fixture_create_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer)")?,
             prepare_context:db.prepare("SELECT public.qwiz_fixture_prepare_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             prepare_apply:db.prepare("SELECT public.qwiz_fixture_prepare_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer,$5::boolean)")?,
+            intro_start:db.prepare("SELECT public.qwiz_fixture_intro_start($1::text::uuid)")?,
+            intro_open:db.prepare("SELECT public.qwiz_fixture_intro_open($1::text::uuid,$2::integer,$3::boolean)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -126,7 +137,15 @@ impl PublicAnswer {
         let session=who.map(|w|w.session_id.as_str());
         let expiry=who.map(|w|i64::try_from(w.exp).map_err(|_|Error::Session)).transpose()?;
         if !projector && subject.is_none() { return Err(Error::Session); }
-        let raw: Value=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+        let mut raw: Value=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+        // Existing clients already reread at the intro deadline. All roles see
+        // the same guarded transition without adding a browser request or timer.
+        if raw["intro_due"]==true {
+            let room=raw["room_id"].as_str().ok_or(Error::Database)?;
+            let seconds=bounded_seconds(&raw["intro_question_duration"])?;
+            db.query_one(&self.intro_open,&[&room,&seconds,&false])?;
+            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+        }
         if let Some(error)=raw["error"].as_str() {
             return Err(match error {
                 "session"=>Error::Session,
@@ -326,22 +345,30 @@ impl PublicAnswer {
         if ctx["revision"].as_str()!=Some(revision) {return Err(Error::StaleControl);}
         let current=ctx["phase"].as_str().ok_or(Error::Unsupported)?;
         let paused=ctx["paused"].as_bool().ok_or(Error::Database)?;
+        let prepared=ctx["prepared_intro"]==true;
         if current!="lobby" && !plain_question(&ctx["current"]) {return Err(Error::Unsupported);}
         let (action,expected)=match (current,requested,paused) {
-            ("lobby","start",false) if plain_question(&ctx["first"]) && ctx["participants"].as_u64().unwrap_or(0)>0 && ctx["lobby_ready"]==true =>("start","question"),
+            ("lobby","start",false) if plain_question(&ctx["first"]) && ctx["participants"].as_u64().unwrap_or(0)>0 && ctx["lobby_ready"]==true =>
+                if prepared {("intro_start","countdown")} else {("start","question")},
+            ("countdown","next",false) if prepared=>("intro_next","question"),
+            ("countdown","pause"|"resume",_) if prepared=>(requested,current),
             ("question","next"|"reveal",false)=>("reveal","result"),
-            ("result","next",false) if plain_question(&ctx["successor"])=>("next","question"),
-            ("result","next",false) if ctx["successor"].is_null()=>("next","finished"),
-            ("question"|"result","finish",false)=>("finish","finished"),
+            ("result","next",false) if !prepared && plain_question(&ctx["successor"])=>("next","question"),
+            ("result","next",false) if !prepared && ctx["successor"].is_null()=>("next","finished"),
+            ("question"|"result","finish",false) if !prepared=>("finish","finished"),
             ("question"|"result","pause"|"resume",_)=>(requested,current),
             _=>return Err(Error::Unsupported),
         };
         let phase:String=if action=="start" {
-            let duration=&ctx["first"]["duration"];
-            let seconds = if duration.is_null() {30} else {
-                duration.as_i64().or_else(||duration.as_str().and_then(|v|v.parse().ok())).ok_or(Error::Unsupported)?
-            }.clamp(10,120) as i32;
+            let seconds=bounded_seconds(&ctx["first"]["duration"])?;
             tx.query_one(&self.host_start,&[&room,&seconds])?.get(0)
+        } else if action=="intro_start" {
+            tx.query_one(&self.intro_start,&[&room])?.get(0)
+        } else if action=="intro_next" {
+            let seconds=bounded_seconds(&ctx["current"]["duration"])?;
+            let opened:bool=tx.query_one(&self.intro_open,&[&room,&seconds,&true])?.get(0);
+            if !opened {return Err(Error::StaleControl);}
+            "question".to_owned()
         } else {
             tx.query_one(&self.host_advance,&[&room,&action])?.get(0)
         };
