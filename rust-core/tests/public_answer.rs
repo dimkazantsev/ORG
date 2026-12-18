@@ -1959,6 +1959,65 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       &[&build,&ordered_questions]).unwrap();
     println!("PUBLIC_ANSWER_HTTP_PREPARED_POLL invalid_options_denied=1 no_key=1 invalid_index_no_receipt=1 duplicate_denied=1 votes=2 score=0");
 
+    let estimate_card=json!({"kind":"estimate","prompt":"Оцените температуру","options":[],
+      "solution":{"answer":"-12.50","tolerance":0.25}});
+    let broken_estimate=json!([{"kind":"estimate","solution":{"answer":"-12.50","tolerance":"не число"}}]);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&broken_estimate]).unwrap();
+    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,409);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([estimate_card])]).unwrap();
+    let n=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(n.0,200);
+    let room_estimate=n.1["room_id"].as_str().unwrap();
+    let code_estimate=json!({"p_code":n.1["code"]});
+    let join_estimate=json!({"p_code":n.1["code"],"p_name":"Estimate participant"});
+    for token in [&stranger,&other,&linked]{
+        assert_eq!(http_post(address,Some(token),join,&join_estimate).0,200);
+    }
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+      &json!({"p_room":room_estimate,"p_action":"confirm","p_input":{}})).0,200);
+    let control_estimate=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&code_estimate).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":room_estimate,"p_action":action,
+          "p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(control_estimate("start")["phase"],"countdown");
+    assert_eq!(control_estimate("next")["phase"],"question");
+    let player_est=http_post(address,Some(&stranger),read,&code_estimate).1;
+    let projector_est=http_post(address,None,screen,&code_estimate).1;
+    for audience in [&player_est,&projector_est]{
+        assert_eq!(audience["question"]["kind"],"estimate");
+        assert!(audience["question"].get("solution").is_none());
+        assert!(audience["answer"].is_null());
+    }
+    let gen_est=player_est["question_generation"].as_str().unwrap();
+    let invalid=fenced(json!({"text":"-12,2,5"}),gen_est);
+    assert_eq!(http_rpc(address,Some(&stranger),room_estimate,&invalid).0,400);
+    let outside=fenced(json!({"text":"-12.7500000000000000001"}),gen_est);
+    let upper=fenced(json!({"text":"-12,25"}),gen_est);
+    let lower=fenced(json!({"text":"-12.75"}),gen_est);
+    assert_eq!(http_rpc(address,Some(&stranger),room_estimate,&outside).0,200);
+    assert_eq!(http_rpc(address,Some(&other),room_estimate,&upper).0,200);
+    assert_eq!(http_rpc(address,Some(&linked),room_estimate,&lower).0,200);
+    let reveal_est=http_post(address,None,screen,&code_estimate).1;
+    assert_eq!(reveal_est["phase"],"result");
+    assert_eq!(reveal_est["answer"]["text"],"-12.50");
+    assert!(reveal_est["question"].get("solution").is_none());
+    assert!(reveal_est["answer"].get("tolerance").is_none());
+    assert_eq!(control_estimate("next")["phase"],"intermission");
+    assert_eq!(control_estimate("next")["phase"],"finished");
+    let saved_estimate=public_state(db,room_estimate);
+    assert_eq!(saved_estimate["score"],20);
+    assert_eq!(saved_estimate["raw_receipts"],3);
+    let estimates=saved_estimate["receipts"].as_array().unwrap();
+    for (payload,points) in [(&outside,0),(&upper,10),(&lower,10)] {
+        assert!(estimates.iter().any(|r|r[2]==points && r[3]["text"]==payload["text"]));
+    }
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_ESTIMATE invalid_key_denied=1 no_early_key=1 malformed_no_receipt=1 negative_edges_inclusive=1 exact_outside_zero=1 canonical_revealed=1 durable_score=20");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -2004,7 +2063,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(state["phase"],"finished");
         assert_eq!(state["phase_events"],7);
 
-        // Original full pages: retain the seven prior modes, then add an unscored poll.
+        // Original full pages: retain the eight prior modes, then add an estimate.
         let mut second_browser=multiple_choice.clone();
         second_browser["round_index"]=json!(1);
         let mut third_browser=text_card.clone();
@@ -2019,7 +2078,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         seventh_browser["round_index"]=json!(6);
         let mut eighth_browser=poll_card.clone();
         eighth_browser["round_index"]=json!(7);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser]);
+        let mut ninth_browser=estimate_card.clone();
+        ninth_browser["round_index"]=json!(8);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2027,6 +2088,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":5,"settings":{},"title":"Match"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":6,"settings":{},"title":"True or false"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":7,"settings":{},"title":"Poll"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":8,"settings":{},"title":"Estimate"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2051,8 +2113,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],8);
-        assert_eq!(full_state["score"],70);
+        assert_eq!(full_state["raw_receipts"],9);
+        assert_eq!(full_state["score"],80);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared estimate card
+
+Resumed e0aab7d64889167da870869ca98cc51068b8f570; public-answer 155444264895 verified the unscored poll. The editor’s distinct `estimate` type now reuses the established exact numeric grader and the same public redaction as `number`. Acceptance covers a signed author-provided decimal string with numeric tolerance, both inclusive boundaries, an exact long decimal outside the lower boundary, invalid input without a receipt, and reveal without tolerance or solution leakage. The original signed comma entry submits one existing RPC; no frontend asset or request flow changed.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_ESTIMATE, PUBLIC_ANSWER_BROWSER_ESTIMATE, nine-round full-page acceptance and retained load/replay markers at exact head. Next existing unsupported ordinary format: date (`date`), preserving textual dates, legacy normalization and authored alternate answers. Production site unchanged.
+
+---
+
 # Public-schema checkpoint: prepared unscored poll
 
 Resumed 482670b68bc7f5643ade76049c8ed8bd0b355f4c; public-answer 155420541866 verified true/false. The existing `poll` card now uses the established indexed vote path without a correct key. The public view preserves the authored labels; reveal follows the legacy text and empty indices. A rejected or repeated vote cannot increase the vote count, and accepted votes are recorded individually with zero points. The existing eight-round browser scenario includes the original poll buttons and one answer POST; the poll contributes zero to the final score. No frontend assets or request flow changed.
