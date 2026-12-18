@@ -97,7 +97,7 @@ const sdk=String.raw`
  })};
 })();`;
 
-let browser;
+let browser,rolePages;
 try{
  browser=await chromium.launch({headless:true,timeout:15000});
  const href={player:'index.html',host:'workspace.html',projector:'presenter.html'};
@@ -130,6 +130,7 @@ try{
   open('player',fixture.player,fixture.player_user,{width:390,height:844}),
   open('projector',null,null,{width:1440,height:900})
  ]);
+ rolePages={host,phone,screen};
  const visible=(page,selector)=>page.locator(selector).first().waitFor({state:'visible',timeout:12000});
  const wait=async (check,message)=>{
   for(let n=0;n<100;n++){if(await check())return;await new Promise(r=>setTimeout(r,100));}
@@ -184,6 +185,13 @@ try{
  assert.deepEqual(bad,[]);
  assert.deepEqual(unexpected,[]);
  console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=2 distinct_generations=1 score_each=10 final_score=20 answers=2 host_next=4 external_requests=0');
+}catch(error){
+ const ui={};
+ for(const [role,page] of Object.entries(rolePages||{})){
+  ui[role]=await page.evaluate(()=>Object.fromEntries(['connText','liveMessage','launchMessage','livePhase','gameNotice','joinNotice','projectionStatus','activeRoomCode'].map(id=>[id,document.getElementById(id)?.textContent?.trim().slice(0,200)]))).catch(()=>null);
+ }
+ console.error(JSON.stringify({ui,errors,unexpected,external,bad,stubs:stubs.slice(-20),recent:seen.slice(-24).map(x=>[x.method,x.status,x.phase])}));
+ throw error;
 }finally{
  await browser?.close();
  server.closeAllConnections();

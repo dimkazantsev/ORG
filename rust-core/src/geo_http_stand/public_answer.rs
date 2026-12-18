@@ -186,7 +186,7 @@ impl PublicAnswer {
             "server_now":raw["server_now"],"ends_at":raw["ends_at"],"duration":raw["duration"],
             "answers_count":raw["answers_count"],"question":question,
             "answer":answer,"teams":raw["teams"],"paused":raw["paused"],"activity":raw["activity"],
-            "question_stats":raw["question_stats"]
+            "question_stats":raw["question_stats"],"_transition":{"action":"none"}
         });
         if !raw["team_lobby"].is_null() {response["team_lobby"]=raw["team_lobby"].clone();}
         if !raw["round_results"].is_null() {response["round_results"]=raw["round_results"].clone();}
