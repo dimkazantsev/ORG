@@ -5326,3 +5326,6 @@ async fn active_answer_kinds_use_original_browser_controls_and_rust_authority() 
     }).await;
     stop.send(()).unwrap();server.await.unwrap().unwrap();result.unwrap();
 }
+
+#[path = "ordinary_answer_load/mod.rs"]
+mod ordinary_answer_load;

@@ -1,3 +1,13 @@
+# Current checkpoint / ordinary answer release gate
+
+Resumed PR #276 at 9838ff7483a17fcfb285132a816b3f4d982d4a61. All 16 workflows completed successfully, push 50152356493; disposable-http job 154653107385 confirmed 46 HTTP/PG tests + 1 ordinary clock test; nativeActiveAnswerBrowser passed 30 prepared cases, 21 kinds, no legacy replay. Contract job 154653106920 confirmed 39 Node tests and 9 Chromium tests. The user explicitly prioritizes closing qwiz_submit_answer rather than adding other partial methods.
+
+This slice adds a dedicated paired disposable HTTP/PG acceptance test for a 100-client burst (80 primary students including one late entrant and an invalid last answer, 18 linked devices, teacher and projector), with the same four PG workers and 80 versus 100 bounded queue slots. Raise the default stand queue capacity to 100, not the number of workers; the explicit smaller queue remains available for comparisons. Assert no premature reveal, exact per-player receipts and score, no key in the reads, late entrant rejection, duplicate isolation, and full rollback of a forced PostgreSQL score overflow at the final answer. Then retry explicitly on the test client after restoring the synthetic score; require exactly one reveal. Print accepted and rejected counts, p50/p95/max latency and observed backpressure. No production HTTP or SQL behavior switched. No frontend assets, CSS, or layout changes. No new RPC method classification. Predecessor coverage is 22 native_stand, 7 partial_native_stand, 25 uncovered of 54.
+
+Next exact action: inspect CI on the new head, especially ordinary_answer_load::ordinary_answer_hundred_clients_and_atomic_rollback, ORDINARY_ANSWER_BURST and ORDINARY_ANSWER_ATOMIC_GATE markers. Repair concrete failures; do not claim 100-client acceptance or speedup if unverified. Production cutover of qwiz_submit_answer remains a separate gate: real production schema/identity/room authority, authorized staging, mixed-role sustained load, full-page/client and physical device checks, rollback and verified release. Do not expand other methods until this gate is resolved. Synthetic stand is not production deployment.
+
+---
+
 # Current checkpoint: verified arcade hints, geography exclusion bridge and room event journal
 
 Resumed actual PR #276 head 8ab707ec16fe654083cf88dad0ca9889bfcaa5a3. Checked accessible Dot history: no independently verified newer SHA; GitHub is authoritative.

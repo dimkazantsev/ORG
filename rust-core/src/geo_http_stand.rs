@@ -189,6 +189,9 @@ fn failure(problem: Problem) -> Response {
     )
 }
 
+// One queued request per target client; the four workers remain bounded.
+const MAX_QUEUE_SLOTS: usize = 100;
+
 fn start_workers(
     mut cfg: Config,
     workers: usize,
@@ -196,7 +199,7 @@ fn start_workers(
     started_reads:Option<Arc<AtomicU64>>,
 ) -> Result<mpsc::SyncSender<Job>, StartError> {
     if !(1..=8).contains(&workers)
-        || !(1..=80).contains(&queue_slots)
+        || !(1..=MAX_QUEUE_SLOTS).contains(&queue_slots)
         || cfg.get_dbname() != Some("qwiz_geo_stand")
         || !matches!(cfg.get_hosts(),[postgres::config::Host::Tcp(s)] if s=="127.0.0.1")
     {
@@ -577,11 +580,11 @@ pub async fn bind(
     port: u16,
     workers: usize,
 ) -> Result<Bound, StartError> {
-    bind_with_queue(verifier, cfg, port, workers, 80).await
+    bind_with_queue(verifier, cfg, port, workers, MAX_QUEUE_SLOTS).await
 }
 
 /// Stand-only comparison knob. Connection count is independent of the
-/// bounded admission queue; an 80-player burst does not create 80 DB sessions.
+/// bounded admission queue; a 100-client burst does not create 100 DB sessions.
 pub async fn bind_with_queue(
     verifier: Arc<KeyCache>,
     cfg: Config,
