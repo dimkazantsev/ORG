@@ -436,7 +436,7 @@ use qwiz_core::geo_http_stand::public_answer_http::{AnswerProfile, AnswerSample}
 
 type TestServer = (std::net::SocketAddr, tokio::sync::oneshot::Sender<()>, std::thread::JoinHandle<()>, AnswerProfile);
 
-fn start_answer_http(cfg: postgres::Config, key_cache: std::sync::Arc<qwiz_core::geo_http_stand::KeyCache>, oracle: bool) -> TestServer {
+fn start_answer_http(cfg: postgres::Config, key_cache: std::sync::Arc<qwiz_core::geo_http_stand::KeyCache>, oracle: bool, workers: usize) -> TestServer {
     use qwiz_core::geo_http_stand::public_answer_http;
     use std::{sync::mpsc, thread, time::Duration};
     let profile=AnswerProfile::default();
@@ -445,7 +445,7 @@ fn start_answer_http(cfg: postgres::Config, key_cache: std::sync::Arc<qwiz_core:
     let (stop, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let service = thread::spawn(move || {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let bound=public_answer_http::bind_profiled(key_cache,cfg,0,4,oracle,samples).await.unwrap();
+            let bound=public_answer_http::bind_profiled(key_cache,cfg,0,workers,oracle,samples).await.unwrap();
             address_tx.send(bound.address().unwrap()).unwrap();
             bound.serve(async { let _ = stop_rx.await; }).await.unwrap();
         });
@@ -477,7 +477,7 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     drop(restricted);
     let snapshot = json!({"issuer":ISS,"fetched_at":now(),"jwks":serde_json::from_str::<Value>(&keys(k)).unwrap()});
     let key_cache = Arc::new(KeyCache::new(ISS, &snapshot.to_string(), Duration::from_secs(120)).unwrap());
-    let (address,stop,service,rust_profile) = start_answer_http(cfg, key_cache.clone(), false);
+    let (address,stop,service,rust_profile) = start_answer_http(cfg.clone(), key_cache.clone(), false,4);
     let q = json!({"kind":"single","options":["A","B"],"correct":1});
     let last = users[0].as_str();
     let outsider = users[1].as_str();
@@ -590,11 +590,12 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     let mut oracle_cfg = config();
     oracle_cfg.user("qwiz_fixture_answer_oracle").password("rust-oracle-fixture-only");
     rust_profile.drain();
-    let (oracle_addr, oracle_stop, oracle_thread,sql_profile) = start_answer_http(oracle_cfg,key_cache,true);
+    let (oracle_addr, oracle_stop, oracle_thread,sql_profile) = start_answer_http(oracle_cfg,key_cache.clone(),true,4);
+    let (rust_two_addr,rust_two_stop,rust_two_thread,rust_two_profile)=start_answer_http(cfg,key_cache,false,2);
     let mut paired = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..3 {
         let (r,_) = public_seed(db,&q,&roster);
-        db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$2::jsonb,$2::jsonb,$2::jsonb)
+        db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$2::jsonb,$2::jsonb,$2::jsonb,$2::jsonb,$2::jsonb)
             WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)", &[&r,&q]).unwrap();
         for i in 0..20 {
             db.execute("INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id)
@@ -610,12 +611,16 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     // not claim presenter or projector read coverage.
     insert(db,observer_sid,observer);
     let non_players = [token(renewed_sid,SUB,None),token(observer_sid,observer,None)];
-    let engines = [address,oracle_addr];
-    let mut timings = [Vec::new(),Vec::new()];
+    let engines = [address,rust_two_addr,oracle_addr];
+    let labels=["rust4","rust2","sql4"];
+    let mut timings = [Vec::new(),Vec::new(),Vec::new()];
     let mut previous = Vec::new();
-    for question in 0i32..4 {
-        let order = if question%2==0 {[0,1]} else {[1,0]};
-        let mut next = vec![Value::Null,Value::Null];
+    // Every engine appears equally often in each ordinal position so runner
+    // warm-up or first-request scheduling is not credited to one pool.
+    let orders=[[0,1,2],[1,2,0],[2,0,1],[0,2,1],[2,1,0],[1,0,2]];
+    for (offset,order) in orders.into_iter().enumerate() {
+        let question=offset as i32;
+        let mut next = vec![Value::Null;3];
         for engine in order {
             let r = &paired[engine];
             let generation: String = db.query_one("UPDATE public.org_next_rooms SET phase='question',question_index=$2,
@@ -630,22 +635,30 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
                 assert_eq!(http_rpc(engines[engine],Some(&tokens[0]),r,&previous[engine]),(409,json!({"error":"stale_question"})));
             }
             let (times,_,_) = http_answer_burst(engines[engine],r,&answer,&tokens);
-            println!("PUBLIC_ANSWER_HTTP_PAIR_WAVE question={question} engine={engine} p95_us={}",times[94]);
+            println!("PUBLIC_ANSWER_HTTP_POOL_WAVE question={question} engine={} p95_us={}",labels[engine],times[94]);
             timings[engine].extend(times);
             next[engine] = answer;
         }
         previous = next;
         let rust = public_state(db,&paired[0]);
-        let sql = public_state(db,&paired[1]);
-        assert_eq!(rust,sql,"question {question}");
+        let rust_two = public_state(db,&paired[1]);
+        let sql = public_state(db,&paired[2]);
+        assert_eq!(rust,rust_two,"pool parity at question {question}");
+        assert_eq!(rust,sql,"SQL parity at question {question}");
         assert_eq!(rust["raw_receipts"],(question+1)*80);
         assert_eq!(rust["score"],(question+1)*800);
     }
-    for samples in &mut timings { samples.sort_unstable(); }
-    println!("PUBLIC_ANSWER_HTTP_PAIRED waves=4 per_engine=400 rust_p50_us={} rust_p95_us={} sql_p50_us={} sql_p95_us={} exact_states=4",
-        timings[0][199],timings[0][379],timings[1][199],timings[1][379]);
-    report_answer_profile("rust",&rust_profile.drain());
-    report_answer_profile("sql",&sql_profile.drain());
+    for (label,samples) in labels.into_iter().zip(&mut timings) {
+        samples.sort_unstable();
+        assert_eq!(samples.len(),600);
+        println!("PUBLIC_ANSWER_HTTP_POOL engine={label} requests=600 p50_us={} p95_us={} exact_states=6",
+            samples[299],samples[569]);
+    }
+    report_answer_profile("rust4",&rust_profile.drain(),480);
+    report_answer_profile("rust2",&rust_two_profile.drain(),480);
+    report_answer_profile("sql4",&sql_profile.drain(),480);
+    let _ = rust_two_stop.send(());
+    rust_two_thread.join().unwrap();
     let _ = oracle_stop.send(());
     oracle_thread.join().unwrap();
     let _ = stop.send(());
@@ -686,12 +699,12 @@ fn http_answer_burst(address: std::net::SocketAddr, room: &str, sent: &Value, to
     (elapsed,accepted,already)
 }
 
-fn report_answer_profile(engine: &str, samples: &[AnswerSample]) {
-    assert_eq!(samples.len(),320);
+fn report_answer_profile(engine: &str, samples: &[AnswerSample], expected: usize) {
+    assert_eq!(samples.len(),expected);
     let pct=|pick: fn(&AnswerSample)->u64| {
         let mut times=samples.iter().map(pick).collect::<Vec<_>>();
         times.sort_unstable();
-        (times[159],times[303])
+        (times[expected/2-1],times[(expected*95).div_ceil(100)-1])
     };
     println!("PUBLIC_ANSWER_HTTP_PROFILE engine={engine} accepted={} queue_us={:?} execution_us={:?} begin_us={:?} context_us={:?} lock_us={:?} grade_us={:?} persist_us={:?} commit_us={:?}",
         samples.len(),pct(|s|s.queue_us),pct(|s|s.execution_us),pct(|s|s.begin_us),pct(|s|s.context_us),

@@ -1,3 +1,11 @@
+# Public answer checkpoint: fewer database workers under single-room contention
+
+Profiling commit 3f5d359412736e31103cbdfe2c225667c2317b23 passed public-answer job 155226314222. Identical state after each of four paired questions, per-engine HTTP p95 Rust 172804 us and SQL 149495 us. Among 320 accepted Rust requests, stage p95: app queue 115309 us, worker execution 9604 us, actual PostgreSQL room-lock wait 6418 us (inside context 7357 us), grading 29 us, persistence 1422 us. Stage percentiles are not additive. This isolates queue and contention rather than expensive Rust grading.
+
+Test one lower-load option: 2 Rust PostgreSQL workers versus the existing 4, with the old SQL at 4 as reference. No extra production traffic or changes to default configuration. Same runner, HTTP parser, JWT and input data; six mixed linked-device questions (600 requests per pool), with all six possible orders balanced and exact answer/score/phase comparisons across independent fixture rooms. Profile 480 accepted calls per pool. Watch PUBLIC_ANSWER_HTTP_POOL and PUBLIC_ANSWER_HTTP_PROFILE on exact new head. If fewer workers help this single-room case, don't apply globally until two simultaneous rooms and mixed presenter/participant/projector use are tested; the current web experiment is answer submission only.
+
+---
+
 # Public answer checkpoint: stage timings in the paired HTTP harness
 
 Resumed f98392b522115561a52d83dbce1451c556fd9034. Public-answer job 155217151944 passed; indexed identity, real lock contention and four state comparisons verified. Paired 400 calls per engine: Rust p95 114090 us, old SQL 90989 us. Legacy still ahead on this runner. UI regression passed; Pages skipped deployment.
