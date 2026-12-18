@@ -1252,7 +1252,7 @@ GRANT EXECUTE ON FUNCTION public.qwiz_fixture_host_context(uuid,uuid,uuid,bigint
 CREATE FUNCTION public.qwiz_fixture_role_lane(p_code text,p_projector bool,p_sub uuid,p_sid uuid,p_exp bigint)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $lane$
 DECLARE r public.org_next_rooms%rowtype; q jsonb; candidate jsonb; me jsonb; host bool:=false;
- role_name text:='projector'; teams jsonb; size int; at timestamptz:=clock_timestamp(); choice_index int;
+ role_name text:='projector'; teams jsonb; size int; at timestamptz:=clock_timestamp();
  frozen bigint; deck jsonb; participants bigint; stats jsonb:='[]'; intro jsonb;
  prepared boolean; rounds jsonb; activity_row public.qwiz_room_activity%rowtype; show_seconds integer; stage_deadline timestamptz;
  finale_title text;
@@ -1283,17 +1283,10 @@ BEGIN
  SELECT count(*) INTO participants FROM public.org_next_players WHERE room_id=r.id;
  IF r.phase IN ('question','result') THEN
    q:=deck->r.question_index;
-   -- Fail closed on all active lanes except plain single-choice questions.
-   IF coalesce(q->>'kind','')<>'single' OR jsonb_typeof(q->'options') IS DISTINCT FROM 'array'
-      OR jsonb_typeof(q->'correct') IS DISTINCT FROM 'number'
-      OR q ?| ARRAY['flag_memory','flag_assembly','media_url','round_sound']
-      OR EXISTS(SELECT FROM jsonb_array_elements(q->'options') v WHERE jsonb_typeof(v)<>'string')
-      OR r.cinema_mode IS NOT NULL THEN
-     RETURN jsonb_build_object('error','unsupported');
-   END IF;
-   IF (q->>'correct') !~ '^[0-5]$' THEN RETURN jsonb_build_object('error','unsupported'); END IF;
-   choice_index:=(q->>'correct')::integer;
-   IF choice_index>=jsonb_array_length(q->'options') THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+   -- Cheap fixture boundary; Rust validates the kind, options and key
+   -- before rendering a view or making a prepared transition.
+   IF coalesce(q->>'kind','') NOT IN ('single','multi') OR r.cinema_mode IS NOT NULL
+   THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  ELSIF r.phase='finished' THEN
    IF prepared THEN SELECT b.timeline->(jsonb_array_length(b.timeline)-1)->>'title' INTO finale_title
      FROM public.qwiz_room_builds b WHERE b.room_id=r.id; END IF;

@@ -87,13 +87,34 @@ fn bounded_seconds(duration:&Value)->Result<i32,Error> {
     Ok(n.clamp(10,120) as i32)
 }
 
-fn plain_question(q:&Value)->bool {
-    q["kind"]=="single"
-        && q["options"].as_array().is_some_and(|options|
-            !options.is_empty() && options.iter().all(Value::is_string) &&
-            q["correct"].as_u64().is_some_and(|i|i<options.len() as u64 && i<=5))
-        && ["flag_memory","flag_assembly","media_url","round_sound"].iter().all(|field|q.get(*field).is_none())
+fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
+    let options=q["options"].as_array()?;
+    if options.is_empty() || !options.iter().all(Value::is_string)
+        || ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()){
+        return None;
+    }
+    let index=|i:&Value|i.as_u64().filter(|n|*n<=5 && *n<options.len() as u64).map(|n|n as usize);
+    match q["kind"].as_str()? {
+        "single"=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
+        "multi"=>{
+            if options.len()>6 {return None;}
+            let key=q["solution"]["correct_indices"].as_array()?;
+            if key.len()<2 || key.len()>6 {return None;}
+            let mut used=0u8;
+            let mut indices=[0;6];
+            for (position,raw) in key.iter().enumerate(){
+                let i=index(raw)?;
+                let bit=1u8<<i;
+                if used&bit!=0 {return None;}
+                used|=bit;
+                indices[position]=i;
+            }
+            Some((indices,key.len()))
+        },
+        _=>None,
+    }
 }
+fn plain_question(q:&Value)->bool { choice_indices(q).is_some() }
 
 impl PublicAnswer {
     /// Deliberately refuse attachment outside the dedicated disposable fixture.
@@ -152,6 +173,9 @@ impl PublicAnswer {
             db.query_one(&self.intro_open,&[&room,&seconds,&false])?;
             raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
         } else if raw["prepared_due"]==true {
+            if matches!(raw["phase"].as_str(),Some("question"|"result")) && !plain_question(&raw["raw_question"]){
+                return Err(Error::Unsupported);
+            }
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             let phase=raw["phase"].as_str().ok_or(Error::Database)?;
             let index=i32::try_from(raw["index"].as_i64().ok_or(Error::Database)?).map_err(|_|Error::Database)?;
@@ -169,20 +193,27 @@ impl PublicAnswer {
         let phase=raw["phase"].as_str().ok_or(Error::Database)?;
         let host=role=="host";
         let source=&raw["raw_question"];
-        // Build an allowlist for the restricted single-choice lane rather than
-        // serializing transport metadata or a raw answer key for viewers.
+        let correct=if source.is_null(){None}else{Some(choice_indices(source).ok_or(Error::Unsupported)?)};
+        // Explicit allowlist: participants and projector never receive the
+        // solution object, only the separately assembled revealed display.
         let prompt=source["prompt"].as_str().or_else(||source["text"].as_str()).unwrap_or("");
         let question=if source.is_null() || host {
             let mut shown=source.clone();
             if shown.is_object() && !shown["prompt"].is_string(){shown["prompt"]=json!(prompt);}
             shown
         }else{
-            json!({"kind":"single","text":source["text"],"prompt":prompt,
+            json!({"kind":source["kind"],"text":source["text"],"prompt":prompt,
                 "options":source["options"],"duration":raw["duration"]})
         };
         let answer=if phase=="result" {
-            let index=source["correct"].as_u64().ok_or(Error::Unsupported)? as usize;
-            json!({"indices":[index],"text":source["options"][index],"explanation":source["explanation"].as_str().unwrap_or(""),
+            let (storage,len)=correct.ok_or(Error::Unsupported)?;
+            let indices=&storage[..len];
+            let label=indices.iter().map(|&i|{
+                if source["kind"]=="multi" {
+                    source["solution"]["option_labels"][i].as_str().or_else(||source["options"][i].as_str())
+                } else {source["options"][i].as_str()}
+            }).collect::<Option<Vec<_>>>().ok_or(Error::Unsupported)?.join(" · ");
+            json!({"indices":indices,"text":label,"explanation":source["explanation"].as_str().unwrap_or(""),
                 "image_url":null,"sources":[],"hotspot":null})
         } else { Value::Null };
         let mut response=json!({

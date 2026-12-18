@@ -174,9 +174,19 @@ try{
  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
  for(let round=0;round<2;round++){
-  const choice=phone.locator('#gameContent [data-answer="'+(round===0?'1':'0')+'"]');
-  await choice.waitFor({state:'visible',timeout:12000});
-  await choice.click();
+  if(round===0){
+   const choice=phone.locator('#gameContent [data-answer="1"]');
+   await choice.waitFor({state:'visible',timeout:12000});
+   await choice.click();
+  }else{
+   const first=phone.locator('#gameContent [data-multi="0"]');
+   const last=phone.locator('#gameContent [data-multi="2"]');
+   await first.waitFor({state:'visible',timeout:12000});
+   await last.check();
+   await first.check();
+   assert.equal(submissions().length,1,'checking boxes must not submit');
+   await phone.locator('#gameContent [data-submit-rich]').click();
+  }
   await wait(()=>submissions().length===round+1,'answer did not reach Rust');
   await phase(host,'result');
   const prior=control('next');
@@ -209,6 +219,8 @@ try{
  await visible(screen,'.projection-finale');
  assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'20');
  assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1]);
+ assert.deepEqual(submissions()[1].args.p_payload.indices,[0,2]);
+ assert.equal(submissions()[1].args.p_payload.index,undefined);
  assert.notEqual(submissions()[0].args.p_payload.expected_question_generation,submissions()[1].args.p_payload.expected_question_generation);
  assert.equal(seen.filter(x=>x.method==='org_next_join').length,1);
  assert.equal(control('next'),4);
@@ -221,6 +233,7 @@ try{
  assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>
    Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
  console.log('PUBLIC_ANSWER_REALTIME_PAGES native_host=1 native_player=1 ticket_projector=1 outsider_denied=1 true_socket_reconnect=1 replay_cursor=1 no_duplicate_answer=1');
+ console.log('PUBLIC_ANSWER_BROWSER_MULTI original_checkboxes=2 one_post=1 round_score=10 final_score=20');
  console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=2 distinct_generations=1 score_each=10 final_score=20 answers=2 host_next=4 external_requests=0');
 }catch(error){
  const ui={};

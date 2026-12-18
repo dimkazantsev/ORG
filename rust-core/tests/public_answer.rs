@@ -1568,6 +1568,57 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(public_state(db,room)["raw_receipts"],2);
     println!("PUBLIC_ANSWER_HTTP_MULTIPLE_ROUNDS intro_per_card=1 question_index_preserved=1 round_answers_isolated=1");
 
+    let multiple_choice=json!({"kind":"multi","prompt":"Выберите два ответа","options":["Альфа","Лишний ответ","Гамма"],
+      "solution":{"correct_indices":[0,2]}});
+    let invalid_multi=json!([{"kind":"multi","options":["A","B","C"],"solution":{"correct_indices":[0,0]}}]);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
+      &[&build,&invalid_multi,&compiled]).unwrap();
+    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,409);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([multiple_choice])]).unwrap();
+    let m=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(m.0,200);
+    let mr=m.1["room_id"].as_str().unwrap();
+    let mk=json!({"p_code":m.1["code"]});
+    let join_multi=json!({"p_code":m.1["code"],"p_name":"Multi choice guest"});
+    assert_eq!(http_post(address,Some(&stranger),join,&join_multi).0,200);
+    assert_eq!(http_post(address,Some(&other),join,&join_multi).0,200);
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+      &json!({"p_room":mr,"p_action":"confirm","p_input":{}})).0,200);
+    let control_multi=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&mk).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":mr,"p_action":action,"p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(control_multi("start")["phase"],"countdown");
+    assert_eq!(control_multi("next")["phase"],"question");
+    let player=http_post(address,Some(&stranger),read,&mk).1;
+    let projector=http_post(address,None,screen,&mk).1;
+    for audience in [&player,&projector] {
+        assert_eq!(audience["question"]["kind"],"multi");
+        assert_eq!(audience["question"]["prompt"],"Выберите два ответа");
+        assert!(audience["question"].get("solution").is_none());
+        assert!(audience["question"].get("correct").is_none());
+        assert!(audience["answer"].is_null());
+    }
+    let gen=player["question_generation"].as_str().unwrap();
+    let wrong=fenced(json!({"indices":[0]}),gen);
+    let good=fenced(json!({"indices":[2,0]}),gen);
+    assert_eq!(http_rpc(address,Some(&stranger),mr,&wrong),(200,json!({"accepted":true})));
+    assert_eq!(http_rpc(address,Some(&other),mr,&good),(200,json!({"accepted":true})));
+    let reveal=http_post(address,None,screen,&mk).1;
+    assert_eq!(reveal["phase"],"result");
+    assert_eq!(reveal["answer"]["indices"],json!([0,2]));
+    assert_eq!(reveal["answer"]["text"],"Альфа · Гамма");
+    assert!(reveal["question"].get("solution").is_none());
+    assert_eq!(control_multi("next")["phase"],"intermission");
+    assert_eq!(control_multi("next")["phase"],"finished");
+    let scored=public_state(db,mr);
+    assert_eq!(scored["score"],10);
+    assert_eq!(scored["raw_receipts"],2);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_MULTI invalid_key_denied=1 no_early_key=1 reversed_set_correct=1 subset_zero=1 original_label=1 durable_score=10");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -1613,9 +1664,12 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(state["phase"],"finished");
         assert_eq!(state["phase_events"],7);
 
-        // Independent, fresh two-card room for the original full-page acceptance.
+        // Original full pages: first card single, second card multiple choice.
+        let mut second_browser=multiple_choice.clone();
+        second_browser["round_index"]=json!(1);
+        let browser_questions=json!([q,second_browser]);
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
-          &[&build,&multiple,&cards]).unwrap();
+          &[&build,&browser_questions,&cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
         assert_eq!(launch.0,200);
         let full_room=launch.1["room_id"].as_str().unwrap();

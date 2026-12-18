@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared multiple-choice card
+
+Resumed 82229642191692c48ad422da40c98762873ac3d0; the single-choice load rehearsal passed 155365765902. The new prepared lane accepts bounded text multiple-choice cards with at least two unique correct options. It reuses the established native set grader. Question snapshots preserve the original kind/prompt/options without the solution for players and projector; revealed answer indices and text follow the original contract. The exact original phone checkboxes and confirmation button send one existing answer request. The loaded 80-player single-choice benchmark and the original source assets are unchanged.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_MULTI, PUBLIC_ANSWER_BROWSER_MULTI and retained realtime/load markers. Scope excludes rich multimedia choices and all other card families. Next: continue the existing migration with the next unsupported ordinary card (text/number) and verify its original interface and scoring. Do not start unrelated tooling work. Working site stays unchanged until actual modes, hosting and rollback are ready.
+
+---
+
 # Public-schema checkpoint: matched minute-long Realtime load rehearsal
 
 Resumed f89a89895ffc562435998bdc41dc37a516968347; prior release 155361482973 verified original role pages and native replay. New isolated release acceptance runs matched 60-second six-question workloads: 80 authenticated players, one host and 19 projector reads, with no sockets in the reference room and 100 real sockets in the measured room. At question four, 40 player sockets disconnect before the host advances and must recover the missing event from each acknowledged cursor. Both rooms must persist 480 unique answers and score 4800. The harness logs HTTP answer and phase-event p50/p95, reconnect latency, identical HTTP counts, Rust test-process CPU ticks/RSS and durable journal size; it creates no client polling or telemetry and separates this load from the prior focused browser run.
