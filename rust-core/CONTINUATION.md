@@ -1,3 +1,11 @@
+# Public-schema checkpoint: matched minute-long Realtime load rehearsal
+
+Resumed f89a89895ffc562435998bdc41dc37a516968347; prior release 155361482973 verified original role pages and native replay. New isolated release acceptance runs matched 60-second six-question workloads: 80 authenticated players, one host and 19 projector reads, with no sockets in the reference room and 100 real sockets in the measured room. At question four, 40 player sockets disconnect before the host advances and must recover the missing event from each acknowledged cursor. Both rooms must persist 480 unique answers and score 4800. The harness logs HTTP answer and phase-event p50/p95, reconnect latency, identical HTTP counts, Rust test-process CPU ticks/RSS and durable journal size; it creates no client polling or telemetry and separates this load from the prior focused browser run.
+
+Require PUBLIC_ANSWER_LOAD_BASELINE, PUBLIC_ANSWER_LOAD_REALTIME and PUBLIC_ANSWER_LOAD_PERSISTENCE on exact-head CI. This is a local release rehearsal, not multi-hour or hosted acceptance. Next: use the measured result to check the event reader under reconnect bursts and add the next non-ordinary cards; repeat on a stable authorized staging host with real devices and rollback before public cutover.
+
+---
+
 # Public-schema checkpoint: real WebSocket invalidation and dropped-player replay
 
 Resumed ce0ebc74cd47601953acfc2b2e216d339020e7b1; full original pages passed 155357575851 with synthetic wake delivery. The disposable public-schema listener now has an opt-in room journal via committed PostgreSQL NOTIFY and the existing Rust WebSocket transport, with a separate bounded read queue. Each cursor read requires a verified live member/host session or a short-lived room-bound projector ticket. Messages contain only state_changed sequence numbers, not answer data or player records. Original role pages use the existing native socket path and HTTP snapshots. During a real disconnect the leading player resumes its last cursor and receives missed changes without resending the first answer. No shipped layout, live database or production routing changes.

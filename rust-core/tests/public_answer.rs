@@ -1620,7 +1620,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(launch.0,200);
         let full_room=launch.1["room_id"].as_str().unwrap();
         db.execute("INSERT INTO public.qwiz_fixture_event_rooms VALUES($1::text::uuid)",&[&full_room]).unwrap();
-        let (live,live_stop,live_server,_)=start_answer_http_mode(cfg,key_cache,false,4,true);
+        let (live,live_stop,live_server,_)=start_answer_http_mode(cfg.clone(),key_cache,false,4,true);
         let ticket_request=json!({"p_room":full_room});
         assert_eq!(http_post(live,None,"qwiz_room_projector_ticket",&ticket_request).0,401);
         assert_eq!(http_post(live,Some(&stranger),"qwiz_room_projector_ticket",&ticket_request).0,403);
@@ -1634,13 +1634,65 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
             .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/full-role-pages-e2e.mjs"))
             .env("QWIZ_FULL_BROWSER_FIXTURE",full.to_string())
             .output().unwrap();
-        let _=live_stop.send(());
-        live_server.join().unwrap();
         assert!(full_result.status.success(),"full browser fixture: {}",String::from_utf8_lossy(&full_result.stderr));
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
         assert_eq!(full_state["raw_receipts"],2);
         assert_eq!(full_state["score"],20);
+
+        // Separate matched baseline and Realtime rooms; no production users.
+        let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");
+        let (ws_room,_)=public_seed_owned(db,&q,builder,&[],"lobby");
+        let wave_questions=json!([q,q,q,q,q,q]);
+        for room in [&baseline,&ws_room] {
+            db.execute("UPDATE public.org_next_quizzes SET questions=$2
+              WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)",
+              &[room,&wave_questions]).unwrap();
+        }
+        let code_of=|db:&mut postgres::Client,room:&str|->String {
+            db.query_one("SELECT code FROM public.org_next_rooms WHERE id=$1::text::uuid",&[&room]).unwrap().get(0)
+        };
+        let baseline_code=code_of(db,&baseline);
+        let ws_code=code_of(db,&ws_room);
+        db.execute("INSERT INTO public.qwiz_fixture_event_rooms VALUES($1::text::uuid)",&[&ws_room]).unwrap();
+        let _=live_stop.send(());
+        live_server.join().unwrap();
+        let snapshot=json!({"issuer":ISS,"fetched_at":now(),"jwks":serde_json::from_str::<Value>(&keys(k)).unwrap()});
+        let load_key=std::sync::Arc::new(qwiz_core::geo_http_stand::KeyCache::new(ISS,&snapshot.to_string(),
+          std::time::Duration::from_secs(600)).unwrap());
+        let (load_addr,load_stop,load_server,_)=start_answer_http_mode(cfg,load_key,false,4,true);
+        let (_,load_base_host)=token(db,30,creator);
+        let (_,load_native_host)=token(db,31,builder);
+        let mut players=Vec::new();
+        for n in 0..80u64 {
+            let uid=format!("cc000000-0000-4000-8000-{n:012x}");
+            db.execute("INSERT INTO auth.users(id) VALUES($1::text::uuid)",&[&uid]).unwrap();
+            let (_,jwt)=token(db,1000+n,&uid);
+            players.push(jwt);
+        }
+        let load_ticket=http_post(load_addr,Some(&load_native_host),"qwiz_room_projector_ticket",&json!({"p_room":ws_room}));
+        assert_eq!(load_ticket.0,200);
+        let workload=json!({
+          "rust":format!("http://{load_addr}"),"pid":std::process::id(),"players":players,
+          "baseline":{"room":baseline,"code":baseline_code,"host":load_base_host},
+          "native":{"room":ws_room,"code":ws_code,"host":load_native_host,"ticket":load_ticket.1["ticket"]}
+        });
+        let result=std::process::Command::new("node")
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/public-realtime-load.mjs"))
+            .env("QWIZ_REALTIME_LOAD_FIXTURE",workload.to_string()).output().unwrap();
+        let _=load_stop.send(());
+        load_server.join().unwrap();
+        assert!(result.status.success(),"realtime load: {}\n{}",String::from_utf8_lossy(&result.stdout),String::from_utf8_lossy(&result.stderr));
+        print!("{}",String::from_utf8_lossy(&result.stdout));
+        for room in [&baseline,&ws_room] {
+            let state=public_state(db,room);
+            assert_eq!(state["phase"],"finished");
+            assert_eq!(state["raw_receipts"],480);
+            assert_eq!(state["score"],4800);
+        }
+        let journal:i64=db.query_one("SELECT count(*) FROM public.qwiz_fixture_events WHERE room_id=$1::text::uuid",&[&ws_room]).unwrap().get(0);
+        assert_eq!(journal,93);
+        println!("PUBLIC_ANSWER_LOAD_PERSISTENCE rooms=2 answers_per_room=480 score_per_room=4800 realtime_journal=93");
     }
 }
