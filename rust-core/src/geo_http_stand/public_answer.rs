@@ -121,9 +121,13 @@ fn numeric_value(value:&Value)->Option<std::borrow::Cow<'_,str>> {
 }
 fn supported_question(q:&Value)->bool {
     let kind=q["kind"].as_str().unwrap_or("");
-    if !matches!(kind,"text"|"number"|"order"|"match") {return choice_indices(q).is_some();}
+    if !matches!(kind,"text"|"number"|"order"|"match"|"poll") {return choice_indices(q).is_some();}
     if ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()) {
         return false;
+    }
+    if kind=="poll" {
+        return q["options"].as_array().is_some_and(|options|
+            (2..=6).contains(&options.len()) && options.iter().all(|v|v.as_str().is_some_and(|s|!s.trim().is_empty())));
     }
     let solution=&q["solution"];
     if kind=="match" {
@@ -245,7 +249,9 @@ impl PublicAnswer {
         };
         let answer=if phase=="result" {
             let explanation=source["explanation"].as_str().unwrap_or("");
-            if source["kind"]=="match" {
+            if source["kind"]=="poll" {
+                json!({"indices":[],"text":"Голосование завершено","explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
+            }else if source["kind"]=="match" {
                 let left=source["options"].as_array().ok_or(Error::Unsupported)?;
                 let matches=source["solution"]["matches"].as_array().ok_or(Error::Unsupported)?;
                 let mut label=String::new();

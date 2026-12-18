@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared unscored poll
+
+Resumed 482670b68bc7f5643ade76049c8ed8bd0b355f4c; public-answer 155420541866 verified true/false. The existing `poll` card now uses the established indexed vote path without a correct key. The public view preserves the authored labels; reveal follows the legacy text and empty indices. A rejected or repeated vote cannot increase the vote count, and accepted votes are recorded individually with zero points. The existing eight-round browser scenario includes the original poll buttons and one answer POST; the poll contributes zero to the final score. No frontend assets or request flow changed.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_POLL, PUBLIC_ANSWER_BROWSER_POLL, eight-round full-page acceptance and retained load/replay markers at exact head. Next existing unsupported ordinary format: the editor’s estimate card (`estimate`), preserving exact decimal tolerance, labels and the original numeric input. Production site unchanged.
+
+---
+
 # Public-schema checkpoint: prepared true/false card
 
 Resumed fe98f05eabe5f97359aab58c39121da744ec10f8; public-answer 155411336061 verified matching. The existing `boolean` card now uses the established indexed-choice grader. It requires two original text labels and a valid authored index. The index is not exposed to participant/projector until reveal. The fixture verifies that choosing “Неверно” can be the correct answer, that the other option gets zero, and that an out-of-range index receives no receipt. The original two-button UI sends one existing RPC; no frontend asset or request flow changed.
