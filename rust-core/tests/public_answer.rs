@@ -866,4 +866,25 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(view(screen,None).1["player_count"],2);
     assert_eq!(public_state(db,&room)["phase_events"],1);
     println!("PUBLIC_ANSWER_HTTP_ROLE_LANE presenter=1 authenticated_player=1 anonymous_projector=1 linked_reconnect=1 no_early_key=1 one_reveal=1");
+    if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
+        let (browser_room,_)=public_seed(db,&q,&[SUB,second]);
+        let browser_code:String=db.query_one("UPDATE public.org_next_rooms SET owner_id=$2::text::uuid WHERE id=$1::text::uuid RETURNING code",
+            &[&browser_room,&host]).unwrap().get(0);
+        db.execute("INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id)
+            SELECT room_id,id,$3::text::uuid FROM public.org_next_players WHERE room_id=$1::text::uuid
+              AND user_id=$2::text::uuid", &[&browser_room,&SUB,&DEVICE]).unwrap();
+        let (_,fresh)=token(db,6,SUB);
+        let fixture=json!({"rust":format!("http://{address}"),"room":browser_room,"code":browser_code,
+            "host":teacher,"player":linked,"rejoined":fresh,"second":other});
+        let output=std::process::Command::new("node")
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/public-role-lane-e2e.mjs"))
+            .env("QWIZ_ROLE_BROWSER_FIXTURE",fixture.to_string())
+            .output().unwrap();
+        assert!(output.status.success(),"browser role fixture: {}",String::from_utf8_lossy(&output.stderr));
+        print!("{}",String::from_utf8_lossy(&output.stdout));
+        let state=public_state(db,&browser_room);
+        assert_eq!(state["raw_receipts"],2);
+        assert_eq!(state["score"],20);
+        assert_eq!(state["phase_events"],1);
+    }
 }

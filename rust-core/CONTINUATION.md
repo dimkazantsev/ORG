@@ -1,3 +1,13 @@
+# Public answer checkpoint: real Chromium for the one-question role lane
+
+Predecessor d2d851326bcfe3503f5068ee364317f52d477d01 passed release public-answer 155233062458: presenter, authenticated player, anonymous projector, linked reconnect, no early key, one reveal. Native/WASM contract also passed. No released site changes.
+
+Use real Chromium with the unchanged native RPC client and original player choice markup and submit handler. Separate browser role contexts are only a focused fixture (not the whole original app). Host and anonymous projector read the same isolated PostgreSQL state as players. A player submits, briefly goes offline, reloads with a linked identity, and sees the original choice locked without sending another answer. A second player decides the reveal; assert exactly two browser submissions, durable score 20 and one reveal, no legacy replay and no external network. No production front-end changes.
+
+Resume exact new-head PUBLIC_ANSWER_BROWSER_ROLE_LANE and PUBLIC_ANSWER_HTTP_ROLE_LANE alongside Rust checks. If green, expand to genuine full-page and host-transition flows and a stable closed host only as authorized. The old public stack and its data remain unchanged.
+
+---
+
 # Public answer checkpoint: same-room read roles for the isolated public-schema lane
 
 Resumed 657ed3bff246180bcc50e5cdf16eb68d24c6ef95. Release public-answer CI 155229232169 passed; with two rooms, Rust 2 workers p95 76902 us, Rust 4 workers 86223 us, SQL 4 workers 67210 us. No change to global worker defaults. Read only the deployed state/projection definitions and ACL metadata: member state requires authentication; projection is public and does not include player records.

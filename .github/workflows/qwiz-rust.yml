@@ -116,7 +116,15 @@ jobs:
             sleep 1
           done
           docker exec qwiz-public-fixture pg_isready -h 127.0.0.1 -p 55432 -U postgres -d qwiz_geo_stand
-      - name: Public schema answer gate without browser dependencies
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned Chromium for isolated role clients
+        run: |
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/qwiz-public-browser" playwright@1.56.1
+          "$RUNNER_TEMP/qwiz-public-browser/node_modules/.bin/playwright" install --with-deps chromium
+          echo "QWIZ_PLAYWRIGHT_MODULE=$RUNNER_TEMP/qwiz-public-browser/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Public schema answer and browser role gate
         run: cargo +stable test --locked --release --features http-stand --manifest-path rust-core/Cargo.toml --test public_answer -- --ignored --nocapture --test-threads=1
       - name: Remove disposable database
         if: always()
