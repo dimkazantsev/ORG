@@ -6,6 +6,7 @@ use crate::{
 };
 use postgres::{Client, Statement, Transaction};
 use serde_json::{json, Value};
+use std::borrow::Cow;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Error {
@@ -236,6 +237,20 @@ impl Ordinary {
 }
 
 impl Grader {
+    fn numeric_text<'a>(&self, value: &'a Value, error: Error) -> Result<Cow<'a, str>, Error> {
+        if let Some(text) = value.as_str() {
+            return Ok(Cow::Borrowed(text));
+        }
+        // Public JSONB ->> also accepts JSON numbers on older numeric cards.
+        // Keep the prepared-stand contract and exact decimal parsing unchanged.
+        if !self.strict_prepared && value.is_number() {
+            return crate::ordinary_clock::plain_json_decimal(value)
+                .map(Cow::Owned)
+                .map_err(|_| error);
+        }
+        Err(error)
+    }
+
     pub(crate) fn attach(db: &mut Client, norm: &str, strict_prepared: bool) -> Result<Self, postgres::Error> {
         Ok(Self { norm: db.prepare(norm)?, strict_prepared })
     }
@@ -380,7 +395,7 @@ impl Grader {
                 )?)
             }
             "number" | "estimate" => {
-                let target_text=sol["answer"].as_str().ok_or(Error::Legacy)?;
+                let target_text = self.numeric_text(&sol["answer"], Error::Legacy)?;
                 let t = &sol["tolerance"];
                 let tol = if t.is_null() || t == "" {
                     "0".to_owned()
@@ -388,9 +403,9 @@ impl Grader {
                     if t.is_number(){crate::ordinary_clock::plain_json_decimal(t).map_err(|_|Error::Legacy)?}
                     else{t.as_str().ok_or(Error::Legacy)?.to_owned()}
                 };
-                let actual_text=p["text"].as_str().ok_or(Error::Invalid)?;
-                let actual=Decimal::parse(actual_text);
-                let target=Decimal::parse(target_text);
+                let actual_text = self.numeric_text(&p["text"], Error::Invalid)?;
+                let actual = Decimal::parse(&actual_text);
+                let target = Decimal::parse(&target_text);
                 let tolerance=Decimal::parse(&tol);
                 if matches!(actual,Err(GradeError::InvalidNumber)){return Err(Error::Invalid)}
                 if matches!(target,Err(GradeError::InvalidNumber))||matches!(tolerance,Err(GradeError::InvalidNumber)){return Err(Error::Legacy)}
@@ -401,7 +416,7 @@ impl Grader {
                 // PostgreSQL NUMERIC only for values outside the Rust fast
                 // fixed-point range, never a legacy RPC or floating point.
                 let correct:bool=tx.query_one("SELECT abs(replace($1::text,',','.')::numeric-replace($2::text,',','.')::numeric)<=greatest(0,least(1000000,replace($3::text,',','.')::numeric))",
-                    &[&actual_text,&target_text,&tol])?.get(0);
+                    &[&actual_text.as_ref(), &target_text.as_ref(), &tol])?.get(0);
                 Ok(Verdict{correct,points:if correct{10}else{0},choice:0})
             }
             "hotspot" => {

@@ -1,3 +1,13 @@
+# Public answer checkpoint: numeric wire compatibility
+
+Resumed draft PR #276 at 4e063999ceb24b10b748b69f2aeacc9e8f8822af. Push QA 50306772802 passed all three jobs. Isolated public-answer job 155174441557 confirmed 21 question-kind comparisons, duplicate protection, atomic overflow and milestone rollback, and one final reveal. 100 signed calls through eight database workers: 80 durable answers, 20 closed after settlement, p95 448861 us and max 454216 us. This measured the direct adapter, not HTTP, not production, and not a before/after speedup.
+
+Keep JSON-number as well as decimal-string answers and solution keys for historical number/estimate cards when using the isolated public adapter. Existing string inputs are borrowed; exact decimal parsing and the original stored response JSON are unchanged. Existing prepared-stand behavior is unchanged. Added direct comparison against the authenticated legacy SQL oracle for three accepted shapes and five invalid or oversized payload shapes, with no writes on rejection. No UI, browser requests or live database/routing changes.
+
+Resume on the exact new head: verify public-answer CI and marker PUBLIC_ANSWER_NUMERIC_COMPAT; fix specific failures only. Continue with flagged memory and cinema no-deadline/boundary parity and actual staged session/ACL routing, then sustained native HTTP load, visual and device checks, and rollback. Release only against the verified native hosting target; this commit does not enable production.
+
+---
+
 # Exact CI corrective checkpoint
 
 Follow-up ed511d13c6a46be6776310c3dcc2cec91db79366 push QA 50306270159: contract succeeded (including 9 browser cases), disposable-http failed to compile public_answer test, E0282 OnceLock type inference, before PostgreSQL execution. Explicit Instant type added. Public schema gate moved to an independent loopback PostgreSQL CI job with no browser install or repeated synthetic fixture initialization, while the existing disposable-http gate stays intact. The follow-up trigger/batch results are still unverified. Resume public-answer job logs, then the remaining work below.

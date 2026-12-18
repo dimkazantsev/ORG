@@ -134,6 +134,52 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
         assert_eq!(public_state(&mut db,&native),public_state(&mut db,&legacy),"{}",q["kind"]);
     }
 
+
+    // Historical number cards and clients used actual JSON numbers as well as
+    // decimal strings. The original response JSON must remain unchanged.
+    let numeric_cases = [
+        (json!(41), json!(41), true, 10),
+        (json!(1.25), json!("1,30"), false, 10),
+        (json!("1,25"), json!(1.125), false, 0),
+    ];
+    for (target, submitted, legacy_unfenced, points) in numeric_cases {
+        let q = json!({"kind":"number","solution":{"answer":target,"tolerance":0.05}});
+        let (native, ng) = public_seed(&mut db, &q, &[SUB]);
+        let (legacy, lg) = public_seed(&mut db, &q, &[SUB]);
+        let payload = json!({"text":submitted});
+        let np = if legacy_unfenced { payload.clone() } else { fenced(payload.clone(), &ng) };
+        let lp = if legacy_unfenced { payload } else { fenced(payload, &lg) };
+        let mut tx = db.transaction().unwrap();
+        tx.batch_execute("SET LOCAL ROLE authenticated").unwrap();
+        tx.query_one("SELECT set_config('request.jwt.claim.sub',$1,true)", &[&SUB]).unwrap();
+        let reply: Value = tx.query_one("SELECT public.qwiz_submit_answer($1::text::uuid,$2)",
+            &[&legacy, &lp]).unwrap().get(0);
+        tx.commit().unwrap();
+        assert_eq!(adapter.submit(&mut db, &primary, &native, &np), Ok(reply));
+        let state = public_state(&mut db, &native);
+        assert_eq!(state, public_state(&mut db, &legacy));
+        assert_eq!(state["score"], points);
+    }
+
+    let q = json!({"kind":"estimate","solution":{"answer":"10"}});
+    let (native, ng) = public_seed(&mut db, &q, &[SUB]);
+    let (legacy, lg) = public_seed(&mut db, &q, &[SUB]);
+    let baseline = public_state(&mut db, &native);
+    for invalid in [json!({"text":"1e1"}), json!({"text":true}),
+        json!({"text":null}), json!({"text":" 10 "}),
+        json!({"text":"10","extra":"A".repeat(4600)})] {
+        let mut tx = db.transaction().unwrap();
+        tx.batch_execute("SET LOCAL ROLE authenticated").unwrap();
+        tx.query_one("SELECT set_config('request.jwt.claim.sub',$1,true)", &[&SUB]).unwrap();
+        assert!(tx.query_one("SELECT public.qwiz_submit_answer($1::text::uuid,$2)",
+            &[&legacy, &fenced(invalid.clone(), &lg)]).is_err());
+        tx.rollback().unwrap();
+        assert_eq!(adapter.submit(&mut db, &primary, &native, &fenced(invalid, &ng)), Err(Error::Invalid));
+        assert_eq!(public_state(&mut db, &native), baseline);
+        assert_eq!(public_state(&mut db, &legacy), baseline);
+    }
+    println!("PUBLIC_ANSWER_NUMERIC_COMPAT accepted_shapes=3 rejected_shapes=5");
+
     let (room,g)=public_seed(&mut db,&cases[0].0,&[SUB,other]);
     let p=fenced(json!({"index":1}),&g);
     assert_eq!(adapter.submit(&mut db,&linked,&room,&p),Err(Error::Denied));
