@@ -1564,6 +1564,11 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     println!("PUBLIC_ANSWER_HTTP_MULTIPLE_ROUNDS intro_per_card=1 question_index_preserved=1 round_answers_isolated=1");
 
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
+        // The multi-card exercise finished the builder's last lobby. The
+        // browser reuse scenario requires a fresh, empty single-card room.
+        let empty=http_post(address,Some(&builder_token),prep,&body);
+        assert_eq!(empty.0,200);
+        assert_eq!(empty.1["reused"],false);
         let (browser_room,_)=public_seed_owned(db,&q,host,&[],"lobby");
         db.execute("UPDATE public.org_next_quizzes SET questions=jsonb_build_array($2::jsonb,$3::jsonb)
             WHERE id=(SELECT quiz_id FROM public.org_next_rooms WHERE id=$1::text::uuid)", &[&browser_room,&q,&q2]).unwrap();
