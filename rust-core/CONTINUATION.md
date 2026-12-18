@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared riddle card
+
+Resumed ee797cb0fe8e3bb2acaf9918b56760b438ad62e5, with push CI 50389958433 green. Prepared ordinary riddle now follows the text grader and redaction rules. The isolated HTTP test exercises date and riddle through identical validation, alias normalization, hidden alternatives, canonical reveal, and saved scoring checks.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_RIDDLE at exact head. Next verify the original browser input with the riddle card in the full role-page game, then continue with the remaining prepared card kinds. No application assets or production routing changed.
+
+---
+
 # Public-schema checkpoint: prepared date card
 
 Resumed 8cb651bf1283d741b1c015c36b737e08f21b58ea; public-answer 155452997828 verified estimate. The editor’s distinct `date` type now reuses the established normalized text grader rather than introducing a new calendar parser. The authored canonical date is revealed; alternative forms are never disclosed, and only the authored forms (after the existing case/space normalization) score. The original phone date field submits one existing RPC; no frontend asset or request flow changed.
