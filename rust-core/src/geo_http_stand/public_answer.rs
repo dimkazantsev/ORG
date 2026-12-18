@@ -38,6 +38,7 @@ impl From<GradeError> for Error {
 pub struct PublicAnswer {
     context: Statement,
     persist: Statement,
+    view: Statement,
     grader: Grader,
     sessions_required: bool,
 }
@@ -77,9 +78,59 @@ impl PublicAnswer {
         Ok(Self {
             context: db.prepare(CONTEXT)?,
             persist: db.prepare(PERSIST)?,
+            view: db.prepare("SELECT public.qwiz_fixture_role_lane($1::text,$2::bool,$3::text::uuid,$4::text::uuid,$5::bigint)")?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
+    }
+
+    pub(super) fn role_view(&self, db: &mut Client, code: &str, projector: bool,
+        who: Option<&Verified>) -> Result<Value, Error> {
+        let subject=who.map(|w|w.sub.as_str());
+        let session=who.map(|w|w.session_id.as_str());
+        let expiry=who.map(|w|i64::try_from(w.exp).map_err(|_|Error::Session)).transpose()?;
+        if !projector && subject.is_none() { return Err(Error::Session); }
+        let raw: Value=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+        if let Some(error)=raw["error"].as_str() {
+            return Err(match error {
+                "session"=>Error::Session,
+                "unsupported"=>Error::Unsupported,
+                _=>Error::Denied,
+            });
+        }
+        let role=raw["role"].as_str().ok_or(Error::Database)?;
+        let phase=raw["phase"].as_str().ok_or(Error::Database)?;
+        let host=role=="host";
+        let source=&raw["raw_question"];
+        // Build an allowlist for the restricted single-choice lane rather than
+        // serializing transport metadata or a raw answer key for viewers.
+        let safe_question=json!({
+            "kind":"single","text":source["text"],"options":source["options"],"duration":raw["duration"]
+        });
+        let answer=if phase=="result" {
+            let index=source["correct"].as_u64().ok_or(Error::Unsupported)? as usize;
+            json!({"indices":[index],"text":source["options"][index],"explanation":source["explanation"].as_str().unwrap_or(""),
+                "image_url":null,"sources":[],"hotspot":null})
+        } else { Value::Null };
+        let mut response=json!({
+            "code":raw["code"],"title":raw["title"],"phase":phase,"index":raw["index"],"total":raw["total"],
+            "server_now":raw["server_now"],"ends_at":raw["ends_at"],"duration":raw["duration"],
+            "answers_count":raw["answers_count"],"question":if host { source.clone() } else { safe_question },
+            "answer":answer,"teams":raw["teams"]
+        });
+        if projector {
+            response["player_count"]=raw["player_count"].clone();
+        } else {
+            response["room_id"]=raw["room_id"].clone();
+            response["host"]=json!(host);
+            response["me"]=raw["me"].clone();
+            response["has_answer"]=raw["has_answer"].clone();
+            response["eligible"]=raw["eligible"].clone();
+            if !host && phase=="question" {
+                response["question_generation"]=raw["generation"].clone();
+            }
+        }
+        Ok(response)
     }
 
     /// The caller can only obtain Verified through the existing pinned JWT verifier.

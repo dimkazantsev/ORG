@@ -86,10 +86,12 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
     profile: Option<AnswerProfile>) -> Result<Bound, StartError> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.map_err(|_| StartError::Listener)?;
     let queue = super::start_workers(cfg, workers, MAX_QUEUE_SLOTS, None, mode, profile)?;
-    let router = Router::new()
-        .route("/rest/v1/rpc/qwiz_submit_answer", post(submit))
-        .with_state(Gate { verifier, queue });
-    Ok(Bound { listener, router })
+    let mut router=Router::new().route("/rest/v1/rpc/qwiz_submit_answer",post(submit));
+    if matches!(mode,WorkerMode::RustAnswer) {
+        router=router.route("/rest/v1/rpc/qwiz_party_state_read",post(member_view))
+            .route("/rest/v1/rpc/qwiz_party_projection_read",post(projector_view));
+    }
+    Ok(Bound { listener, router:router.with_state(Gate { verifier,queue }) })
 }
 
 async fn submit(State(g): State<Gate>, r: Request) -> Response {
@@ -111,15 +113,65 @@ async fn submit(State(g): State<Gate>, r: Request) -> Response {
     }
 }
 
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadLane { p_code: String }
+
+async fn member_view(State(g):State<Gate>,r:Request)->Response {
+    read_view(g,r,false).await
+}
+
+async fn projector_view(State(g):State<Gate>,r:Request)->Response {
+    read_view(g,r,true).await
+}
+
+async fn read_view(g:Gate,r:Request,projector:bool)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some() { return failure(Problem::Input); }
+    let identity=if projector {None} else {
+        match authenticate_with(&g.verifier,&parts.headers) {
+            Ok(identity)=>Some(identity),
+            Err(error)=>return failure(error),
+        }
+    };
+    let p: ReadLane=match body_json(&parts.headers,body).await {
+        Ok(p)=>p,
+        Err(error)=>return failure(error),
+    };
+    let code=if projector {p.p_code} else {p.p_code.trim().to_ascii_uppercase()};
+    if code.len()!=8 || !code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')) {
+        return failure(Problem::Input);
+    }
+    match enqueue_on(&g.queue,Call::OrdinaryView{code,projector},identity).await {
+        Ok(reply)=>response(StatusCode::OK,reply.value),
+        Err(error)=>failure(error),
+    }
+}
+
+pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Client,
+    identity:Option<&jwt::Verified>,call:Call, sample:Option<&mut AnswerSample>)->Result<Reply,Problem> {
+    if let Call::OrdinaryView { ref code, projector }=call {
+        let value=adapter.role_view(conn,code,projector,identity).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    dispatch(conn,identity,call,|conn,who,room,payload|adapter.submit_measured(conn,who,room,payload,sample))
+}
+
 pub(super) fn dispatch(
     conn: &mut Client, identity: Option<&jwt::Verified>, call: Call,
     run: impl FnOnce(&mut Client, &jwt::Verified, &str, &serde_json::Value)
         -> Result<serde_json::Value, public_answer::Error>,
 ) -> Result<Reply, Problem> {
-    use public_answer::Error;
     let identity = identity.ok_or(Problem::Token)?;
     let Call::Ordinary { room, payload } = call else { return Err(Problem::Input); };
-    let value = run(conn, identity, &room, &payload).map_err(|e| match e {
+    let value = run(conn,identity,&room,&payload).map_err(answer_problem)?;
+    Ok(Reply { value, replayed:None, tag:None })
+}
+
+fn answer_problem(e:public_answer::Error)->Problem {
+    use public_answer::Error;
+    match e {
         Error::Session => Problem::Token,
         Error::Denied | Error::Ineligible => Problem::Denied,
         Error::Invalid => Problem::Input,
@@ -130,6 +182,5 @@ pub(super) fn dispatch(
         Error::Duplicate => Problem::RoundDuplicate,
         Error::Unsupported => Problem::Legacy,
         Error::Database | Error::NotIsolated => Problem::Database,
-    })?;
-    Ok(Reply { value, replayed: None, tag: None })
+    }
 }

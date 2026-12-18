@@ -1,3 +1,13 @@
+# Public answer checkpoint: same-room read roles for the isolated public-schema lane
+
+Resumed 657ed3bff246180bcc50e5cdf16eb68d24c6ef95. Release public-answer CI 155229232169 passed; with two rooms, Rust 2 workers p95 76902 us, Rust 4 workers 86223 us, SQL 4 workers 67210 us. No change to global worker defaults. Read only the deployed state/projection definitions and ACL metadata: member state requires authentication; projection is public and does not include player records.
+
+Next slice adds the existing two read URLs to the strictly disposable public-schema Rust listener for a deliberately fail-closed lane: plain single-choice questions and results. Authenticated host must be both room owner and fixture-admin, player must resolve to one enrolled identity, and anonymous projector receives only display fields. Existing Rust submission writes the same database. TCP test covers presenter tally, anonymous projector no early key/score, private player state, logout and linked-device reconnect without duplicate points, and one shared reveal. This is not a full implementation of live read RPCs or a browser/hosted release. No frontend assets, additional browser requests or production database changes.
+
+Resume on the exact new head: verify PUBLIC_ANSWER_HTTP_ROLE_LANE alongside latency and existing regression markers. Then run the unchanged real browser clients through these supported paths, extend phase/role parity only where required and stage on a stable authorized host. Whole-game cutover remains blocked on unswitched routes, performance and release/rollback evidence.
+
+---
+
 # Public answer checkpoint: release-mode two-room validation
 
 Exact ea538541c8c813763528ad3e48697a28b66b3d55 public-answer job 155227779071 passed six paired questions. Per path 600 HTTP calls, six exact durable states. Same-run debug p95: Rust 4 workers 965807 us, Rust 2 workers 608962 us, SQL 4 workers 354051 us; p50 roughly 178 ms for both Rust pools. Runner stalls affected tails; fewer workers lower measured PostgreSQL lock wait but single-room debug result is not grounds to change the default.

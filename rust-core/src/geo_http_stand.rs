@@ -274,7 +274,9 @@ fn start_workers(
                         continue;
                     }
                     if let Some(count)=&started_reads{count.fetch_add(1,Ordering::Relaxed);}
-                    let started = profile.as_ref().map(|_| Instant::now());
+                    let started = if matches!(&job.call,Call::Ordinary{..}) {
+                        profile.as_ref().map(|_|Instant::now())
+                    } else { None };
                     let mut sample = started.map(|start| public_answer_http::AnswerSample {
                         queue_us: public_answer_http::micros_between(job.queued,start),
                         ..Default::default()
@@ -282,8 +284,7 @@ fn start_workers(
                     let r = match &mut backend {
                         Backend::Stand(api) => dispatch(api, job.identity.as_ref(), job.call),
                         Backend::Public(adapter, conn) =>
-                            public_answer_http::dispatch(conn, job.identity.as_ref(), job.call,
-                                |conn, who, room, payload| adapter.submit_measured(conn, who, room, payload, sample.as_mut())),
+                            public_answer_http::dispatch_rust(adapter, conn, job.identity.as_ref(), job.call, sample.as_mut()),
                         Backend::Oracle(adapter, conn) =>
                             public_answer_http::dispatch(conn, job.identity.as_ref(), job.call,
                                 |conn, who, room, payload| adapter.submit(conn, who, room, payload)),

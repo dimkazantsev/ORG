@@ -1134,4 +1134,65 @@ REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_legacy_answer(uuid,jsonb,uuid,uui
 GRANT USAGE ON SCHEMA public TO qwiz_fixture_answer_oracle;
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_legacy_answer(uuid,jsonb,uuid,uuid,bigint) TO qwiz_fixture_answer_oracle;
 
+-- A deliberately restricted public-schema fixture for the existing member and
+-- projector read URLs. It is not the full production read RPC implementation.
+CREATE TABLE public.qwiz_fixture_host_acl(user_id uuid PRIMARY KEY REFERENCES auth.users(id));
+ALTER TABLE public.qwiz_fixture_host_acl ENABLE ROW LEVEL SECURITY;
+CREATE FUNCTION public.qwiz_fixture_role_lane(p_code text,p_projector bool,p_sub uuid,p_sid uuid,p_exp bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $lane$
+DECLARE r public.org_next_rooms%rowtype; q jsonb; candidate jsonb; me jsonb; host bool:=false;
+ role_name text:='projector'; teams jsonb; size int; at timestamptz:=clock_timestamp(); choice_index int;
+BEGIN
+ IF NOT p_projector AND (p_exp IS NULL OR at>=to_timestamp(p_exp::double precision)
+    OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)) THEN
+   RETURN jsonb_build_object('error','session');
+ END IF;
+ SELECT * INTO r FROM public.org_next_rooms WHERE code=p_code;
+ IF NOT FOUND THEN RETURN jsonb_build_object('error','denied'); END IF;
+ IF NOT p_projector THEN
+   host:=r.owner_id=p_sub AND EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub);
+   SELECT coalesce(jsonb_agg(jsonb_build_object('id',p.id,'team_id',p.team_id)),'[]') INTO candidate FROM (
+     SELECT p.id,p.team_id FROM public.org_next_players p WHERE p.room_id=r.id AND p.user_id=p_sub
+     UNION SELECT p.id,p.team_id FROM public.qwiz_player_device_access d JOIN public.org_next_players p
+       ON p.id=d.player_id AND p.room_id=d.room_id WHERE d.room_id=r.id AND d.user_id=p_sub
+   ) p;
+   IF jsonb_array_length(candidate)>1 OR (NOT host AND jsonb_array_length(candidate)<>1) THEN
+     RETURN jsonb_build_object('error','denied');
+   END IF;
+   me:=candidate->0;
+   role_name:=CASE WHEN host THEN 'host' ELSE 'player' END;
+ END IF;
+ SELECT questions->r.question_index,jsonb_array_length(questions) INTO q,size
+   FROM public.org_next_quizzes WHERE id=r.quiz_id;
+ -- Fail closed on all lanes except plain single-choice questions and results.
+ IF r.phase NOT IN ('question','result') OR coalesce(q->>'kind','')<>'single'
+   OR jsonb_typeof(q->'options') IS DISTINCT FROM 'array'
+   OR jsonb_typeof(q->'correct') IS DISTINCT FROM 'number'
+   OR q ?| ARRAY['flag_memory','flag_assembly','media_url','round_sound']
+   OR EXISTS(SELECT FROM jsonb_array_elements(q->'options') v WHERE jsonb_typeof(v)<>'string')
+   OR public.qwiz_party_paused(r.id) OR r.cinema_mode IS NOT NULL THEN
+   RETURN jsonb_build_object('error','unsupported');
+ END IF;
+ IF (q->>'correct') !~ '^[0-5]$' THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ choice_index:=(q->>'correct')::integer;
+ IF choice_index>=jsonb_array_length(q->'options') THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'position',position,
+      'score',CASE WHEN host OR r.phase='result' THEN score ELSE NULL END) ORDER BY position),'[]')
+ INTO teams FROM public.org_next_teams WHERE room_id=r.id;
+ RETURN jsonb_build_object('role',role_name,'room_id',r.id,'code',r.code,'title',r.title,
+   'phase',r.phase,'index',r.question_index,'total',size,'raw_question',q,'generation',r.qwiz_question_generation,
+   'server_now',at,'ends_at',r.ends_at,'duration',CASE WHEN r.phase='result'
+      THEN greatest(5,least(30,coalesce((q->>'answer_duration')::int,10)))
+      ELSE coalesce((q->>'duration')::int,30) END,'teams',teams,'me',me,
+   'eligible',CASE WHEN me IS NULL THEN host
+     ELSE public.qwiz_answer_eligible(r.id,(me->>'id')::uuid,r.question_index) END,
+   'has_answer',EXISTS(SELECT FROM public.org_next_answers WHERE room_id=r.id
+        AND question_index=r.question_index AND player_id=(me->>'id')::uuid),
+   'answers_count',(SELECT count(*) FROM public.org_next_answers WHERE room_id=r.id AND question_index=r.question_index),
+   'player_count',(SELECT count(*) FROM public.org_next_players WHERE room_id=r.id));
+END
+$lane$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_role_lane(text,bool,uuid,uuid,bigint) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_role_lane(text,bool,uuid,uuid,bigint) TO qwiz_fixture_answer_runtime;
+
 COMMIT;

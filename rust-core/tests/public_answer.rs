@@ -418,12 +418,16 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
 }
 
 fn http_rpc(address: std::net::SocketAddr, token: Option<&str>, room: &str, payload: &Value) -> (u16, Value) {
+    http_post(address,token,"qwiz_submit_answer",&json!({"p_room":room,"p_payload":payload}))
+}
+
+fn http_post(address:std::net::SocketAddr,token:Option<&str>,method:&str,data:&Value)->(u16,Value) {
     use std::{io::{Read, Write}, net::TcpStream, time::Duration};
-    let body = json!({"p_room":room,"p_payload":payload}).to_string();
+    let body = data.to_string();
     let authorization = token.map(|token| format!("Authorization: Bearer {token}\r\n")).unwrap_or_default();
     let mut socket = TcpStream::connect_timeout(&address, Duration::from_secs(8)).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
-    write!(socket, "POST /rest/v1/rpc/qwiz_submit_answer HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    write!(socket, "POST /rest/v1/rpc/{method} HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     let mut raw = String::new();
     socket.read_to_string(&mut raw).unwrap();
     let (headers, body) = raw.split_once("\r\n\r\n").unwrap();
@@ -720,6 +724,7 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     report_answer_profile("rust4-two-rooms",&rust_profile.drain(),240);
     report_answer_profile("rust2-two-rooms",&rust_two_profile.drain(),240);
     report_answer_profile("sql4-two-rooms",&sql_profile.drain(),240);
+    mixed_public_roles(db,k,rust_two_addr);
     let _ = rust_two_stop.send(());
     rust_two_thread.join().unwrap();
     let _ = oracle_stop.send(());
@@ -780,4 +785,85 @@ fn report_answer_profile(engine: &str, samples: &[AnswerSample], expected: usize
     println!("PUBLIC_ANSWER_HTTP_PROFILE engine={engine} accepted={} queue_us={:?} execution_us={:?} begin_us={:?} context_us={:?} lock_us={:?} grade_us={:?} persist_us={:?} commit_us={:?}",
         samples.len(),pct(|s|s.queue_us),pct(|s|s.execution_us),pct(|s|s.begin_us),pct(|s|s.context_us),
         pct(|s|s.lock_us),pct(|s|s.grade_us),pct(|s|s.persist_us),pct(|s|s.commit_us));
+}
+
+fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net::SocketAddr) {
+    let second="e0000000-0000-4000-8000-000000000001";
+    let host="d4444444-4444-4444-8444-444444444444";
+    let outsider="e0000000-0000-4000-8000-000000000002";
+    let q=json!({"kind":"single","text":"Pick an option","options":["A","B"],"correct":1,
+        "solution":{"private_fixture":"host-only"},"explanation":"hidden until reveal"});
+    let (room,generation)=public_seed(db,&q,&[SUB,second]);
+    let code:String=db.query_one("UPDATE public.org_next_rooms SET owner_id=$2::text::uuid WHERE id=$1::text::uuid RETURNING code",
+        &[&room,&host]).unwrap().get(0);
+    db.execute("INSERT INTO public.qwiz_fixture_host_acl(user_id) VALUES($1::text::uuid)",&[&host]).unwrap();
+    db.execute("INSERT INTO public.qwiz_player_device_access(room_id,player_id,user_id)
+        SELECT room_id,id,$3::text::uuid FROM public.org_next_players WHERE room_id=$1::text::uuid
+          AND user_id=$2::text::uuid", &[&room,&SUB,&DEVICE]).unwrap();
+    let token=|db:&mut postgres::Client,n:u64,user:&str| {
+        let sid=format!("8a000000-0000-4000-8000-{n:012x}");
+        db.execute("INSERT INTO auth.sessions(id,user_id,not_after) VALUES($1::text::uuid,$2::text::uuid,NULL)",&[&sid,&user]).unwrap();
+        let mut c=claims();
+        c["session_id"]=json!(sid);
+        c["sub"]=json!(user);
+        (sid,sign(k,&c,"stand-1"))
+    };
+    let (_,teacher)=token(db,1,host);
+    let (player_session,player)=token(db,2,SUB);
+    let (_,other)=token(db,3,second);
+    let (_,linked)=token(db,4,DEVICE);
+    let (_,stranger)=token(db,5,outsider);
+    let arg=json!({"p_code":code});
+    let view=|method,auth|http_post(address,auth,method,&arg);
+    let read="qwiz_party_state_read";
+    let screen="qwiz_party_projection_read";
+    assert_eq!(view(read,None),(401,json!({"error":"invalid_session"})));
+    assert_eq!(view(read,Some(&stranger)),(403,json!({"error":"forbidden"})));
+    let (status,h)=view(read,Some(&teacher));
+    assert_eq!(status,200);
+    assert_eq!(h["host"],true);
+    assert_eq!(h["question"]["solution"]["private_fixture"],"host-only");
+    let (status,start)=view(read,Some(&player));
+    assert_eq!(status,200);
+    assert_eq!(start["host"],false);
+    assert_eq!(start["phase"],"question");
+    assert_eq!(start["question_generation"],generation);
+    assert_eq!(start["has_answer"],false);
+    assert!(start["question"].get("correct").is_none());
+    assert!(start["question"].get("solution").is_none());
+    let (status,projector)=view(screen,None);
+    assert_eq!(status,200);
+    assert_eq!(projector["player_count"],2);
+    assert!(projector["question"].get("correct").is_none());
+    assert!(projector["question"].get("solution").is_none());
+    assert!(projector["question"].get("explanation").is_none());
+    for key in ["room_id","me","players","host","question_generation","has_answer"] {
+        assert!(projector.get(key).is_none(),"{key}");
+    }
+    assert!(projector["answer"].is_null());
+    let p=fenced(json!({"index":1}),&generation);
+    assert_eq!(http_rpc(address,Some(&player),&room,&p),(200,json!({"accepted":true})));
+    assert_eq!(view(read,Some(&teacher)).1["answers_count"],1);
+    let partial=view(screen,None).1;
+    assert_eq!(partial["phase"],"question");
+    assert!(partial["teams"][0]["score"].is_null());
+    db.execute("DELETE FROM auth.sessions WHERE id=$1::text::uuid",&[&player_session]).unwrap();
+    assert_eq!(view(read,Some(&player)),(401,json!({"error":"invalid_session"})));
+    let (status,rejoined)=view(read,Some(&linked));
+    assert_eq!(status,200);
+    assert_eq!(rejoined["me"],start["me"]);
+    assert_eq!(rejoined["has_answer"],true);
+    assert_eq!(http_rpc(address,Some(&linked),&room,&p),(409,json!({"error":"answer_already_accepted"})));
+    assert_eq!(http_rpc(address,Some(&other),&room,&p),(200,json!({"accepted":true})));
+    for (method,identity) in [(read,Some(teacher.as_str())),(read,Some(linked.as_str())),(screen,None)] {
+        let (status,revealed)=view(method,identity);
+        assert_eq!(status,200);
+        assert_eq!(revealed["phase"],"result");
+        assert_eq!(revealed["answer"]["indices"],json!([1]));
+        assert_eq!(revealed["answer"]["text"],"B");
+        assert_eq!(revealed["teams"][0]["score"],20);
+    }
+    assert_eq!(view(screen,None).1["player_count"],2);
+    assert_eq!(public_state(db,&room)["phase_events"],1);
+    println!("PUBLIC_ANSWER_HTTP_ROLE_LANE presenter=1 authenticated_player=1 anonymous_projector=1 linked_reconnect=1 no_early_key=1 one_reveal=1");
 }
