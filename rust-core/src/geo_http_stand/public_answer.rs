@@ -114,13 +114,25 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
         _=>None,
     }
 }
+fn numeric_value(value:&Value)->Option<std::borrow::Cow<'_,str>> {
+    value.as_str().map(std::borrow::Cow::Borrowed).or_else(||
+        crate::ordinary_clock::plain_json_decimal(value).ok().map(std::borrow::Cow::Owned))
+}
 fn supported_question(q:&Value)->bool {
-    if q["kind"]!="text" {return choice_indices(q).is_some();}
+    let kind=q["kind"].as_str().unwrap_or("");
+    if !matches!(kind,"text"|"number") {return choice_indices(q).is_some();}
     if ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()) {
         return false;
     }
-    let valid=|answer:&Value|answer.as_str().is_some_and(|s|!s.trim().is_empty());
     let solution=&q["solution"];
+    if kind=="number" {
+        use crate::round::{Decimal,GradeError};
+        let valid=|v:&Value|numeric_value(v).is_some_and(|n|
+            matches!(Decimal::parse(&n),Ok(_)|Err(GradeError::NeedsSqlNumeric)));
+        let tolerance=&solution["tolerance"];
+        return valid(&solution["answer"]) && (tolerance.is_null() || tolerance=="" || valid(tolerance));
+    }
+    let valid=|answer:&Value|answer.as_str().is_some_and(|s|!s.trim().is_empty());
     valid(&solution["answer"]) && (solution["alternatives"].is_null() ||
         solution["alternatives"].as_array().is_some_and(|a|a.iter().all(valid)))
 }
@@ -212,14 +224,14 @@ impl PublicAnswer {
             shown
         }else{
             json!({"kind":source["kind"],"text":source["text"],"prompt":prompt,
-                "options":if source["kind"]=="text" { json!([]) } else {source["options"].clone()},
+                "options":if matches!(source["kind"].as_str(),Some("text"|"number")) { json!([]) } else {source["options"].clone()},
                 "duration":raw["duration"]})
         };
         let answer=if phase=="result" {
             let explanation=source["explanation"].as_str().unwrap_or("");
-            if source["kind"]=="text" {
-                let canonical=source["solution"]["answer"].as_str().ok_or(Error::Unsupported)?;
-                json!({"indices":[],"text":canonical,"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
+            if matches!(source["kind"].as_str(),Some("text"|"number")) {
+                let canonical=numeric_value(&source["solution"]["answer"]).ok_or(Error::Unsupported)?;
+                json!({"indices":[],"text":canonical.as_ref(),"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
             }else{
                 let (storage,len)=choice_indices(source).ok_or(Error::Unsupported)?;
                 let indices=&storage[..len];

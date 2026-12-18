@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared numeric answer with exact tolerance
+
+Resumed 152fe7b7a1a8ca9738f7d09d6a3efe9680be6a10; release public-answer 155379184411 passed text cards. Prepared number cards now use the existing exact numeric grader (native fixed point, exact SQL NUMERIC fallback only when needed), preserve submitted comma/dot text, and expose only the canonical display value upon reveal. HTTP checks malformed input without a receipt, both inclusive tolerance edges, and a long exact decimal just outside the edge. Original full-page acceptance now runs four rounds (single, multi, text, number); no browser requests or frontend changes introduced.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_NUMBER, PUBLIC_ANSWER_BROWSER_NUMBER and retained load/replay markers. Next existing unsupported ordinary format: ordering, retaining its original controls and score semantics. Production site unchanged; no unrelated work.
+
+---
+
 # Public-schema checkpoint: prepared text-answer card
 
 Resumed 00b9d02a629e5b9272dac76b6aa9218093a64eb6; multiple-choice passed release public-answer 155371228015. Prepared ordinary cards now accept the existing text kind, canonical answer and optional equivalent forms through the already-tested grading path. Public snapshots never expose canonical text or alternatives before reveal; even after reveal only the canonical display answer is exposed. Malformed keys fail closed before preparation. The actual original phone input and confirmation button send one existing answer request. Original full-page acceptance now runs single choice, multiple choice and text in three consecutive rounds; the unchanged Realtime load rehearsal still follows.

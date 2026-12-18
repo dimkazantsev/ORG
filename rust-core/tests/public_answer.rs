@@ -1671,6 +1671,61 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       &[&build,&ordered_questions]).unwrap();
     println!("PUBLIC_ANSWER_HTTP_PREPARED_TEXT invalid_key_denied=1 aliases_hidden=1 normalized_alias_accepted=1 wrong_zero=1 canonical_revealed=1 durable_score=10");
 
+    let numeric_card=json!({"kind":"number","prompt":"Введите значение","options":[],
+      "solution":{"answer":1.25,"tolerance":"0.05"}});
+    let broken_number=json!([{"kind":"number","solution":{"answer":1.25,"tolerance":"не число"}}]);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&broken_number]).unwrap();
+    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,409);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([numeric_card])]).unwrap();
+    let n=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(n.0,200);
+    let room_number=n.1["room_id"].as_str().unwrap();
+    let code_number=json!({"p_code":n.1["code"]});
+    let join_number=json!({"p_code":n.1["code"],"p_name":"Numeric participant"});
+    for token in [&stranger,&other,&linked]{
+        assert_eq!(http_post(address,Some(token),join,&join_number).0,200);
+    }
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+      &json!({"p_room":room_number,"p_action":"confirm","p_input":{}})).0,200);
+    let control_number=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&code_number).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":room_number,"p_action":action,
+          "p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(control_number("start")["phase"],"countdown");
+    assert_eq!(control_number("next")["phase"],"question");
+    let player_n=http_post(address,Some(&stranger),read,&code_number).1;
+    let projector_n=http_post(address,None,screen,&code_number).1;
+    for audience in [&player_n,&projector_n]{
+        assert_eq!(audience["question"]["kind"],"number");
+        assert!(audience["question"].get("solution").is_none());
+        assert!(audience["answer"].is_null());
+    }
+    let gen_n=player_n["question_generation"].as_str().unwrap();
+    let invalid=fenced(json!({"text":"1,3,0"}),gen_n);
+    assert_eq!(http_rpc(address,Some(&stranger),room_number,&invalid).0,400);
+    let outside=fenced(json!({"text":"1.3000000000000000001"}),gen_n);
+    let upper=fenced(json!({"text":"1,30"}),gen_n);
+    let lower=fenced(json!({"text":"1.20"}),gen_n);
+    assert_eq!(http_rpc(address,Some(&stranger),room_number,&outside).0,200);
+    assert_eq!(http_rpc(address,Some(&other),room_number,&upper).0,200);
+    assert_eq!(http_rpc(address,Some(&linked),room_number,&lower).0,200);
+    let reveal_n=http_post(address,None,screen,&code_number).1;
+    assert_eq!(reveal_n["phase"],"result");
+    assert_eq!(reveal_n["answer"]["text"],"1.25");
+    assert!(reveal_n["question"].get("solution").is_none());
+    assert!(reveal_n["answer"].get("tolerance").is_none());
+    assert_eq!(control_number("next")["phase"],"intermission");
+    assert_eq!(control_number("next")["phase"],"finished");
+    let saved_number=public_state(db,room_number);
+    assert_eq!(saved_number["score"],20);
+    assert_eq!(saved_number["raw_receipts"],3);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_NUMBER invalid_key_denied=1 no_early_key=1 malformed_no_receipt=1 upper_and_lower_inclusive=1 exact_outside_zero=1 canonical_revealed=1 durable_score=20");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -1716,14 +1771,17 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(state["phase"],"finished");
         assert_eq!(state["phase_events"],7);
 
-        // Original full pages: retain both choice modes and add text.
+        // Original full pages: retain both choice modes and text, then add number.
         let mut second_browser=multiple_choice.clone();
         second_browser["round_index"]=json!(1);
         let mut third_browser=text_card.clone();
         third_browser["round_index"]=json!(2);
-        let browser_questions=json!([q,second_browser,third_browser]);
+        let mut fourth_browser=numeric_card.clone();
+        fourth_browser["round_index"]=json!(3);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -1748,8 +1806,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],3);
-        assert_eq!(full_state["score"],30);
+        assert_eq!(full_state["raw_receipts"],4);
+        assert_eq!(full_state["score"],40);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");
