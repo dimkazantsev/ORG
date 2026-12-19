@@ -1,3 +1,30 @@
+# Closed Rust pilot checkpoint
+
+Base: 05e3a33413cd91dcc0fda415c786cb6f461d23e3 (the optimized Secret Code package, independently green).
+The local, invitation-only HTTPS/WSS pilot adds a supervised disposable PG17
+cluster and a Rust-only ordinary two-question room, without modifying original
+HTML, CSS, JS or assets in next/. On the served copies only, substitute the
+remote SDK tag with the local synthetic auth/catalog bootstrap. Use the existing
+Rust HTTP RPC and notification-only WSS. There is no production or legacy backend
+fallback in this pilot.
+
+Local Windows acceptance: valid scoped TLS trust; strict Host and Origin plus
+invitation cookie; wrong role denied; native projector ticket and sanitized WSS
+events; actual moderator, phone and projector with reconnect; ten game writes,
+two PostgreSQL receipts and 20 points at the shared finale; zero external browser
+requests observed. Acceptance markers: CLOSED_PILOT_TLS_API and
+QWIZ_PILOT_ORIGINAL_ROLES. Browser background reads/reconnect are observed
+separately, not compared to a new benchmark. Reproduction and boundaries:
+[pilot/README.md](pilot/README.md).
+
+Not yet hosted or public. The pilot has no real-user auth, no production data, no
+three-device field rehearsal, and no new latency/load claim. If a hosted private
+pilot is chosen, revalidate real ingress, cert, authorization and rollback before
+exposing it; separately continue the next existing Noise/editor migration gate.
+Do not rerun or widen the already accepted geography/captain/Secret Code scope.
+
+---
+
 # Public-schema checkpoint: Secret Code in an editor room
 
 Base: `07020a591ed602580bc0b32b5ce5f257ec68530d`. The disposable Rust adapter now handles a single original editor Secret Code bonus between ordinary rounds. Uses the existing state, submit and vote operations, 5-second preparation, 16-second symbol display, private answers, configured response window and team reward settlement. No application HTML, JavaScript, CSS, media or production database changes. Repeated Secret Code and combinations with other special cards are not admitted by this package.
