@@ -1,3 +1,11 @@
+# Native mixed timeline checkpoint: captain duel between ordinary rounds
+
+Resumed b1352dc5d68a1f86b1439e500032373b69cacf59. Extend the existing disposable native captain timeline from its first live ordinary question through the duel, winner vote and one-time bonus, with a second ordinary question and the finale. Preserve the existing timeout/rollback lane. The original arcade component test uses real authenticated Rust calls on Chromium, checks private boards by role and reconnects a successful two-flip pair without another write. No design, production browser files, production database or hosting changes.
+
+Require CAPTAIN_NATIVE_MIXED_GAME and CAPTAIN_BROWSER_COMPONENT in the exact-head disposable-http run. This proves native round/duel integration and component behavior, not preparation in the separate public-schema listener; that listener still admits only ordinary round cards. Continue there at qwiz_prepare_room[_mode] and the activity/role handoff, reusing native captain lifecycle and preserving one authoritative room, scores, and the original role screens. Do not copy fixture credentials or present the native test as a hosted release.
+
+---
+
 # Public-schema checkpoint: prepared flag assembly and personal verdict
 
 Resumed 0a0430963c548992ba83b3971723defa4410b870 after the green backend gate. The disposable Rust listener now serves the existing personal-result RPC with the original two booleans. One scoped prepared database call validates room membership, session, phase and index and reads only the caller's result. The public projector stays separate. The original drag/drop and OK button need no request before confirmation, submit once, and use the existing result read after reveal. No production frontend, routing, or database changed.
