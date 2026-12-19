@@ -1795,7 +1795,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
             assert_eq!(http_post(address,Some(&linked),verdict,&result_request),
                 (200,json!({"answered":false,"correct":false})));
             assert_eq!(http_post(address,Some(&builder_token),verdict,&result_request).0,403);
-            assert_eq!(http_post(address,Some(&player),verdict,&result_request).0,403);
+            assert_eq!(http_post(address,Some(&teacher),verdict,&result_request).0,403);
             assert_eq!(http_post(address,Some(&other),verdict,&json!({"p_room":room_order,"p_index":1})).0,400);
             println!("PUBLIC_ANSWER_HTTP_FLAG_ASSEMBLY_VERDICT own_only=1 early_denied=1 correct=1 incorrect=1 unanswered=1");
         }
