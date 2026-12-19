@@ -5,7 +5,7 @@ DO $$ BEGIN IF current_database()<>'qwiz_geo_stand' OR inet_server_addr() IS DIS
 
 ALTER TABLE public.qwiz_roulette_rounds ADD COLUMN started_at timestamptz, ADD COLUMN betting_ends_at timestamptz,
  ADD COLUMN result_ends_at timestamptz, ADD COLUMN blocked_slots integer[], ADD COLUMN settled_at timestamptz,
- ADD COLUMN cancelled boolean NOT NULL DEFAULT false, ADD COLUMN roster uuid[];
+ ADD COLUMN cancelled boolean NOT NULL DEFAULT false, ADD COLUMN roster uuid[], ADD COLUMN target_card int;
 -- Mirror the live index for the ordinary-answer eligibility and skip-screen reads.
 CREATE INDEX qwiz_roulette_skip_ix ON public.qwiz_roulette_picks(room_id,player_id,skip_card) WHERE skip_card IS NOT NULL;
 ALTER TABLE public.qwiz_roulette_rounds ENABLE ROW LEVEL SECURITY;
@@ -13,18 +13,18 @@ ALTER TABLE public.qwiz_roulette_picks ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.qwiz_roulette_rounds, public.qwiz_roulette_picks FROM PUBLIC,anon,authenticated,qwiz_fixture_answer_runtime;
 
 CREATE FUNCTION public.qwiz_fixture_roulette_entry() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE n integer; slots integer[]; seconds int; roster uuid[];
+DECLARE n integer; slots integer[]; seconds int; roster uuid[]; target int;
 BEGIN
  IF TG_OP='UPDATE' AND OLD.kind='bonus' AND OLD.card_position=NEW.card_position AND OLD.settings->>'arcade_mode'='blitz' THEN RETURN NULL;END IF;
- SELECT (z.roulette_config->>'seconds')::int INTO seconds FROM public.qwiz_fixture_prepared_rooms z
+ SELECT (z.roulette_config->>'seconds')::int,(z.roulette_config->>'skip_card')::int INTO seconds,target FROM public.qwiz_fixture_prepared_rooms z
  WHERE z.room_id=NEW.room_id AND (z.roulette_config->>'card')::int=NEW.card_position;
- IF seconds IS NULL OR seconds NOT BETWEEN 1 AND 120 THEN RAISE EXCEPTION 'Unsupported roulette card';END IF;
+ IF seconds IS NULL OR seconds NOT BETWEEN 1 AND 120 OR target IS NULL OR target<=NEW.card_position THEN RAISE EXCEPTION 'Unsupported roulette card';END IF;
  LOOP n:=get_byte(uuid_send(gen_random_uuid()),0); EXIT WHEN n<252; END LOOP;
  SELECT array_agg(v ORDER BY v) INTO slots FROM (SELECT i v FROM generate_series(1,8) i ORDER BY gen_random_uuid() LIMIT (1+n%7)) d;
  SELECT coalesce(array_agg(p.id ORDER BY p.id),'{}'::uuid[]) INTO roster FROM public.org_next_players p WHERE p.room_id=NEW.room_id
  AND p.team_id IS NOT NULL AND p.joined_at<=NEW.entered_at AND NOT public.qwiz_roulette_skipped(NEW.room_id,p.id,NEW.card_position);
- INSERT INTO public.qwiz_roulette_rounds(room_id,card_position,started_at,betting_ends_at,result_ends_at,blocked_slots,roster)
- VALUES(NEW.room_id,NEW.card_position,NEW.entered_at,NEW.entered_at+make_interval(secs=>10+seconds),NEW.entered_at+make_interval(secs=>16+seconds),slots,roster);
+ INSERT INTO public.qwiz_roulette_rounds(room_id,card_position,started_at,betting_ends_at,result_ends_at,blocked_slots,roster,target_card)
+ VALUES(NEW.room_id,NEW.card_position,NEW.entered_at,NEW.entered_at+make_interval(secs=>10+seconds),NEW.entered_at+make_interval(secs=>16+seconds),slots,roster,target);
  RETURN NULL;
 END $$;
 CREATE TRIGGER qwiz_fixture_roulette_entry AFTER INSERT OR UPDATE OF kind,card_position ON public.qwiz_room_activity
@@ -83,15 +83,17 @@ BEGIN
 END $$;
 CREATE FUNCTION public.qwiz_fixture_roulette_settle(room uuid,card int,at_us bigint,bet_us bigint,end_us bigint,cancel bool)
 RETURNS bool LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE mask int[];
+DECLARE mask int[]; target int;
 BEGIN
  UPDATE public.qwiz_roulette_rounds SET betting_ends_at=timestamptz 'epoch'+bet_us*interval '1 microsecond',
   result_ends_at=timestamptz 'epoch'+end_us*interval '1 microsecond',settled_at=timestamptz 'epoch'+at_us*interval '1 microsecond',cancelled=cancel
- WHERE (room_id,card_position)=(room,card) AND settled_at IS NULL RETURNING blocked_slots INTO mask;
+ WHERE (room_id,card_position)=(room,card) AND settled_at IS NULL RETURNING blocked_slots,target_card INTO mask,target;
  IF NOT FOUND THEN RETURN false;END IF;
  IF NOT cancel THEN
-  -- Prepared admission guarantees the next card is an ordinary round.
-  UPDATE public.qwiz_roulette_picks SET skip_card=card+1 WHERE (room_id,card_position)=(room,card) AND slot=ANY(mask);
+  -- The compiler resolved the actual next playable card: an ordinary round
+  -- or the admitted adjacent Tug bonus. Never infer a question index here.
+  IF target IS NULL OR target<=card THEN RAISE EXCEPTION 'Missing roulette target'; END IF;
+  UPDATE public.qwiz_roulette_picks SET skip_card=target WHERE (room_id,card_position)=(room,card) AND slot=ANY(mask);
  END IF;
  -- One existing realtime signal for the result edge, not one per ballot.
  UPDATE public.org_next_rooms SET ends_at=timestamptz 'epoch'+end_us*interval '1 microsecond' WHERE id=room;

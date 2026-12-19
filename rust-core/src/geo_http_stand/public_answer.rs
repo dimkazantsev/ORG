@@ -368,12 +368,26 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec
             }
             Some("bonus") if mode.is_some_and(|v|v=="blitz")=>{
                 if single_bonus.is_some() || captain.is_some() || !geo.is_empty() || next==0 || next>=deck.len(){return Err(Error::Unsupported);}
-                single_bonus=Some(super::public_roulette::config(index,&card["settings"])?);
+                // Resolve the next playable editor card while the original timeline is
+                // already in memory. Persist that position for both settlement and role reads.
+                let following=timeline.get(index+1).ok_or(Error::Unsupported)?;
+                let target_mode=&following["settings"]["arcade_mode"];
+                if !((following["type"]=="round"&&target_mode.is_null()) ||
+                     (following["type"]=="bonus"&&target_mode=="tug")) {return Err(Error::Unsupported);}
+                let mut roulette=super::public_roulette::config(index,&card["settings"])?;
+                roulette["skip_card"]=json!(index+1);
+                single_bonus=Some(roulette);
                 last_special_after_questions=Some(next);
             }
             Some("bonus") if mode.is_some_and(|v|v=="tug")=>{
-                if single_bonus.is_some() || captain.is_some() || !geo.is_empty() || next==0 || next>=deck.len(){return Err(Error::Unsupported);}
-                single_bonus=Some(super::public_tug::config(index,&card["settings"])?);
+                if captain.is_some() || !geo.is_empty() || next==0 || next>=deck.len(){return Err(Error::Unsupported);}
+                let tug=super::public_tug::config(index,&card["settings"])?;
+                single_bonus=Some(match single_bonus.take(){
+                    None=>tug,
+                    Some(roulette) if roulette["mode"]=="roulette" && roulette["skip_card"].as_u64()==Some(index as u64)=>
+                        json!({"mode":"roulette_then_tug","roulette":roulette,"tug":tug}),
+                    Some(_)=>return Err(Error::Unsupported),
+                });
                 last_special_after_questions=Some(next);
             }
             Some("bonus") if mode.is_some_and(|v|v=="noise")=>{
@@ -992,6 +1006,19 @@ impl LegacyOracle {
 mod editor_noise_timeline_tests {
     use super::*;
 
+    #[test]
+    fn adjacent_roulette_then_tug_resolves_skip_to_the_bonus_not_the_following_question() {
+        let q=json!([{"round_index":0},{"round_index":3}]);
+        let mut cards=json!([{"type":"round","first_question":0,"settings":{}},
+          {"type":"bonus","first_question":1,"settings":{"arcade_mode":"blitz"}},
+          {"type":"bonus","first_question":1,"settings":{"arcade_mode":"tug","adaptive_team_size":true}},
+          {"type":"round","first_question":1,"settings":{}},{"type":"finale","first_question":2,"settings":{}}]);
+        let (config,geo)=prepared_timeline(q.as_array().unwrap(),cards.as_array().unwrap()).unwrap();
+        let c=config.unwrap(); assert!(geo.is_empty()); assert_eq!(c["mode"],"roulette_then_tug");
+        assert_eq!(c["roulette"]["skip_card"],2);assert_eq!(c["tug"]["card"],2);assert_eq!(c["tug"]["adaptive"],true);
+        cards[2]["settings"]["arcade_mode"]=json!("noise");
+        assert!(matches!(prepared_timeline(q.as_array().unwrap(),cards.as_array().unwrap()),Err(Error::Unsupported)));
+    }
     #[test]
     fn single_prepared_tug_does_not_admit_mixed_or_repeated_bonuses() {
         let q=json!([{"round_index":0},{"round_index":2}]);

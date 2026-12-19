@@ -14,6 +14,7 @@ import {auditSecretWire,playSecret} from './public-secret-roles.mjs';
 import {attachSyntheticMic,auditNoiseWire,noiseMethods,playNoise} from './public-noise-roles.mjs';
 import {auditRouletteWire,playRoulette} from './public-roulette-roles.mjs';
 import {auditTugWire,playTug} from './public-tug-roles.mjs';
+import {auditMixedWire,playRouletteTug} from './public-roulette-tug-roles.mjs';
 const fixture=JSON.parse(process.env.QWIZ_FULL_BROWSER_FIXTURE);
 delete process.env.QWIZ_FULL_BROWSER_FIXTURE;
 const {chromium}=createRequire(import.meta.url)(process.env.QWIZ_PLAYWRIGHT_MODULE||'playwright');
@@ -25,10 +26,12 @@ const imageFixture=await readFile(resolve(root,'pwa-icon.svg'));
 const secret=fixture.secretCode===true;
 const noise=fixture.noiseMode;
 if(noise)assert.ok(['hall','devices'].includes(noise)&&!secret&&!fixture.geography&&!fixture.mixed&&fixture.second_player);
-const roulette=fixture.roulette===true;
-const tug=fixture.tug===true;
+const rouletteTug=fixture.rouletteTug===true;
+const roulette=fixture.roulette===true||rouletteTug;
+const tug=fixture.tug===true||rouletteTug;
 const twoPlayers=!!noise||roulette||tug;
-if(tug)assert.ok(!noise&&!secret&&!roulette&&!fixture.geography&&!fixture.mixed&&fixture.second_player);
+if(tug)assert.ok(!noise&&!secret&&(!roulette||rouletteTug)&&!fixture.geography&&!fixture.mixed&&fixture.second_player);
+if(rouletteTug)assert.ok(fixture.third_player);
 if(roulette)assert.ok(!noise&&!secret&&!fixture.geography&&!fixture.mixed&&fixture.second_player);
 const editor=secret||noise||roulette||tug||fixture.geography||fixture.mixed;
 if(secret)assert.ok(!fixture.geography&&!fixture.mixed);
@@ -79,13 +82,14 @@ const server=createServer(async(req,res)=>{
    const bytes=Buffer.from(await reply.arrayBuffer());
    const data=JSON.parse(bytes.toString('utf8'))??{};
    // Capture metadata, never decks or private answers, for role and budget assertions.
-   const role=!headers.authorization?'projector':headers.authorization==='Bearer '+fixture.host?'host':twoPlayers&&headers.authorization==='Bearer '+fixture.second_player?'player2':'player';
+   const role=!headers.authorization?'projector':headers.authorization==='Bearer '+fixture.host?'host':twoPlayers&&headers.authorization==='Bearer '+fixture.second_player?'player2':rouletteTug&&headers.authorization==='Bearer '+fixture.third_player?'player3':'player';
    seen.push({method,status:reply.status,phase:data.phase,accepted:data===true,args:JSON.parse(body),authorized:!!headers.authorization,
     role,activity:data.activity?.type,revision:data.control_revision,tiles:data.extra?.tiles?.length,vote:data.vote?.stage,matched:data.match});
    if(secret)Object.assign(seen.at(-1),auditSecretWire(method,data,role));
    if(noise)Object.assign(seen.at(-1),auditNoiseWire(method,data));
-   if(roulette)Object.assign(seen.at(-1),auditRouletteWire(method,data,role));
+   if(roulette)Object.assign(seen.at(-1),auditRouletteWire(method,data,role==='player3'?'player2':role));
    if(tug)Object.assign(seen.at(-1),auditTugWire(method,data,role));
+   if(rouletteTug)Object.assign(seen.at(-1),auditMixedWire(method,data));
    if((repeatedGeo||captainFirst)&&(method==='qwiz_party_state_read'||method==='qwiz_party_projection_read')){
     const row=seen.at(-1);
     row.activityTitle=data.activity?.title;
@@ -122,7 +126,7 @@ const server=createServer(async(req,res)=>{
    }
    // Simulate one lost acknowledgement only after the actual Rust commit.
    // The original client must retry its existing batch UUID without assistance.
-   if(tug&&method==='qwiz_arcade_tap_once'&&role==='player'&&reply.ok&&data.ok===true&&!seen.some(row=>row.lostTestAck)){
+   if(tug&&!rouletteTug&&method==='qwiz_arcade_tap_once'&&role==='player'&&reply.ok&&data.ok===true&&!seen.some(row=>row.lostTestAck)){
     seen.at(-1).lostTestAck=true;res.destroy();return;
    }
    return res.writeHead(reply.status,downstream).end(bytes);
@@ -266,6 +270,7 @@ try{
   open('projector',null,null,{width:1440,height:900})
  ]);
  const other=twoPlayers?await open('player',fixture.second_player,fixture.second_user,{width:392,height:850},'player2'):null;
+ const third=rouletteTug?await open('player',fixture.third_player,fixture.third_user,{width:394,height:852},'player3'):null;
  rolePages={host,phone,screen};
  const visible=(page,selector)=>page.locator(selector).first().waitFor({state:'visible',timeout:12000});
  const wait=async (check,message)=>{
@@ -298,7 +303,12 @@ try{
   await other.locator('#joinName').fill('Контрольный игрок 2');
   await other.locator('#joinButton').click();
  }
- await wait(()=>seen.filter(x=>x.method==='org_next_join'&&x.status===200).length===(twoPlayers?2:1),'join did not reach Rust');
+ if(third){
+  await third.locator('#joinName').fill('Контрольный игрок 3');
+  await third.locator('#joinButton').click();
+ }
+ await wait(()=>seen.filter(x=>x.method==='org_next_join'&&x.status===200).length===(rouletteTug?3:twoPlayers?2:1),'join did not reach Rust');
+ if(third)await wait(()=>frames.some(x=>x.role==='player3'),'third player must open a Rust WebSocket');
  await phase(host,'lobby');
  if(twoPlayers)await wait(()=>frames.some(x=>x.role==='player2'),'second player must open a Rust WebSocket');
  await wait(()=>frames.some(x=>x.role==='player')&&frames.some(x=>x.role==='host')&&frames.some(x=>x.role==='projector'),'all original pages must open a Rust WebSocket');
@@ -740,14 +750,20 @@ try{
   assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);console.log(marker);
  }
- if(roulette){
+ if(roulette&&!rouletteTug){
   const marker=await playRoulette({host,phone,other,screen,seen,control,submissions,phase,visible,wait,questions:ordinaryQuestions,subscriptions,frames});
   assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);
   console.log(marker);
  }
- if(tug){
+ if(tug&&!rouletteTug){
   const marker=await playTug({host,phone,other,screen,seen,control,submissions,phase,visible,wait,questions:ordinaryQuestions,subscriptions,frames});
+  assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);
+  console.log(marker);
+ }
+ if(rouletteTug){
+  const marker=await playRouletteTug({host,phone,other,third,screen,seen,control,submissions,phase,visible,wait,questions:ordinaryQuestions,subscriptions,frames});
   assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);
   console.log(marker);

@@ -43,9 +43,9 @@ BEGIN
  END IF;
  SELECT x.card_position INTO a FROM public.qwiz_room_activity x JOIN public.qwiz_arcade_runs v USING(room_id,card_position)
  WHERE x.room_id=p_room AND x.kind='bonus' AND x.settings->>'arcade_mode'='tug' AND v.mode='tug'
-  AND v.awarded_at IS NULL AND r.phase='intermission' AND NOT public.qwiz_party_paused(p_room)
-  AND NOT public.qwiz_roulette_skipped(p_room,ids[1],x.card_position);
+  AND v.awarded_at IS NULL AND r.phase='intermission' AND NOT public.qwiz_party_paused(p_room);
  IF NOT FOUND OR r.ends_at IS NULL THEN RETURN '{"error":"closed"}'; END IF;
+ IF public.qwiz_roulette_skipped(p_room,ids[1],a) THEN RETURN '{"error":"denied"}'; END IF;
  INSERT INTO public.qwiz_arcade_clicks(room_id,card_position,player_id) VALUES(p_room,a,ids[1]) ON CONFLICT DO NOTHING;
  SELECT * INTO STRICT c FROM public.qwiz_arcade_clicks WHERE (room_id,card_position,player_id)=(p_room,a,ids[1]) FOR UPDATE;
  at:=clock_timestamp();

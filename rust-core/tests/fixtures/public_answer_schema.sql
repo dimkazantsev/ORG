@@ -1330,7 +1330,7 @@ DECLARE r public.org_next_rooms%rowtype; q jsonb; candidate jsonb; me jsonb; hos
  role_name text:='projector'; teams jsonb; size int; at timestamptz:=clock_timestamp();
  frozen bigint; deck jsonb; participants bigint; stats jsonb:='[]'; intro jsonb;
  prepared boolean; rounds jsonb; activity_row public.qwiz_room_activity%rowtype; show_seconds integer; stage_deadline timestamptz;
- finale_title text; noise_active bool:=false; roulette_active bool:=false; roulette_position int;
+ finale_title text; noise_active bool:=false; roulette_active bool:=false; roulette_position int; roulette_target int;
 BEGIN
  IF NOT p_projector AND (p_exp IS NULL OR at>=to_timestamp(p_exp::double precision)
     OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)) THEN
@@ -1352,7 +1352,7 @@ BEGIN
    role_name:=CASE WHEN host THEN 'host' ELSE 'player' END;
  END IF;
  SELECT questions INTO deck FROM public.org_next_quizzes WHERE id=r.quiz_id;
- SELECT (z.roulette_config->>'card')::int INTO roulette_position FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
+ SELECT (z.roulette_config->>'card')::int,(z.roulette_config->>'skip_card')::int INTO roulette_position,roulette_target FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
  prepared:=FOUND;
  stage_deadline:=r.ends_at;
  size:=jsonb_array_length(deck);
@@ -1451,10 +1451,10 @@ BEGIN
    'paused',frozen IS NOT NULL,'duration',CASE WHEN intro IS NOT NULL THEN 5 WHEN show_seconds IS NOT NULL THEN show_seconds WHEN r.phase='result'
       THEN greatest(5,least(30,coalesce((q->>'answer_duration')::int,10)))
       ELSE coalesce((q->>'duration')::int,30) END,'teams',teams,'me',me,
-   'roulette_skip',CASE WHEN roulette_position IS NOT NULL AND me IS NOT NULL AND NOT host AND
+   'roulette_skip',CASE WHEN roulette_target IS NOT NULL AND me IS NOT NULL AND NOT host AND
      CASE WHEN r.phase='intermission' THEN activity_row.card_position WHEN r.phase IN ('countdown','question','result')
-          THEN (deck->r.question_index->>'round_index')::int END=roulette_position+1
-     THEN public.qwiz_roulette_skipped(r.id,(me->>'id')::uuid,roulette_position+1) ELSE false END,
+          THEN (deck->r.question_index->>'round_index')::int END=roulette_target
+     THEN public.qwiz_roulette_skipped(r.id,(me->>'id')::uuid,roulette_target) ELSE false END,
    'eligible',CASE WHEN me IS NULL THEN host
      ELSE public.qwiz_answer_eligible(r.id,(me->>'id')::uuid,r.question_index) END,
    'has_answer',EXISTS(SELECT FROM public.org_next_answers WHERE room_id=r.id
@@ -2134,8 +2134,10 @@ BEGIN
    INSERT INTO public.qwiz_room_builds(room_id,build_id,timeline) VALUES(v_room,p_build,compiled.timeline);
  END IF;
  INSERT INTO public.qwiz_fixture_prepared_rooms(room_id,captain_config,noise_config,roulette_config)
- VALUES(v_room,CASE WHEN p_captain->>'mode' IN ('noise','roulette') THEN NULL ELSE p_captain END,
-  CASE WHEN p_captain->>'mode'='noise' THEN p_captain END,CASE WHEN p_captain->>'mode'='roulette' THEN p_captain END)
+ VALUES(v_room,CASE p_captain->>'mode' WHEN 'noise' THEN NULL WHEN 'roulette' THEN NULL
+    WHEN 'roulette_then_tug' THEN p_captain->'tug' ELSE p_captain END,
+  CASE WHEN p_captain->>'mode'='noise' THEN p_captain END,
+  CASE p_captain->>'mode' WHEN 'roulette' THEN p_captain WHEN 'roulette_then_tug' THEN p_captain->'roulette' END)
  ON CONFLICT(room_id) DO UPDATE SET captain_config=excluded.captain_config,noise_config=excluded.noise_config,roulette_config=excluded.roulette_config;
  -- A reused room is still empty and has never opened any card.
  DELETE FROM public.qwiz_fixture_geo_cards WHERE room_id=v_room;
@@ -2411,7 +2413,7 @@ BEGIN
  IF (cfg->>'card')::int IS DISTINCT FROM a.card_position OR coalesce(cfg->>'mode','captain') IS DISTINCT FROM a.settings->'queued_settings'->>'arcade_mode'
   OR EXISTS(SELECT FROM public.qwiz_arcade_runs b WHERE b.room_id=p_room AND b.card_position=a.card_position)
   OR NOT EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=p_room AND p.team_id IS NOT NULL
-       AND NOT public.qwiz_roulette_skipped(p_room,p.id,a.card_position))
+       AND (cfg->>'mode'='tug' OR NOT public.qwiz_roulette_skipped(p_room,p.id,a.card_position)))
  THEN RETURN false; END IF;
  at:=clock_timestamp();
  INSERT INTO public.qwiz_arcade_runs(room_id,card_position,mode,started_at)

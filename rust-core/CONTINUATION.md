@@ -1,3 +1,36 @@
+# Prepared editor: Roulette immediately followed by Tap Battle
+
+Base 3ea2948937f5c0fa59ec71210a7c2f0988ba9656 (standalone Tap Battle).
+The exact base rejected this prepared build with HTTP 409. This public-UUID
+Rust stand now admits ordinary -> Roulette -> Tap Battle -> ordinary -> finale.
+The compiler resolves the next playable card while parsing the existing build.
+Settlement records that position atomically; the existing role read marks
+only the affected player and only for the target card. Ordinary eligibility
+returns on the following card. No client, original role page, polling interval
+or subscription changed; this starts with a prepared build, not editor saving.
+
+Original host, projector and three player sessions finished the route in
+Chromium against local PostgreSQL/HTTP/WSS. The isolated fixture produced
+three accepted Roulette picks and one skip. The skipped player's screen
+survived a socket reconnect, and direct tap and vote requests were rejected.
+The other two players submitted two batches (5 + 3 taps). Eight taps over
+three starting members produced 2.7 in adaptive ranking, not 4.0; only the
+two eligible members voted. Four ballot writes selected support then
+headstart. Six ordinary answers, five Tug rating points and exactly one
+12-point boost on the following ordinary card yielded 77. With every player
+skipped, a separate local HTTP/PG test reached results on expiry with no
+winner, tap, award or boost, then restored ordinary eligibility.
+
+This verifies the counted action requests for this route, not total traffic,
+a Rust-vs-SQL speedup, every possible card pairing or a public release.
+Next open path: save, reopen and compile one deck in the actual editor,
+with an intro, ordinary questions and the already checked Roulette/Tug pair.
+Start that real compiled deck on the original role pages without supplying a
+prepared timeline from a fixture. Other orders remain fail-closed. Deployment,
+external pilot and rollback remain separate gates. Verify exact push/PR checks by commit before advancing the branch.
+
+---
+
 # Prepared editor Tap Battle (Tug)
 
 Base 2169d39ff4a08dfb825ee93066253223489314f2. The public-UUID Rust stand
