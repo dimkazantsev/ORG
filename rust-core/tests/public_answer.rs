@@ -2024,10 +2024,13 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       "solution":{"answer":"Сон","alternatives":["ночное видение","сновидение"]}});
     let puzzle_card=json!({"kind":"puzzle","prompt":"Чему равна сумма двух и трех?","options":[],
       "solution":{"answer":"5","alternatives":["пять","пятерка"]}});
+    let blitz_card=json!({"kind":"blitz","prompt":"Как называется столица Италии?","duration":10,"options":[],
+      "solution":{"answer":"Рим","alternatives":["Roma","Rome"]}});
     for (marker,kind,card,canonical,alias,normalized,second_alias,wrong) in [
         ("DATE","date",&date_card,"12.04.1961","12 апреля 1961","  12   АПРЕЛЯ  1961  ","1961-04-12","12/04/1961"),
         ("RIDDLE","riddle",&riddle_card,"Сон","ночное видение","  НОЧНОЕ   ВИДЕНИЕ  ","сновидение","темноту"),
         ("PUZZLE","puzzle",&puzzle_card,"5","пять","  ПЯТЬ  ","пятерка","шесть"),
+        ("BLITZ","blitz",&blitz_card,"Рим","Roma","  ROMA  ","Rome","Милан"),
     ] {
         let mut broken_card=card.clone();
         broken_card["solution"]["alternatives"]=json!([42]);
@@ -2162,7 +2165,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let mut thirteenth_browser=ordering_card.clone();
         thirteenth_browser["kind"]=json!("sequence");
         thirteenth_browser["round_index"]=json!(12);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser]);
+        let mut fourteenth_browser=blitz_card.clone();
+        fourteenth_browser["round_index"]=json!(13);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2175,6 +2180,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":10,"settings":{},"title":"Riddle"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":11,"settings":{},"title":"Puzzle"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":12,"settings":{},"title":"Sequence"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":13,"settings":{},"title":"Blitz question"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2199,8 +2205,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],13);
-        assert_eq!(full_state["score"],120);
+        assert_eq!(full_state["raw_receipts"],14);
+        assert_eq!(full_state["score"],130);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

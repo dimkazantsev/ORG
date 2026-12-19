@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared ordinary blitz question
+
+Resumed 07ea4a251eb87ccb5e0acfe262f38ac88990cf23, all jobs green in 50415607697. The ordinary blitz question uses the existing text grader, answer redaction and per-question timer. Arcade settings remain excluded from prepared ordinary cards. The HTTP and original-page browser tests cover authored aliases and scoring. No application assets or production routing changed.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_BLITZ, PUBLIC_ANSWER_BROWSER_BLITZ and 14-round full-page acceptance at exact head. Next verify remaining media and visual ordinary card contracts against the existing compiler and role projections.
+
+---
+
 # Public-schema checkpoint: prepared sequence card
 
 Resumed beb26c2883044ef08ca76428b5e8dc0e9692d565, all jobs green in 50407337914. Ordinary sequence reuses order validation, grading and reveal while retaining its authored kind and the original player controls. It does not activate the Secret Code mini-game. Require PUBLIC_ANSWER_BROWSER_SEQUENCE and 13-round full-page acceptance at exact head. Continue with remaining ordinary formats after verification. No application assets or production routing changed.
