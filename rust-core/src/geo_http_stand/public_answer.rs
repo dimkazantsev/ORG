@@ -134,14 +134,18 @@ fn valid_color_options(options: &[Value], labels: &[Value]) -> bool {
     }
     true
 }
-fn symbol_flag(q: &Value) -> bool {
-    q["kind"]=="flag" && q["solution"]["flag_mode"]=="symbols"
+fn masked_flag(q: &Value) -> bool {
+    q["kind"]=="flag" && matches!(q["solution"]["flag_mode"].as_str(),Some("symbols"|"fragments"))
 }
-fn valid_symbol(q: &Value) -> bool {
+fn valid_masked_flag(q: &Value) -> bool {
     let Some(url)=media_location(&q["media_url"]) else{return false;};
     let path=url.split_once('?').map_or(url,|(path,_)|path);
+    let visual_mode_is_valid=matches!(
+        (q["solution"]["flag_mode"].as_str(),q["flag_visual"]["type"].as_str()),
+        (Some("symbols"),Some("symbol")) | (Some("fragments"),Some("crop"|"pixel"))
+    );
     path.ends_with(".svg")
-        && q["flag_visual"]["type"]=="symbol"
+        && visual_mode_is_valid
         && crate::ordinary_clock::flag_visual(q).is_some()
         && (q["solution"]["flag_visual"].is_null() || q["solution"]["flag_visual"]==q["flag_visual"])
 }
@@ -150,7 +154,7 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let kind=q["kind"].as_str()?;
     let images=image_option_flag(q);
     let stripes=stripe_option_flag(q);
-    let symbol=symbol_flag(q);
+    let masked=masked_flag(q);
     if images {
         let labels=q["solution"]["option_labels"].as_array()?;
         if options.len()!=4 || labels.len()!=options.len()
@@ -170,11 +174,11 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
             || (!images && !stripes && options.iter().any(|v|v.as_str().is_none_or(|s|s.trim().is_empty())))
             || ["flag_memory","flag_assembly"].iter().any(|key|
                 !q[*key].is_null() || !q["solution"][*key].is_null())
-            || (if symbol { options.len()!=4 || !valid_symbol(q) }
+            || (if masked { options.len()!=4 || !valid_masked_flag(q) }
                 else { !q["flag_visual"].is_null() || !q["solution"]["flag_visual"].is_null() })
             || q["solution"]["cinema"]==true
-            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || images || stripes || symbol)
-            || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!images && !stripes && !symbol && q["flag_mode"]=="country"))
+            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || images || stripes || masked)
+            || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!images && !stripes && !masked && q["flag_mode"]=="country"))
             || (if images || stripes { !q["media_url"].is_null() && q["media_url"]!="" } else { media_location(&q["media_url"]).is_none() })
             || !q["illustration_url"].is_null() && q["illustration_url"]!="" && media_location(&q["illustration_url"]).is_none()
         {return None;}
@@ -362,7 +366,7 @@ impl PublicAnswer {
             if matches!(source["kind"].as_str(),Some("image"|"portrait"|"map"|"audio"|"hotspot")) {shown["media_url"]=source["media_url"].clone();}
             if source["kind"]=="flag" {
                 shown["media_url"]=source["media_url"].clone();
-                if symbol_flag(source) {
+                if masked_flag(source) {
                     if let Some(visual)=crate::ordinary_clock::flag_visual(source) {shown["flag_visual"]=visual;}
                 }
                 if let Some(url)=media_location(&source["illustration_url"]) {shown["illustration_url"]=json!(url);}

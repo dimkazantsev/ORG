@@ -829,7 +829,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let mut c=claims();
         c["session_id"]=json!(sid);
         c["sub"]=json!(user);
-        if (25..=27).contains(&n) {c["exp"]=json!(now()+240);}
+        // The multi-round browser fixture uses these three fresh synthetic identities.
+        if (25..=27).contains(&n) {c["exp"]=json!(now()+270);}
         (sid,sign(k,&c,"stand-1"))
     };
     let (_,teacher)=token(db,1,host);
@@ -2450,6 +2451,75 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       &[&build,&ordered_questions]).unwrap();
     println!("PUBLIC_ANSWER_HTTP_PREPARED_FLAG_SYMBOL bad_focus_denied=1 wrong_visual_type_denied=1 invalid_no_receipt=1 wrong_zero=1 answer_hidden=1 symbol_metadata=1 score=10");
 
+    let crop_visual=json!({"type":"crop","x":35,"y":68,"zoom":3,"pixels":14});
+    let pixel_visual=json!({"type":"pixel","x":61,"y":42,"zoom":2,"pixels":48});
+    let crop_card=json!({"kind":"flag","prompt":"Узнайте флаг по скрытому фрагменту","correct":2,
+        "media_url":"https://qwiz-test.invalid/flags/me.svg","illustration_url":"","flag_visual":crop_visual,
+        "flag_assembly":null,"flag_memory":null,"round_sound":"fanfare",
+        "options":["Албания","Сербия","Черногория","Молдова"],
+        "solution":{"flag_mode":"fragments","correct":2,"flag_visual":crop_visual}});
+    let mut pixel_card=crop_card.clone();
+    pixel_card["prompt"]=json!("Узнайте пикселизированный флаг");
+    pixel_card["media_url"]=json!("https://qwiz-test.invalid/flags/mk.svg");
+    pixel_card["options"][2]=json!("Северная Македония");
+    pixel_card["flag_visual"]=pixel_visual.clone();
+    pixel_card["solution"]["flag_visual"]=pixel_visual;
+    for pixels in [13,49] {
+        let mut invalid=pixel_card.clone();
+        invalid["flag_visual"]["pixels"]=json!(pixels);
+        invalid["solution"]["flag_visual"]["pixels"]=json!(pixels);
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+          &[&build,&json!([invalid])]).unwrap();
+        assert_ne!(http_post(address,Some(&builder_token),prep,&body).0,200);
+    }
+    for fragment_card in [&crop_card,&pixel_card] {
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+          &[&build,&json!([fragment_card])]).unwrap();
+        let launch_fragment=http_post(address,Some(&builder_token),prep,&body);
+        assert_eq!(launch_fragment.0,200);
+        let room_fragment=launch_fragment.1["room_id"].as_str().unwrap();
+        let code_fragment=json!({"p_code":launch_fragment.1["code"]});
+        for token in [&stranger,&other] {
+            assert_eq!(http_post(address,Some(token),join,&json!({"p_code":launch_fragment.1["code"],"p_name":"Flag viewer"})).0,200);
+        }
+        assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+          &json!({"p_room":room_fragment,"p_action":"confirm","p_input":{}})).0,200);
+        let control_fragment=|action:&str|{
+            let state=http_post(address,Some(&builder_token),read,&code_fragment).1;
+            http_post(address,Some(&builder_token),checked,&json!({"p_room":room_fragment,"p_action":action,
+              "p_revision":state["control_revision"]})).1
+        };
+        assert_eq!(control_fragment("start")["phase"],"countdown");
+        assert_eq!(control_fragment("next")["phase"],"question");
+        let player_fragment=http_post(address,Some(&stranger),read,&code_fragment).1;
+        let projector_fragment=http_post(address,None,screen,&code_fragment).1;
+        for view in [&player_fragment,&projector_fragment] {
+            assert_eq!(view["question"]["options"],fragment_card["options"]);
+            assert_eq!(view["question"]["flag_visual"],fragment_card["flag_visual"]);
+            assert_eq!(view["question"]["media_url"],fragment_card["media_url"]);
+            assert!(view["question"].get("correct").is_none());
+            assert!(view["question"].get("solution").is_none());
+            assert!(view["answer"].is_null());
+        }
+        let generation=player_fragment["question_generation"].as_str().unwrap();
+        let fragment_answer=|index|fenced(json!({"index":index}),generation);
+        assert_eq!(http_rpc(address,Some(&stranger),room_fragment,&fragment_answer(4)).0,400);
+        assert_eq!(http_rpc(address,Some(&stranger),room_fragment,&fragment_answer(0)).0,200);
+        assert_eq!(http_rpc(address,Some(&other),room_fragment,&fragment_answer(2)).0,200);
+        let revealed=http_post(address,None,screen,&code_fragment).1;
+        assert_eq!(revealed["answer"]["text"],fragment_card["options"][2]);
+        assert_eq!(revealed["answer"]["indices"],json!([2]));
+        assert!(revealed["answer"]["image_url"].is_null());
+        assert_eq!(control_fragment("next")["phase"],"intermission");
+        assert_eq!(control_fragment("next")["phase"],"finished");
+        let saved_fragment=public_state(db,room_fragment);
+        assert_eq!(saved_fragment["raw_receipts"],2);
+        assert_eq!(saved_fragment["score"],10);
+    }
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_FLAG_FRAGMENT crop=1 pixel=1 pixel_bounds=1 invalid_no_receipt=1 wrong_zero=1 answer_hidden=1 score_each=10");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -2547,7 +2617,11 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         colors_browser["round_index"]=json!(23);
         let mut symbol_browser=symbol_card.clone();
         symbol_browser["round_index"]=json!(24);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser,flag_browser,picker_browser,similar_browser,colors_browser,symbol_browser]);
+        let mut crop_browser=crop_card.clone();
+        crop_browser["round_index"]=json!(25);
+        let mut pixel_browser=pixel_card.clone();
+        pixel_browser["round_index"]=json!(26);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser,flag_browser,picker_browser,similar_browser,colors_browser,symbol_browser,crop_browser,pixel_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2572,6 +2646,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":22,"settings":{},"title":"Similar flags"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":23,"settings":{},"title":"Flag stripes"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":24,"settings":{},"title":"Flag symbol"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":25,"settings":{},"title":"Flag crop"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":26,"settings":{},"title":"Pixel flag"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2580,7 +2656,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         db.execute("INSERT INTO public.qwiz_fixture_event_rooms VALUES($1::text::uuid)",&[&full_room]).unwrap();
         let (live,live_stop,live_server,_)=start_answer_http_mode(cfg.clone(),key_cache,false,4,true);
         // Start the full game with fresh fixture sessions. Earlier HTTP cases
-        // consume part of the signup tokens' three-minute lifetime.
+        // consume part of the normal synthetic session lifetime.
         let (_,browser_host)=token(db,25,builder);
         let (_,browser_player)=token(db,26,DEVICE);
         let (_,browser_outsider)=token(db,27,outsider);
@@ -2602,8 +2678,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],25);
-        assert_eq!(full_state["score"],240);
+        assert_eq!(full_state["raw_receipts"],27);
+        assert_eq!(full_state["score"],260);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

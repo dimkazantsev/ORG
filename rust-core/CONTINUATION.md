@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared hidden flag fragments and pixel mode
+
+Resumed b5e4a9dd278621e86996df4110bcbf4415218466 after the green symbols PR gate. The fragments editor mode now admits only crop or pixel presentation using the existing bounded validator and answers by compiled index. The original pages render the clipped zoom or the pixel canvas, then the unobscured flag at reveal. The browser continues to use the original public image asset; the visual treatment does not make the asset private. Both variants are covered and out-of-range pixel values are rejected. No frontend assets, production routing or database changes.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_FLAG_FRAGMENT, PUBLIC_ANSWER_BROWSER_FLAG_FRAGMENT, 27-round full-page acceptance and retained load/replay at the exact head. Next verify «Поиск ошибок на флагах» as a separate labeled-option mode.
+
+---
+
 # Public-schema checkpoint: prepared flag symbols and coats of arms
 
 Resumed e9dace3df0169015901b27e58cd770e03fcfb201 after the green flag stripes gate. The existing symbols card reuses indexed grading and the shared native flag visual validator. Player and projector receive the original bounded focus and zoom; the original frontend displays the magnified fragment until result and the full flag afterward. The image is the same public asset throughout; this is presentation, not image secrecy. Malformed coordinates and other visual types cannot be admitted as a symbols card. No production assets, routing or database changes.
