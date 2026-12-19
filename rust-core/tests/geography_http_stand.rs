@@ -3322,7 +3322,7 @@ async fn captain_timeline(timeout:bool) {
                 ARRAY(SELECT score FROM qwiz_round_stand.teams WHERE room=$1::text::uuid ORDER BY id),
                 (SELECT count(*) FROM qwiz_round_stand.answers WHERE room=$1::text::uuid),
                 (SELECT count(*) FROM qwiz_round_stand.secret_boost_decisions WHERE room=$1::text::uuid
-                 AND card=1 AND choice='headstart' AND target_round=2 AND first_question=1 AND applied)",&[&room]).unwrap();
+                 AND card=1 AND choice='headstart' AND target_round=2 AND first_question IS NULL AND applied)",&[&room]).unwrap();
             assert_eq!(row.get::<_,Vec<i32>>(0),vec![37,10]);
             assert_eq!(row.get::<_,i64>(1),6);
             assert_eq!(row.get::<_,i64>(2),1);
