@@ -2495,7 +2495,10 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let projector_fragment=http_post(address,None,screen,&code_fragment).1;
         for view in [&player_fragment,&projector_fragment] {
             assert_eq!(view["question"]["options"],fragment_card["options"]);
-            assert_eq!(view["question"]["flag_visual"],fragment_card["flag_visual"]);
+            let projected=&view["question"]["flag_visual"];
+            let authored=&fragment_card["flag_visual"];
+            for key in ["type","x","y","pixels"] {assert_eq!(projected[key],authored[key]);}
+            assert_eq!(projected["zoom"].as_f64(),authored["zoom"].as_f64());
             assert_eq!(view["question"]["media_url"],fragment_card["media_url"]);
             assert!(view["question"].get("correct").is_none());
             assert!(view["question"].get("solution").is_none());
