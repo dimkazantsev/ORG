@@ -87,15 +87,28 @@ fn bounded_seconds(duration:&Value)->Result<i32,Error> {
     Ok(n.clamp(10,120) as i32)
 }
 
+fn image_location(value: &Value) -> Option<&str> {
+    let url = value.as_str()?;
+    let address = url.strip_prefix("https://")?;
+    let host = address.split(['/', '?', '#']).next()?;
+    (!host.is_empty() && !host.contains('@') && !url.contains('\\')
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())).then_some(url)
+}
 fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let options=q["options"].as_array()?;
     if options.is_empty() || !options.iter().all(Value::is_string)
-        || ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()){
+        || ["flag_memory","flag_assembly","flag_visual","round_sound"].iter().any(|field|q.get(*field).is_some()){
         return None;
     }
+    let kind=q["kind"].as_str()?;
+    if kind=="image" {
+        if q["solution"]["cinema"]==true || image_location(&q["media_url"]).is_none()
+            || q["illustration_url"].as_str().is_some_and(|url| !url.is_empty())
+        {return None;}
+    } else if q.get("media_url").is_some() {return None;}
     let index=|i:&Value|i.as_u64().filter(|n|*n<=5 && *n<options.len() as u64).map(|n|n as usize);
-    match q["kind"].as_str()? {
-        "single"=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
+    match kind {
+        "single" | "image"=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
         "boolean" if options.len()==2=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
         "multi"=>{
             if options.len()>6 {return None;}
@@ -244,6 +257,7 @@ impl PublicAnswer {
             let mut shown=json!({"kind":source["kind"],"text":source["text"],"prompt":prompt,
                 "options":if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"puzzle"|"blitz"|"number"|"estimate")) { json!([]) } else {source["options"].clone()},
                 "duration":raw["duration"]});
+            if source["kind"]=="image" {shown["media_url"]=source["media_url"].clone();}
             if source["kind"]=="match" {shown["match_choices"]=source["match_choices"].clone();}
             shown
         };

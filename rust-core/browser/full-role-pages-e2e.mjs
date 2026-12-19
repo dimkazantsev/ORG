@@ -13,6 +13,7 @@ const {chromium}=createRequire(import.meta.url)(process.env.QWIZ_PLAYWRIGHT_MODU
 const upstream=new URL(fixture.rust);
 assert.equal(upstream.hostname,'127.0.0.1');
 const root=fileURLToPath(new URL('../../next/',import.meta.url));
+const imageFixture=await readFile(resolve(root,'pwa-icon.svg'));
 const game=new Set(['org_next_join','qwiz_lobby_action','qwiz_party_state_read','qwiz_party_projection_read',
  'qwiz_party_control_checked','qwiz_submit_answer']);
 const seen=[],bad=[],errors=[],external=[],stubs=[],unexpected=[],subscriptions=[],frames=[];
@@ -118,6 +119,7 @@ try{
   await c.route('**/*',r=>{
    const url=new URL(r.request().url());
    if(url.origin===origin)return r.continue();
+   if(url.href==='https://qwiz-test.invalid/image.svg')return r.fulfill({contentType:'image/svg+xml',body:imageFixture});
    if(url.origin==='https://cdn.jsdelivr.net'&&url.pathname==='/npm/@supabase/supabase-js@2')
     return r.fulfill({contentType:'text/javascript',body:sdk});
    if(url.hostname==='fonts.googleapis.com'||url.hostname==='fonts.gstatic.com')
@@ -173,11 +175,18 @@ try{
  await wait(()=>control('start')===1,'host Start did not reach Rust');
  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
- for(let round=0;round<14;round++){
+ for(let round=0;round<15;round++){
   if(round===0){
    const choice=phone.locator('#gameContent [data-answer="1"]');
    await choice.waitFor({state:'visible',timeout:12000});
    await choice.click();
+  }else if(round===14){
+   for(const page of [phone,screen]){
+    const image=page.locator('img[src="https://qwiz-test.invalid/image.svg"]').first();
+    await image.waitFor({state:'visible',timeout:12000});
+    await wait(()=>image.evaluate(img=>img.complete&&img.naturalWidth>0),'image did not load');
+   }
+   await phone.locator('#gameContent [data-answer="0"]').click();
   }else if(round===1){
    const first=phone.locator('#gameContent [data-multi="0"]');
    const last=phone.locator('#gameContent [data-multi="2"]');
@@ -278,8 +287,8 @@ try{
  }
  await phase(host,'finished');
  await visible(screen,'.projection-finale');
- assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'130');
- assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3,4,5,6,7,8,9,10,11,12,13]);
+ assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'140');
+ assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14]);
  assert.deepEqual(submissions()[1].args.p_payload.indices,[0,2]);
  assert.equal(submissions()[1].args.p_payload.index,undefined);
  assert.equal(submissions()[2].args.p_payload.text,'РОССИЙСКАЯ   ФЕДЕРАЦИЯ');
@@ -294,10 +303,11 @@ try{
  assert.equal(submissions()[11].args.p_payload.text,'ПЯТЬ');
  assert.deepEqual(submissions()[12].args.p_payload.items,['Первое','Второе','Третье']);
  assert.equal(submissions()[13].args.p_payload.text,'ROMA');
- assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer').length,14);
- assert.equal(new Set(submissions().map(a=>a.args.p_payload.expected_question_generation)).size,14);
+ assert.equal(submissions()[14].args.p_payload.index,0);
+ assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer').length,15);
+ assert.equal(new Set(submissions().map(a=>a.args.p_payload.expected_question_generation)).size,15);
  assert.equal(seen.filter(x=>x.method==='org_next_join').length,1);
- assert.equal(control('next'),28);
+ assert.equal(control('next'),30);
  assert.ok(seen.some(x=>x.method==='qwiz_party_projection_read'&&x.authorized===false));
  assert.ok((await phone.evaluate(()=>document.documentElement.scrollWidth))<=392);
  assert.deepEqual(errors,[]);
@@ -320,7 +330,8 @@ try{
  console.log('PUBLIC_ANSWER_BROWSER_PUZZLE original_input=1 normalized_alias=1 one_post=1 round_score=10');
  console.log('PUBLIC_ANSWER_BROWSER_SEQUENCE original_selects=3 one_post=1 round_score=10');
  console.log('PUBLIC_ANSWER_BROWSER_BLITZ original_input=1 normalized_alias=1 one_post=1 round_score=10');
- console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=14 distinct_generations=1 scored_rounds=13 poll_score=0 final_score=130 answers=14 host_next=28 external_requests=0');
+ console.log('PUBLIC_ANSWER_BROWSER_IMAGE original_image=1 projector_image=1 one_post=1 round_score=10');
+ console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=15 distinct_generations=1 scored_rounds=14 poll_score=0 final_score=140 answers=15 host_next=30 external_requests=0');
 }catch(error){
  const ui={};
  for(const [role,page] of Object.entries(rolePages||{})){

@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared image cards
+
+Resumed e7feaa7fdf482ebc69c73e30d003689df893f6eb, all jobs green in 50424079064. The prepared image card exposes the authored HTTPS image URL to the player and projector, and reuses indexed grading. The browser test serves the existing test image locally and checks decoded image visibility and one answer POST. No production assets or routing changed.
+
+Require PUBLIC_ANSWER_BROWSER_IMAGE and 15-round full-page acceptance at exact head. Continue with the remaining media and visual contracts after verification.
+
+---
+
 # Public-schema checkpoint: prepared ordinary blitz question
 
 Resumed 07ea4a251eb87ccb5e0acfe262f38ac88990cf23, all jobs green in 50415607697. The ordinary blitz question uses the existing text grader, answer redaction and per-question timer. Arcade settings remain excluded from prepared ordinary cards. The HTTP and original-page browser tests cover authored aliases and scoring. No application assets or production routing changed.
