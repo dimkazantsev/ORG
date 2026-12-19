@@ -263,6 +263,17 @@ impl Captain {
         let expiry=who.map(|w|i64::try_from(w.exp).map_err(|_|Error::Session)).transpose()?;
         let mut raw:Value=db.query_one(&self.read,&[&code,&sub,&sid,&expiry,&!arcade])?.get(0);
         check(&raw)?;
+        if raw["mode"]=="roulette_context" {
+            if !arcade{return Ok(Value::Null);}
+            if raw["settled"]!=true && raw["paused"]!=true && raw["now_us"].as_i64().ok_or(Error::Database)? >= raw["bet_us"].as_i64().ok_or(Error::Database)? {
+                let room=raw["room_id"].as_str().ok_or(Error::Database)?;
+                let card=i32::try_from(raw["card"].as_i64().ok_or(Error::Database)?).map_err(|_|Error::Database)?;
+                super::public_roulette::settle_due(db,room,card)?;
+                raw=db.query_one(&self.read,&[&code,&sub,&sid,&expiry,&!arcade])?.get(0);
+                check(&raw)?;
+            }
+            return super::public_roulette::snapshot(&raw);
+        }
         if raw["settlement_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             self.settle_due(db,room)?;

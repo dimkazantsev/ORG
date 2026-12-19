@@ -54,6 +54,8 @@ use qwiz_core::geo_http_stand::public_answer::{Error, PublicAnswer};
 
 #[path = "public_answer/noise_lane.rs"]
 mod noise_lane;
+#[path = "public_answer/roulette_lane.rs"]
+mod roulette_lane;
 
 fn public_seed(db: &mut postgres::Client, question: &Value, users: &[&str]) -> (String,String) {
     let (room,generation)=public_seed_in_phase(db,question,users,"question");
@@ -127,6 +129,11 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
     db.batch_execute(include_str!("fixtures/public_answer_schema.sql")).unwrap();
     db.batch_execute(include_str!("fixtures/public_secret_storage.sql")).unwrap();
     db.batch_execute(include_str!("fixtures/public_noise_storage.sql")).unwrap();
+    db.batch_execute(include_str!("fixtures/public_roulette_storage.sql")).unwrap();
+    if std::env::var("QWIZ_EDITOR_ROULETTE_ONLY").as_deref()==Ok("1") {
+        roulette_lane::run(&mut db);
+        return;
+    }
     if std::env::var("QWIZ_EDITOR_NOISE_ONLY").as_deref()==Ok("1") {
         noise_lane::run(&mut db);
         return;
@@ -445,6 +452,7 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
     println!("PUBLIC_ANSWER_GATE parity_cases={} linked_duplicate=1 atomic_overflow=1 milestone_rollback=1 final_reveal=1",cases.len());
     test_http_public_answers(&mut db, &k, &ids);
     noise_lane::run(&mut db);
+    roulette_lane::run(&mut db);
 }
 
 fn http_rpc(address: std::net::SocketAddr, token: Option<&str>, room: &str, payload: &Value) -> (u16, Value) {

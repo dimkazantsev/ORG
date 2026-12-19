@@ -43,11 +43,8 @@ impl Lifecycle{
   let Some(r)=tx.query_opt(&self.run,&[&room,&card])? else{return Err(Error::Conflict)};
   if r.get::<_,Option<i64>>(4).is_some(){return Ok(false)}
   let start:i64=r.get(0);let bet:i64=r.get(1);let result:i64=r.get(2);
-  if now<start.checked_add(10_000_000).ok_or(Error::InvalidInput)?||(!all_picked&&now<bet){return Ok(false)}
   let blocked:Vec<i32>=r.get(3);
-  let mut unique=blocked.clone();unique.sort_unstable();unique.dedup();
-  if unique.len()!=blocked.len()||!(1..=7).contains(&blocked.len())||blocked.iter().any(|n|!(1..=8).contains(n)){return Err(Error::LegacyDeck)}
-  let (bet,result)=if all_picked&&now<bet{(now,now.checked_add(6_000_000).ok_or(Error::InvalidInput)?)}else{(bet,result)};
+  let Some((bet,result))=settlement_edges(start,bet,result,now,all_picked,&blocked)? else{return Ok(false)};
   if tx.execute(&self.mark,&[&room,&card,&bet,&result,&now])?!=1{return Err(Error::Conflict)}
   tx.execute(&self.outcomes,&[&room,&card,&blocked])?;
   if !tx.query_one(&self.geo_skips,&[&room,&card])?.get::<_,bool>(0){return Err(Error::LegacyDeck)}
@@ -72,4 +69,13 @@ impl Lifecycle{
   if self.settle(tx,room,card,now,false)?{return Ok(if manual_next{None}else{Some(Step::Activity)})}
   Ok(Some(Step::Parked))
  }
+}
+
+/// Canonical early-completion and timing decision for both PostgreSQL schemas.
+pub(crate) fn settlement_edges(start:i64,bet:i64,result:i64,now:i64,all_picked:bool,blocked:&[i32])->Result<Option<(i64,i64)>,Error>{
+  if now<start.checked_add(10_000_000).ok_or(Error::InvalidInput)?||(!all_picked&&now<bet){return Ok(None)}
+  let mut unique=blocked.to_vec();unique.sort_unstable();unique.dedup();
+  if unique.len()!=blocked.len()||!(1..=7).contains(&blocked.len())||blocked.iter().any(|n|!(1..=8).contains(n)){return Err(Error::LegacyDeck)}
+  let (bet,result)=if all_picked&&now<bet{(now,now.checked_add(6_000_000).ok_or(Error::InvalidInput)?)}else{(bet,result)};
+  Ok(Some((bet,result)))
 }

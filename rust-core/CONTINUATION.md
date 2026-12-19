@@ -1,3 +1,37 @@
+# Prepared editor Roulette: modern blitz alias
+
+Base 4c9f580601134e4241e4b0b805ad52bb19b826e6. This separate fixture lane
+accepts one editor bonus between ordinary rounds. Its `arcade_mode=blitz`
+selects Roulette in the current editor; legacy Blitz Consensus and ordinary
+blitz questions were not substituted. Rust decides when voting closes, when
+results may be shown, and when the existing role read advances the room.
+It reuses the native roulette settlement window. The fixture persists the
+private selection, individual choices and the single-round skip; nothing
+is added to the original clients' RPC vocabulary.
+
+Verified locally: the original prepare call was rejected with HTTP 409 on
+the base commit, then passed with the new adapter. In the complete PostgreSQL,
+HTTP/WSS and Chromium role test, two participants chose different positions,
+their choices remained private until reveal, one reconnected without losing
+their selection and the last pick closed the round early. The affected player
+skipped one ordinary round including its results and returned for the next.
+Five ordinary answers produced 50 team points, one normal knowledge_3 award
+and no roulette-specific awards/boosts. Direct checks on the same isolated
+room denied picks from a host, an outsider and an unauthenticated caller,
+and denied an ordinary answer from the skipped participant without saving it.
+Two native tests cover timing/config
+and public result projection. The browser test uses a precompiled editor
+build and synthetic accounts, not the editor save flow or a production room.
+
+Not claimed: whole-game speed, physical device/audio behavior, external
+Roulette pilot, mixed or repeated special cards, or a production switchover.
+The next existing editor mode to wire through its original role pages is
+Tap Battle; keep the outstanding protected-pilot, parity/load, rollback and
+empty-live-room release gates. Do not rerun this accepted UI scenario as a new
+migration step.
+
+---
+
 # Editor Noise checkpoint: two modes, one prepared bonus
 
 Base: e2ed177aecee0912dde526e5cfebb75fcf4cab00 (draft PR #276). The
@@ -24,9 +58,10 @@ The local invitation-only pilot still admits its separate, two-question
 ordinary scenario: Noise storage, its role-specific ingress and a full media
 run have not been accepted on the protected container or a public host.
 
-Resume: use the existing editor **Blitz Consensus** bonus (arcade_mode=blitz,
-not the similarly named ordinary question), the existing Rust/PG implementation
-and the original three role pages. Keep the actual release gates: protected
+Correction verified against next/workspace.js, next/arcade.js and the enabled
+SQL migrations: the modern editor **blitz** bonus is the Roulette minigame,
+not a new Blitz Consensus round. Legacy consensus and ordinary blitz questions
+are distinct. Continue with the modern prepared editor path. Keep the actual release gates: protected
 pilot with a separate database, real devices, representative mixed sessions,
 load/performance parity, rollback rehearsal and no live rooms at cutover.
 No production deployment or switch.

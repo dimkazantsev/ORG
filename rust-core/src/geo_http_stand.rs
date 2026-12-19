@@ -5,6 +5,7 @@ pub mod public_answer_http;
 mod public_captain;
 mod public_secret;
 mod public_noise;
+mod public_roulette;
 mod public_geography;
 mod rpc;
 mod realtime;
