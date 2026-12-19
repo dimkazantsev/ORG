@@ -2173,7 +2173,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
             "options":["Автор","Герой"],"correct":0,"round_index":15});
         let map_browser=json!({"kind":"map","prompt":"Что показано на схеме?","media_url":"https://qwiz-test.invalid/map.svg",
             "options":["Схема","Фотография"],"correct":0,"round_index":16});
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser]);
+        let audio_browser=json!({"kind":"audio","prompt":"Выберите название отрывка","media_url":"https://qwiz-test.invalid/clip.mp3",
+            "options":["Первый отрывок","Второй отрывок"],"correct":0,"round_index":17});
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2190,6 +2192,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":14,"settings":{},"title":"Image"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":15,"settings":{},"title":"Portrait"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":16,"settings":{},"title":"Map"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":17,"settings":{},"title":"Audio"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2219,8 +2222,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],17);
-        assert_eq!(full_state["score"],160);
+        assert_eq!(full_state["raw_receipts"],18);
+        assert_eq!(full_state["score"],170);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

@@ -87,7 +87,7 @@ fn bounded_seconds(duration:&Value)->Result<i32,Error> {
     Ok(n.clamp(10,120) as i32)
 }
 
-fn image_location(value: &Value) -> Option<&str> {
+fn media_location(value: &Value) -> Option<&str> {
     let url = value.as_str()?;
     let address = url.strip_prefix("https://")?;
     let host = address.split(['/', '?', '#']).next()?;
@@ -101,14 +101,14 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
         return None;
     }
     let kind=q["kind"].as_str()?;
-    if matches!(kind,"image"|"portrait"|"map") {
-        if q["solution"]["cinema"]==true || image_location(&q["media_url"]).is_none()
+    if matches!(kind,"image"|"portrait"|"map"|"audio") {
+        if q["solution"]["cinema"]==true || media_location(&q["media_url"]).is_none()
             || q["illustration_url"].as_str().is_some_and(|url| !url.is_empty())
         {return None;}
     } else if q.get("media_url").is_some() {return None;}
     let index=|i:&Value|i.as_u64().filter(|n|*n<=5 && *n<options.len() as u64).map(|n|n as usize);
     match kind {
-        "single" | "image" | "portrait" | "map"=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
+        "single" | "image" | "portrait" | "map" | "audio"=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
         "boolean" if options.len()==2=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
         "multi"=>{
             if options.len()>6 {return None;}
@@ -257,7 +257,7 @@ impl PublicAnswer {
             let mut shown=json!({"kind":source["kind"],"text":source["text"],"prompt":prompt,
                 "options":if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"puzzle"|"blitz"|"number"|"estimate")) { json!([]) } else {source["options"].clone()},
                 "duration":raw["duration"]});
-            if matches!(source["kind"].as_str(),Some("image"|"portrait"|"map")) {shown["media_url"]=source["media_url"].clone();}
+            if matches!(source["kind"].as_str(),Some("image"|"portrait"|"map"|"audio")) {shown["media_url"]=source["media_url"].clone();}
             if source["kind"]=="match" {shown["match_choices"]=source["match_choices"].clone();}
             shown
         };

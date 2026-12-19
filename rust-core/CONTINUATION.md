@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared audio card
+
+Resumed b2807521daac28d304159b1a3a8dc8685761e50b, all jobs green in 50440973853. Ordinary audio uses the existing HTTPS media projection and indexed grading. The role-page test checks MP3 metadata on the original player and projector, and one answer POST. No production assets or routing changed.
+
+Require PUBLIC_ANSWER_BROWSER_AUDIO and 18-round full-page acceptance at exact head. Next verify hotspot and video contracts, including the existing cinema fallback.
+
+---
+
 # Public-schema checkpoint: prepared static map card
 
 Resumed 8d8174201ffcea8555bba4e6fc3af896e880f2f1, all jobs green in 50434946157. The ordinary static map uses the HTTPS illustration and indexed grading contract. Geographic arcade settings remain outside prepared ordinary admission. Original participant and projector pages test image decode and one answer POST. No production assets or routing changed.
