@@ -3739,6 +3739,26 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         println!("PUBLIC_ANSWER_HTTP_MAP_PRIVATE modes=8 players=2 separate_decks=2 correct_awards=8 wrong_awards=0 stale_denied=1 shared_score=80");
         println!("PUBLIC_ANSWER_HTTP_REPEAT_HISTORY prior_unanswered=1 seeded_collision_rejected=1 same_player=1 prior_score_untouched=1");
 
+        // A single editor timeline, no seeded phases: hand the original pages
+        // their ordinary/map/ordinary/duel/ordinary/finale room.
+        let mut combined_plan=repeated_timeline.clone();
+        combined_plan[1]["title"]=json!("География России");
+        combined_plan[1]["settings"]["geo_modes"]=json!(["locate"]);
+        combined_plan[1]["settings"]["geo_count"]=json!(1);
+        combined_plan[1]["settings"]["geo_seconds"]=json!(38);
+        combined_plan[3]=prize_timeline[1].clone();
+        combined_plan[3]["first_question"]=json!(2);
+        // The separate history fixture intentionally ends mid-visit. A fresh
+        // synthetic host keeps its active-room guard out of these assertions.
+        let combo_owner:String=db.query_one("INSERT INTO auth.users(id) VALUES(gen_random_uuid()) RETURNING id::text",
+            &[]).unwrap().get(0);
+        db.execute("INSERT INTO public.qwiz_fixture_host_acl(user_id) VALUES($1::text::uuid)",&[&combo_owner]).unwrap();
+        let (_,combined_host)=token(db,38,&combo_owner);
+        let (_,combined_player)=token(db,39,DEVICE);
+        let (_,combined_outsider)=token(db,40,outsider);
+        geography_then_captain(db,mixed_http,&combo_owner,&combined_host,&combined_player,&combined_outsider,
+            &combined_plan,&repeated_questions,&map_regions,map_topic,ordinary_topic);
+
         let _=mixed_stop.send(());
         mixed_server.join().unwrap();
         println!("PUBLIC_ANSWER_HTTP_FULL_MIXED persisted_answers=2 rating=15 one_boost=12 wallet=20 score=47");
@@ -3797,4 +3817,95 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(journal,93);
         println!("PUBLIC_ANSWER_LOAD_PERSISTENCE rooms=2 answers_per_room=480 score_per_room=4800 realtime_journal=93");
     }
+}
+
+/// Two previously independent mini-games share the editor room, roster and
+/// ledger. The driver may see answer keys; application clients never do.
+fn geography_then_captain(db:&mut postgres::Client,address:std::net::SocketAddr,owner:&str,
+    host:&str,player:&str,outsider:&str,plan:&[Value],deck:&Value,regions:&[String],map_topic:&str,ordinary_topic:&str) {
+    use std::{io::{BufRead,BufReader,Write},process::{Command,Stdio}};
+    let build:String=db.query_one("INSERT INTO public.qwiz_builds VALUES(gen_random_uuid()) RETURNING id::text",&[]).unwrap().get(0);
+    let insert="INSERT INTO public.qwiz_fixture_compiled_builds(build_id,owner_id,title,questions,timeline)
+        VALUES($1::text::uuid,$2::text::uuid,'География и дуэль капитанов',$3,$4)
+        ON CONFLICT(build_id) DO UPDATE SET questions=excluded.questions,timeline=excluded.timeline";
+    let enter=json!({"p_build":build,"p_title":null,"p_teams":1});
+    let prepare=||http_post(address,Some(host),"qwiz_prepare_room",&enter);
+    // Keep question/card indices well formed: the two illegal layouts must
+    // fail for their special-card ordering, not a malformed ordinary deck.
+    let mut reversed=plan.to_vec();
+    reversed.swap(1,3);
+    reversed[1]["first_question"]=json!(1);
+    reversed[3]["first_question"]=json!(2);
+    let mut adjacent=plan.to_vec();
+    adjacent.swap(2,3);
+    adjacent[2]["first_question"]=json!(1);
+    let mut adjacent_deck=deck.clone();
+    adjacent_deck[1]["round_index"]=json!(3);
+    for (invalid,questions) in [(reversed,deck),(adjacent,&adjacent_deck)] {
+        db.execute(insert,&[&build,&owner,questions,&Value::Array(invalid)]).unwrap();
+        assert_eq!(prepare().0,409,"unsupported composition must not create a room");
+    }
+    assert_eq!(db.query_one("SELECT count(*) FROM public.qwiz_room_builds WHERE build_id=$1::text::uuid",
+        &[&build]).unwrap().get::<_,i64>(0),0);
+    db.execute(insert,&[&build,&owner,deck,&json!(plan)]).unwrap();
+    let (status,result)=prepare();
+    assert_eq!(status,200,"mixed geography/captain room: {result}");
+    assert_eq!(result["total_questions"],3);
+    let room=result["room_id"].as_str().unwrap();
+    let code=&result["code"];
+    db.execute("INSERT INTO public.qwiz_fixture_event_rooms VALUES($1::text::uuid)",&[&room]).unwrap();
+    let ticket=http_post(address,Some(host),"qwiz_room_projector_ticket",&json!({"p_room":room}));
+    assert_eq!(ticket.0,200);
+    let fixture=json!({"rust":format!("http://{address}"),"room":room,"code":code,
+        "host":host,"player":player,"host_user":owner,"player_user":DEVICE,"build":build,
+        "projector":ticket.1,"outsider":outsider,"mixed":true,"geography":true,"geographyCaptain":true,
+        "geographyModes":["locate"],"regions":regions,"timeline":plan,
+        "topics":[{"id":map_topic,"name":"География России"},{"id":ordinary_topic,"name":"Стенд"}]});
+    let mut child=Command::new("node")
+        .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/full-role-pages-e2e.mjs"))
+        .env("QWIZ_FULL_BROWSER_FIXTURE",fixture.to_string())
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+    let mut pipe=child.stdin.take().unwrap();
+    let mut oracles=0;
+    let mut browser_accepted=false;
+    for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+        let line=line.unwrap();
+        let reply=match line.as_str(){
+            "QWIZ_TEST_GEO_ANSWER 0"=>{
+                assert_eq!(oracles,0);
+                let task:Value=db.query_one("SELECT g.tasks->0 FROM public.qwiz_geo_runs g
+                    JOIN public.org_next_players p ON (p.room_id,p.id)=(g.room_id,g.player_id)
+                    WHERE g.room_id=$1::text::uuid AND g.card_position=1 AND p.user_id=$2::text::uuid
+                    AND g.current_index=0 AND jsonb_array_length(g.tasks)=1",&[&room,&DEVICE]).unwrap().get(0);
+                assert_eq!(task["mode"],"locate");
+                json!({"mode":task["mode"],"answer":task["answer"],"region":task["region"]})
+            },
+            "QWIZ_TEST_PAIR_PLAN"=>{
+                assert_eq!(oracles,1);
+                let board:Value=db.query_one("SELECT deck FROM public.qwiz_arcade_memory_players
+                    WHERE room_id=$1::text::uuid AND card_position=3",&[&room]).unwrap().get(0);
+                let symbols:Vec<u8>=serde_json::from_value(board).unwrap();
+                json!((0..6).map(|s|symbols.iter().enumerate().filter_map(|(i,&t)|(s==t).then_some(i))
+                    .collect::<Vec<_>>()).collect::<Vec<_>>())
+            },
+            _=>{
+                if line.starts_with("PUBLIC_ANSWER_BROWSER_GEOGRAPHY_CAPTAIN ") && line.ends_with("final_score=67") { browser_accepted=true; }
+                println!("{line}"); continue;
+            }
+        };
+        writeln!(pipe,"{reply}").unwrap(); pipe.flush().unwrap(); oracles+=1;
+    }
+    assert!(child.wait().unwrap().success(),"three-role geography/captain browser fixture");
+    assert_eq!(oracles,2); assert!(browser_accepted);
+    let saved=public_state(db,room);
+    assert_eq!(saved["phase"],"finished");
+    assert_eq!(saved["raw_receipts"],3);
+    assert_eq!(saved["score"],67);
+    let ledger=db.query_one("SELECT
+        (SELECT count(*) FROM public.qwiz_geo_runs WHERE room_id=$1::text::uuid AND card_position=1 AND current_index=1 AND correct_count=1 AND score=10),
+        (SELECT count(*) FROM public.qwiz_arcade_runs WHERE room_id=$1::text::uuid AND card_position=3 AND mode='captain' AND awarded_at IS NOT NULL AND winner_team IS NOT NULL),
+        (SELECT count(*) FROM public.qwiz_round_boosts WHERE room_id=$1::text::uuid AND card_position=3 AND choice='headstart' AND round_index=4 AND points_awarded=12 AND applied_at IS NOT NULL)",
+        &[&room]).unwrap();
+    assert_eq!((ledger.get::<_,i64>(0),ledger.get::<_,i64>(1),ledger.get::<_,i64>(2)),(1,1,1));
+    println!("PUBLIC_ANSWER_HTTP_GEOGRAPHY_CAPTAIN adjacent_denied=1 reverse_denied=1 shared_room=1 ordinary_answers=3 geo_points=10 captain_rating=15 headstart=12 final_score=67");
 }

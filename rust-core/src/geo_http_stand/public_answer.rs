@@ -333,8 +333,9 @@ fn supported_question(q:&Value)->bool {
 }
 
 // Editor card positions and ordinary question indexes are independent.
-// Keep the admitted captain and geography lifecycles separate, with at
-// most two geography visits and an ordinary round between visits.
+// Each admitted special card must have an ordinary round on both sides.
+// A single geography visit may precede the captain duel; the reverse order
+// and two visits plus a duel are not part of this bounded lifecycle.
 fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec<Value>),Error> {
     if timeline.is_empty() || timeline.len()>60 {return Err(Error::Unsupported);}
     let mixed=timeline.iter().any(|c|matches!(c["settings"]["arcade_mode"].as_str(),Some("captain"|"russia_map")));
@@ -364,7 +365,9 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec
                 geo_after_questions=Some(next);
             }
             Some("duel"|"bonus") if mode.is_some_and(|v|v=="captain")=>{
-                if captain.is_some() || !geo.is_empty() || next==0 || next>=deck.len() {return Err(Error::Unsupported);}
+                if captain.is_some() || geo.len()>1 || geo_after_questions==Some(next) || next==0 || next>=deck.len() {
+                    return Err(Error::Unsupported);
+                }
                 let setting=|key,default,min,max|match settings.get(key){
                     None|Some(Value::Null)=>Ok(default),
                     Some(v)=>v.as_i64().filter(|n|(min..=max).contains(n)).ok_or(Error::Unsupported),

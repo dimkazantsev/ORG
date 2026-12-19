@@ -1,3 +1,13 @@
+# Public-schema checkpoint: Geography of Russia and Captain Duel in one editor room
+
+Resumed `28f38d2f3fdc09e9a79d8cef80017d7b68b0d1e1` after the two-visit geography gate passed. The disposable Rust validator now admits one geography visit followed by one captain duel, with an ordinary round before, between and after them. Their original state, permissions, timers, scoring and request formats are unchanged. Reverse order, adjacency, duplicate captains and two geography visits plus a duel remain outside this gate. No production, application assets, SQL schema or role-client changes.
+
+Require `PUBLIC_ANSWER_BROWSER_GEOGRAPHY_CAPTAIN` and `PUBLIC_ANSWER_HTTP_GEOGRAPHY_CAPTAIN` in the exact-head CI. The three original pages must complete the prepared editor room with three ordinary answers, one locate confirmation, six matching pairs, a captain reconnect and two votes. During the duel, replay of the prior map receipt must not award again; a new request using its stale map context must be rejected. Check persisted geo points (10), rating (15), one applied headstart (12) and the finale (67). Adjacent and reverse layouts must not create a room. These are acceptance criteria, not measured speed or deployment.
+
+Resume at any failing exact-head gate. After green, close the reverse order (captain then geography, separated by an ordinary round) on the same editor/roles before widening the validator further. Do not re-port either engine or enable production before full compatibility, hosting, performance and rollback gates.
+
+---
+
 # Public-schema checkpoint: second interactive Geography of Russia visit in the same room
 
 Resumed `c62c94b9eda2a5ad5f85634d98df96f91befc3df` (draft PR #276), whose seven-mode browser and eight-mode private-deck gates passed. The disposable Rust path now admits two geography cards separated by an ordinary round in one prepared room. Each card owns its configuration, timer, frozen roster cutoff and immutable generation; the existing room lock, one team score and original role traffic remain authoritative. Materializing a new deck reads the same player's previously assigned region/mode pairs once, including unanswered tasks. The existing planner avoids repeats while eligible unused regions exist. There are no changes to application HTML, CSS, JS, assets or live schema. Adjacent/third geography visits and mixes with Captain Duel deliberately remain fail-closed.
