@@ -1,7 +1,7 @@
 // Deliberately local supervised ingress: no production provider or fallback.
 import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import {createServer} from 'node:https';
-import {request} from 'node:http';
+import {createServer as createPrivateHttp,request} from 'node:http';
 import {readFile, realpath} from 'node:fs/promises';
 import {extname, isAbsolute, relative, resolve, sep} from 'node:path';
 import {once} from 'node:events';
@@ -92,7 +92,49 @@ function refuseUpgrade(socket, status) {
   socket.end('HTTP/1.1 '+status+'\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n');
 }
 
-export async function launchIngress({key, cert, repo, upstreamPort, sessions, expiresAt}) {
+export function externalProviderWindow(env,now=Date.now()/1000){
+  const port=Number(env.PORT??'8080');
+  if(!Number.isInteger(port)||port<1024||port>65535)throw Error('invalid private ingress port');
+  const expiresAt=Number(env.QWIZ_PILOT_EXPIRES_AT);
+  if(!Number.isInteger(expiresAt)||expiresAt<=now||expiresAt>now+3600)
+    throw Error('explicit pilot deadline required, at most one hour away');
+  return {port,expiresAt};
+}
+
+export function externalPilotProfile(env,now=Date.now()/1000) {
+  const value=env.QWIZ_PILOT_ORIGIN;
+  if(typeof value!=='string'||value.length>240)throw Error('canonical pilot HTTPS origin required');
+  let url;
+  try{url=new URL(value);}catch{throw Error('canonical pilot HTTPS origin required');}
+  if(url.origin!==value||url.protocol!=='https:'||url.username||url.password||url.hostname.endsWith('.'))
+    throw Error('canonical pilot HTTPS origin required');
+  const invites=Object.fromEntries(roles.map(role=>[role,env['QWIZ_PILOT_INVITE_'+role.toUpperCase()]]));
+  if(!Object.values(invites).every(v=>typeof v==='string'&&exactKey.test(v))||new Set(Object.values(invites)).size!==roles.length)
+    throw Error('three unique pilot invitations are required');
+  return {origin:url.origin,...externalProviderWindow(env,now),invites};
+}
+
+// Provider's transport-only probe is deliberately constant: no authorization,
+// readiness state, role data, cookies, origin, or dependency detail.
+export function providerHealth(req,res){
+  if(req.method!=='GET'||req.url!=='/__pilot_provider_health')return false;
+  res.writeHead(204,{'cache-control':'no-store'}).end();
+  return true;
+}
+export async function launchProviderProbe({port,host='0.0.0.0'}){
+  const edge=createPrivateHttp({headersTimeout:5000,requestTimeout:5000},(req,res)=>{
+    if(!providerHealth(req,res))res.writeHead(503,{'cache-control':'no-store'}).end();
+  });
+  edge.maxConnections=16;
+  edge.on('upgrade',(_req,socket)=>{
+    socket.on('error',()=>socket.destroy());
+    refuseUpgrade(socket,'503 Service Unavailable');
+  });
+  edge.listen({host,port});
+  await once(edge,'listening');
+  return edge;
+}
+export async function launchIngress({key,cert,repo,upstreamPort,sessions,expiresAt,external=null}) {
   if(!Number.isInteger(upstreamPort)||upstreamPort<1024||upstreamPort>65535||
      !Number.isInteger(expiresAt)||expiresAt<=Date.now()/1000||expiresAt>Date.now()/1000+600||
      !Array.isArray(sessions)||sessions.length!==3||!roles.every(role=>sessions.filter(s=>s.role===role).length===1)) {
@@ -107,18 +149,29 @@ export async function launchIngress({key, cert, repo, upstreamPort, sessions, ex
           (session.role==='host'&&(!uuid.test(session.catalog?.build)||!Array.isArray(session.catalog?.timeline)))) {
       throw Error('invalid synthetic pilot session');
     }
-    const invite=randomBytes(32).toString('base64url');
+    const invite=external===null?randomBytes(32).toString('base64url'):external.invites[session.role];
     access.set(session.role,{invite,hash:digest(invite),session});
   }
   const root=await realpath(resolve(repo,'next'));
-  const client=await readFile(resolve(repo,'rust-core/browser/pilot-client.js'));
+  const accessForm=external===null?null:await readFile(resolve(repo,'rust-core/pilot/access.html'));
+  let client=await readFile(resolve(repo,'rust-core/browser/pilot-client.js'));
+  if(external!==null){
+    const marker='const PINNED_PILOT_ORIGIN=null;', source=client.toString('utf8');
+    if(source.split(marker).length!==2)throw Error('pilot SDK origin pin missing');
+    client=Buffer.from(source.replace(marker,'const PINNED_PILOT_ORIGIN='+JSON.stringify(external.origin)+';'));
+  }
   const active = () => expiresAt>Date.now()/1000;
   const member = req => {
     const credential=cookie(req);
     return credential ? cookies.get(digest(credential).toString('hex')) : undefined;
   };
-  let origin, authority;
-  const edge = createServer({cert,key,minVersion:'TLSv1.2',requestTimeout:12000,headersTimeout:8000,maxHeaderSize:8192}, async (req,res)=>{
+  let origin=external?.origin, authority=origin?new URL(origin).host:null;
+  const handle=async(req,res)=>{
+    if(external!==null&&providerHealth(req,res))return;
+    // Internal container health. It is not a public profile or room endpoint.
+    if(external!==null&&req.method==='GET'&&req.url==='/__pilot_ready'&&
+       req.socket.remoteAddress==='127.0.0.1'&&single(req,'host')==='127.0.0.1:'+external.port)
+      return res.writeHead(active()?204:503,{'cache-control':'no-store'}).end();
     res.setHeader('Cache-Control','no-store');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -130,8 +183,11 @@ export async function launchIngress({key, cert, repo, upstreamPort, sessions, ex
       "frame-src 'none'", "form-action 'self'", "base-uri 'none'"
     ].join('; '));
     if(!active()||single(req,'host')!==authority) return res.writeHead(403).end();
+    if(external!==null)res.setHeader('Strict-Transport-Security','max-age=600');
     const seenOrigin=single(req,'origin');
     if(seenOrigin!==undefined&&seenOrigin!==origin) return res.writeHead(403).end();
+    if(req.url==='/pilot/access'&&req.method==='GET'&&accessForm!==null)
+      return res.writeHead(200,{'content-type':'text/html; charset=utf-8'}).end(accessForm);
     if(req.url==='/pilot/access'&&req.method==='POST') {
       if(seenOrigin!==origin)return res.writeHead(403).end();
       if(hasBody(req))return res.writeHead(400).end();
@@ -141,7 +197,7 @@ export async function launchIngress({key, cert, repo, upstreamPort, sessions, ex
       const pass=randomBytes(32).toString('base64url');
       cookies.set(digest(pass).toString('hex'),grant.session);
       const seconds=Math.max(0,Math.floor(expiresAt-Date.now()/1000));
-      return res.writeHead(204,{'set-cookie':cookieName+'='+pass+'; Path=/; Max-Age='+seconds+'; Secure; HttpOnly; SameSite=Strict'}).end();
+      return res.writeHead(204,{'x-qwiz-pilot-role':grant.session.role,'set-cookie':cookieName+'='+pass+'; Path=/; Max-Age='+seconds+'; Secure; HttpOnly; SameSite=Strict'}).end();
     }
     const session=member(req);
     if(!session) return res.writeHead(401).end();
@@ -192,8 +248,11 @@ export async function launchIngress({key, cert, repo, upstreamPort, sessions, ex
       if(!res.headersSent)res.writeHead(error instanceof RangeError ? 413 : error instanceof SyntaxError ? 400 : 404);
       res.end();
     }
-  });
-  edge.maxConnections=112;
+  };
+  const limits={requestTimeout:12000,headersTimeout:8000,maxHeaderSize:8192};
+  const edge=external===null?createServer({cert,key,minVersion:'TLSv1.2',...limits},handle):
+    createPrivateHttp(limits,handle);
+  edge.maxConnections=external===null?112:40;
   edge.on('upgrade',(req,socket,head)=>{
     socket.on('error',()=>socket.destroy());
     if(!active()||single(req,'host')!==authority||single(req,'origin')!==origin)
@@ -206,7 +265,7 @@ export async function launchIngress({key, cert, repo, upstreamPort, sessions, ex
       return refuseUpgrade(socket,'400 Bad Request');
     }
     const upstream=request({host:'127.0.0.1',port:upstreamPort,path:wsPath,method:'GET',timeout:4500,
-      headers:{connection:'Upgrade',upgrade:'websocket',origin,
+      headers:{connection:'Upgrade',upgrade:'websocket',origin:external===null?origin:'http://127.0.0.1:'+upstreamPort,
         'sec-websocket-version':'13','sec-websocket-key':single(req,'sec-websocket-key')}});
     socket.on('close',()=>upstream.destroy());
     upstream.on('timeout',()=>upstream.destroy());
@@ -227,9 +286,8 @@ export async function launchIngress({key, cert, repo, upstreamPort, sessions, ex
     });
     upstream.end();
   });
-  edge.listen({host:'127.0.0.1',port:0});
+  edge.listen(external===null?{host:'127.0.0.1',port:0}:{host:'0.0.0.0',port:external.port});
   await once(edge,'listening');
-  authority='127.0.0.1:'+edge.address().port;
-  origin='https://'+authority;
+  if(external===null){authority='127.0.0.1:'+edge.address().port;origin='https://'+authority;}
   return {edge,origin,invites:Object.fromEntries([...access].map(([role,grant])=>[role,grant.invite]))};
 }

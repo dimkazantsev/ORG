@@ -4,9 +4,10 @@
 (function pilotClient(root){
  'use strict';
  const url=new URL(root.location.href);
+ const PINNED_PILOT_ORIGIN=null;
  const roles={'/next/':'player','/next/index.html':'player','/next/workspace.html':'host','/next/presenter.html':'projector'};
  const role=roles[url.pathname];
- if(!role||url.protocol!=='https:'||url.hostname!=='127.0.0.1'||url.username||url.password||!root.isSecureContext)
+ if(!role||url.protocol!=='https:'||(PINNED_PILOT_ORIGIN===null?url.hostname!=='127.0.0.1':url.origin!==PINNED_PILOT_ORIGIN)||url.username||url.password||!root.isSecureContext)
   throw new Error('invalid_guarded_pilot_origin');
  if(root.supabase||root.QwizRustRealtime)throw new Error('pilot_authority_already_selected');
 

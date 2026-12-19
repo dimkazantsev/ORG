@@ -1,3 +1,31 @@
+# Closed container pilot checkpoint
+
+Base 8f1f4f07320a70291e5204315de4a5da9e941987: accepted local pilot in draft PR #276.
+The new package runs one ordinary two-question synthetic room in a single
+non-root Linux container. A provider HTTPS terminator is simulated locally;
+the ingress requires an exact configured authority and original same-origin
+WSS. PostgreSQL and Rust remain private loopback services. The same role
+pages are used; no source files under next/ or native game rules changed.
+
+Local actual Docker Desktop cgroup v2 evidence: memory cap 256 MiB / no swap,
+CPU quota 25000 per 100000 microseconds (0.25 vCPU), peak 131.8 MiB including
+all service processes, zero OOM events/kills, startup 10.869 s. The exact
+linux/amd64 image ID is sha256:d582f38930819c03734296a3ff819592d313beb5dc32392f711bacae13756c97.
+Chromium verified a human invitation, ordinary moderator/player/projector
+cycle, reconnect, ten mutations, two durable receipts, shared final 20 and
+zero external browser requests. Read counts (20/13/12 for moderator/player/
+projector) are observations, not equal-network or latency benchmarks. See
+[pilot/BACK4APP.md](pilot/BACK4APP.md).
+
+No provider deployment, branch publication, merge, or production actions
+as part of this package. The expired QWIZ Free probe exposes no future URL;
+prior to any approved external test, verify a pinned assigned origin,
+provider HTTPS and cleartext handling, trusted Host forwarding and rollback.
+Keep Noise as the next existing editor migration gate; the narrow ordinary
+pilot does not advance other mini-games or prove capacity beyond one scenario.
+
+---
+
 # Closed Rust pilot checkpoint
 
 Base: 05e3a33413cd91dcc0fda415c786cb6f461d23e3 (the optimized Secret Code package, independently green).
