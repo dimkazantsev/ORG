@@ -2889,8 +2889,15 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     db.execute("INSERT INTO public.qwiz_lobby_captains(room_id,team_id,player_id)
       SELECT room_id,team_id,id FROM public.org_next_players WHERE id=$1::text::uuid",
       &[&first_captain.1["player_id"].as_str().unwrap()]).unwrap();
-    db.execute("UPDATE public.org_next_rooms SET phase='result',question_index=0,ends_at=clock_timestamp()+interval '20 seconds'
+    db.execute("UPDATE public.org_next_rooms SET phase='question',question_index=0,ends_at=clock_timestamp()+interval '30 seconds'
         WHERE id=$1::text::uuid",&[&mixed_room]).unwrap();
+    let first_state=http_post(address,Some(&stranger),read,&code_mixed).1;
+    let gen=first_state["question_generation"].as_str().unwrap();
+    let answer=fenced(json!({"index":0}),gen);
+    for participant in [&stranger,&other]{
+        assert_eq!(http_rpc(address,Some(participant),mixed_room,&answer).0,200);
+    }
+    assert_eq!(http_post(address,Some(&builder_token),read,&code_mixed).1["phase"],"result");
     let next_mixed=||{
         let now=http_post(address,Some(&builder_token),read,&code_mixed).1;
         http_post(address,Some(&builder_token),checked,&json!({"p_room":mixed_room,"p_action":"next","p_revision":now["control_revision"]}))
@@ -2955,7 +2962,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(http_post(address,Some(&stranger),play,&pick(pair[0])).1["already_open"],true);
     let score_after=public_state(db,mixed_room);
     assert_eq!(score_after["score"],0);
-    assert_eq!(score_after["raw_receipts"],0);
+    assert_eq!(score_after["raw_receipts"],2);
     db.execute("UPDATE public.org_next_rooms SET ends_at=clock_timestamp()-interval '1 second' WHERE id=$1::text::uuid",&[&mixed_room]).unwrap();
     assert_eq!(http_post(address,Some(&stranger),play,&pick(0)).0,409);
     assert_eq!(db.query_one("SELECT moves FROM public.qwiz_arcade_memory_players WHERE room_id=$1::text::uuid",&[&mixed_room])
