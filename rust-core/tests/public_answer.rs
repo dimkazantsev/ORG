@@ -2406,8 +2406,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],20);
-        assert_eq!(full_state["score"],190);
+        assert_eq!(full_state["raw_receipts"],21);
+        assert_eq!(full_state["score"],200);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");
