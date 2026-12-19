@@ -829,6 +829,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let mut c=claims();
         c["session_id"]=json!(sid);
         c["sub"]=json!(user);
+        if (25..=27).contains(&n) {c["exp"]=json!(now()+240);}
         (sid,sign(k,&c,"stand-1"))
     };
     let (_,teacher)=token(db,1,host);
@@ -2153,6 +2154,64 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       &[&build,&ordered_questions]).unwrap();
     println!("PUBLIC_ANSWER_HTTP_PREPARED_HOTSPOT invalid_key_denied=1 no_early_coordinates=1 out_of_bounds_no_receipt=1 edge_correct=1 just_outside_zero=1 region_revealed=1");
 
+    let video_card=json!({"kind":"video","prompt":"Узнайте кинофрагмент","options":["Первый фильм","Второй фильм"],
+        "media_url":"https://qwiz-test.invalid/missing.mp4","illustration_url":"https://qwiz-test.invalid/still.svg","correct":0});
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([video_card])]).unwrap();
+    let launch_video=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(launch_video.0,200);
+    let room_video=launch_video.1["room_id"].as_str().unwrap();
+    let code_video=json!({"p_code":launch_video.1["code"]});
+    for token in [&stranger,&other] {
+        assert_eq!(http_post(address,Some(token),join,&json!({"p_code":launch_video.1["code"],"p_name":"Viewer"})).0,200);
+    }
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+      &json!({"p_room":room_video,"p_action":"confirm","p_input":{}})).0,200);
+    let control_video=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&code_video).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":room_video,"p_action":action,
+          "p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(control_video("start")["phase"],"countdown");
+    assert_eq!(control_video("next")["phase"],"question");
+    let player_video=http_post(address,Some(&stranger),read,&code_video).1;
+    let projector_video=http_post(address,None,screen,&code_video).1;
+    assert_eq!(player_video["cinema_mode"],"waiting");
+    assert!(player_video["ends_at"].is_null());
+    assert!(player_video["question"].get("media_url").is_none());
+    assert_eq!(player_video["question"]["illustration_url"],"https://qwiz-test.invalid/still.svg");
+    assert_eq!(projector_video["question"]["media_url"],"https://qwiz-test.invalid/missing.mp4");
+    assert!(projector_video["answer"].is_null());
+    assert!(projector_video["question"].get("correct").is_none());
+    let control_key:String=db.query_one("SELECT control_key::text FROM public.qwiz_cinema_projector_keys WHERE room_id=$1::text::uuid",&[&room_video]).unwrap().get(0);
+    let mut ready=json!({"p_code":launch_video.1["code"],"p_index":0,"p_expected":player_video["cinema_wait_until"],"p_mode":"video"});
+    assert_eq!(http_post(address,None,"qwiz_cinema_ready",&ready),(200,json!(false)));
+    assert_eq!(http_post(address,Some(&stranger),"qwiz_cinema_ready",&ready),(200,json!(false)));
+    ready["p_key"]=json!(control_key);
+    ready["p_index"]=json!(1);
+    assert_eq!(http_post(address,None,"qwiz_cinema_ready",&ready),(200,json!(false)));
+    ready["p_index"]=json!(0);
+    assert_eq!(http_post(address,None,"qwiz_cinema_ready",&ready),(200,json!(true)));
+    let started=http_post(address,None,screen,&code_video).1;
+    assert_eq!(started["cinema_mode"],"video");
+    assert!(started["ends_at"].is_string());
+    ready["p_mode"]=json!("frame");
+    assert_eq!(http_post(address,None,"qwiz_cinema_ready",&ready),(200,json!(true)));
+    assert_eq!(http_post(address,None,"qwiz_cinema_ready",&ready),(200,json!(false)));
+    let frame=http_post(address,None,screen,&code_video).1;
+    assert_eq!(frame["cinema_mode"],"frame");
+    assert_eq!(frame["ends_at"],started["ends_at"]);
+    let answer=fenced(json!({"index":0}),player_video["question_generation"].as_str().unwrap());
+    assert_eq!(http_rpc(address,Some(&stranger),room_video,&answer).0,200);
+    assert_eq!(http_rpc(address,Some(&other),room_video,&answer).0,200);
+    assert_eq!(http_post(address,None,screen,&code_video).1["answer"]["text"],"Первый фильм");
+    assert_eq!(control_video("next")["phase"],"intermission");
+    assert_eq!(control_video("next")["phase"],"finished");
+    assert_eq!(public_state(db,room_video)["score"],20);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_VIDEO player_still_only=1 projector_video=1 wrong_role_denied=1 stale_denied=1 video_started=1 fallback_deadline_preserved=1 repeat_denied=1 durable_score=20");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -2236,7 +2295,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
             "options":["Первый отрывок","Второй отрывок"],"correct":0,"round_index":17});
         let mut hotspot_browser=hotspot_card.clone();
         hotspot_browser["round_index"]=json!(18);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser]);
+        let mut video_browser=video_card.clone();
+        video_browser["round_index"]=json!(19);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2255,6 +2316,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":16,"settings":{},"title":"Map"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":17,"settings":{},"title":"Audio"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":18,"settings":{},"title":"Hotspot"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":19,"settings":{},"title":"Video"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2272,7 +2334,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(http_post(live,Some(&browser_outsider),"qwiz_room_projector_ticket",&ticket_request).0,403);
         let ticket=http_post(live,Some(&browser_host),"qwiz_room_projector_ticket",&ticket_request);
         assert_eq!(ticket.0,200);
-        let full=json!({"rust":format!("http://{live}"),"room":full_room,"code":launch.1["code"],
+        let cinema_key:String=db.query_one("SELECT control_key::text FROM public.qwiz_cinema_projector_keys WHERE room_id=$1::text::uuid",&[&full_room]).unwrap().get(0);
+        let full=json!({"rust":format!("http://{live}"),"room":full_room,"cinema_key":cinema_key,"code":launch.1["code"],
             "host":browser_host,"player":browser_player,"host_user":builder,"player_user":DEVICE,"build":build,
             "projector":ticket.1,"outsider":browser_outsider});
         println!("PUBLIC_ANSWER_HTTP_REALTIME_TICKET host_issued=1 anonymous_denied=1 outsider_denied=1");
@@ -2284,8 +2347,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],19);
-        assert_eq!(full_state["score"],180);
+        assert_eq!(full_state["raw_receipts"],20);
+        assert_eq!(full_state["score"],190);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

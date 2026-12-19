@@ -1166,7 +1166,7 @@ BEGIN
  prepared:=EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id);
  round_stats:=prepared AND r.phase='intermission' AND EXISTS(
    SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id AND a.kind='round_stats');
- IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT round_stats) OR r.cinema_mode IS NOT NULL
+ IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT round_stats) OR (r.cinema_mode IS NOT NULL AND NOT prepared)
    OR (NOT prepared AND EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id))
    OR (NOT round_stats AND EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id))
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
@@ -1285,7 +1285,7 @@ BEGIN
    q:=deck->r.question_index;
    -- Cheap fixture boundary; Rust validates the kind, options and key
    -- before rendering a view or making a prepared transition.
-   IF coalesce(q->>'kind','') NOT IN ('single','multi','text','number','order','sequence','match','boolean','poll','estimate','date','riddle','puzzle','blitz','image','portrait','map','audio','hotspot') OR r.cinema_mode IS NOT NULL
+   IF coalesce(q->>'kind','') NOT IN ('single','multi','text','number','order','sequence','match','boolean','poll','estimate','date','riddle','puzzle','blitz','image','portrait','map','audio','hotspot','video') OR (r.cinema_mode IS NOT NULL AND NOT (prepared AND q->>'kind'='video'))
    THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  ELSIF r.phase='finished' THEN
    IF prepared THEN SELECT b.timeline->(jsonb_array_length(b.timeline)-1)->>'title' INTO finale_title
@@ -1322,8 +1322,10 @@ BEGIN
    'phase',r.phase,'index',r.question_index,'total',size,'raw_question',q,'generation',r.qwiz_question_generation,
    'revision',CASE WHEN host THEN public.qwiz_fixture_lane_revision(r) ELSE NULL END,
    'server_now',at,'ends_at',CASE WHEN frozen>=0 THEN at+make_interval(secs=>frozen/1000.0) ELSE stage_deadline END,
+   'cinema_wait_until',r.cinema_wait_until,'cinema_mode',r.cinema_mode,'cinema_frame_url',r.cinema_frame_url,
    'intro_due',intro IS NOT NULL AND frozen IS NULL AND stage_deadline<=at,
-   'prepared_due',prepared AND r.phase IN ('question','result','intermission') AND frozen IS NULL AND stage_deadline<=at,
+   'prepared_due',prepared AND r.phase IN ('question','result','intermission') AND frozen IS NULL
+      AND coalesce(stage_deadline,CASE WHEN r.cinema_mode='waiting' THEN r.cinema_wait_until END)<=at,
    'intro_question_duration',CASE WHEN intro IS NOT NULL THEN deck->r.question_index->'duration' END,
    'paused',frozen IS NOT NULL,'duration',CASE WHEN intro IS NOT NULL THEN 5 WHEN show_seconds IS NOT NULL THEN show_seconds WHEN r.phase='result'
       THEN greatest(5,least(30,coalesce((q->>'answer_duration')::int,10)))
@@ -1774,6 +1776,62 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path TO '' AS $round_results$
     FROM per_player p LEFT JOIN per_team t ON t.id=p.team_id WHERE p_host OR p.id=p_player),'reward',NULL)
 $round_results$;
 
+-- Private write primitive. Every call holds the same room lock as an answer.
+CREATE FUNCTION public.qwiz_fixture_cinema_apply(p_room uuid,p_mode text)
+RETURNS boolean LANGUAGE plpgsql SET search_path TO '' AS $cinema_apply$
+DECLARE r public.org_next_rooms%rowtype; q jsonb; secs integer; new_deadline timestamptz;
+BEGIN
+ SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room;
+ SELECT questions->r.question_index INTO q FROM public.org_next_quizzes WHERE id=r.quiz_id;
+ IF r.phase IS DISTINCT FROM 'question' OR r.cinema_mode IS NULL OR q->>'kind' IS DISTINCT FROM 'video'
+   OR public.qwiz_party_paused(r.id) THEN RETURN false; END IF;
+ IF p_mode='skip' THEN
+   IF r.ends_at IS NOT NULL THEN RETURN false; END IF;
+   PERFORM public.qwiz_advance_room(r.id,'reveal');
+   RETURN true;
+ END IF;
+ IF NOT ((p_mode='video' AND r.cinema_mode='waiting' AND r.ends_at IS NULL)
+   OR (p_mode='frame' AND r.cinema_frame_url IS NOT NULL AND r.cinema_mode<>'frame'))
+ THEN RETURN false; END IF;
+ secs:=greatest(10,least(120,coalesce((q->>'duration')::integer,30)));
+ new_deadline:=coalesce(r.ends_at,clock_timestamp()+make_interval(secs=>secs));
+ UPDATE public.org_next_rooms SET cinema_mode=p_mode,ends_at=new_deadline WHERE id=r.id;
+ IF r.ends_at IS NULL THEN
+   UPDATE public.qwiz_question_runs SET started_at=new_deadline-make_interval(secs=>secs),deadline=new_deadline,duration=secs
+     WHERE room_id=r.id AND question_index=r.question_index;
+ END IF;
+ RETURN true;
+END
+$cinema_apply$;
+
+CREATE FUNCTION public.qwiz_fixture_cinema_ready(p_code text,p_index int,p_expected text,p_mode text,
+ p_key uuid,p_sub uuid,p_sid uuid,p_exp bigint)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $cinema_ready$
+DECLARE r public.org_next_rooms%rowtype; at timestamptz;
+BEGIN
+ IF p_key IS NULL AND p_sub IS NULL THEN RETURN false; END IF;
+ -- Filter unauthorized requests before taking the game lock.
+ SELECT x.* INTO r FROM public.org_next_rooms x WHERE x.code=p_code AND x.phase='question'
+ AND x.cinema_mode IS NOT NULL
+ AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=x.id)
+ AND ((x.owner_id=p_sub AND EXISTS(SELECT FROM public.qwiz_fixture_host_acl a WHERE a.user_id=p_sub))
+      OR EXISTS(SELECT FROM public.qwiz_cinema_projector_keys k WHERE k.room_id=x.id AND k.control_key=p_key))
+ FOR UPDATE OF x;
+ IF NOT FOUND OR r.question_index IS DISTINCT FROM p_index
+ OR (to_jsonb(r.cinema_wait_until)#>>'{}') IS DISTINCT FROM p_expected THEN RETURN false; END IF;
+ at:=clock_timestamp();
+ IF NOT EXISTS(SELECT FROM public.qwiz_cinema_projector_keys k WHERE k.room_id=r.id AND k.control_key=p_key FOR SHARE)
+   AND NOT coalesce(r.owner_id=p_sub AND p_exp>extract(epoch FROM at)
+       AND public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at),false)
+ THEN RETURN false; END IF;
+ RETURN public.qwiz_fixture_cinema_apply(r.id,p_mode);
+END
+$cinema_ready$;
+REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_cinema_apply(uuid,text),
+ public.qwiz_fixture_cinema_ready(text,int,text,text,uuid,uuid,uuid,bigint) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_cinema_ready(text,int,text,text,uuid,uuid,uuid,bigint)
+ TO qwiz_fixture_answer_runtime;
+
 CREATE FUNCTION public.qwiz_fixture_prepared_tick(p_room uuid,p_phase text,p_index integer)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $prepared_tick$
 DECLARE r public.org_next_rooms%rowtype; deadline timestamptz;
@@ -1782,6 +1840,10 @@ BEGIN
  IF NOT FOUND OR r.phase<>p_phase OR r.question_index<>p_index OR r.phase NOT IN ('question','result','intermission')
    OR NOT EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=p_room)
    OR public.qwiz_party_paused(r.id) THEN RETURN false; END IF;
+ IF r.phase='question' AND r.cinema_mode='waiting' AND r.ends_at IS NULL THEN
+   IF r.cinema_wait_until IS NULL OR r.cinema_wait_until>clock_timestamp() THEN RETURN false; END IF;
+   RETURN public.qwiz_fixture_cinema_apply(r.id,CASE WHEN r.cinema_frame_url IS NULL THEN 'skip' ELSE 'frame' END);
+ END IF;
  deadline:=r.ends_at;
  IF r.phase='intermission' THEN
    SELECT a.entered_at+make_interval(secs=>greatest(5,least(10,coalesce((a.settings->>'stats_seconds')::int,7))))
@@ -2032,8 +2094,8 @@ BEGIN
  RETURN NULL;
 END
 $log_event$;
-CREATE TRIGGER qwiz_fixture_event_phase AFTER UPDATE OF phase,question_index,ends_at ON public.org_next_rooms
- FOR EACH ROW WHEN ((OLD.phase,OLD.question_index,OLD.ends_at) IS DISTINCT FROM (NEW.phase,NEW.question_index,NEW.ends_at))
+CREATE TRIGGER qwiz_fixture_event_phase AFTER UPDATE OF phase,question_index,ends_at,cinema_mode ON public.org_next_rooms
+ FOR EACH ROW WHEN ((OLD.phase,OLD.question_index,OLD.ends_at,OLD.cinema_mode) IS DISTINCT FROM (NEW.phase,NEW.question_index,NEW.ends_at,NEW.cinema_mode))
  EXECUTE FUNCTION public.qwiz_fixture_log_event('id');
 CREATE TRIGGER qwiz_fixture_event_team AFTER INSERT OR UPDATE OF team_id ON public.org_next_players
  FOR EACH ROW EXECUTE FUNCTION public.qwiz_fixture_log_event('room_id');

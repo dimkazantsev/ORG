@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared video and cinema fallback
+
+Resumed d155125dc2eee52b977d93682858e7785fbe3958 after the hotspot acceptance. Prepared video preserves the existing projector-only clip, the player's still, the projector-key/host readiness contract, and the same timer when a playing clip switches to a still. The disposable Rust listener handles the existing cinema RPC; the original frontend is unchanged. The PostgreSQL fixture atomically applies transitions under the room lock and validates session, key and current question. Before publishing, verify key issuance through the real host projector launch, actual playback across devices and hosted delivery. The browser test uses a fixture key and a deliberately unavailable test clip. No production changes.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_VIDEO, PUBLIC_ANSWER_BROWSER_VIDEO, 20-round full-page acceptance and retained load/replay on exact head. Next verify the existing ordinary flag contract independently of flag assembly and memory modes.
+
+---
+
 # Public-schema checkpoint: prepared hotspot card
 
 Resumed bee7b576210bfa37b53511205cd5bd841605e2ce after the static-map and audio steps. The existing hotspot uses the original HTTPS image and the existing exact coordinate grader, not an indexed map or a geographic mini-game. Player and projector receive only the image before reveal, with the original answer region returned when the result opens. The browser test selects the point through the original click control, confirms once and sees the projector marker. The HTTP regression checks that the radius edge counts, a point just beyond it scores zero, and an out-of-range click leaves no receipt.

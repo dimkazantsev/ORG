@@ -16,7 +16,7 @@ const root=fileURLToPath(new URL('../../next/',import.meta.url));
 const audioFixture=await readFile(resolve(root,'assets/music-v1/m7b277975bfbbae74.mp3'));
 const imageFixture=await readFile(resolve(root,'pwa-icon.svg'));
 const game=new Set(['org_next_join','qwiz_lobby_action','qwiz_party_state_read','qwiz_party_projection_read',
- 'qwiz_party_control_checked','qwiz_submit_answer']);
+ 'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready']);
 const seen=[],bad=[],errors=[],external=[],stubs=[],unexpected=[],subscriptions=[],frames=[];
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
  '.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json',
@@ -33,7 +33,7 @@ const server=createServer(async(req,res)=>{
    const reply=await fetch(new URL(path,upstream),{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(8000)});
    const bytes=Buffer.from(await reply.arrayBuffer());
    const data=JSON.parse(bytes.toString('utf8'));
-   seen.push({method,status:reply.status,phase:data.phase,args:JSON.parse(body),authorized:!!headers.authorization});
+   seen.push({method,status:reply.status,phase:data.phase,accepted:data===true,args:JSON.parse(body),authorized:!!headers.authorization});
    return res.writeHead(reply.status,{'content-type':'application/json','cache-control':'no-store'}).end(bytes);
   }
   if(req.method!=='GET'||!path.startsWith('/next/'))return res.writeHead(404).end();
@@ -120,8 +120,9 @@ try{
   await c.route('**/*',r=>{
    const url=new URL(r.request().url());
    if(url.origin===origin)return r.continue();
+   if(url.href==='https://qwiz-test.invalid/missing.mp4')return r.fulfill({status:404,body:''});
    if(url.href==='https://qwiz-test.invalid/clip.mp3')return r.fulfill({contentType:'audio/mpeg',body:audioFixture});
-   if(['https://qwiz-test.invalid/image.svg','https://qwiz-test.invalid/portrait.svg','https://qwiz-test.invalid/map.svg','https://qwiz-test.invalid/hotspot.svg'].includes(url.href))return r.fulfill({contentType:'image/svg+xml',body:imageFixture});
+   if(['https://qwiz-test.invalid/image.svg','https://qwiz-test.invalid/portrait.svg','https://qwiz-test.invalid/map.svg','https://qwiz-test.invalid/hotspot.svg','https://qwiz-test.invalid/still.svg'].includes(url.href))return r.fulfill({contentType:'image/svg+xml',body:imageFixture});
    if(url.origin==='https://cdn.jsdelivr.net'&&url.pathname==='/npm/@supabase/supabase-js@2')
     return r.fulfill({contentType:'text/javascript',body:sdk});
    if(url.hostname==='fonts.googleapis.com'||url.hostname==='fonts.gstatic.com')
@@ -140,7 +141,7 @@ try{
     try{const p=JSON.parse(payload.toString());frames.push({role,next:p.next,events:p.events,reset:p.reset});}catch{}
    });
   });
-  const result=await page.goto(origin+'/next/'+href[role]+'?room='+fixture.code,{waitUntil:'domcontentloaded'});
+  const result=await page.goto(origin+'/next/'+href[role]+'?room='+fixture.code+(role==='projector'?'#cinema='+fixture.cinema_key:''),{waitUntil:'domcontentloaded'});
   assert.equal(result.status(),200);
   return page;
  }
@@ -177,11 +178,17 @@ try{
  await wait(()=>control('start')===1,'host Start did not reach Rust');
  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
- for(let round=0;round<19;round++){
+ for(let round=0;round<20;round++){
   if(round===0){
    const choice=phone.locator('#gameContent [data-answer="1"]');
    await choice.waitFor({state:'visible',timeout:12000});
    await choice.click();
+  }else if(round===19){
+   const still='img[src="https://qwiz-test.invalid/still.svg"]';
+   await Promise.all([visible(phone,still),visible(screen,still)]);
+   await wait(()=>seen.some(x=>x.method==='qwiz_cinema_ready'&&x.args.p_mode==='frame'&&x.status===200&&x.accepted),'projector did not report frame fallback');
+   assert.equal(await phone.locator('video').count(),0);
+   await phone.locator('#gameContent [data-answer="0"]').click();
   }else if(round===18){
    const spot=phone.locator('#richSpot');
    const image=spot.locator('img[src="https://qwiz-test.invalid/hotspot.svg"]');
@@ -313,8 +320,8 @@ try{
  }
  await phase(host,'finished');
  await visible(screen,'.projection-finale');
- assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'180');
- assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18]);
+ assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'190');
+ assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]);
  assert.deepEqual(submissions()[1].args.p_payload.indices,[0,2]);
  assert.equal(submissions()[1].args.p_payload.index,undefined);
  assert.equal(submissions()[2].args.p_payload.text,'РОССИЙСКАЯ   ФЕДЕРАЦИЯ');
@@ -335,10 +342,11 @@ try{
  assert.equal(submissions()[17].args.p_payload.index,0);
  assert.ok(Math.abs(submissions()[18].args.p_payload.x-50)<1);
  assert.ok(Math.abs(submissions()[18].args.p_payload.y-50)<1);
- assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer').length,19);
- assert.equal(new Set(submissions().map(a=>a.args.p_payload.expected_question_generation)).size,19);
+ assert.equal(submissions()[19].args.p_payload.index,0);
+ assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer').length,20);
+ assert.equal(new Set(submissions().map(a=>a.args.p_payload.expected_question_generation)).size,20);
  assert.equal(seen.filter(x=>x.method==='org_next_join').length,1);
- assert.equal(control('next'),38);
+ assert.equal(control('next'),40);
  assert.ok(seen.some(x=>x.method==='qwiz_party_projection_read'&&x.authorized===false));
  assert.ok((await phone.evaluate(()=>document.documentElement.scrollWidth))<=392);
  assert.deepEqual(errors,[]);
@@ -366,7 +374,8 @@ try{
  console.log('PUBLIC_ANSWER_BROWSER_MAP original_image=1 projector_image=1 one_post=1 round_score=10');
  console.log('PUBLIC_ANSWER_BROWSER_AUDIO player_metadata=1 projector_metadata=1 one_post=1 round_score=10');
  console.log('PUBLIC_ANSWER_BROWSER_HOTSPOT original_image=1 original_marker=1 projector_reveal=1 one_post=1 round_score=10');
- console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=19 distinct_generations=1 scored_rounds=18 poll_score=0 final_score=180 answers=19 host_next=38 external_requests=0');
+ console.log('PUBLIC_ANSWER_BROWSER_VIDEO player_still=1 projector_fallback=1 one_post=1 round_score=10');
+ console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=20 distinct_generations=1 scored_rounds=19 poll_score=0 final_score=190 answers=20 host_next=40 external_requests=0');
 }catch(error){
  const ui={};
  for(const [role,page] of Object.entries(rolePages||{})){

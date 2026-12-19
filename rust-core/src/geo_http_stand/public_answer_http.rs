@@ -101,6 +101,7 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
     if matches!(mode,WorkerMode::RustAnswer) {
         router=router.route("/rest/v1/rpc/qwiz_party_state_read",post(member_view))
             .route("/rest/v1/rpc/qwiz_party_projection_read",post(projector_view))
+            .route("/rest/v1/rpc/qwiz_cinema_ready",post(cinema_ready))
             .route("/rest/v1/rpc/qwiz_party_control_checked",post(host_control))
             .route("/rest/v1/rpc/org_next_join",post(join_by_code))
             .route("/rest/v1/rpc/qwiz_join_team",post(join_team))
@@ -198,6 +199,28 @@ async fn read_view(g:Gate,r:Request,projector:bool)->Response {
     match enqueue_on(&g.queue,Call::OrdinaryView{code,projector},identity).await {
         Ok(reply)=>response(StatusCode::OK,reply.value),
         Err(error)=>failure(error),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CinemaReadyLane {p_code:String,p_index:i32,p_expected:String,p_mode:String,p_key:Option<String>}
+async fn cinema_ready(State(g):State<Gate>,r:Request)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some() {return failure(Problem::Input);}
+    let p:CinemaReadyLane=match body_json(&parts.headers,body).await {
+        Ok(p)=>p,Err(e)=>return failure(e),
+    };
+    if p.p_code.len()!=8 || !p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F'))
+        || p.p_index<0 || p.p_expected.is_empty() || p.p_expected.len()>64
+        || !matches!(p.p_mode.as_str(),"video"|"frame"|"skip")
+        || p.p_key.as_deref().is_some_and(|k|!jwt::uuid(k)) {return failure(Problem::Input);}
+    let identity=if parts.headers.contains_key(axum::http::header::AUTHORIZATION) {
+        match authenticate_with(&g.verifier,&parts.headers) {Ok(who)=>Some(who),Err(e)=>return failure(e)}
+    }else{None};
+    let call=Call::CinemaReady{code:p.p_code,index:p.p_index,expected:p.p_expected,mode:p.p_mode,key:p.p_key};
+    match enqueue_on(&g.queue,call,identity).await {
+        Ok(reply)=>response(StatusCode::OK,reply.value),Err(e)=>failure(e),
     }
 }
 
@@ -373,6 +396,10 @@ async fn host_control(State(g):State<Gate>,r:Request)->Response {
 
 pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Client,
     identity:Option<&jwt::Verified>,call:Call, sample:Option<&mut AnswerSample>)->Result<Reply,Problem> {
+    if let Call::CinemaReady{ref code,index,ref expected,ref mode,ref key}=call {
+        let value=adapter.cinema_ready(conn,code,index,expected,mode,key.as_deref(),identity).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
     if let Call::OrdinaryView { ref code, projector }=call {
         let value=adapter.role_view(conn,code,projector,identity).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});

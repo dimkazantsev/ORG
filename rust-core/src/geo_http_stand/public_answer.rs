@@ -41,6 +41,7 @@ pub struct PublicAnswer {
     context: Statement,
     persist: Statement,
     view: Statement,
+    cinema_ready: Statement,
     host_context: Statement,
     host_start: Statement,
     host_advance: Statement,
@@ -105,10 +106,13 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
         if q["solution"]["cinema"]==true || media_location(&q["media_url"]).is_none()
             || q["illustration_url"].as_str().is_some_and(|url| !url.is_empty())
         {return None;}
+    } else if kind=="video" {
+        if media_location(&q["media_url"]).is_none() || !(2..=6).contains(&options.len())
+            || (!q["illustration_url"].is_null() && media_location(&q["illustration_url"]).is_none()) {return None;}
     } else if q.get("media_url").is_some() {return None;}
     let index=|i:&Value|i.as_u64().filter(|n|*n<=5 && *n<options.len() as u64).map(|n|n as usize);
     match kind {
-        "single" | "image" | "portrait" | "map" | "audio"=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
+        "single" | "image" | "portrait" | "map" | "audio" | "video"=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
         "boolean" if options.len()==2=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
         "multi"=>{
             if options.len()>6 {return None;}
@@ -180,6 +184,16 @@ impl PublicAnswer {
         Self::attach_inner(db, false)
     }
 
+    pub(super) fn cinema_ready(&self,db:&mut Client,code:&str,index:i32,expected:&str,mode:&str,
+        key:Option<&str>,who:Option<&Verified>)->Result<Value,Error> {
+        if !matches!(mode,"video"|"frame"|"skip") || (who.is_none() && key.is_none()) {return Ok(json!(false));}
+        let sub=who.map(|w|w.sub.as_str());
+        let sid=who.map(|w|w.session_id.as_str());
+        let exp=who.and_then(|w|i64::try_from(w.exp).ok());
+        let accepted:bool=db.query_one(&self.cinema_ready,&[&code,&index,&expected,&mode,&key,&sub,&sid,&exp])?.get(0);
+        Ok(json!(accepted))
+    }
+
     pub(super) fn attach_sessions(db: &mut Client) -> Result<Self, Error> {
         Self::attach_inner(db, true)
     }
@@ -193,6 +207,7 @@ impl PublicAnswer {
             context: db.prepare(CONTEXT)?,
             persist: db.prepare(PERSIST)?,
             view: db.prepare("SELECT public.qwiz_fixture_role_lane($1::text,$2::bool,$3::text::uuid,$4::text::uuid,$5::bigint)")?,
+            cinema_ready: db.prepare("SELECT public.qwiz_fixture_cinema_ready($1::text,$2::int,$3::text,$4::text,$5::text::uuid,$6::text::uuid,$7::text::uuid,$8::bigint)")?,
             host_context:db.prepare("SELECT public.qwiz_fixture_host_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             host_start:db.prepare("SELECT public.qwiz_fixture_host_start($1::text::uuid,$2::integer)")?,
             host_advance:db.prepare("SELECT public.qwiz_fixture_host_advance($1::text::uuid,$2::text)")?,
@@ -264,6 +279,11 @@ impl PublicAnswer {
                 "options":if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"puzzle"|"blitz"|"number"|"estimate"|"hotspot")) { json!([]) } else {source["options"].clone()},
                 "duration":raw["duration"]});
             if matches!(source["kind"].as_str(),Some("image"|"portrait"|"map"|"audio"|"hotspot")) {shown["media_url"]=source["media_url"].clone();}
+            if source["kind"]=="video" {
+                if projector && media_location(&source["media_url"]).is_some() {shown["media_url"]=source["media_url"].clone();}
+                let still=media_location(&raw["cinema_frame_url"]).or_else(||media_location(&source["illustration_url"]));
+                if let Some(still)=still {shown["illustration_url"]=json!(still);}
+            }
             if source["kind"]=="match" {shown["match_choices"]=source["match_choices"].clone();}
             shown
         };
@@ -312,6 +332,15 @@ impl PublicAnswer {
             "answer":answer,"teams":raw["teams"],"paused":raw["paused"],"activity":raw["activity"],
             "question_stats":raw["question_stats"],"_transition":{"action":"none"}
         });
+        if phase=="question" && source["kind"]=="video" && !raw["cinema_wait_until"].is_null() {
+            response["cinema_wait_until"]=raw["cinema_wait_until"].clone();
+            response["cinema_mode"]=raw["cinema_mode"].clone();
+            if host {
+                if let Some(still)=media_location(&raw["cinema_frame_url"]) {
+                    response["question"]["illustration_url"]=json!(still);
+                }
+            }
+        }
         if !raw["team_lobby"].is_null() {response["team_lobby"]=raw["team_lobby"].clone();}
         if !raw["round_results"].is_null() {response["round_results"]=raw["round_results"].clone();}
         if projector {
