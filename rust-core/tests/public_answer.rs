@@ -3077,9 +3077,12 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     let new_gen=following["question_generation"].as_str().unwrap();
     assert_ne!(gen,new_gen);
     assert_eq!(following["index"],1);
-    assert_eq!(http_rpc(address,Some(&stranger),mixed_room,&fenced(json!({"index":1}),gen)).0,409);
+    let after_duel_answer=|generation:&str|json!({"index":1,"expected_question_index":1,
+        "expected_question_generation":generation});
+    assert_eq!(http_rpc(address,Some(&stranger),mixed_room,&after_duel_answer(gen)).0,409);
     for participant in [&stranger,&other]{
-        assert_eq!(http_rpc(address,Some(participant),mixed_room,&fenced(json!({"index":1}),new_gen)).0,200);
+        let accepted=http_rpc(address,Some(participant),mixed_room,&after_duel_answer(new_gen));
+        assert_eq!(accepted.0,200,"after-duel answer: {}",accepted.1);
     }
     assert_eq!(next_mixed().1["phase"],"intermission");
     assert_eq!(next_mixed().1["phase"],"finished");
