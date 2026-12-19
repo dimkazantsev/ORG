@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
+import {createInterface} from 'node:readline';
 import {readFile} from 'node:fs/promises';
 import {resolve,relative,isAbsolute,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -16,7 +17,7 @@ const root=fileURLToPath(new URL('../../next/',import.meta.url));
 const audioFixture=await readFile(resolve(root,'assets/music-v1/m7b277975bfbbae74.mp3'));
 const imageFixture=await readFile(resolve(root,'pwa-icon.svg'));
 const game=new Set(['org_next_join','qwiz_lobby_action','qwiz_party_state_read','qwiz_party_projection_read',
- 'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready','qwiz_my_question_result']);
+ 'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready','qwiz_my_question_result','qwiz_party_arcade_read','qwiz_arcade_play','qwiz_vote_boost','qwiz_prepare_room']);
 const seen=[],bad=[],errors=[],external=[],stubs=[],unexpected=[],subscriptions=[],frames=[];
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
  '.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json',
@@ -33,7 +34,10 @@ const server=createServer(async(req,res)=>{
    const reply=await fetch(new URL(path,upstream),{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(8000)});
    const bytes=Buffer.from(await reply.arrayBuffer());
    const data=JSON.parse(bytes.toString('utf8'));
-   seen.push({method,status:reply.status,phase:data.phase,accepted:data===true,args:JSON.parse(body),authorized:!!headers.authorization});
+   // Capture metadata, never decks or private answers, for role and budget assertions.
+   const role=!headers.authorization?'projector':headers.authorization==='Bearer '+fixture.host?'host':'player';
+   seen.push({method,status:reply.status,phase:data.phase,accepted:data===true,args:JSON.parse(body),authorized:!!headers.authorization,
+    role,activity:data.activity?.type,tiles:data.extra?.tiles?.length,vote:data.vote?.stage,matched:data.match});
    return res.writeHead(reply.status,{'content-type':'application/json','cache-control':'no-store'}).end(bytes);
   }
   if(req.method!=='GET'||!path.startsWith('/next/'))return res.writeHead(404).end();
@@ -54,14 +58,14 @@ const sdk=String.raw`
  const session=token?{access_token:token,user:{id:user,is_anonymous:role==="player"}}:null;
  const boot=new Map(Object.entries({
    org_quiz_is_admin_check:role==="host",
-   qwiz_studio:{topics:[],builds:[]},
+   qwiz_studio:{topics:[],builds:window.__rustFixture.catalog?[{id:window.__rustFixture.catalog.build,title:"Смешанная сборка"}]:[]},
    qwiz_projector_settings:{sound_enabled:false,music_enabled:false,volume:0},
    qwiz_room_projector_ticket:null,qwiz_host_slide_deck:{slides:[]},
    qwiz_host_rooms:[],qwiz_clear_finished_rooms:{count:0},
    qwiz_student_identity:null
  }));
  const game=new Set(["org_next_join","qwiz_lobby_action","qwiz_party_state_read","qwiz_party_projection_read",
-   "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready","qwiz_my_question_result"]);
+   "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready","qwiz_my_question_result","qwiz_party_arcade_read","qwiz_arcade_play","qwiz_vote_boost","qwiz_prepare_room"]);
  const channels=new Set();
  window.supabase={createClient:()=>({
   auth:{getSession:async()=>({data:{session},error:null})},
@@ -70,6 +74,9 @@ const sdk=String.raw`
    async function run(signal){
     if(boot.has(method)){
      await window.__rustStub(method);
+     if(method==="qwiz_studio"&&args.p_action==="build_get"&&window.__rustFixture.catalog){
+      return {data:{cards:window.__rustFixture.catalog.timeline},error:null};
+     }
      return {data:boot.get(method),error:null};
     }
     if(!game.has(method)){
@@ -114,7 +121,7 @@ try{
    window.__rustDropSocket=()=>{for(const ws of sockets)ws.close();};
    if(value.role==='host')window.open=url=>{window.__rustProjectedUrl=url;return null;};
   },{role,token,user,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
-    projector:role==='projector'?fixture.projector:null});
+    projector:role==='projector'?fixture.projector:null,catalog:role==='host'&&fixture.mixed?{build:fixture.build,timeline:fixture.timeline}:null});
   await c.exposeBinding('__rustStub',(_src,method)=>stubs.push({role,method}));
   await c.exposeBinding('__rustUnexpected',(_src,method)=>unexpected.push({role,method}));
   await c.route('**/*',r=>{
@@ -144,7 +151,8 @@ try{
     try{const p=JSON.parse(payload.toString());frames.push({role,next:p.next,events:p.events,reset:p.reset});}catch{}
    });
   });
-  const result=await page.goto(origin+'/next/'+href[role]+'?room='+fixture.code+(role==='projector'?'#cinema='+fixture.cinema_key:''),{waitUntil:'domcontentloaded'});
+  const url=origin+'/next/'+href[role]+(role==='host'&&fixture.mixed?'#rooms':'?room='+fixture.code+(role==='projector'&&fixture.cinema_key?'#cinema='+fixture.cinema_key:''));
+  const result=await page.goto(url,{waitUntil:'domcontentloaded'});
   assert.equal(result.status(),200);
   return page;
  }
@@ -162,6 +170,14 @@ try{
  const control=action=>seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.args.p_action===action&&x.status===200).length;
  const submissions=()=>seen.filter(x=>x.method==='qwiz_submit_answer'&&x.status===200);
  const phase=(page,expected)=>page.locator('#liveConsole[data-host-phase="'+expected+'"]').waitFor({state:'visible',timeout:12000});
+ if(fixture.mixed){
+  await host.locator('#launchBuild').selectOption(fixture.build);
+  await host.locator('#launchPlanCards').getByText('Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
+  await host.locator('#launchButton').click();
+  await phase(host,'lobby');
+  assert.equal(await host.locator('#activeRoomCode').textContent(),fixture.code);
+  assert.equal(seen.filter(x=>x.method==='qwiz_prepare_room'&&x.status===200).length,1);
+ }
  await phone.locator('#joinName').fill('Контрольный игрок');
  await phone.locator('#joinButton').click();
  await wait(()=>seen.some(x=>x.method==='org_next_join'&&x.status===200),'join did not reach Rust');
@@ -181,6 +197,79 @@ try{
  await wait(()=>control('start')===1,'host Start did not reach Rust');
  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
+ if(fixture.mixed){
+  const next=async expected=>{
+   const prior=control('next');
+   await host.locator('#liveNext').click();
+   await wait(()=>control('next')===prior+1,'host Next did not reach Rust');
+   await phase(host,expected);
+  };
+  const submit=async(prompt,index,count)=>{
+   const panel=phone.locator('#gameContent').filter({hasText:prompt});
+   await panel.locator('[data-answer="'+index+'"]').click({timeout:14000});
+   await wait(()=>submissions().length===count,'ordinary answer did not reach Rust');
+   await phase(host,'result');
+  };
+  await submit('Pick an option',1,1);
+  await next('intermission');
+  await visible(screen,'.projection-round-results');
+  const beforeIntro=control('next');
+  await next('intermission');
+  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber')]);
+  await wait(()=>seen.some(x=>x.role==='projector'&&x.activity==='card_intro'),'captain rules missing on the projector');
+  // Do not click Next here. The original pages' existing deadline read opens the duel.
+  await phone.locator('#gameContent [data-arcade-tile]').first().waitFor({state:'visible',timeout:17000});
+  assert.equal(control('next'),beforeIntro+1);
+  await wait(()=>seen.some(x=>x.role==='projector'&&x.method==='qwiz_party_arcade_read'&&x.status===200),
+   'projector did not load arcade state');
+  assert.equal(await phone.locator('[data-arcade-tile]').count(),12);
+  assert.equal(await screen.locator('[data-arcade-tile]').count(),0);
+  assert.equal(await host.locator('[data-arcade-tile]').count(),0);
+  assert.ok(seen.filter(x=>x.method==='qwiz_party_arcade_read'&&x.role!=='player'&&x.status===200).every(x=>x.tiles===0));
+  const channels=createInterface({input:process.stdin})[Symbol.asyncIterator]();
+  console.log('QWIZ_TEST_PAIR_PLAN');
+  const response=await channels.next();
+  assert.equal(response.done,false);
+  const pairs=JSON.parse(response.value);
+  assert.equal(pairs.length,6);assert.equal(new Set(pairs.flat()).size,12);
+  const flips=()=>seen.filter(x=>x.method==='qwiz_arcade_play'&&x.status===200);
+  for(const [pairNo,pair] of pairs.entries()){
+   for(const tile of pair)await phone.locator('#gameContent [data-arcade-tile="'+tile+'"]').click();
+   await wait(()=>flips().length===2*(pairNo+1)&&flips().at(-1).matched===true,'matching pair did not persist');
+   if(pairNo===0){
+    const readCount=()=>seen.filter(x=>x.method==='qwiz_party_arcade_read'&&x.role==='player'&&x.status===200).length;
+    await phone.locator('[data-arcade-tile].is-matched').first().waitFor({state:'visible',timeout:5000});
+    const oldSockets=subscriptions.filter(x=>x.role==='player').length;
+    await phone.context().setOffline(true);
+    await phone.evaluate(()=>window.__rustDropSocket());
+    const prior=readCount();
+    await phone.context().setOffline(false);
+    await wait(()=>subscriptions.filter(x=>x.role==='player').length>oldSockets&&readCount()>prior,
+     'phone did not reconnect and reread the captain board');
+    assert.equal(await phone.locator('[data-arcade-tile].is-matched').count(),2);
+    assert.equal(flips().length,2);
+   }
+  }
+  await wait(()=>seen.some(x=>x.role==='projector'&&x.vote==='strategy'),'projector did not see the original strategy stage');
+  await phone.locator('dialog[open] [data-boost-choice="support"]').click({timeout:14000});
+  await phone.locator('dialog[open] [data-boost-choice="headstart"]').click({timeout:12000});
+  const votes=()=>seen.filter(x=>x.method==='qwiz_vote_boost'&&x.status===200);
+  await wait(()=>votes().length===2,'two ballot stages not received');
+  await next('countdown');
+  await submit('Pick an option again',0,2);
+  await next('intermission');
+  await visible(screen,'.projection-round-results');
+  await next('finished');
+  await visible(screen,'.projection-finale');
+  assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'47');
+  assert.deepEqual(submissions().map(x=>x.args.p_payload.expected_question_index),[0,1]);
+  assert.equal(new Set(submissions().map(x=>x.args.p_payload.expected_question_generation)).size,2);
+  assert.deepEqual(votes().map(x=>x.args.p_choice),['support','headstart']);
+  assert.equal(flips().length,12);
+  assert.equal(seen.filter(x=>x.method==='org_next_join'&&x.status===200).length,1);
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);
+  console.log('PUBLIC_ANSWER_BROWSER_FULL_MIXED original_pages=3 start=1 automatic_captain_intro=1 reconnect=1 pairs=6 flips=12 votes=2 score=47 finale=1');
+ }else{
  for(let round=0;round<32;round++){
   if(round===0){
    const choice=phone.locator('#gameContent [data-answer="1"]');
@@ -587,6 +676,7 @@ try{
  console.log('PUBLIC_ANSWER_BROWSER_FLAG_MULTI original_checkboxes=4 labels_hidden=1 one_post=1 round_score=10');
  console.log('PUBLIC_ANSWER_BROWSER_FLAG_ASSEMBLY original_drag_drop=3 one_post=1 one_existing_verdict_read=1 flag_reveal=2 round_score=10');
  console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=32 distinct_generations=1 scored_rounds=31 poll_score=0 final_score=310 answers=32 host_next=64 external_requests=0');
+ }
 }catch(error){
  const ui={};
  for(const [role,page] of Object.entries(rolePages||{})){

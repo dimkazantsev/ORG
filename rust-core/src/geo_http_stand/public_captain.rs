@@ -134,7 +134,7 @@ fn check(raw:&Value)->Result<(),Error>{
 impl Captain {
     pub(super) fn attach(db:&mut Client)->Result<Self,Error>{
         Ok(Self {
-            open:db.prepare("SELECT public.qwiz_fixture_captain_open($1::text::uuid)")?,
+            open:db.prepare("SELECT public.qwiz_fixture_captain_open($1::text::uuid,$2::bool)")?,
             read:db.prepare("SELECT public.qwiz_fixture_captain_read($1::text,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             lock:db.prepare("SELECT public.qwiz_fixture_captain_lock($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             save:db.prepare("SELECT public.qwiz_fixture_captain_save($1::text::uuid,$2::int,$3::text::uuid,$4::jsonb,$5::int,$6::int,$7::bigint,$8::int,$9::bigint)")?,
@@ -147,8 +147,8 @@ impl Captain {
         })
     }
 
-    pub(super) fn open(&self,tx:&mut postgres::Transaction<'_>,room:&str)->Result<bool,Error>{
-        Ok(tx.query_one(&self.open,&[&room])?.get(0))
+    pub(super) fn open(&self,db:&mut impl postgres::GenericClient,room:&str,manual:bool)->Result<bool,Error>{
+        Ok(db.query_one(&self.open,&[&room,&manual])?.get(0))
     }
 
     fn settle(&self,tx:&mut postgres::Transaction<'_>,room:&str)->Result<bool,Error>{

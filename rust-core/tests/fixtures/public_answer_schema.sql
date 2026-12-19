@@ -1349,6 +1349,8 @@ BEGIN
    'intro_due',intro IS NOT NULL AND frozen IS NULL AND stage_deadline<=at,
    'prepared_due',prepared AND (r.phase IN ('question','result') OR rounds IS NOT NULL) AND frozen IS NULL
       AND coalesce(stage_deadline,CASE WHEN r.cinema_mode='waiting' THEN r.cinema_wait_until END)<=at,
+   'captain_intro_due',activity_row.kind='card_intro' AND activity_row.settings->'queued_settings'->>'arcade_mode'='captain'
+     AND frozen IS NULL AND stage_deadline<=at,
    'captain_due',activity_row.kind IN ('duel','bonus') AND activity_row.settings->>'arcade_mode'='captain'
      AND frozen IS NULL AND stage_deadline<=at AND EXISTS(SELECT FROM public.qwiz_arcade_runs b
        WHERE (b.room_id,b.card_position)=(r.id,activity_row.card_position) AND b.mode='captain' AND b.awarded_at IS NULL),
@@ -1782,7 +1784,7 @@ BEGIN
  UPDATE public.org_next_rooms r
  SET phase='countdown',question_index=0,ends_at=clock_timestamp()+interval '5 seconds'
  WHERE r.id=p_room AND r.phase='lobby'
-   AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id AND z.captain_config IS NULL)
+   AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id)
    AND public.qwiz_fixture_lobby_ready(r.id,r.team_mode)
    AND EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=r.id AND p.team_id IS NOT NULL);
  IF NOT FOUND THEN RAISE EXCEPTION 'Fixture intro not ready'; END IF;
@@ -2231,7 +2233,7 @@ CREATE TABLE public.qwiz_fixture_captain_outcomes(
 
 -- The mixed fixture uses the existing room, memberships, activity and boards.
 -- Opening consumes the current intro, not a second room or question position.
-CREATE FUNCTION public.qwiz_fixture_captain_open(p_room uuid)
+CREATE FUNCTION public.qwiz_fixture_captain_open(p_room uuid,p_skip boolean)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $open$
 DECLARE a public.qwiz_room_activity%rowtype; cfg jsonb; at timestamptz;
 BEGIN
@@ -2240,6 +2242,7 @@ BEGIN
   WHERE r.id=p_room AND r.phase='intermission' AND x.kind='card_intro'
     AND x.settings->'queued_settings'->>'arcade_mode'='captain'
     AND x.settings->>'queued_kind' IN ('duel','bonus')
+    AND (p_skip OR clock_timestamp()>=x.entered_at+interval '10 seconds')
     AND NOT public.qwiz_party_paused(r.id);
  IF NOT FOUND THEN RETURN false; END IF;
  SELECT z.captain_config INTO cfg FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=p_room;
@@ -2387,11 +2390,11 @@ BEGIN
  RETURN FOUND;
 END
 $save$;
-REVOKE ALL ON FUNCTION public.qwiz_fixture_captain_open(uuid),
+REVOKE ALL ON FUNCTION public.qwiz_fixture_captain_open(uuid,bool),
  public.qwiz_fixture_captain_board(public.qwiz_arcade_memory_players),public.qwiz_fixture_captain_read(text,uuid,uuid,bigint),
  public.qwiz_fixture_captain_lock(uuid,uuid,uuid,bigint),public.qwiz_fixture_captain_save(uuid,int,uuid,jsonb,int,int,bigint,int,bigint)
  FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.qwiz_fixture_captain_open(uuid),public.qwiz_fixture_captain_read(text,uuid,uuid,bigint),
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_captain_open(uuid,bool),public.qwiz_fixture_captain_read(text,uuid,uuid,bigint),
  public.qwiz_fixture_captain_lock(uuid,uuid,uuid,bigint),public.qwiz_fixture_captain_save(uuid,int,uuid,jsonb,int,int,bigint,int,bigint)
  TO qwiz_fixture_answer_runtime;
 

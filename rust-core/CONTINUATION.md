@@ -1,3 +1,11 @@
+# Public-schema checkpoint: full mixed editor game on native Rust
+
+Resumed 4e4efe36742e48a54232688f4338a7e5ff34aad6. Enable Start for the admitted mixed plan in the disposable listener, retaining the usual nonempty confirmed-lobby guard and room revision. The original role reads open the captain card at rules expiry under the room lock, or the host can use the existing Next. Exercise three unchanged full pages from the editor's room button to the finale, including captain reconnect, two ballot stages and one bonus in the second ordinary question. The test driver obtains board click order out of band only; no deck appears in the application page or protocol.
+
+Require PUBLIC_ANSWER_BROWSER_FULL_MIXED and PUBLIC_ANSWER_HTTP_FULL_MIXED plus all existing independent gates on the exact head. Next reuse the proven mixed-card lifecycle to wire the existing interactive geography into the same public-schema room, without reimplementing its native rules or changing assets. Still no production migration/cutover; hosted parity, full supported modes and performance gate publication.
+
+---
+
 # Public-schema checkpoint: Captain Duel bonus ballot and return to ordinary play
 
 Resumed e659ce30c1f97a7cae6cd51e032a90e44f54b322. Wire the existing vote RPC to the frozen winning-team electorate and the configured single deadline for both stages. Reuse the native tally, thresholds and valid choices. Resolve once under the room lock into the existing round-boost ledger; the existing fixture entry trigger applies the chosen effect once when the next ordinary question opens. The no-majority timeout records no effect. An authorized host can move from resolved results to the next countdown, ordinary question, standings and finale. No production frontend, routing or database changes.

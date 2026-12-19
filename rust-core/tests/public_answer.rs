@@ -2877,8 +2877,6 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(prize.1["reused"],true);
     let code_mixed=json!({"p_code":prepared_mixed.1["code"]});
     assert_eq!(http_post(address,Some(&stranger),join,&json!({"p_code":prepared_mixed.1["code"],"p_name":"Mixed player"})).0,200);
-    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
-        &json!({"p_room":mixed_room,"p_action":"confirm","p_input":{}})).1["confirmed"],true);
     let state_mixed=http_post(address,Some(&builder_token),read,&code_mixed).1;
     assert_eq!(state_mixed["phase"],"lobby");
     let start_mixed=json!({"p_room":mixed_room,"p_action":"start","p_revision":state_mixed["control_revision"]});
@@ -2887,17 +2885,23 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(public_state(db,mixed_room)["raw_receipts"],0);
     println!("PUBLIC_ANSWER_HTTP_PREPARE_MIXED_CAPTAIN preserved_order=1 settings=1 reuse=1 invalid_no_write=1 lobby=1 guarded_start=1");
 
-    // The full mixed Start stays guarded. Advance a synthetic first result
-    // in the actual editor room, then exercise the real checked transitions.
+    // The normal confirmed Start and Next open the first question without
+    // directly altering its phase or timestamp.
     let first_captain=http_post(address,Some(&stranger),join,&json!({"p_code":prepared_mixed.1["code"],"p_name":"Mixed player"}));
     assert_eq!(first_captain.0,200);
     let teammate=http_post(address,Some(&other),join,&json!({"p_code":prepared_mixed.1["code"],"p_name":"Mixed observer"}));
     assert_eq!(teammate.0,200);
-    db.execute("INSERT INTO public.qwiz_lobby_captains(room_id,team_id,player_id)
-      SELECT room_id,team_id,id FROM public.org_next_players WHERE id=$1::text::uuid",
-      &[&first_captain.1["player_id"].as_str().unwrap()]).unwrap();
-    db.execute("UPDATE public.org_next_rooms SET phase='question',question_index=0,ends_at=clock_timestamp()+interval '30 seconds'
-        WHERE id=$1::text::uuid",&[&mixed_room]).unwrap();
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+        &json!({"p_room":mixed_room,"p_action":"confirm","p_input":{}})).1["confirmed"],true);
+    let elected_team:String=db.query_one("INSERT INTO public.qwiz_lobby_captains(room_id,team_id,player_id)
+      SELECT room_id,team_id,id FROM public.org_next_players WHERE id=$1::text::uuid RETURNING team_id::text",
+      &[&first_captain.1["player_id"].as_str().unwrap()]).unwrap().get(0);
+    let confirmed=http_post(address,Some(&builder_token),read,&code_mixed).1;
+    assert_eq!(http_post(address,Some(&builder_token),checked,&json!({"p_room":mixed_room,"p_action":"start",
+        "p_revision":confirmed["control_revision"]})).1["phase"],"countdown");
+    let countdown=http_post(address,Some(&builder_token),read,&code_mixed).1;
+    assert_eq!(http_post(address,Some(&builder_token),checked,&json!({"p_room":mixed_room,"p_action":"next",
+        "p_revision":countdown["control_revision"]})).1["phase"],"question");
     let first_state=http_post(address,Some(&stranger),read,&code_mixed).1;
     let gen=first_state["question_generation"].as_str().unwrap();
     let answer=fenced(json!({"index":0}),gen);
@@ -2998,7 +3002,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let raw:Option<Value>=diagnostic.query_one("SELECT public.qwiz_fixture_captain_settlement($1::text::uuid)",
             &[&mixed_room]).unwrap().get(0);
         if raw.is_some(){
-            let winner=first_captain.1["team_id"].as_str().unwrap();
+            let winner=elected_team.as_str();
             let result=diagnostic.query_one("SELECT public.qwiz_fixture_captain_commit($1::text::uuid,1,$2::text::uuid,15,$3,true)",
                 &[&mixed_room,&winner,&json!([{"id":winner,"name":"Fixture team","points":10,"place":1,"active":1,"members":2}])]);
             diagnostic.rollback().unwrap();
@@ -3007,7 +3011,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         panic!("Concurrent ordinary and arcade results: {settled:?}; locked snapshot: {raw:?}");
     }
     let (_,settled)=settled;
-    let team=first_captain.1["team_id"].clone();
+    let team=json!(elected_team);
     assert_eq!(settled.0,200);
     assert_eq!(settled.1["winner_team"],team);
     assert_eq!(settled.1["teams"][0]["points"],10.0);
@@ -3320,6 +3324,63 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(full_state["phase"],"finished");
         assert_eq!(full_state["raw_receipts"],32);
         assert_eq!(full_state["score"],310);
+
+        // Full mixed acceptance uses the same listener but independently
+        // refreshed synthetic tokens. No phase or clock is seeded.
+        let snapshot=json!({"issuer":ISS,"fetched_at":now(),"jwks":serde_json::from_str::<Value>(&keys(k)).unwrap()});
+        let mixed_key=std::sync::Arc::new(qwiz_core::geo_http_stand::KeyCache::new(ISS,&snapshot.to_string(),
+          std::time::Duration::from_secs(600)).unwrap());
+        let (mixed_http,mixed_stop,mixed_server,_)=start_answer_http_mode(cfg.clone(),mixed_key,false,4,true);
+        let (_,mixed_host)=token(db,32,builder);
+        let (_,mixed_player)=token(db,33,DEVICE);
+        let (_,mixed_outsider)=token(db,34,outsider);
+        let browser_mixed=http_post(mixed_http,Some(&mixed_host),prep,&mixed_arg);
+        assert_eq!(browser_mixed.0,200);
+        let browser_mixed_room=browser_mixed.1["room_id"].as_str().unwrap();
+        db.execute("INSERT INTO public.qwiz_fixture_event_rooms VALUES($1::text::uuid)",&[&browser_mixed_room]).unwrap();
+        let mixed_ticket=http_post(mixed_http,Some(&mixed_host),"qwiz_room_projector_ticket",&json!({"p_room":browser_mixed_room}));
+        assert_eq!(mixed_ticket.0,200);
+        let mixed_fixture=json!({"rust":format!("http://{mixed_http}"),"room":browser_mixed_room,"code":browser_mixed.1["code"],
+            "host":mixed_host,"player":mixed_player,"host_user":builder,"player_user":DEVICE,"build":mixed_build,
+            "projector":mixed_ticket.1,"outsider":mixed_outsider,"mixed":true,"timeline":prize_timeline});
+        {
+            use std::{io::{BufRead,BufReader,Write},process::{Command,Stdio}};
+            let mut child=Command::new("node")
+                .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/full-role-pages-e2e.mjs"))
+                .env("QWIZ_FULL_BROWSER_FIXTURE",mixed_fixture.to_string())
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+            let mut input=child.stdin.take();
+            let mut plan_sent=false;
+            for line in BufReader::new(child.stdout.take().unwrap()).lines(){
+                let line=line.unwrap();
+                if line=="QWIZ_TEST_PAIR_PLAN"{
+                    assert!(!plan_sent);
+                    let board=db.query_one("SELECT deck FROM public.qwiz_arcade_memory_players WHERE room_id=$1::text::uuid",&[&browser_mixed_room]).unwrap();
+                    let deck:Vec<u8>=serde_json::from_value(board.get(0)).unwrap();
+                    let pairs=(0..6).map(|symbol|deck.iter().enumerate()
+                        .filter_map(|(i,&s)|(s==symbol).then_some(i)).collect::<Vec<_>>()).collect::<Vec<_>>();
+                    // The randomized deck stays out of all HTTP payloads and
+                    // browser pages. Only the test driver gets click order.
+                    let mut pipe=input.take().unwrap();
+                    writeln!(pipe,"{}",json!(pairs)).unwrap();
+                    plan_sent=true;
+                }else{println!("{line}");}
+            }
+            assert!(child.wait().unwrap().success(),"mixed full browser fixture");
+            assert!(plan_sent);
+        }
+        let mixed_saved=public_state(db,browser_mixed_room);
+        assert_eq!(mixed_saved["phase"],"finished");
+        assert_eq!(mixed_saved["raw_receipts"],2);
+        assert_eq!(mixed_saved["score"],47);
+        assert_eq!(mixed_saved["credits"],20);
+        assert_eq!(mixed_saved["awards"],2);
+        let once=db.query_one("SELECT count(*) FROM public.qwiz_round_boosts WHERE room_id=$1::text::uuid
+          AND card_position=1 AND choice='headstart' AND points_awarded=12 AND applied_at IS NOT NULL",&[&browser_mixed_room]).unwrap().get::<_,i64>(0);
+        assert_eq!(once,1);
+        let _=mixed_stop.send(());
+        mixed_server.join().unwrap();
+        println!("PUBLIC_ANSWER_HTTP_FULL_MIXED persisted_answers=2 rating=15 one_boost=12 wallet=20 score=47");
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

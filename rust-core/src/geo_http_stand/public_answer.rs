@@ -460,6 +460,10 @@ impl PublicAnswer {
             let seconds=bounded_seconds(&raw["intro_question_duration"])?;
             db.query_one(&self.intro_open,&[&room,&seconds,&false])?;
             raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+        } else if raw["captain_intro_due"]==true {
+            let room=raw["room_id"].as_str().ok_or(Error::Database)?;
+            self.captain.open(db,room,false)?;
+            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
         } else if raw["captain_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             self.captain.settle_due(db,room)?;
@@ -774,9 +778,6 @@ impl PublicAnswer {
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
         if ctx["revision"].as_str()!=Some(revision) {return Err(Error::StaleControl);}
-        // The editor can reserve the mixed lobby but the public-schema
-        // listener must not start a match until the duel authority is wired.
-        if requested=="start" && ctx["captain_pending"]==true {return Err(Error::Unsupported);}
         let current=ctx["phase"].as_str().ok_or(Error::Unsupported)?;
         let paused=ctx["paused"].as_bool().ok_or(Error::Database)?;
         let prepared=ctx["prepared_intro"]==true;
@@ -810,7 +811,7 @@ impl PublicAnswer {
             if !self.captain.next(&mut tx,room)? {return Err(Error::Closed);}
             "countdown".to_owned()
         } else if action=="captain_open"{
-            if !self.captain.open(&mut tx,room)? {return Err(Error::StaleControl);}
+            if !self.captain.open(&mut tx,room,true)? {return Err(Error::StaleControl);}
             "intermission".to_owned()
         } else if action=="intro_next" {
             let seconds=bounded_seconds(&ctx["current"]["duration"])?;
