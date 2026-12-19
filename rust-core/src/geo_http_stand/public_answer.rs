@@ -334,13 +334,13 @@ fn supported_question(q:&Value)->bool {
 
 // Editor card positions and ordinary question indexes are independent.
 // Each admitted special card must have an ordinary round on both sides.
-// A single geography visit may precede the captain duel; the reverse order
-// and two visits plus a duel are not part of this bounded lifecycle.
+// One geography visit and one captain duel may run in either order.
+// Without a duel, at most two geography visits are supported.
 fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec<Value>),Error> {
     if timeline.is_empty() || timeline.len()>60 {return Err(Error::Unsupported);}
     let mixed=timeline.iter().any(|c|matches!(c["settings"]["arcade_mode"].as_str(),Some("captain"|"russia_map")));
     let mut geo=Vec::with_capacity(2);
-    let mut geo_after_questions=None;
+    let mut last_special_after_questions=None;
     let mut next=0;
     let mut captain=None;
     for (index,card) in timeline.iter().enumerate() {
@@ -358,14 +358,14 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec
                 if next==start {return Err(Error::Unsupported);}
             }
             Some("round") if mode.is_some_and(|v|v=="russia_map")=>{
-                if captain.is_some() || geo.len()==2 || geo_after_questions==Some(next) || next==0 || next>=deck.len(){
+                if (captain.is_some() && !geo.is_empty()) || geo.len()>=2 || last_special_after_questions==Some(next) || next==0 || next>=deck.len(){
                     return Err(Error::Unsupported);
                 }
                 geo.push(super::public_geography::config(index,card)?);
-                geo_after_questions=Some(next);
+                last_special_after_questions=Some(next);
             }
             Some("duel"|"bonus") if mode.is_some_and(|v|v=="captain")=>{
-                if captain.is_some() || geo.len()>1 || geo_after_questions==Some(next) || next==0 || next>=deck.len() {
+                if captain.is_some() || geo.len()>1 || last_special_after_questions==Some(next) || next==0 || next>=deck.len() {
                     return Err(Error::Unsupported);
                 }
                 let setting=|key,default,min,max|match settings.get(key){
@@ -378,6 +378,7 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec
                     "bonus_gap":setting("bonus_lead",15,0,200)?,
                     "bonus_min_points":setting("bonus_min_points",1,1,200)?,
                     "bonus_vote_seconds":setting("bonus_vote_seconds",60,2,2147480000)?}));
+                last_special_after_questions=Some(next);
             }
             Some("finale") if mixed && mode.is_none() && index+1==timeline.len() && next==deck.len()=>{},
             _=>return Err(Error::Unsupported),

@@ -18,7 +18,9 @@ assert.equal(upstream.hostname,'127.0.0.1');
 const root=fileURLToPath(new URL('../../next/',import.meta.url));
 const audioFixture=await readFile(resolve(root,'assets/music-v1/m7b277975bfbbae74.mp3'));
 const imageFixture=await readFile(resolve(root,'pwa-icon.svg'));
+const captainFirst=fixture.captainFirst===true;
 const geoCaptain=fixture.geographyCaptain===true;
+if(captainFirst)assert.ok(geoCaptain);
 if(geoCaptain)assert.ok(fixture.geography&&fixture.mixed);
 const repeatedGeo=Array.isArray(fixture.geographyVisits);
 const visits=repeatedGeo?fixture.geographyVisits:[{modes:fixture.geographyModes??['capital']}];
@@ -66,7 +68,7 @@ const server=createServer(async(req,res)=>{
    const role=!headers.authorization?'projector':headers.authorization==='Bearer '+fixture.host?'host':'player';
    seen.push({method,status:reply.status,phase:data.phase,accepted:data===true,args:JSON.parse(body),authorized:!!headers.authorization,
     role,activity:data.activity?.type,revision:data.control_revision,tiles:data.extra?.tiles?.length,vote:data.vote?.stage,matched:data.match});
-   if(repeatedGeo&&(method==='qwiz_party_state_read'||method==='qwiz_party_projection_read')){
+   if((repeatedGeo||captainFirst)&&(method==='qwiz_party_state_read'||method==='qwiz_party_projection_read')){
     const row=seen.at(-1);
     row.activityTitle=data.activity?.title;
     row.activityMode=data.activity?.settings?.arcade_mode;
@@ -251,7 +253,11 @@ try{
  if(fixture.mixed||fixture.geography){
   await host.locator('#launchBuild').selectOption(fixture.build);
   await host.locator('#launchPlanCards').getByText(fixture.geography?(mixedGeo?geoModeNames[geoModes[0]].editor:'Административный центр'):'Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
-  if(geoCaptain)await host.locator('#launchPlanCards').getByText('Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
+  if(geoCaptain){
+   const rows=host.locator('#launchPlanCards li');
+   await rows.nth(captainFirst?1:3).getByText('Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
+   await rows.nth(captainFirst?3:1).getByText(geoModeNames[geoModes[0]].editor,{exact:false}).first().waitFor({state:'visible',timeout:8000});
+  }
   await host.locator('#launchButton').click();
   await phase(host,'lobby');
   assert.equal(await host.locator('#activeRoomCode').textContent(),fixture.code);
@@ -276,8 +282,8 @@ try{
  await wait(()=>control('start')===1,'host Start did not reach Rust');
  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
- let verifyPreviousMapDuringDuel;
- if(fixture.geography){
+ let verifyPreviousMapDuringDuel,verifyPreviousDuelDuringMap;
+ async function runGeography(){
   const next=async expected=>{
    const prior=control('next');
    await host.locator('#liveNext').click();
@@ -331,10 +337,10 @@ try{
   const lines=channel[Symbol.asyncIterator]();
   const issuedRegions=new Set(),visitGenerations=new Set();
   let playerId,previousDelivery,geoAnswers=0;
-  await submitOrdinary(0);
-  for(const [visitNo,{modes,roundTitle,cardPosition,seconds}] of visits.entries()){
+  if(!captainFirst)await submitOrdinary(0);
+  for(const [visitNo,{modes,roundTitle,cardPosition=(captainFirst?3:undefined),seconds}] of visits.entries()){
    const firstMode=modes[0],total=modes.length;
-   const expectedTeamAtStart=(visitNo+1+geoAnswers)*10;
+   const expectedTeamAtStart=captainFirst?47:(visitNo+1+geoAnswers)*10;
    await next('intermission');
    await visible(screen,'.projection-round-results');
    const visitStart=seen.length;
@@ -345,6 +351,11 @@ try{
    const observe=(mode,index,points=index*10,timeout)=>observeGeoQuestion(panel,mode,index,total,points,fixture.regions?.length,timeout);
    const first=await observe(firstMode,0,0,18000);
    await publicScreen(roundTitle);
+   if(captainFirst){
+    assert.equal(await phone.locator('#gameContent [data-arcade-tile],dialog[open] [data-boost-choice]').count(),0);
+    assert.equal(await screen.locator('[data-arcade-tile]').count(),0);
+    await verifyPreviousDuelDuringMap();
+   }
    await wait(async()=>{
     const label=await host.locator('#liveNext').innerText();
     if(!label.includes('Следующий вопрос'))return false;
@@ -356,9 +367,9 @@ try{
     assert.equal(await panel.locator('.geo-selected,.geo-correct-answer').count(),0);
     assert.equal(await panel.locator('.geo-map-frame .geo-map-svg').getAttribute('viewBox'),'0 0 1120 480');
    }
-   if(repeatedGeo){
+   if(repeatedGeo||captainFirst){
     const playerState=()=>seen.slice(visitStart).find(x=>x.role==='player'&&x.method==='qwiz_party_state_read'&&
-     x.activityMode==='russia_map'&&x.activityTitle===roundTitle&&typeof x.memberId==='string');
+     x.activityMode==='russia_map'&&(!roundTitle||x.activityTitle===roundTitle)&&typeof x.memberId==='string');
     await wait(()=>playerState(),'original phone did not open the correct map visit');
     const active=playerState();
     playerId??=active.memberId;
@@ -472,7 +483,7 @@ try{
    await visible(screen,'.projection-round-results');
    await wait(()=>seen.slice(preAnswer).some(x=>x.role==='host'&&x.activity==='round_stats'),
     'host did not observe the map results');
-   if(repeatedGeo){
+   if(repeatedGeo||captainFirst){
     await panel.waitFor({state:'detached',timeout:6000});
     await wait(()=>seen.slice(preAnswer).some(x=>x.role==='projector'&&x.activity==='round_stats'&&x.roundCard===cardPosition&&
      x.roundMode==='russia_map'&&x.roundScore===total*10&&x.teamScore===expectedTeamAtStart+total*10),
@@ -494,7 +505,7 @@ try{
    // three pages back to the next ordinary question without an extra command.
    await phase(host,'countdown');
    assert.equal(control('next'),beforeAuto);
-   await submitOrdinary(visitNo+1);
+   await submitOrdinary(visitNo+1+(captainFirst?1:0));
   }
   channel.close();
   assert.equal(playerWrites().length,geoAnswers);
@@ -503,8 +514,8 @@ try{
   assert.ok(!seen.some(x=>x.role==='projector'&&x.method.startsWith('qwiz_geo_')));
   assert.ok(!seen.some(x=>x.leakedGeo),'projector received private geography data in the room snapshot');
   assert.equal(seen.filter(x=>x.method==='org_next_join').length,1,'reload must not rejoin the player');
-  const finalScore=10*(ordinaryQuestions.length+geoAnswers);
-  if(!geoCaptain){
+  const finalScore=10*(ordinaryQuestions.length+geoAnswers)+(captainFirst?27:0);
+  if(!geoCaptain||captainFirst){
    await next('intermission');
    await visible(screen,'.projection-round-results');
    await next('finished');
@@ -513,7 +524,7 @@ try{
    assert.deepEqual(submissions().map(x=>x.args.p_payload.expected_question_index),ordinaryQuestions.map((_,i)=>i));
    assert.equal(new Set(submissions().map(x=>x.args.p_payload.expected_question_generation)).size,ordinaryQuestions.length);
   }
-  if(geoCaptain){
+  if(geoCaptain&&!captainFirst){
    const delivery=mapDelivery;
    verifyPreviousMapDuringDuel=async()=>{
     // These two requests originate from the test bridge, not the player page.
@@ -531,15 +542,23 @@ try{
    console.log('PUBLIC_ANSWER_BROWSER_REPEAT_GEOGRAPHY visits='+visits.length+' role_pages=3 ordinary='+ordinaryQuestions.length+
     ' unique_regions='+issuedRegions.size+' visited_pause=1 individual_run_recovered=1 active_old_replay=1 old_fresh_id_stale=1 actual_map_posts='+geoAnswers+
     ' projector_map_rpc=0 geo_points='+10*geoAnswers+' final_score='+finalScore);
+  }else if(captainFirst){
+   assert.equal(finalScore,67);
+   assert.equal(seen.filter(x=>x.method==='qwiz_prepare_room').length,1);
+   assert.equal(control('start'),1);
+   assert.equal(submissions().length,3);
+   assert.equal(plays().length,2);
+   assert.equal(seen.filter(x=>x.method==='qwiz_arcade_play').length,12);
+   assert.equal(seen.filter(x=>x.method==='qwiz_vote_boost').length,2);
+   console.log('PUBLIC_ANSWER_BROWSER_CAPTAIN_GEOGRAPHY original_pages=3 prepared=1 joined=1 start=1 ordinary=3 map_answers=1 map_init=1 projector_map_rpc=0 old_flip_denied=1 duel_flips=12 restored_tiles=2 votes=2 final_score='+finalScore);
   }else if(!geoCaptain){
    console.log((mixedGeo?'PUBLIC_ANSWER_BROWSER_MIXED_GEOGRAPHY':'PUBLIC_ANSWER_BROWSER_FULL_MAP')+' modes='+geoModes.join(',')+
     ' role_pages=3 saved_options_on_reload=1 paused_and_resumed=1 frozen_timer=1 actual_map_posts='+geoAnswers+
     ' server_replay=1 projector_map_rpc=0 geo_points='+10*geoAnswers+' final_score='+finalScore);
   }
  }
- // A combined room continues along the same live connection from map results
- // through the existing duel path. Neither card is replayed in a second room.
- if(fixture.mixed){
+ // Both activities share the same room and three active page sessions.
+ async function runDuel(){
   const next=async expected=>{
    const prior=control('next');
    await host.locator('#liveNext').click();
@@ -552,7 +571,7 @@ try{
    await wait(()=>submissions().length===count,'ordinary answer did not reach Rust');
    await phase(host,'result');
   };
-  if(!geoCaptain)await submit('Pick an option',1,1);
+  if(!geoCaptain||captainFirst)await submit('Pick an option',1,1);
   const duelStart=seen.length;
   await next('intermission');
   await visible(screen,'.projection-round-results');
@@ -569,7 +588,7 @@ try{
   if(geoCaptain){
    assert.equal(await phone.locator('#gameContent .geo-game').count(),0);
    assert.equal(await screen.locator('.geo-projector').count(),0);
-   await verifyPreviousMapDuringDuel();
+   if(!captainFirst)await verifyPreviousMapDuringDuel();
    assert.equal(await phone.locator('[data-arcade-tile].is-matched').count(),0);
   }
   assert.equal(await screen.locator('[data-arcade-tile]').count(),0);
@@ -622,8 +641,28 @@ try{
     x.role==='host'&&x.method==='qwiz_party_state_read'&&x.status===200&&x.revision===fresh);
   },'host did not receive committed ballot revision');
   await next('countdown');
-  const last=geoCaptain?2:1;
+  const last=geoCaptain&&!captainFirst?2:1;
+  if(captainFirst){
+   const prompt=ordinaryQuestions[last].prompt;
+   await screen.locator('#projectionMain').getByText(prompt,{exact:true}).first().waitFor({state:'visible',timeout:14000});
+   await phone.locator('#gameContent').getByText(prompt,{exact:true}).first().waitFor({state:'visible',timeout:14000});
+   assert.equal(await phone.locator('#gameContent [data-arcade-tile],#gameContent .geo-game').count(),0);
+   assert.equal(await screen.locator('.geo-projector,[data-arcade-tile]').count(),0);
+   assert.deepEqual(votes().map(x=>x.args.p_choice),['support','headstart']);
+   assert.equal(flips().length,12);
+   assert.ok(!seen.some(x=>geoPlayer.has(x.method)));
+   const oldFlip=flips()[0].args;
+   verifyPreviousDuelDuringMap=async()=>{
+    // Test driver only. A delayed flip cannot act on the map or add a bonus.
+    const r=await fetch(new URL('/rest/v1/rpc/qwiz_arcade_play',upstream),{method:'POST',
+     headers:{'content-type':'application/json',authorization:'Bearer '+fixture.player},
+     body:JSON.stringify(oldFlip),redirect:'error',signal:AbortSignal.timeout(8000)});
+    assert.equal(r.status,409);
+    assert.equal((await r.json()).error,'round_closed');
+   };
+  }
   await submit(ordinaryQuestions[last].prompt,ordinaryQuestions[last].choice,last+1);
+  if(captainFirst)return;
   await next('intermission');
   await visible(screen,'.projection-round-results');
   await next('finished');
@@ -651,7 +690,11 @@ try{
     Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
    console.log('PUBLIC_ANSWER_BROWSER_GEOGRAPHY_CAPTAIN original_pages=3 prepared=1 joined=1 start=1 ordinary=3 map_answers=1 map_init=1 projector_map_rpc=0 old_map_replay_during_duel=1 old_map_fresh_id_rejected=1 duel_flips=12 restored_tiles=2 votes=2 final_score='+score);
   }else console.log('PUBLIC_ANSWER_BROWSER_FULL_MIXED original_pages=3 start=1 automatic_captain_intro=1 reconnect=1 pairs=6 flips=12 votes=2 score=47 finale=1');
- }else if(!fixture.geography){
+ }
+ if(captainFirst)await runDuel();
+ if(fixture.geography)await runGeography();
+ if(fixture.mixed&&!captainFirst)await runDuel();
+ if(!fixture.mixed&&!fixture.geography){
  for(let round=0;round<32;round++){
   if(round===0){
    const choice=phone.locator('#gameContent [data-answer="1"]');

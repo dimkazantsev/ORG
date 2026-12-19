@@ -1,3 +1,13 @@
+# Public-schema checkpoint: Captain Duel before Geography of Russia
+
+Base: `62a77930a0ffcc903c00a625890daa4360242642` (targeted touch on the original geo map and a clean end to the test input protocol). The disposable validator accepts one captain duel and one geography card in either order with ordinary questions before, between and after them. Adjacent specials, a second duel, and two geography visits plus a duel remain outside this contract; two separated geography visits alone are unchanged. No production, schema, game UI or frontend changes.
+
+Check both `PUBLIC_ANSWER_BROWSER_CAPTAIN_GEOGRAPHY` and `PUBLIC_ANSWER_HTTP_CAPTAIN_GEOGRAPHY`, plus the forward-direction markers, on the exact CI commit. Original host, phone, projector: editor order, duel's first touch and reconnect, both votes, ordinary question, map confirmation, delayed duel flip rejected during map, three ordinary receipts, one 10-point geo run, one captain rating and a single 12-point headstart on the immediately following ordinary round. Expected visible and durable score: 67. Neither the order change nor this check establishes production readiness, physical-device behavior or a speed gain.
+
+Resume at any failing exact-SHA check. After green, return to the existing list of unverified game modes/bonuses: select the next real editor-generated combination the Rust server cannot yet play; do not repeat already accepted ordinary, standalone or mixed geography/captain flows. Complete the existing release gates before production cutover.
+
+---
+
 # Public-schema checkpoint: Geography of Russia and Captain Duel in one editor room
 
 Resumed `28f38d2f3fdc09e9a79d8cef80017d7b68b0d1e1` after the two-visit geography gate passed. The disposable Rust validator now admits one geography visit followed by one captain duel, with an ordinary round before, between and after them. Their original state, permissions, timers, scoring and request formats are unchanged. Reverse order, adjacency, duplicate captains and two geography visits plus a duel remain outside this gate. No production, application assets, SQL schema or role-client changes.
