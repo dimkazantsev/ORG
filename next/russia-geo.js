@@ -10,11 +10,60 @@
  const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const labels={locate:'Найди субъект',identify:'Определи субъект',capital:'Административный центр',flag:'Узнай по флагу',
   silhouette:'Узнай по контуру',neighbour:'Соседние субъекты',detective:'Географический детектив',district:'Федеральный округ',coat:'Герб субъекта'};
- let geometry=null,loadPromise=null;
+ let geometry=null,loadPromise=null,geoKernel=null;
+ // A separate instance keeps this public buffer independent of noise/ranking.
+ function configureGeometry(module){
+  geoKernel=null;
+  try{
+   if(!(module instanceof WebAssembly.Module))return false;
+   const w=new WebAssembly.Instance(module,{}).exports;
+   if(typeof w.qwiz_geo_project!=='function'||typeof w.qwiz_geo_bounds!=='function'||typeof w.qwiz_frame_ptr!=='function'||!(w.memory instanceof WebAssembly.Memory))return false;
+   geoKernel={w,ptr:w.qwiz_frame_ptr(),view:null};return true;
+  }catch{return false;}
+ }
+ function geoBuffer(k){
+  if(!k.view||k.view.buffer!==k.w.memory.buffer)k.view=new Float64Array(k.w.memory.buffer,k.ptr,4096);
+  return k.view;
+ }
+ function nativeArc(t,arc){
+  const k=geoKernel;if(!k)return null;
+  const [sx,sy]=t.transform.scale,[tx,ty]=t.transform.translate;
+  if(![sx,sy,tx,ty].every(Number.isFinite))return null;
+  try{
+   const b=geoBuffer(k),pts=[];b[0]=0;b[1]=0;
+   for(let start=0;start<arc.length;start+=2047){
+    const count=Math.min(2047,arc.length-start);
+    for(let i=0;i<count;i++){
+     const p=arc[start+i];if(!Number.isFinite(p[0])||!Number.isFinite(p[1]))return null;
+     b[2+i*2]=p[0];b[3+i*2]=p[1];
+    }
+    if(k.w.qwiz_geo_project(count,sx,sy,tx,ty)!==1)return null;
+    for(let i=0;i<count;i++)pts.push([b[2+i*2],b[3+i*2]]);
+   }
+   return pts;
+  }catch{geoKernel=null;return null;}
+ }
+ function roundedBounds(points){
+  const k=geoKernel;
+  if(k)try{
+   const b=geoBuffer(k);b.set([Infinity,Infinity,-Infinity,-Infinity]);
+   let valid=true;
+   for(let start=0;start<points.length;start+=2046){
+    const count=Math.min(2046,points.length-start);
+    for(let i=0;i<count;i++){
+     const p=points[start+i];b[4+i*2]=p[0];b[5+i*2]=p[1];
+     if(!Number.isFinite(p[0])||!Number.isFinite(p[1]))valid=false;
+    }
+    if(!valid||k.w.qwiz_geo_bounds(count)!==1){valid=false;break;}
+   }
+   if(valid)return Array.from(b.subarray(0,4));
+  }catch{geoKernel=null;}
+  return points.reduce((a,p)=>[Math.min(a[0],p[0]),Math.min(a[1],p[1]),Math.max(a[2],p[0]),Math.max(a[3],p[1])],[Infinity,Infinity,-Infinity,-Infinity]);
+ }
  const project=([lon,lat])=>[(lon-19.5)*6.55,(82-lat)*11.6];
  function arcCoords(t,idx){
   const rev=idx<0,arc=t.arcs[rev?~idx:idx];if(!arc)return [];
-  let x=0,y=0;const pts=arc.map(p=>{x+=p[0];y+=p[1];return project([x*t.transform.scale[0]+t.transform.translate[0],y*t.transform.scale[1]+t.transform.translate[1]])});
+  let x=0,y=0;const pts=nativeArc(t,arc)??arc.map(p=>{x+=p[0];y+=p[1];return project([x*t.transform.scale[0]+t.transform.translate[0],y*t.transform.scale[1]+t.transform.translate[1]])});
   return rev?pts.reverse():pts;
  }
  function ring(t,ids){
@@ -33,7 +82,7 @@
     const item=t.objects.ru89;
     if(item.geometries.length!==89)throw Error('В картографическом наборе нет 89 регионов');
     geometry=item.geometries.map(g=>{const path=shape(t,g),n=[...path.matchAll(/(-?\d+\.\d+),(-?\d+\.\d+)/g)].map(m=>[Number(m[1]),Number(m[2])]);
-     const bounds=n.reduce((a,p)=>[Math.min(a[0],p[0]),Math.min(a[1],p[1]),Math.max(a[2],p[0]),Math.max(a[3],p[1])],[Infinity,Infinity,-Infinity,-Infinity]);
+     const bounds=roundedBounds(n);
      const x=bounds[0],y=bounds[1],w=Math.max(8,bounds[2]-x),h=Math.max(8,bounds[3]-y);
      const padding=Math.max(10,Math.max(w,h)*.22);
      return{id:g.properties.id,path,name:g.properties.name_full,box:[x-padding,y-padding,w+2*padding,h+2*padding].map(z=>+z.toFixed(1)),
@@ -465,5 +514,5 @@
  function usePreviewGeometry(regions){
   if(window.parent!==window&&new URLSearchParams(location.search).get('card-preview')==='1')geometry=regions;
  }
- window.QwizGeo=Object.freeze({mountPlayer,mountProjector,stop,loadMap,usePreviewGeometry,labels,MAP_URL});
+ window.QwizGeo=Object.freeze({mountPlayer,mountProjector,stop,loadMap,configureGeometry,usePreviewGeometry,labels,MAP_URL});
 })();

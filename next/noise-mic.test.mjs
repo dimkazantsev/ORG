@@ -100,3 +100,19 @@ test('Quiet but live input after calibration counts; missing data and digital-ze
  assert.equal(blank.snapshot(0),null);
  assert.match(blank.diagnostic(0),/тихий фон/);
 });
+
+test('Optional Rust module is passed to the worklet and cloning failure falls back without a second permission request',async()=>{
+ const t=setup(),module={compiled:true},attempts=[];
+ class Node{
+  constructor(audio,name,options){attempts.push(options);if(options.processorOptions)throw Error('DataCloneError');this.port={};}
+  connect(){} disconnect(){}
+ }
+ const mic=t.create({rustModule:module,Node});
+ assert.ok(await mic.start());
+ assert.equal(attempts.length,2);
+ assert.equal(attempts[0].processorOptions.rustModule,module);
+ assert.equal(attempts[1].processorOptions,undefined);
+ assert.equal(t.contexts.length,1);
+ mic.destroy();
+ assert.equal(t.track.count,1);
+});
