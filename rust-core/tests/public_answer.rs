@@ -2188,14 +2188,19 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let full_room=launch.1["room_id"].as_str().unwrap();
         db.execute("INSERT INTO public.qwiz_fixture_event_rooms VALUES($1::text::uuid)",&[&full_room]).unwrap();
         let (live,live_stop,live_server,_)=start_answer_http_mode(cfg.clone(),key_cache,false,4,true);
+        // Start the full game with fresh fixture sessions. Earlier HTTP cases
+        // consume part of the signup tokens' three-minute lifetime.
+        let (_,browser_host)=token(db,25,builder);
+        let (_,browser_player)=token(db,26,DEVICE);
+        let (_,browser_outsider)=token(db,27,outsider);
         let ticket_request=json!({"p_room":full_room});
         assert_eq!(http_post(live,None,"qwiz_room_projector_ticket",&ticket_request).0,401);
-        assert_eq!(http_post(live,Some(&stranger),"qwiz_room_projector_ticket",&ticket_request).0,403);
-        let ticket=http_post(live,Some(&builder_token),"qwiz_room_projector_ticket",&ticket_request);
+        assert_eq!(http_post(live,Some(&browser_outsider),"qwiz_room_projector_ticket",&ticket_request).0,403);
+        let ticket=http_post(live,Some(&browser_host),"qwiz_room_projector_ticket",&ticket_request);
         assert_eq!(ticket.0,200);
         let full=json!({"rust":format!("http://{live}"),"room":full_room,"code":launch.1["code"],
-            "host":builder_token,"player":linked,"host_user":builder,"player_user":DEVICE,"build":build,
-            "projector":ticket.1,"outsider":stranger});
+            "host":browser_host,"player":browser_player,"host_user":builder,"player_user":DEVICE,"build":build,
+            "projector":ticket.1,"outsider":browser_outsider});
         println!("PUBLIC_ANSWER_HTTP_REALTIME_TICKET host_issued=1 anonymous_denied=1 outsider_denied=1");
         let full_result=std::process::Command::new("node")
             .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/full-role-pages-e2e.mjs"))
