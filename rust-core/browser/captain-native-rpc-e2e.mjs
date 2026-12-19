@@ -24,7 +24,7 @@ const server=createServer(async(req,res)=>{
   if(req.method==='GET'&&scripts.has(req.url)){
    return res.writeHead(200,{'content-type':req.url.endsWith('.css')?'text/css':'text/javascript'}).end(scripts.get(req.url));
   }
-  const method=req.url?.match(/^\/rest\/v1\/rpc\/(qwiz_party_state_read|qwiz_party_projection_read|qwiz_party_arcade_read|qwiz_arcade_play)$/)?.[1];
+  const method=req.url?.match(/^\/rest\/v1\/rpc\/(qwiz_party_state_read|qwiz_party_projection_read|qwiz_party_arcade_read|qwiz_arcade_play|qwiz_vote_boost)$/)?.[1];
   if(req.method!=='POST'||!method)return res.writeHead(404).end();
   let body='';for await(const chunk of req){body+=chunk;if(body.length>2048)throw Error('body too large');}
   const headers={'content-type':'application/json'};
@@ -71,11 +71,26 @@ try{
    else if(role==='host')QwizArcade.mountHost(root,s,client);
    else QwizArcade.mountPlayer(root,s,{client});
   },{role,code:f.code,token:f[role]||null});
-  await page.getByText('Дуэль капитанов',{exact:true}).first().waitFor({state:'visible',timeout:8000});
+  await page.getByText('Дуэль капитанов',{exact:true}).first().waitFor({state:f.bonus_vote?'attached':'visible',timeout:8000});
   return page;
  };
  const [captain,teammate,screen,host]=await Promise.all(['captain','teammate','screen','host'].map(open));
- if(Number.isInteger(f.settled_pairs)){
+ if(f.bonus_vote){
+  await screen.getByRole('heading',{name:'Как поступит команда-победитель?'}).waitFor({state:'visible',timeout:8000});
+  assert.equal(await host.locator('dialog[open]').count(),0);
+  for(const page of [captain,teammate])
+   await page.locator('dialog[open] [data-boost-choice="support"]').click({timeout:8000});
+  for(const page of [captain,teammate])
+   await page.locator('dialog[open] [data-boost-choice="headstart"]').click({timeout:11000});
+  await screen.locator('[data-arcade-ranks]').waitFor({state:'visible',timeout:10000});
+  const votes=seen.filter(x=>x.method==='qwiz_vote_boost');
+  assert.deepEqual(votes.map(x=>[x.role,x.status,x.body.p_choice]),[
+   ['captain',200,'support'],['teammate',200,'support'],['captain',200,'headstart'],['teammate',200,'headstart']
+  ]);
+  assert.equal(seen.filter(x=>x.method==='qwiz_arcade_play').length,0);
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+  console.log('PUBLIC_ANSWER_BROWSER_CAPTAIN_BALLOT original_dialog=1 projector=1 votes=4 repeats=0');
+ }else if(Number.isInteger(f.settled_pairs)){
   const progress=screen.getByLabel(f.settled_pairs+' из 6 пар',{exact:true});
   await progress.waitFor({state:'visible',timeout:8000});
   assert.equal(await progress.locator('.is-found').count(),f.settled_pairs);

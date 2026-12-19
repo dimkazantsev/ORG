@@ -3023,6 +3023,42 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(settled_once["awards"],2);
     assert_eq!(settled_once["credits"],20);
     assert_eq!(settled_once["raw_receipts"],2);
+    assert_eq!(settled.1["vote"]["stage"],"strategy");
+    assert_eq!(settled.1["vote"]["team_members"],2);
+    assert_eq!(settled.1["vote"]["auto_vote_seconds"],19);
+    assert_eq!(settled.1["vote"]["can_vote"],false);
+    assert_eq!(next_mixed().0,409,"cannot skip an unresolved ballot");
+    let bonus="qwiz_vote_boost";
+    let select_bonus=|choice:&str|json!({"p_room":mixed_room,"p_choice":choice});
+    assert_eq!(http_post(address,None,bonus,&select_bonus("support")).0,401);
+    assert_eq!(http_post(address,Some(&teacher),bonus,&select_bonus("support")).0,403);
+    assert_eq!(http_post(address,Some(&builder_token),bonus,&select_bonus("support")).0,403);
+    assert_eq!(http_post(address,Some(&stranger),bonus,&select_bonus("headstart")).0,400);
+    assert_eq!(http_post(address,Some(&stranger),bonus,&select_bonus("sabotage")).0,400);
+    if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some(){
+        let f=json!({"rust":format!("http://{address}"),"room":mixed_room,"code":prepared_mixed.1["code"],
+            "captain":stranger,"teammate":other,"host":builder_token,"bonus_vote":true});
+        let run=std::process::Command::new("node")
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/captain-native-rpc-e2e.mjs"))
+            .env("QWIZ_BROWSER_FIXTURE",f.to_string()).output().unwrap();
+        assert!(run.status.success(),"public captain ballot: {}",String::from_utf8_lossy(&run.stderr));
+        print!("{}",String::from_utf8_lossy(&run.stdout));
+    }else{
+        assert_eq!(http_post(address,Some(&stranger),bonus,&select_bonus("support")).0,200);
+        assert_eq!(http_post(address,Some(&stranger),bonus,&select_bonus("support")).0,200);
+        assert_eq!(http_post(address,None,view,&code_mixed).1["vote"]["counts"]["support"],1);
+        assert_eq!(http_post(address,Some(&other),bonus,&select_bonus("support")).0,200);
+        assert_eq!(http_post(address,Some(&stranger),bonus,&select_bonus("headstart")).0,200);
+        assert_eq!(http_post(address,Some(&other),bonus,&select_bonus("headstart")).0,200);
+    }
+    assert!(http_post(address,None,view,&code_mixed).1["vote"].is_null());
+    assert_eq!(http_post(address,Some(&stranger),bonus,&select_bonus("headstart")).0,409);
+    let ledger=db.query_one("SELECT choice,round_index,applied_at IS NOT NULL FROM public.qwiz_round_boosts
+      WHERE room_id=$1::text::uuid AND card_position=1",&[&mixed_room]).unwrap();
+    assert_eq!(ledger.get::<_,String>(0),"headstart");
+    assert_eq!(ledger.get::<_,i32>(1),2);
+    assert!(!ledger.get::<_,bool>(2));
+    assert_eq!(public_state(db,mixed_room)["score"],15);
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some(){
         let f=json!({"rust":format!("http://{address}"),"room":mixed_room,"code":prepared_mixed.1["code"],
             "captain":stranger,"teammate":other,"host":builder_token,"settled_pairs":1});
@@ -3032,8 +3068,28 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert!(run.status.success(),"public captain result browser: {}",String::from_utf8_lossy(&run.stderr));
         print!("{}",String::from_utf8_lossy(&run.stdout));
     }
-    // Retire this synthetic room only, without invoking a production action.
-    db.execute("UPDATE public.org_next_rooms SET phase='finished',ends_at=NULL WHERE id=$1::text::uuid",&[&mixed_room]).unwrap();
+    assert_eq!(next_mixed().1["phase"],"countdown");
+    assert_eq!(http_post(address,None,screen,&code_mixed).1["index"],1);
+    assert_eq!(public_state(db,mixed_room)["score"],15);
+    assert_eq!(next_mixed().1["phase"],"question");
+    assert_eq!(public_state(db,mixed_room)["score"],27);
+    let following=http_post(address,Some(&stranger),read,&code_mixed).1;
+    let new_gen=following["question_generation"].as_str().unwrap();
+    assert_ne!(gen,new_gen);
+    assert_eq!(following["index"],1);
+    assert_eq!(http_rpc(address,Some(&stranger),mixed_room,&fenced(json!({"index":1}),gen)).0,409);
+    for participant in [&stranger,&other]{
+        assert_eq!(http_rpc(address,Some(participant),mixed_room,&fenced(json!({"index":1}),new_gen)).0,200);
+    }
+    assert_eq!(next_mixed().1["phase"],"intermission");
+    assert_eq!(next_mixed().1["phase"],"finished");
+    let final_score=public_state(db,mixed_room);
+    assert_eq!(final_score["score"],27);
+    assert_eq!(final_score["raw_receipts"],4);
+    let once=db.query_one("SELECT count(*) FROM public.qwiz_round_boosts
+      WHERE room_id=$1::text::uuid AND card_position=1 AND choice='headstart' AND points_awarded=12 AND applied_at IS NOT NULL",&[&mixed_room]).unwrap().get::<_,i64>(0);
+    assert_eq!(once,1);
+    println!("PUBLIC_ANSWER_HTTP_CAPTAIN_BALLOT protected=1 two_stages=1 one_effect=1 target_round=2 score=27 finale=1");
 
     let fast=http_post(address,Some(&builder_token),prep,&mixed_arg);
     assert_eq!(fast.0,200);
@@ -3075,7 +3131,15 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert!(early["teams"][0]["points"].as_f64().unwrap()>=60.0);
     assert_eq!(http_post(address,Some(&stranger),play,&json!({"p_room":room_fast,"p_action":"flip","p_tile":0})).0,409);
     assert_eq!(public_state(db,room_fast)["awards"],2);
+    db.execute("UPDATE public.qwiz_arcade_runs SET awarded_at=clock_timestamp()-interval '25 seconds' WHERE room_id=$1::text::uuid",&[&room_fast]).unwrap();
+    db.execute("UPDATE public.org_next_rooms SET ends_at=clock_timestamp()-interval '1 second' WHERE id=$1::text::uuid",&[&room_fast]).unwrap();
+    assert_eq!(http_post(address,Some(&stranger),bonus,&json!({"p_room":room_fast,"p_choice":"support"})).0,409);
+    let expired=http_post(address,None,view,&code_fast).1;
+    assert!(expired["vote"].is_null());
+    assert_eq!(expired["bonus_pending"],false);
+    assert_eq!(db.query_one("SELECT count(*) FROM public.qwiz_round_boosts WHERE room_id=$1::text::uuid",&[&room_fast]).unwrap().get::<_,i64>(0),0);
     db.execute("UPDATE public.org_next_rooms SET phase='finished',ends_at=NULL WHERE id=$1::text::uuid",&[&room_fast]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_CAPTAIN_BALLOT_TIMEOUT late_denied=1 no_majority_no_effect=1");
     println!("PUBLIC_ANSWER_HTTP_CAPTAIN_SETTLED timer=1 all_completed=1 atomic_retry=1 concurrent_reads_once=1 rating=15 credits=20");
 
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {

@@ -105,6 +105,7 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
             .route("/rest/v1/rpc/qwiz_my_question_result",post(question_verdict))
             .route("/rest/v1/rpc/qwiz_party_arcade_read",post(captain_read))
             .route("/rest/v1/rpc/qwiz_arcade_play",post(captain_flip))
+            .route("/rest/v1/rpc/qwiz_vote_boost",post(captain_vote))
             .route("/rest/v1/rpc/qwiz_party_control_checked",post(host_control))
             .route("/rest/v1/rpc/org_next_join",post(join_by_code))
             .route("/rest/v1/rpc/qwiz_join_team",post(join_team))
@@ -200,6 +201,21 @@ async fn captain_flip(State(g):State<Gate>,r:Request)->Response {
     let Some(tile)=p.p_tile.filter(|&t|t<12) else{return failure(Problem::Input);};
     if !jwt::uuid(&p.p_room)||p.p_action!="flip" {return failure(Problem::Input);}
     match enqueue_on(&g.queue,Call::CaptainFlip{room:p.p_room,tile},Some(who)).await{
+        Ok(reply)=>response(StatusCode::OK,reply.value),Err(e)=>failure(e),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaptainVote {p_room:String,p_choice:String}
+
+async fn captain_vote(State(g):State<Gate>,r:Request)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+    let p:CaptainVote=match body_json(&parts.headers,body).await{Ok(p)=>p,Err(e)=>return failure(e)};
+    if !jwt::uuid(&p.p_room)||p.p_choice.len()>32 {return failure(Problem::Input);}
+    match enqueue_on(&g.queue,Call::BonusVote{room:p.p_room,choice:p.p_choice},Some(who)).await{
         Ok(reply)=>response(StatusCode::OK,reply.value),Err(e)=>failure(e),
     }
 }
@@ -447,6 +463,11 @@ pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Clie
     identity:Option<&jwt::Verified>,call:Call, sample:Option<&mut AnswerSample>)->Result<Reply,Problem> {
     if let Call::SecretRead{ref code,arcade:true}=call {
         let value=adapter.captain.read(conn,code,identity).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::BonusVote{ref room,ref choice}=call {
+        let who=identity.ok_or(Problem::Token)?;
+        let value=adapter.captain.vote(conn,who,room,choice).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});
     }
     if let Call::CaptainFlip{ref room,tile}=call {

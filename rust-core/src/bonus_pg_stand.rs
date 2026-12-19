@@ -4,24 +4,45 @@ use crate::{geo_pg_stand::Error, minigame::{Choice,Strategy,VoteStage}};
 use postgres::{Client,Statement,Transaction};
 use serde_json::{json,Value};
 
-struct Tally{members:i64,support:i64,sabotage:i64,options:i64,counts:Value}
+pub(crate) struct Tally{members:i64,support:i64,sabotage:i64,options:i64,counts:Value}
 impl Tally{
- fn strategy(&self)->Option<Strategy>{if self.support>self.members/2{Some(Strategy::Support)}else if self.sabotage>self.members/2{Some(Strategy::Sabotage)}else{None}}
- fn stage(&self,elapsed:i64,window:i64)->VoteStage{
+ pub(crate) fn from_counts(members:i64,counts:Value)->Option<Self>{
+  let mut t=Self{members,support:0,sabotage:0,options:0,counts};
+  for (key,value) in t.counts.as_object()?{
+   let n=value.as_i64().filter(|n|(0..=members).contains(n))?;
+   match choice(key)?{Choice::Support=>t.support=n,Choice::Sabotage=>t.sabotage=n,_=>t.options=t.options.checked_add(n)?}
+  }
+  (t.support.saturating_add(t.sabotage)<=members&&t.options<=members).then_some(t)
+ }
+ pub(crate) fn accepts(&self,stage:VoteStage,selected:Choice,rival:bool)->bool{
+  match (stage,self.strategy()){
+   (VoteStage::Strategy,_)=>selected==Choice::Support||(selected==Choice::Sabotage&&rival),
+   (VoteStage::Option,Some(Strategy::Support))=>matches!(selected,Choice::Headstart|Choice::Teamwork|Choice::Momentum),
+   (VoteStage::Option,Some(Strategy::Sabotage))=>matches!(selected,Choice::TimeFog|Choice::BlindZone|Choice::ResourceIntercept),
+   _=>false,
+  }
+ }
+ pub(crate) fn counts_for(&self,stage:VoteStage)->Value{
+  Value::Object(self.counts.as_object().into_iter().flatten().filter(|(k,_)|
+   (stage==VoteStage::Strategy)==matches!(k.as_str(),"support"|"sabotage")).map(|(k,v)|(k.clone(),v.clone())).collect())
+ }
+
+ pub(crate) fn strategy(&self)->Option<Strategy>{if self.support>self.members/2{Some(Strategy::Support)}else if self.sabotage>self.members/2{Some(Strategy::Sabotage)}else{None}}
+ pub(crate) fn stage(&self,elapsed:i64,window:i64)->VoteStage{
   if elapsed>=first(window)||(self.strategy().is_some()&&self.members>0&&self.support+self.sabotage==self.members){VoteStage::Option}else{VoteStage::Strategy}
  }
- fn complete(&self,elapsed:i64,window:i64)->bool{
+ pub(crate) fn complete(&self,elapsed:i64,window:i64)->bool{
   self.members==0||if self.strategy().is_none(){self.support+self.sabotage==self.members}else{self.options==self.members&&(self.support+self.sabotage==self.members||elapsed>=first(window))}
  }
- fn effect(&self)->Option<&'static str>{
+ pub(crate) fn effect(&self)->Option<&'static str>{
   let choices=match self.strategy()?{Strategy::Support=>["headstart","teamwork","momentum"],Strategy::Sabotage=>["time_fog","blind_zone","resource_intercept"]};
   choices.into_iter().find(|c|self.counts[*c].as_i64().unwrap_or(0)>self.members/2)
  }
 }
 fn first(window:i64)->i64{((window/1_000_000*46+99)/100)*1_000_000}
-fn stage_name(stage:VoteStage)->&'static str{match stage{VoteStage::Strategy=>"strategy",VoteStage::Option=>"option"}}
-fn strategy_name(strategy:Strategy)->&'static str{match strategy{Strategy::Support=>"support",Strategy::Sabotage=>"sabotage"}}
-fn choice(s:&str)->Option<Choice>{Some(match s{"support"=>Choice::Support,"sabotage"=>Choice::Sabotage,"headstart"=>Choice::Headstart,"teamwork"=>Choice::Teamwork,"momentum"=>Choice::Momentum,"time_fog"=>Choice::TimeFog,"blind_zone"=>Choice::BlindZone,"resource_intercept"=>Choice::ResourceIntercept,_=>return None})}
+pub(crate) fn stage_name(stage:VoteStage)->&'static str{match stage{VoteStage::Strategy=>"strategy",VoteStage::Option=>"option"}}
+pub(crate) fn strategy_name(strategy:Strategy)->&'static str{match strategy{Strategy::Support=>"support",Strategy::Sabotage=>"sabotage"}}
+pub(crate) fn choice(s:&str)->Option<Choice>{Some(match s{"support"=>Choice::Support,"sabotage"=>Choice::Sabotage,"headstart"=>Choice::Headstart,"teamwork"=>Choice::Teamwork,"momentum"=>Choice::Momentum,"time_fog"=>Choice::TimeFog,"blind_zone"=>Choice::BlindZone,"resource_intercept"=>Choice::ResourceIntercept,_=>return None})}
 const TALLY:&str=r#"
 WITH electorate AS MATERIALIZED (
  SELECT m.player FROM qwiz_round_stand.bonus_members m JOIN qwiz_round_stand.bonus_runs s USING(room,card)
@@ -155,13 +176,7 @@ FROM scope s CROSS JOIN totals t
   let t=tally(&mut tx,&self.tally,room,card)?;
   if t.complete(elapsed,window){return Err(Error::Conflict)}
   let stage=t.stage(elapsed,window);
-  let valid=match(stage,t.strategy()){
-   (VoteStage::Strategy,_)=>selected==Choice::Support||(selected==Choice::Sabotage&&r.get::<_,bool>(6)),
-   (VoteStage::Option,Some(Strategy::Support))=>matches!(selected,Choice::Headstart|Choice::Teamwork|Choice::Momentum),
-   (VoteStage::Option,Some(Strategy::Sabotage))=>matches!(selected,Choice::TimeFog|Choice::BlindZone|Choice::ResourceIntercept),
-   _=>false,
-  };
-  if !valid{return Err(Error::InvalidInput)}
+  if !t.accepts(stage,selected,r.get::<_,bool>(6)){return Err(Error::InvalidInput)}
   tx.execute(&self.save,&[&room,&card,&player,&stage_name(stage),&raw])?;
   if tally(&mut tx,&self.tally,room,card)?.complete(elapsed,window){tx.execute(&self.expire,&[&room,&now])?;}
   tx.commit()?;Ok(json!({"ok":true,"stage":stage_name(stage),"choice":raw}))

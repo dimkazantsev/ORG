@@ -1,5 +1,6 @@
 //! Public-schema fixture storage for the existing native Captain Duel engine.
 use super::{jwt::Verified,public_answer::Error};
+use crate::{bonus_pg_stand::{self,Tally},minigame::{Strategy,VoteStage}};
 use crate::{captain_pg_stand::{flip_wire,icon},minigame::{self,Memory,MemorySnapshot,Mode,RankInput,TeamScore}};
 use postgres::{Client,Statement};
 use serde::Deserialize;
@@ -8,6 +9,42 @@ use serde_json::{json,Value};
 pub(super) struct Captain {
     open:Statement, read:Statement, lock:Statement, save:Statement,
     settlement:Statement, commit_settlement:Statement,
+    lock_vote:Statement, save_vote:Statement, close_vote:Statement, next:Statement,
+}
+
+#[derive(Deserialize)]
+struct Ballot {
+    card:i32,
+    winner:String,
+    rival:Option<String>,
+    target_name:Option<String>,
+    viewer:Option<String>,
+    members:i64,
+    seconds:i32,
+    elapsed:i64,
+    counts:Value,
+    my_strategy:Option<String>,
+    my_effect:Option<String>,
+    strategy_end:Value,
+    full_end:Value,
+}
+impl Ballot {
+    fn tally(&self)->Result<Tally,Error>{
+        Tally::from_counts(self.members,self.counts.clone()).ok_or(Error::Database)
+    }
+    fn window(&self)->i64 {i64::from(self.seconds)*1_000_000}
+    fn snapshot(&self)->Result<Value,Error>{
+        let tally=self.tally()?;
+        let stage=tally.stage(self.elapsed,self.window());
+        let strategy=tally.strategy();
+        let open=self.elapsed>=0&&self.elapsed<self.window()&&!tally.complete(self.elapsed,self.window());
+        Ok(json!({"winner_team":self.winner,"team_members":self.members,"counts":tally.counts_for(stage),
+            "my_choice":if stage==VoteStage::Strategy{&self.my_strategy}else{&self.my_effect},
+            "stage":bonus_pg_stand::stage_name(stage),"strategy":strategy.map(bonus_pg_stand::strategy_name),
+            "target_name":self.target_name,"open":open,"auto_vote_seconds":self.seconds,
+            "can_vote":open&&self.viewer.is_some()&&(stage==VoteStage::Strategy||strategy.is_some()),
+            "vote_ends_at":if stage==VoteStage::Strategy{&self.strategy_end}else{&self.full_end},"full_vote_ends_at":self.full_end}))
+    }
 }
 
 #[derive(Deserialize)]
@@ -103,6 +140,10 @@ impl Captain {
             save:db.prepare("SELECT public.qwiz_fixture_captain_save($1::text::uuid,$2::int,$3::text::uuid,$4::jsonb,$5::int,$6::int,$7::bigint,$8::int,$9::bigint)")?,
             settlement:db.prepare("SELECT public.qwiz_fixture_captain_settlement($1::text::uuid)")?,
             commit_settlement:db.prepare("SELECT public.qwiz_fixture_captain_commit($1::text::uuid,$2::int,$3::text::uuid,$4::int,$5::jsonb,$6::bool)")?,
+            lock_vote:db.prepare("SELECT public.qwiz_fixture_captain_vote_lock($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
+            save_vote:db.prepare("SELECT public.qwiz_fixture_captain_vote_save($1::text::uuid,$2::int,$3::text::uuid,$4,$5)")?,
+            close_vote:db.prepare("SELECT public.qwiz_fixture_captain_vote_close($1::text::uuid,$2::int,$3,$4::text::uuid)")?,
+            next:db.prepare("SELECT public.qwiz_fixture_captain_next($1::text::uuid)")?,
         })
     }
 
@@ -127,6 +168,60 @@ impl Captain {
         tx.commit()?;Ok(())
     }
 
+    fn finish_vote(&self,tx:&mut postgres::Transaction<'_>,room:&str,ballot:&Ballot,tally:&Tally)->Result<(),Error>{
+        let recipient=if tally.strategy()==Some(Strategy::Sabotage){ballot.rival.as_deref()}else{Some(ballot.winner.as_str())};
+        let effect=tally.effect().filter(|_|recipient.is_some());
+        let target=recipient.filter(|_|effect.is_some());
+        let saved:bool=tx.query_one(&self.close_vote,&[&room,&ballot.card,&effect,&target])?.get(0);
+        if !saved{return Err(Error::Closed);}
+        Ok(())
+    }
+
+    fn resolve_due(&self,tx:&mut postgres::Transaction<'_>,room:&str)->Result<(),Error>{
+        let raw:Value=tx.query_one(&self.lock_vote,&[&room,&None::<&str>,&None::<&str>,&None::<i64>])?.get(0);
+        check(&raw)?;
+        if raw["ballot"].is_null(){return Ok(());}
+        let ballot:Ballot=serde_json::from_value(raw["ballot"].clone()).map_err(|_|Error::Database)?;
+        let tally=ballot.tally()?;
+        if ballot.elapsed>=ballot.window()||tally.complete(ballot.elapsed,ballot.window()){
+            self.finish_vote(tx,room,&ballot,&tally)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn vote_due(&self,db:&mut Client,room:&str)->Result<(),Error>{
+        let mut tx=db.transaction()?;self.resolve_due(&mut tx,room)?;tx.commit()?;Ok(())
+    }
+
+    pub(super) fn next(&self,tx:&mut postgres::Transaction<'_>,room:&str)->Result<bool,Error>{
+        self.resolve_due(tx,room)?;
+        Ok(tx.query_one(&self.next,&[&room])?.get(0))
+    }
+
+    pub(super) fn vote(&self,db:&mut Client,who:&Verified,room:&str,choice:&str)->Result<Value,Error>{
+        let selected=bonus_pg_stand::choice(choice).ok_or(Error::Invalid)?;
+        let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
+        let params:[&(dyn postgres::types::ToSql+Sync);4]=[&room,&who.sub,&who.session_id,&expiry];
+        let mut tx=db.transaction()?;
+        let raw:Value=tx.query_one(&self.lock_vote,&params)?.get(0);
+        check(&raw)?;
+        if raw["ballot"].is_null(){return Err(Error::Closed);}
+        let ballot:Ballot=serde_json::from_value(raw["ballot"].clone()).map_err(|_|Error::Database)?;
+        let player=ballot.viewer.as_deref().ok_or(Error::Denied)?;
+        let tally=ballot.tally()?;
+        if ballot.elapsed<0||ballot.elapsed>=ballot.window()||tally.complete(ballot.elapsed,ballot.window()){return Err(Error::Closed);}
+        let stage=tally.stage(ballot.elapsed,ballot.window());
+        if !tally.accepts(stage,selected,ballot.rival.is_some()){return Err(Error::Invalid);}
+        let label=bonus_pg_stand::stage_name(stage);
+        let fresh:Value=tx.query_one(&self.save_vote,&[&room,&ballot.card,&player,&label,&choice])?.get(0);
+        let after:Ballot=serde_json::from_value(fresh).map_err(|_|Error::Database)?;
+        let count=after.tally()?;
+        if count.complete(after.elapsed,after.window())||after.elapsed>=after.window(){
+            self.finish_vote(&mut tx,room,&after,&count)?;
+        }
+        tx.commit()?;Ok(json!({"ok":true,"stage":label,"choice":choice}))
+    }
+
     pub(super) fn read(&self,db:&mut Client,code:&str,who:Option<&Verified>)->Result<Value,Error>{
         let sub=who.map(|w|w.sub.as_str());
         let sid=who.map(|w|w.session_id.as_str());
@@ -139,6 +234,14 @@ impl Captain {
             raw=db.query_one(&self.read,&[&code,&sub,&sid,&expiry])?.get(0);
             check(&raw)?;
         }
+        if raw["vote_due"]==true{
+            let room=raw["room_id"].as_str().ok_or(Error::Database)?;
+            self.vote_due(db,room)?;
+            raw=db.query_one(&self.read,&[&code,&sub,&sid,&expiry])?.get(0);
+            check(&raw)?;
+        }
+        let ballot:Option<Ballot>=serde_json::from_value(raw["ballot"].clone()).map_err(|_|Error::Database)?;
+        let vote=ballot.map(|p|p.snapshot()).transpose()?;
         let now=raw["now_us"].as_i64().ok_or(Error::Database)?;
         let board:Option<Board>=serde_json::from_value(raw["board"].clone()).map_err(|_|Error::Unsupported)?;
         let (tiles,pairs,moves,completed_ms)=if let Some(board)=board{
@@ -147,7 +250,7 @@ impl Captain {
         }else{(json!([]),0,0,None)};
         Ok(json!({"mode":"captain","running":raw["running"],"card_position":raw["card_position"],
             "started_at":raw["started_at"],"ends_at":raw["ends_at"],"server_now":raw["server_now"],
-            "awarded_at":raw["awarded_at"],"teams":raw["teams"],"mine":raw["mine"],"vote":null,
+            "awarded_at":raw["awarded_at"],"teams":raw["teams"],"mine":raw["mine"],"vote":vote,
             "winner_team":raw["winner_team"],"awards":raw["awards"],"bonus_pending":raw["bonus_pending"],
             "extra":{"kind":"memory","captain":!raw["board"].is_null(),"tiles":tiles,"pairs":pairs,
                 "moves":moves,"completed_ms":completed_ms,"players":raw["players"]}}))

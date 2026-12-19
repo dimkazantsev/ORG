@@ -464,6 +464,10 @@ impl PublicAnswer {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             self.captain.settle_due(db,room)?;
             raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+        } else if raw["captain_vote_due"]==true {
+            let room=raw["room_id"].as_str().ok_or(Error::Database)?;
+            self.captain.vote_due(db,room)?;
+            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
         } else if raw["prepared_due"]==true {
             if matches!(raw["phase"].as_str(),Some("question"|"result")) && !supported_question(&raw["raw_question"]){
                 return Err(Error::Unsupported);
@@ -787,6 +791,7 @@ impl PublicAnswer {
             ("result","next",false) if supported_question(&ctx["successor"])=>("next","question"),
             ("result","next",false) if prepared && ctx["successor"].is_null()=>("next","intermission"),
             ("result","next",false) if !prepared && ctx["successor"].is_null()=>("next","finished"),
+            ("intermission","next",false) if ctx["captain_settled"]==true=>("captain_next","countdown"),
             ("intermission","next",false) if ctx["captain_intro"]==true=>("captain_open","intermission"),
             ("intermission","next",false) if ctx["round_stats"]==true && ctx["next_is_captain"]==true=>("next","intermission"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true && ctx["successor"].is_object()=>("next","countdown"),
@@ -801,6 +806,9 @@ impl PublicAnswer {
             tx.query_one(&self.host_start,&[&room,&seconds])?.get(0)
         } else if action=="intro_start" {
             tx.query_one(&self.intro_start,&[&room])?.get(0)
+        } else if action=="captain_next"{
+            if !self.captain.next(&mut tx,room)? {return Err(Error::Closed);}
+            "countdown".to_owned()
         } else if action=="captain_open"{
             if !self.captain.open(&mut tx,room)? {return Err(Error::StaleControl);}
             "intermission".to_owned()

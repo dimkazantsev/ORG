@@ -1,3 +1,11 @@
+# Public-schema checkpoint: Captain Duel bonus ballot and return to ordinary play
+
+Resumed e659ce30c1f97a7cae6cd51e032a90e44f54b322. Wire the existing vote RPC to the frozen winning-team electorate and the configured single deadline for both stages. Reuse the native tally, thresholds and valid choices. Resolve once under the room lock into the existing round-boost ledger; the existing fixture entry trigger applies the chosen effect once when the next ordinary question opens. The no-majority timeout records no effect. An authorized host can move from resolved results to the next countdown, ordinary question, standings and finale. No production frontend, routing or database changes.
+
+Require PUBLIC_ANSWER_HTTP_CAPTAIN_BALLOT, PUBLIC_ANSWER_HTTP_CAPTAIN_BALLOT_TIMEOUT and PUBLIC_ANSWER_BROWSER_CAPTAIN_BALLOT on exact head. Next verify actual Start through the entire mixed room on unchanged full host, participant and projector pages. Wire automatic rules expiry and role reconnect where the original client requires them, then remove the isolated mixed Start guard only after full acceptance. Do not repeat flag, settlement or the component checks as new tasks. No public release yet.
+
+---
+
 # Public-schema checkpoint: settle the Captain Duel in the prepared editor room
 
 Resumed c132d0bf3d8d4763a21ac752a0b8833d77c58f5c. Freeze the eligible roster at open. The final completed board or an existing authorized role read at the deadline settles under the same room lock. Reuse native Rust scoring, ranking and bonus eligibility; persist the winner, ranking, one rating increment and existing achievements/wallet credits in one transaction. Replays and concurrent reads cannot award twice. The original scoreboard and closed board have a Chromium gate. No production files or data changed.
