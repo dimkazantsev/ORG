@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{json,Value};
 
 pub(super) struct Captain {
+    secret_material:Statement, secret_store:Statement, secret_lock:Statement, secret_save:Statement,
     open:Statement, read:Statement, lock:Statement, save:Statement,
     settlement:Statement, commit_settlement:Statement,
     lock_vote:Statement, save_vote:Statement, close_vote:Statement, next:Statement,
@@ -134,6 +135,10 @@ fn check(raw:&Value)->Result<(),Error>{
 impl Captain {
     pub(super) fn attach(db:&mut Client)->Result<Self,Error>{
         Ok(Self {
+            secret_material:db.prepare("SELECT public.qwiz_fixture_secret_material($1::text::uuid)")?,
+            secret_store:db.prepare("SELECT public.qwiz_fixture_secret_store($1::text::uuid,$2::int,$3::jsonb)")?,
+            secret_lock:db.prepare("SELECT public.qwiz_fixture_secret_lock($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
+            secret_save:db.prepare("SELECT public.qwiz_fixture_secret_save($1::text::uuid,$2::int,$3::text::uuid,$4::text::uuid,$5::jsonb,$6::int,$7::int)")?,
             open:db.prepare("SELECT public.qwiz_fixture_captain_open($1::text::uuid,$2::bool)")?,
             read:db.prepare("SELECT public.qwiz_fixture_captain_read($1::text,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             lock:db.prepare("SELECT public.qwiz_fixture_captain_lock($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
@@ -147,17 +152,47 @@ impl Captain {
         })
     }
 
-    pub(super) fn open(&self,db:&mut impl postgres::GenericClient,room:&str,manual:bool)->Result<bool,Error>{
-        Ok(db.query_one(&self.open,&[&room,&manual])?.get(0))
+    pub(super) fn open(&self,db:&mut impl postgres::GenericClient,room:&str,manual:bool,secret:bool)->Result<bool,Error>{
+        let opened:bool=db.query_one(&self.open,&[&room,&manual])?.get(0);
+        // Both callers keep the Secret Code opener, roster and private session
+        // inside the same transaction. Replayed intro reads never redraw.
+        if opened && secret {
+            let raw:Value=db.query_one(&self.secret_material,&[&room])?.get(0);
+            let (n,code)=super::public_secret::draw(&raw)?;
+            if !db.query_one(&self.secret_store,&[&room,&n,&code])?.get::<_,bool>(0){return Err(Error::Database);}
+        }
+        Ok(opened)
+    }
+
+    pub(super) fn secret_submit(&self,db:&mut Client,who:&Verified,room:&str,answer:&[String])->Result<Value,Error>{
+        let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
+        let mut tx=db.transaction()?;
+        let data:Value=tx.query_one(&self.secret_lock,&[&room,&who.sub,&who.session_id,&expiry])?.get(0);
+        check(&data)?;
+        if data["already_submitted"]==true {tx.commit()?;return Ok(json!({"ok":true,"already_submitted":true}));}
+        let (exact,points)=super::public_secret::grade(&data,answer)?;
+        let card=data["card"].as_i64().and_then(|v|i32::try_from(v).ok()).ok_or(Error::Database)?;
+        let player=data["player"].as_str().ok_or(Error::Denied)?;
+        let team=data["team"].as_str().ok_or(Error::Denied)?;
+        if !tx.query_one(&self.secret_save,&[&room,&card,&player,&team,&json!(answer),&exact,&points])?.get::<_,bool>(0){return Err(Error::Closed);}
+        self.settle(&mut tx,room)?;
+        tx.commit()?;Ok(json!({"ok":true,"submitted":true}))
     }
 
     fn settle(&self,tx:&mut postgres::Transaction<'_>,room:&str)->Result<bool,Error>{
         let row:Option<Value>=tx.query_one(&self.settlement,&[&room])?.get(0);
         let Some(row)=row else{return Ok(false);};
-        let model:Settlement=serde_json::from_value(row).map_err(|_|Error::Database)?;
-        let (ranking,winner,pending)=model.outcome();
+        let (card,points,ranking,winner,pending)=if row["mode"]=="sequence_memory" {
+            let (ranking,winner,pending)=super::public_secret::outcome(&row)?;
+            let field=|key:&str|row[key].as_i64().and_then(|v|i32::try_from(v).ok()).ok_or(Error::Database);
+            (field("card")?,field("rating_points")?,ranking,winner,pending)
+        } else {
+            let model:Settlement=serde_json::from_value(row).map_err(|_|Error::Database)?;
+            let (ranking,winner,pending)=model.outcome();
+            (model.card,model.rating_points,ranking,winner.map(str::to_owned),pending)
+        };
         let applied:bool=tx.query_one(&self.commit_settlement,
-            &[&room,&model.card,&winner,&model.rating_points,&ranking,&pending])?.get(0);
+            &[&room,&card,&winner,&points,&ranking,&pending])?.get(0);
         if !applied{return Err(Error::Database);}
         Ok(true)
     }
@@ -222,7 +257,7 @@ impl Captain {
         tx.commit()?;Ok(json!({"ok":true,"stage":label,"choice":choice}))
     }
 
-    pub(super) fn read(&self,db:&mut Client,code:&str,who:Option<&Verified>)->Result<Value,Error>{
+    pub(super) fn read(&self,db:&mut Client,code:&str,who:Option<&Verified>,arcade:bool)->Result<Value,Error>{
         let sub=who.map(|w|w.sub.as_str());
         let sid=who.map(|w|w.session_id.as_str());
         let expiry=who.map(|w|i64::try_from(w.exp).map_err(|_|Error::Session)).transpose()?;
@@ -242,6 +277,16 @@ impl Captain {
         }
         let ballot:Option<Ballot>=serde_json::from_value(raw["ballot"].clone()).map_err(|_|Error::Database)?;
         let vote=ballot.map(|p|p.snapshot()).transpose()?;
+        if raw["mode"]=="sequence_memory" {
+            let secret=super::public_secret::snapshot(raw["secret"].take())?;
+            if !arcade{return Ok(secret);}
+            return Ok(json!({"mode":"sequence_memory","running":raw["running"],"card_position":raw["card_position"],
+                "started_at":raw["started_at"],"ends_at":raw["ends_at"],"server_now":raw["server_now"],
+                "awarded_at":raw["awarded_at"],"teams":raw["teams"],"mine":raw["mine"],"vote":vote,
+                "winner_team":raw["winner_team"],"awards":raw["awards"],"bonus_pending":raw["bonus_pending"],
+                "secret_code":secret,"question":null,"consensus":null,"extra":{}}));
+        }
+        if !arcade{return Ok(Value::Null);}
         let now=raw["now_us"].as_i64().ok_or(Error::Database)?;
         let board:Option<Board>=serde_json::from_value(raw["board"].clone()).map_err(|_|Error::Unsupported)?;
         let (tiles,pairs,moves,completed_ms)=if let Some(board)=board{

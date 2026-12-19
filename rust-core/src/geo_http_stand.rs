@@ -3,6 +3,7 @@ mod jwt;
 pub mod public_answer;
 pub mod public_answer_http;
 mod public_captain;
+mod public_secret;
 mod public_geography;
 mod rpc;
 mod realtime;

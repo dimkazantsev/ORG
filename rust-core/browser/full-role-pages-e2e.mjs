@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import {geoVisualAssets,geoModeNames,questionExposesKey,observeGeoQuestion,submitGeoQuestion} from './public-geo-roles.mjs';
+import {auditSecretWire,playSecret} from './public-secret-roles.mjs';
 const fixture=JSON.parse(process.env.QWIZ_FULL_BROWSER_FIXTURE);
 delete process.env.QWIZ_FULL_BROWSER_FIXTURE;
 const {chromium}=createRequire(import.meta.url)(process.env.QWIZ_PLAYWRIGHT_MODULE||'playwright');
@@ -18,6 +19,9 @@ assert.equal(upstream.hostname,'127.0.0.1');
 const root=fileURLToPath(new URL('../../next/',import.meta.url));
 const audioFixture=await readFile(resolve(root,'assets/music-v1/m7b277975bfbbae74.mp3'));
 const imageFixture=await readFile(resolve(root,'pwa-icon.svg'));
+const secret=fixture.secretCode===true;
+const editor=secret||fixture.geography||fixture.mixed;
+if(secret)assert.ok(!fixture.geography&&!fixture.mixed);
 const captainFirst=fixture.captainFirst===true;
 const geoCaptain=fixture.geographyCaptain===true;
 if(captainFirst)assert.ok(geoCaptain);
@@ -44,7 +48,7 @@ const geoAssets=mixedGeo?geoVisualAssets(fixture.regions,JSON.parse(await readFi
 let mapDelivery; // Held only by the loopback test driver, never by any role page.
 const geoPlayer=new Set(['qwiz_geo_read','qwiz_geo_play']);
 const game=new Set(['qwiz_geo_read','qwiz_geo_play','qwiz_geo_projection','org_next_join','qwiz_lobby_action','qwiz_party_state_read','qwiz_party_projection_read',
- 'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready','qwiz_my_question_result','qwiz_party_arcade_read','qwiz_arcade_play','qwiz_vote_boost','qwiz_prepare_room']);
+ 'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready','qwiz_my_question_result','qwiz_party_arcade_read','qwiz_arcade_play','qwiz_vote_boost','qwiz_prepare_room',...(secret?['qwiz_secret_code_state','qwiz_secret_code_submit']:[])]);
 const seen=[],bad=[],errors=[],external=[],stubs=[],unexpected=[],subscriptions=[],frames=[];
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
  '.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json',
@@ -63,11 +67,12 @@ const server=createServer(async(req,res)=>{
    }
    const reply=await fetch(new URL(path,upstream),{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(8000)});
    const bytes=Buffer.from(await reply.arrayBuffer());
-   const data=JSON.parse(bytes.toString('utf8'));
+   const data=JSON.parse(bytes.toString('utf8'))??{};
    // Capture metadata, never decks or private answers, for role and budget assertions.
    const role=!headers.authorization?'projector':headers.authorization==='Bearer '+fixture.host?'host':'player';
    seen.push({method,status:reply.status,phase:data.phase,accepted:data===true,args:JSON.parse(body),authorized:!!headers.authorization,
     role,activity:data.activity?.type,revision:data.control_revision,tiles:data.extra?.tiles?.length,vote:data.vote?.stage,matched:data.match});
+   if(secret)Object.assign(seen.at(-1),auditSecretWire(method,data,role));
    if((repeatedGeo||captainFirst)&&(method==='qwiz_party_state_read'||method==='qwiz_party_projection_read')){
     const row=seen.at(-1);
     row.activityTitle=data.activity?.title;
@@ -133,7 +138,7 @@ const sdk=String.raw`
  }));
  let geoClient;
  const game=new Set(["qwiz_geo_projection","org_next_join","qwiz_lobby_action","qwiz_party_state_read","qwiz_party_projection_read",
-   "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready","qwiz_my_question_result","qwiz_party_arcade_read","qwiz_arcade_play","qwiz_vote_boost","qwiz_prepare_room"]);
+   "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready","qwiz_my_question_result","qwiz_party_arcade_read","qwiz_arcade_play","qwiz_vote_boost","qwiz_prepare_room",...(window.__rustFixture.secret?["qwiz_secret_code_state","qwiz_secret_code_submit"]:[])]);
  const channels=new Set();
  window.supabase={createClient:()=>({
   auth:{getSession:async()=>({data:{session},error:null})},
@@ -196,8 +201,8 @@ try{
    };
    window.__rustDropSocket=()=>{for(const ws of sockets)ws.close();};
    if(value.role==='host')window.open=url=>{window.__rustProjectedUrl=url;return null;};
-  },{role,token,user,room:fixture.room,code:fixture.code,geography:!!fixture.geography,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
-    projector:role==='projector'?fixture.projector:null,catalog:role==='host'&&(fixture.mixed||fixture.geography)?{build:fixture.build,timeline:fixture.timeline,topics:fixture.topics}:null});
+  },{role,token,user,room:fixture.room,code:fixture.code,geography:!!fixture.geography,secret,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
+    projector:role==='projector'?fixture.projector:null,catalog:role==='host'&&editor?{build:fixture.build,timeline:fixture.timeline,topics:fixture.topics}:null});
   await c.exposeBinding('__rustStub',(_src,method)=>stubs.push({role,method}));
   await c.exposeBinding('__rustUnexpected',(_src,method)=>unexpected.push({role,method}));
   await c.route('**/*',r=>{
@@ -231,7 +236,7 @@ try{
     try{const p=JSON.parse(payload.toString());frames.push({role,next:p.next,events:p.events,reset:p.reset});}catch{}
    });
   });
-  const url=origin+'/next/'+href[role]+(role==='host'&&(fixture.mixed||fixture.geography)?'#rooms':'?room='+fixture.code+(role==='projector'&&fixture.cinema_key?'#cinema='+fixture.cinema_key:''));
+  const url=origin+'/next/'+href[role]+(role==='host'&&editor?'#rooms':'?room='+fixture.code+(role==='projector'&&fixture.cinema_key?'#cinema='+fixture.cinema_key:''));
   const result=await page.goto(url,{waitUntil:'domcontentloaded'});
   assert.equal(result.status(),200);
   return page;
@@ -250,9 +255,13 @@ try{
  const control=action=>seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.args.p_action===action&&x.status===200).length;
  const submissions=()=>seen.filter(x=>x.method==='qwiz_submit_answer'&&x.status===200);
  const phase=(page,expected)=>page.locator('#liveConsole[data-host-phase="'+expected+'"]').waitFor({state:'visible',timeout:12000});
- if(fixture.mixed||fixture.geography){
+ if(editor){
   await host.locator('#launchBuild').selectOption(fixture.build);
-  await host.locator('#launchPlanCards').getByText(fixture.geography?(mixedGeo?geoModeNames[geoModes[0]].editor:'Административный центр'):'Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
+  await host.locator('#launchPlanCards').getByText(fixture.geography?(mixedGeo?geoModeNames[geoModes[0]].editor:'Административный центр'):secret?'Секретный код':'Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
+  if(secret){
+   const rows=host.locator('#launchPlanCards li');
+   for(const [i,card] of fixture.timeline.entries())await rows.nth(i).getByText(card.title,{exact:false}).first().waitFor({state:'visible',timeout:8000});
+  }
   if(geoCaptain){
    const rows=host.locator('#launchPlanCards li');
    await rows.nth(captainFirst?1:3).getByText('Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
@@ -694,7 +703,14 @@ try{
  if(captainFirst)await runDuel();
  if(fixture.geography)await runGeography();
  if(fixture.mixed&&!captainFirst)await runDuel();
- if(!fixture.mixed&&!fixture.geography){
+ if(secret){
+  // These independent rejection probes are not UI requests and are never forwarded by the application.
+  const negativeProbe=p_answer=>fetch(new URL('/rest/v1/rpc/qwiz_secret_code_submit',upstream),{method:'POST',headers:{authorization:'Bearer '+fixture.player,'content-type':'application/json'},body:JSON.stringify({p_room:fixture.room,p_answer}),redirect:'error',signal:AbortSignal.timeout(8000)});
+  const marker=await playSecret({host,phone,screen,seen,control,submissions,phase,visible,wait,questions:ordinaryQuestions,subscriptions,negativeProbe});
+  assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);console.log(marker);
+ }
+ if(!editor){
  for(let round=0;round<32;round++){
   if(round===0){
    const choice=phone.locator('#gameContent [data-answer="1"]');

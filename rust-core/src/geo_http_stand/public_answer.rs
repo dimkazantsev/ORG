@@ -338,11 +338,11 @@ fn supported_question(q:&Value)->bool {
 // Without a duel, at most two geography visits are supported.
 fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec<Value>),Error> {
     if timeline.is_empty() || timeline.len()>60 {return Err(Error::Unsupported);}
-    let mixed=timeline.iter().any(|c|matches!(c["settings"]["arcade_mode"].as_str(),Some("captain"|"russia_map")));
+    let mixed=timeline.iter().any(|c|matches!(c["settings"]["arcade_mode"].as_str(),Some("captain"|"russia_map"|"sequence_memory")));
     let mut geo=Vec::with_capacity(2);
     let mut last_special_after_questions=None;
     let mut next=0;
-    let mut captain=None;
+    let mut captain:Option<Value>=None;
     for (index,card) in timeline.iter().enumerate() {
         let settings=card["settings"].as_object().ok_or(Error::Unsupported)?;
         if card["first_question"].as_u64()!=Some(next as u64) {return Err(Error::Unsupported);}
@@ -358,10 +358,15 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec
                 if next==start {return Err(Error::Unsupported);}
             }
             Some("round") if mode.is_some_and(|v|v=="russia_map")=>{
-                if (captain.is_some() && !geo.is_empty()) || geo.len()>=2 || last_special_after_questions==Some(next) || next==0 || next>=deck.len(){
+                if captain.as_ref().is_some_and(|c|c["mode"]=="sequence_memory") || (captain.is_some() && !geo.is_empty()) || geo.len()>=2 || last_special_after_questions==Some(next) || next==0 || next>=deck.len(){
                     return Err(Error::Unsupported);
                 }
                 geo.push(super::public_geography::config(index,card)?);
+                last_special_after_questions=Some(next);
+            }
+            Some("bonus") if mode.is_some_and(|v|v=="sequence_memory")=>{
+                if captain.is_some() || !geo.is_empty() || next==0 || next>=deck.len(){return Err(Error::Unsupported);}
+                captain=Some(super::public_secret::config(index,settings)?);
                 last_special_after_questions=Some(next);
             }
             Some("duel"|"bonus") if mode.is_some_and(|v|v=="captain")=>{
@@ -478,7 +483,11 @@ impl PublicAnswer {
             raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
         } else if raw["captain_intro_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
-            self.captain.open(db,room,false)?;
+            if raw["secret_intro"]==true {
+                let mut tx=db.transaction()?;
+                self.captain.open(&mut tx,room,false,true)?;
+                tx.commit()?;
+            } else {self.captain.open(db,room,false,false)?;}
             raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
         } else if raw["captain_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
@@ -828,7 +837,7 @@ impl PublicAnswer {
             if !self.captain.next(&mut tx,room)? {return Err(Error::Closed);}
             "countdown".to_owned()
         } else if action=="captain_open"{
-            if !self.captain.open(&mut tx,room,true)? {return Err(Error::StaleControl);}
+            if !self.captain.open(&mut tx,room,true,ctx["secret_intro"]==true)? {return Err(Error::StaleControl);}
             "intermission".to_owned()
         } else if action=="intro_next" {
             let seconds=bounded_seconds(&ctx["current"]["duration"])?;

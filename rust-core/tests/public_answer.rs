@@ -122,6 +122,7 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
     let mut db=config().connect(postgres::NoTls).unwrap();
     assert!(matches!(PublicAnswer::attach(&mut db),Err(Error::NotIsolated)));
     db.batch_execute(include_str!("fixtures/public_answer_schema.sql")).unwrap();
+    db.batch_execute(include_str!("fixtures/public_secret_storage.sql")).unwrap();
     let adapter=PublicAnswer::attach(&mut db).unwrap();
     let acl=db.query_one("SELECT has_function_privilege('anon','public.qwiz_submit_answer(uuid,jsonb)','EXECUTE'),has_function_privilege('authenticated','public.qwiz_submit_answer(uuid,jsonb)','EXECUTE'),has_table_privilege('authenticated','public.org_next_answers','INSERT')",&[]).unwrap();
     assert!(!acl.get::<_,bool>(0));assert!(acl.get::<_,bool>(1));assert!(!acl.get::<_,bool>(2));
@@ -3767,6 +3768,25 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
                 &plan,&repeated_questions,&map_regions,map_topic,ordinary_topic,captain_first);
         }
 
+        // A genuine editor bonus card (workspace data-card="bonus") surrounded
+        // by ordinary questions. The browser observes symbols, not an SQL oracle.
+        let (_,secret_host)=token(db,41,&combo_owner);
+        let (_,secret_player)=token(db,42,DEVICE);
+        let (_,secret_outsider)=token(db,43,outsider);
+        let mut secret_plan=prize_timeline.clone();
+        let settings=&mut secret_plan[1]["settings"];
+        settings["arcade_mode"]=json!("sequence_memory");
+        settings["arcade_seconds"]=json!(45);
+        settings["arcade_score_points"]=json!(10);
+        settings["secret_challenge"]=json!(1);
+        settings["bonus_min_points"]=json!(3);
+        settings["bonus_lead"]=json!(0);
+        settings["bonus_vote_seconds"]=json!(60);
+        secret_plan[1]["type"]=json!("bonus");
+        secret_plan[1]["title"]=json!("Секретный код");
+        editor_secret_code(db,mixed_http,&combo_owner,&secret_host,&secret_player,&secret_outsider,
+            &secret_plan,&mixed_questions);
+
         let _=mixed_stop.send(());
         mixed_server.join().unwrap();
         println!("PUBLIC_ANSWER_HTTP_FULL_MIXED persisted_answers=2 rating=15 one_boost=12 wallet=20 score=47");
@@ -3944,4 +3964,41 @@ fn mixed_geography_captain(db:&mut postgres::Client,address:std::net::SocketAddr
     assert_eq!((ledger.get::<_,i64>(0),ledger.get::<_,i64>(1),ledger.get::<_,i64>(2)),(1,1,1));
     let direction=if captain_first {"CAPTAIN_GEOGRAPHY"}else{"GEOGRAPHY_CAPTAIN"};
     println!("PUBLIC_ANSWER_HTTP_{direction} adjacent_denied=1 repeated_duel_denied=1 shared_room=1 ordinary_answers=3 geo_points=10 captain_rating=15 headstart=12 final_score=67");
+}
+
+/// Verify the secret card against persisted public rows after normal play.
+/// Never inject a phase, time, seed solution, winner or vote.
+fn editor_secret_code(db:&mut postgres::Client,address:std::net::SocketAddr,owner:&str,
+    host:&str,player:&str,outsider:&str,plan:&Value,deck:&Value) {
+    let build:String=db.query_one("INSERT INTO public.qwiz_builds VALUES(gen_random_uuid()) RETURNING id::text",&[]).unwrap().get(0);
+    db.execute("INSERT INTO public.qwiz_fixture_compiled_builds(build_id,owner_id,title,questions,timeline)
+        VALUES($1::text::uuid,$2::text::uuid,'Секретный код',$3,$4)",&[&build,&owner,deck,plan]).unwrap();
+    let prep=http_post(address,Some(host),"qwiz_prepare_room",&json!({"p_build":build,"p_teams":1,"p_title":null}));
+    assert_eq!(prep.0,200,"public editor secret code did not prepare: {}",prep.1);
+    assert_eq!(prep.1["total_questions"],2);
+    let room=prep.1["room_id"].as_str().unwrap();
+    db.execute("INSERT INTO public.qwiz_fixture_event_rooms VALUES($1::text::uuid)",&[&room]).unwrap();
+    let ticket=http_post(address,Some(host),"qwiz_room_projector_ticket",&json!({"p_room":room}));
+    assert_eq!(ticket.0,200);
+    let fixture=json!({"rust":format!("http://{address}"),"room":room,"code":prep.1["code"],"host":host,
+        "player":player,"host_user":owner,"player_user":DEVICE,"build":build,"projector":ticket.1,
+        "outsider":outsider,"secretCode":true,"timeline":plan});
+    let out=std::process::Command::new("node").arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("browser/full-role-pages-e2e.mjs")).env("QWIZ_FULL_BROWSER_FIXTURE",fixture.to_string()).output().unwrap();
+    assert!(out.status.success(),"secret code on the original pages: {}",String::from_utf8_lossy(&out.stderr));
+    let stdout=String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.lines().any(|line|line.starts_with("PUBLIC_ANSWER_BROWSER_SECRET_CODE ")&&line.ends_with("final_score=42")));
+    print!("{stdout}");
+    let state=public_state(db,room);
+    assert_eq!((state["phase"].as_str(),state["raw_receipts"].as_i64(),state["score"].as_i64()),(Some("finished"),Some(2),Some(42)));
+    let row=db.query_one("SELECT
+      (SELECT count(*) FROM public.qwiz_secret_code_sessions WHERE room_id=$1::text::uuid AND card_position=1 AND template_no=1),
+      (SELECT count(*) FROM public.qwiz_secret_code_answers WHERE room_id=$1::text::uuid),
+      (SELECT count(*) FROM public.qwiz_secret_code_answers a JOIN public.qwiz_secret_code_sessions s USING(room_id,card_position)
+         WHERE a.room_id=$1::text::uuid AND a.card_position=1 AND a.answer=s.code AND a.exact=4 AND a.points=10),
+      (SELECT count(*) FROM public.qwiz_arcade_runs WHERE room_id=$1::text::uuid AND mode='sequence_memory' AND awarded_at IS NOT NULL AND winner_team IS NOT NULL),
+      (SELECT count(*) FROM public.qwiz_round_boosts WHERE room_id=$1::text::uuid AND card_position=1 AND choice='headstart' AND round_index=2 AND points_awarded=12 AND applied_at IS NOT NULL),
+      (SELECT count(*) FROM public.qwiz_arcade_achievements WHERE room_id=$1::text::uuid AND card_position=1 AND code='sequence_memory_win' AND title='Хранители кода' AND credits=15)", &[&room]).unwrap();
+    for i in 0..6 {assert_eq!(row.get::<usize,i64>(i),1);}
+    println!("PUBLIC_ANSWER_HTTP_SECRET_CODE template=1 secret_answers=1 exact=4 secret_points=10 ordinary_answers=2 winner_ratings=1 headstart=12 final_score=42");
 }

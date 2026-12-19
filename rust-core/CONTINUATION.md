@@ -1,3 +1,13 @@
+# Public-schema checkpoint: Secret Code in an editor room
+
+Base: `07020a591ed602580bc0b32b5ce5f257ec68530d`. The disposable Rust adapter now handles a single original editor Secret Code bonus between ordinary rounds. Uses the existing state, submit and vote operations, 5-second preparation, 16-second symbol display, private answers, configured response window and team reward settlement. No application HTML, JavaScript, CSS, media or production database changes. Repeated Secret Code and combinations with other special cards are not admitted by this package.
+
+Do not mark accepted until the exact commit emits both `PUBLIC_ANSWER_BROWSER_SECRET_CODE` and `PUBLIC_ANSWER_HTTP_SECRET_CODE`: three original pages, four symbols read from the interface, one confirmation after reconnect, two ordinary receipts, one 10-point rating plus one 12-point Headstart, final score 42. A passing build alone does not establish a release, physical-device behavior or speed improvement.
+
+Resume at any failing gate. Once green, move to the next existing unverified editor mini-game (Noise) without repeating the accepted captain/geography or ordinary-card paths. Keep the whole-game publication gates intact.
+
+---
+
 # Public-schema checkpoint: Captain Duel before Geography of Russia
 
 Base: `62a77930a0ffcc903c00a625890daa4360242642` (targeted touch on the original geo map and a clean end to the test input protocol). The disposable validator accepts one captain duel and one geography card in either order with ordinary questions before, between and after them. Adjacent specials, a second duel, and two geography visits plus a duel remain outside this contract; two separated geography visits alone are unchanged. No production, schema, game UI or frontend changes.
