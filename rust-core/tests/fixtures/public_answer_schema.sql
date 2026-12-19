@@ -1163,7 +1163,9 @@ BEGIN
  SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room;
  IF r.owner_id IS DISTINCT FROM p_sub OR NOT EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub)
  THEN RETURN jsonb_build_object('error','denied'); END IF;
- SELECT z.captain_config IS NOT NULL,z.geo_config IS NOT NULL INTO captain_pending,geo_pending
+ SELECT z.captain_config IS NOT NULL,
+     r.phase='intermission' AND EXISTS(SELECT FROM public.qwiz_fixture_geo_cards g WHERE g.room_id=r.id)
+   INTO captain_pending,geo_pending
    FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
  prepared:=FOUND;
  round_stats:=prepared AND r.phase='intermission' AND EXISTS(
@@ -1178,10 +1180,13 @@ BEGIN
    JOIN public.qwiz_fixture_prepared_rooms p USING(room_id) WHERE a.room_id=r.id;
  END IF;
  IF geo_pending AND r.phase='intermission' THEN
-   SELECT a.kind='card_intro' AND a.card_position=(p.geo_config->>'card')::int AND a.settings->'queued_settings'->>'arcade_mode'='russia_map',
-      a.kind='round' AND a.card_position=(p.geo_config->>'card')::int AND a.settings->>'arcade_mode'='russia_map',
-      a.kind='round_stats' AND a.card_position+1=(p.geo_config->>'card')::int INTO geo_intro,geo_active,next_is_geo
-   FROM public.qwiz_room_activity a JOIN public.qwiz_fixture_prepared_rooms p USING(room_id) WHERE a.room_id=r.id AND p.geo_config IS NOT NULL;
+   SELECT a.kind='card_intro' AND current_geo.card_position IS NOT NULL AND a.settings->'queued_settings'->>'arcade_mode'='russia_map',
+      a.kind='round' AND current_geo.card_position IS NOT NULL AND a.settings->>'arcade_mode'='russia_map',
+      a.kind='round_stats' AND next_geo.card_position IS NOT NULL INTO geo_intro,geo_active,next_is_geo
+   FROM public.qwiz_room_activity a
+   LEFT JOIN public.qwiz_fixture_geo_cards current_geo USING(room_id,card_position)
+   LEFT JOIN public.qwiz_fixture_geo_cards next_geo ON (next_geo.room_id,next_geo.card_position)=(a.room_id,a.card_position+1)
+   WHERE a.room_id=r.id;
  END IF;
  IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT round_stats AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND NOT coalesce(geo_intro,false) AND NOT coalesce(geo_active,false)) OR (r.cinema_mode IS NOT NULL AND NOT prepared)
    OR (NOT prepared AND EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id))
@@ -1228,8 +1233,9 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'Unsupported fixture transition'; END IF;
  IF r.phase='intermission' AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id) THEN
    SELECT x.* INTO a FROM public.qwiz_room_activity x WHERE x.room_id=r.id;
-   SELECT z.geo_config INTO cfg FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
-   IF a.card_position=(cfg->>'card')::int AND (a.kind='card_intro' AND a.settings->'queued_settings'->>'arcade_mode'='russia_map'
+   SELECT z.config INTO cfg FROM public.qwiz_fixture_geo_cards z
+     WHERE (z.room_id,z.card_position)=(r.id,a.card_position);
+   IF cfg IS NOT NULL AND (a.kind='card_intro' AND a.settings->'queued_settings'->>'arcade_mode'='russia_map'
        OR a.kind='round' AND a.settings->>'arcade_mode'='russia_map') THEN
      at:=clock_timestamp(); stats_seconds:=CASE WHEN a.kind='card_intro' THEN 10 ELSE (cfg->>'duration')::int END;
      IF p_action='pause' THEN
@@ -1352,10 +1358,10 @@ BEGIN
      stage_deadline:=activity_row.entered_at+make_interval(secs=>show_seconds);
      rounds:=public.qwiz_fixture_ordinary_round_results(r.id,(me->>'id')::uuid,host,activity_row.card_position);
    ELSIF (activity_row.kind='card_intro' AND activity_row.settings->'queued_settings'->>'arcade_mode'='russia_map'
-       OR activity_row.kind='round' AND activity_row.settings->>'arcade_mode'='russia_map') AND EXISTS(
-       SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id AND (z.geo_config->>'card')::int=activity_row.card_position) THEN
-     SELECT CASE WHEN activity_row.kind='card_intro' THEN 10 ELSE (z.geo_config->>'duration')::int END INTO show_seconds
-       FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
+       OR activity_row.kind='round' AND activity_row.settings->>'arcade_mode'='russia_map') THEN
+     SELECT CASE WHEN activity_row.kind='card_intro' THEN 10 ELSE (z.config->>'duration')::int END INTO show_seconds
+       FROM public.qwiz_fixture_geo_cards z WHERE (z.room_id,z.card_position)=(r.id,activity_row.card_position);
+     IF show_seconds IS NULL THEN RETURN jsonb_build_object('error','unsupported'); END IF;
      stage_deadline:=activity_row.entered_at+make_interval(secs=>show_seconds);
    ELSIF EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id
        AND (z.captain_config->>'card')::int=activity_row.card_position) THEN
@@ -1807,10 +1813,17 @@ CREATE TABLE public.qwiz_fixture_compiled_builds (
 );
 CREATE TABLE public.qwiz_fixture_prepared_rooms (
  room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id),
- captain_config jsonb CHECK(captain_config IS NULL OR jsonb_typeof(captain_config)='object'),
- geo_config jsonb CHECK(geo_config IS NULL OR jsonb_typeof(geo_config)='object'),
- geo_started_at timestamptz
+ captain_config jsonb CHECK(captain_config IS NULL OR jsonb_typeof(captain_config)='object')
 );
+CREATE TABLE public.qwiz_fixture_geo_cards (
+ room_id uuid NOT NULL REFERENCES public.qwiz_fixture_prepared_rooms(room_id) ON DELETE CASCADE,
+ card_position integer NOT NULL,
+ config jsonb NOT NULL CHECK(jsonb_typeof(config)='object' AND (config->>'card')::int=card_position),
+ started_at timestamptz,
+ PRIMARY KEY (room_id,card_position)
+);
+ALTER TABLE public.qwiz_fixture_geo_cards ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.qwiz_fixture_geo_cards FROM PUBLIC,anon,authenticated,qwiz_fixture_answer_runtime;
 CREATE FUNCTION public.qwiz_fixture_intro_start(p_room uuid)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $intro_start$
 BEGIN
@@ -1879,8 +1892,8 @@ CREATE OR REPLACE FUNCTION public.qwiz_geo_player_eligible(p_room uuid,p_player 
 RETURNS boolean LANGUAGE sql STABLE SET search_path TO '' AS $fn$
  SELECT EXISTS(
   SELECT 1 FROM public.org_next_players p JOIN public.org_next_teams t ON t.id=p.team_id AND t.room_id=p_room
-  WHERE p.room_id=p_room AND p.id=p_player AND p.joined_at<=coalesce((SELECT z.geo_started_at FROM public.qwiz_fixture_prepared_rooms z
-      WHERE z.room_id=p_room AND (z.geo_config->>'card')::int=p_card),p_started)
+  WHERE p.room_id=p_room AND p.id=p_player AND p.joined_at<=coalesce((SELECT z.started_at FROM public.qwiz_fixture_geo_cards z
+      WHERE (z.room_id,z.card_position)=(p_room,p_card)),p_started)
     AND NOT public.qwiz_roulette_skipped(p_room,p.id,p_card)
     AND (nullif(p_settings->>'team_cap','') IS NULL OR t.position<=(p_settings->>'team_cap')::int)
     AND (nullif(p_settings->>'player_cap','') IS NULL OR (SELECT count(*) FROM public.org_next_players other
@@ -1991,9 +2004,9 @@ BEGIN
  IF r.phase='intermission' THEN
    SELECT a.entered_at+make_interval(secs=>CASE
      WHEN a.kind='round_stats' THEN greatest(5,least(10,coalesce((a.settings->>'stats_seconds')::int,7)))
-     WHEN a.card_position=(z.geo_config->>'card')::int AND a.kind='card_intro' AND a.settings->'queued_settings'->>'arcade_mode'='russia_map' THEN 10
-     WHEN a.card_position=(z.geo_config->>'card')::int AND a.kind='round' AND a.settings->>'arcade_mode'='russia_map' THEN (z.geo_config->>'duration')::int END)
-    INTO deadline FROM public.qwiz_room_activity a JOIN public.qwiz_fixture_prepared_rooms z USING(room_id) WHERE a.room_id=r.id;
+     WHEN z.card_position IS NOT NULL AND a.kind='card_intro' AND a.settings->'queued_settings'->>'arcade_mode'='russia_map' THEN 10
+     WHEN z.card_position IS NOT NULL AND a.kind='round' AND a.settings->>'arcade_mode'='russia_map' THEN (z.config->>'duration')::int END)
+    INTO deadline FROM public.qwiz_room_activity a LEFT JOIN public.qwiz_fixture_geo_cards z USING(room_id,card_position) WHERE a.room_id=r.id;
  END IF;
  IF deadline IS NULL OR deadline>clock_timestamp() THEN RETURN false; END IF;
  PERFORM public.qwiz_advance_room(r.id,CASE WHEN r.phase='question' THEN 'reveal' ELSE 'next' END);
@@ -2061,8 +2074,12 @@ BEGIN
    SELECT r.id INTO STRICT v_room FROM public.org_next_rooms r WHERE r.code=v_code AND r.owner_id=p_sub;
    INSERT INTO public.qwiz_room_builds(room_id,build_id,timeline) VALUES(v_room,p_build,compiled.timeline);
  END IF;
- INSERT INTO public.qwiz_fixture_prepared_rooms(room_id,captain_config,geo_config) VALUES(v_room,p_captain,p_geo)
- ON CONFLICT(room_id) DO UPDATE SET captain_config=excluded.captain_config,geo_config=excluded.geo_config;
+ INSERT INTO public.qwiz_fixture_prepared_rooms(room_id,captain_config) VALUES(v_room,p_captain)
+ ON CONFLICT(room_id) DO UPDATE SET captain_config=excluded.captain_config;
+ -- A reused room is still empty and has never opened any card.
+ DELETE FROM public.qwiz_fixture_geo_cards WHERE room_id=v_room;
+ INSERT INTO public.qwiz_fixture_geo_cards(room_id,card_position,config)
+  SELECT v_room,(c.value->>'card')::int,c.value FROM jsonb_array_elements(p_geo) c;
  INSERT INTO public.qwiz_lobby_config(room_id) VALUES(v_room) ON CONFLICT DO NOTHING;
  RETURN jsonb_build_object('code',v_code,'room_id',v_room,'total_questions',jsonb_array_length(compiled.questions),
    'issues',compiled.issues,'reused',reused);
@@ -2695,7 +2712,7 @@ $$;
 CREATE FUNCTION public.qwiz_fixture_geo_context(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint,p_write bool,p_key bytea)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $$
 DECLARE r public.org_next_rooms%rowtype;a public.qwiz_room_activity%rowtype;g public.qwiz_geo_runs%rowtype;cfg jsonb;
- p uuid;ids uuid[];at timestamptz;receipt jsonb;frozen bigint;stopped timestamptz;started timestamptz;
+ p uuid;ids uuid[];at timestamptz;receipt jsonb;frozen bigint;stopped timestamptz;started timestamptz;history jsonb:='[]';
 BEGIN
  IF p_write AND NOT public.qwiz_fixture_lock_answer_room(p_room) THEN RETURN jsonb_build_object('error','denied'); END IF;
  at:=clock_timestamp();
@@ -2714,12 +2731,22 @@ BEGIN
  SELECT * INTO a FROM public.qwiz_room_activity WHERE room_id=p_room;
  IF r.phase IS DISTINCT FROM 'intermission' OR a.kind IS DISTINCT FROM 'round' OR a.settings->>'arcade_mode' IS DISTINCT FROM 'russia_map'
  THEN RETURN jsonb_build_object('active',false); END IF;
- SELECT z.geo_config,z.geo_started_at INTO STRICT cfg,started FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=p_room AND (z.geo_config->>'card')::int=a.card_position;
+ SELECT z.config,z.started_at INTO cfg,started FROM public.qwiz_fixture_geo_cards z
+   WHERE (z.room_id,z.card_position)=(p_room,a.card_position);
+ IF started IS NULL THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  IF NOT public.qwiz_geo_player_eligible(p_room,p,a.card_position,a.entered_at,a.settings) THEN RETURN jsonb_build_object('active',false,'eligible',false);END IF;
  SELECT * INTO g FROM public.qwiz_geo_runs x WHERE (x.room_id,x.player_id,x.card_position)=(p_room,p,a.card_position);
+ -- Match the original history contract: assigned tasks count, even if the
+ -- player never answered them. Do this only for first materialization.
+ IF p_write AND g.room_id IS NULL THEN
+   SELECT coalesce(jsonb_agg(jsonb_build_object('region',t.value->>'region','mode',t.value->>'mode')),'[]')
+     INTO history FROM public.qwiz_geo_runs old
+     CROSS JOIN LATERAL jsonb_array_elements(old.tasks) t
+     WHERE old.room_id=p_room AND old.player_id=p AND old.card_position<a.card_position;
+ END IF;
  SELECT remaining_ms,paused_at INTO frozen,stopped FROM public.qwiz_room_pauses WHERE room_id=p_room;
  at:=coalesce(stopped,at);
- RETURN jsonb_build_object('active',true,'cfg',cfg,'player',p,'tasks',g.tasks,'index',coalesce(g.current_index,0),
+ RETURN jsonb_build_object('active',true,'cfg',cfg,'player',p,'tasks',g.tasks,'history',history,'index',coalesce(g.current_index,0),
  'score',coalesce(g.score,0),'correct',coalesce(g.correct_count,0),'updated_us',(extract(epoch FROM coalesce(g.updated_at,at))*1000000)::bigint,
  'now_us',(extract(epoch FROM at)*1000000)::bigint,'generation',(extract(epoch FROM started)*1000000)::bigint,'paused',frozen IS NOT NULL,
  'remaining',greatest(0,coalesce(ceil(frozen/1000.0)::int,ceil(extract(epoch FROM a.entered_at+make_interval(secs=>(cfg->>'duration')::int)-at))::int)));
@@ -2748,15 +2775,15 @@ CREATE FUNCTION public.qwiz_fixture_geo_record(pr uuid, pp uuid,k bytea,req json
  INSERT INTO public.qwiz_fixture_geo_receipts(room_id,player_id,key,request,response) VALUES(pr,pp,k,req,res)
 $$;
 CREATE FUNCTION public.qwiz_fixture_geo_projection(code_in text) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
- SELECT coalesce((SELECT jsonb_build_object('active',true,'title',a.title,'count',z.geo_config->'count','paused',p.room_id IS NOT NULL,
- 'remaining',greatest(0,coalesce(ceil(p.remaining_ms/1000.0)::int,ceil(extract(epoch FROM a.entered_at+make_interval(secs=>(z.geo_config->>'duration')::int)-clock_timestamp()))::int)),
+ SELECT coalesce((SELECT jsonb_build_object('active',true,'title',a.title,'count',z.config->'count','paused',p.room_id IS NOT NULL,
+ 'remaining',greatest(0,coalesce(ceil(p.remaining_ms/1000.0)::int,ceil(extract(epoch FROM a.entered_at+make_interval(secs=>(z.config->>'duration')::int)-clock_timestamp()))::int)),
  'players',counts.players,'answered',counts.answered,'correct',counts.correct)
- FROM public.org_next_rooms r JOIN public.qwiz_room_activity a ON a.room_id=r.id JOIN public.qwiz_fixture_prepared_rooms z ON z.room_id=r.id
+ FROM public.org_next_rooms r JOIN public.qwiz_room_activity a ON a.room_id=r.id JOIN public.qwiz_fixture_geo_cards z ON (z.room_id,z.card_position)=(r.id,a.card_position)
  LEFT JOIN public.qwiz_room_pauses p ON p.room_id=r.id
  CROSS JOIN LATERAL(SELECT count(*) players,coalesce(sum(g.current_index),0) answered,coalesce(sum(g.correct_count),0) correct
    FROM public.qwiz_geo_runs g WHERE (g.room_id,g.card_position)=(r.id,a.card_position)) counts
  WHERE r.code=code_in AND r.phase='intermission' AND a.kind='round' AND a.settings->>'arcade_mode'='russia_map'
- AND a.card_position=(z.geo_config->>'card')::int),jsonb_build_object('active',false))
+ AND z.started_at IS NOT NULL),jsonb_build_object('active',false))
 $$;
 REVOKE ALL ON FUNCTION public.qwiz_fixture_geo_catalog(),public.qwiz_fixture_geo_context(uuid,uuid,uuid,bigint,bool,bytea),
  public.qwiz_fixture_geo_save(uuid,uuid,int,jsonb,int,int,int,bigint,int,boolean),public.qwiz_fixture_geo_record(uuid,uuid,bytea,jsonb,jsonb),
@@ -2771,8 +2798,10 @@ CREATE TRIGGER qwiz_fixture_event_geo_activity AFTER UPDATE ON public.qwiz_room_
 -- The cutoff/generation is immutable across pauses; entered_at is the adjustable stage clock.
 CREATE FUNCTION public.qwiz_fixture_geo_begin() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
 BEGIN
- UPDATE public.qwiz_fixture_prepared_rooms SET geo_started_at=NEW.entered_at WHERE room_id=NEW.room_id
- AND (geo_config->>'card')::int=NEW.card_position; RETURN NULL;
+ UPDATE public.qwiz_fixture_geo_cards SET started_at=NEW.entered_at
+ WHERE (room_id,card_position)=(NEW.room_id,NEW.card_position) AND started_at IS NULL;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Invalid geography visit'; END IF;
+ RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION public.qwiz_fixture_geo_begin() FROM PUBLIC,anon,authenticated;
 CREATE TRIGGER qwiz_fixture_geo_begin AFTER UPDATE ON public.qwiz_room_activity FOR EACH ROW

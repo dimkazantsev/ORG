@@ -1,6 +1,6 @@
 //! Interactive geography in the existing UUID room. No shadow room or score.
 use super::{jwt::Verified,public_answer::Error,rpc,QuestionContext,Reply};
-use crate::{geo_phase,geography::{Catalog,Mode,PlanSeed,Region,RestoredDeck,Run,StepInput}};
+use crate::{geo_phase,geography::{Catalog,History,Mode,PlanSeed,Region,RestoredDeck,Run,StepInput}};
 use postgres::{Client,Statement};
 use serde::Deserialize;
 use serde_json::{json,Value};
@@ -39,15 +39,17 @@ impl Geography{
     pub(super) fn projection(&self,db:&mut Client,code:&str)->Result<Value,Error>{
         Ok(db.query_one(&self.projection,&[&code])?.get(0))
     }
-    fn generate(&self,modes:&[Mode],n:i32,room:&str,player:&str,card:i32)->Result<Value,Error>{
+    fn generate(&self,modes:&[Mode],n:i32,room:&str,player:&str,card:i32,prior:&Value)->Result<Value,Error>{
         let neighbors=self.catalog.iter().map(|r|r.neighbors.iter().map(String::as_str).collect::<Vec<_>>()).collect::<Vec<_>>();
         let rows=self.catalog.iter().zip(&neighbors).map(|(r,neighbors)|Region{id:&r.id,name:&r.name,capital:&r.capital,
             district:&r.fd,kind:&r.kind,flag:r.flag.as_deref(),neighbors}).collect::<Vec<_>>();
         let catalog=Catalog::new(&rows).map_err(|_|Error::Unsupported)?;
         let uuid=|s:&str|u128::from_str_radix(&s.replace('-',""),16).map_err(|_|Error::Database);
-        // This admitted plan has exactly one geography visit. Other cards and
-        // repeated map visits are rejected at preparation, so prior history is empty.
-        let plans=catalog.plan(modes,Some(n),&[],PlanSeed{room:uuid(room)?,player:uuid(player)?,card_position:card as u32}).map_err(|_|Error::Unsupported)?;
+        let history=prior.as_array().ok_or(Error::Database)?.iter().map(|row|{
+            Ok(History{region:row["region"].as_str().ok_or(Error::Database)?,
+                mode:row["mode"].as_str().and_then(Mode::parse).ok_or(Error::Unsupported)?})
+        }).collect::<Result<Vec<_>,Error>>()?;
+        let plans=catalog.plan(modes,Some(n),&history,PlanSeed{room:uuid(room)?,player:uuid(player)?,card_position:card as u32}).map_err(|_|Error::Unsupported)?;
         let tasks=catalog.seal(&plans).map_err(|_|Error::Database)?;
         Ok(Value::Array(tasks.iter().zip(&plans).map(|(task,p)|{
             let s=task.stored();let r=p.region;
@@ -62,7 +64,7 @@ impl Geography{
         let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
         let id=write.as_ref().map(|(_,i,_)|i.as_slice());
         let src:Value=tx.query_one(&self.context,&[&room,&who.sub,&who.session_id,&expiry,&write.is_some(),&id])?.get(0);
-        if let Some(e)=src["error"].as_str(){return Err(if e=="session"{Error::Session}else{Error::Denied});}
+        if let Some(e)=src["error"].as_str(){return Err(match e{"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});}
         let request=write.map(|(c,_,ans)|json!([c.generation,c.card,c.index,ans]));
         if let Some(v)=src.get("receipt").filter(|v|!v.is_null()){
             if Some(&v["request"])!=request.as_ref(){return Err(Error::RequestConflict);}
@@ -86,7 +88,7 @@ impl Geography{
         if new && write.is_none(){return needs_write();}
         let modes=cfg["geo_modes"].as_array().ok_or(Error::Database)?.iter()
            .map(|v|v.as_str().and_then(Mode::parse).ok_or(Error::Unsupported)).collect::<Result<Vec<_>,_>>()?;
-        let tasks=if new{self.generate(&modes,i32v(&cfg["count"])?,room,player,card)?}else{src["tasks"].clone()};
+        let tasks=if new{self.generate(&modes,i32v(&cfg["count"])?,room,player,card,&src["history"])?}else{src["tasks"].clone()};
         let json=tasks.to_string();let deck=RestoredDeck::decode(&json,&modes).map_err(|_|Error::Unsupported)?;
         let run=Run{index:index as usize,score:i32v(&src["score"])?,correct:i32v(&src["correct"])? as u32,updated_us:num("updated_us")?};
         let answer=write.and_then(|(_,_,a)|a);

@@ -332,13 +332,14 @@ fn supported_question(q:&Value)->bool {
         solution["alternatives"].as_array().is_some_and(|a|a.iter().all(valid)))
 }
 
-// Editor card positions and question indexes are independent: a duel
-// consumes no question. Retain the original snapshot and derive only the
-// bounded settings the existing captain lifecycle will use.
-fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Option<Value>),Error> {
+// Editor card positions and ordinary question indexes are independent.
+// Keep the admitted captain and geography lifecycles separate, with at
+// most two geography visits and an ordinary round between visits.
+fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec<Value>),Error> {
     if timeline.is_empty() || timeline.len()>60 {return Err(Error::Unsupported);}
     let mixed=timeline.iter().any(|c|matches!(c["settings"]["arcade_mode"].as_str(),Some("captain"|"russia_map")));
-    let mut geo=None;
+    let mut geo=Vec::with_capacity(2);
+    let mut geo_after_questions=None;
     let mut next=0;
     let mut captain=None;
     for (index,card) in timeline.iter().enumerate() {
@@ -356,11 +357,14 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Opt
                 if next==start {return Err(Error::Unsupported);}
             }
             Some("round") if mode.is_some_and(|v|v=="russia_map")=>{
-                if captain.is_some() || geo.is_some() || next==0 || next>=deck.len(){return Err(Error::Unsupported);}
-                geo=Some(super::public_geography::config(index,card)?);
+                if captain.is_some() || geo.len()==2 || geo_after_questions==Some(next) || next==0 || next>=deck.len(){
+                    return Err(Error::Unsupported);
+                }
+                geo.push(super::public_geography::config(index,card)?);
+                geo_after_questions=Some(next);
             }
             Some("duel"|"bonus") if mode.is_some_and(|v|v=="captain")=>{
-                if captain.is_some() || geo.is_some() || next==0 || next>=deck.len() {return Err(Error::Unsupported);}
+                if captain.is_some() || !geo.is_empty() || next==0 || next>=deck.len() {return Err(Error::Unsupported);}
                 let setting=|key,default,min,max|match settings.get(key){
                     None|Some(Value::Null)=>Ok(default),
                     Some(v)=>v.as_i64().filter(|n|(min..=max).contains(n)).ok_or(Error::Unsupported),
@@ -376,7 +380,7 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Opt
             _=>return Err(Error::Unsupported),
         }
     }
-    if next!=deck.len() || (mixed && ((captain.is_none()&&geo.is_none())||timeline.last().is_none_or(|c|c["type"]!="finale"))) {
+    if next!=deck.len() || (mixed && ((captain.is_none()&&geo.is_empty())||timeline.last().is_none_or(|c|c["type"]!="finale"))) {
         return Err(Error::Unsupported);
     }
     Ok((captain,geo))
@@ -756,6 +760,7 @@ impl PublicAnswer {
         }
         let timeline=ctx["timeline"].as_array().ok_or(Error::Unsupported)?;
         let (captain,geo)=prepared_timeline(deck,timeline)?;
+        let geo=Value::Array(geo);
         let title=title.map(|t|t.trim_matches(' ')).filter(|t|!t.is_empty())
             .or_else(||ctx["title"].as_str()).ok_or(Error::Unsupported)?;
         let title:String=title.chars().take(140).collect();

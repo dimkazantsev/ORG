@@ -3519,16 +3519,99 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         println!("PUBLIC_ANSWER_HTTP_FULL_MAP_MIXED ordinary_answers=2 geo_runs=1 modes=7 distinct_regions=7 geo_answers=7 geo_points=70 whitelist_checks=7 host_aggregate=7 outsider_denied=1 final_score=90");
 
 
+        // A second visit uses the same room and real editor/player/projector
+        // flow, while each visit opens a fresh private deck and clock.
+        let visits=json!([{"modes":["locate","identify"],"cardPosition":1,"roundTitle":"География России · первый визит","seconds":30},
+          {"modes":["locate","district"],"cardPosition":3,"roundTitle":"География России · второй визит","seconds":40}]);
+        let mut repeated_timeline=map_timeline.as_array().unwrap().clone();
+        repeated_timeline[1]["title"]=visits[0]["roundTitle"].clone();
+        repeated_timeline[1]["settings"]["geo_modes"]=visits[0]["modes"].clone();
+        repeated_timeline[1]["settings"]["geo_count"]=json!(2);
+        repeated_timeline[1]["settings"]["geo_seconds"]=json!(76);
+        let mut second_map=repeated_timeline[1].clone();
+        second_map["first_question"]=json!(2);
+        second_map["title"]=visits[1]["roundTitle"].clone();
+        second_map["settings"]["geo_modes"]=visits[1]["modes"].clone();
+        second_map["settings"]["seconds"]=visits[1]["seconds"].clone();
+        second_map["settings"]["geo_seconds"]=json!(96);
+        let mut third_card=repeated_timeline[2].clone();
+        third_card["first_question"]=json!(2);
+        third_card["title"]=json!("Заключительный раунд");
+        repeated_timeline.insert(3,second_map);
+        repeated_timeline.insert(4,third_card);
+        repeated_timeline[5]["first_question"]=json!(3);
+        let mut third_question=q.clone();
+        third_question["text"]=json!("Pick the final option");
+        third_question["round_index"]=json!(4);
+        let repeated_questions=json!([mixed_questions[0],mixed_questions[1],third_question]);
+        let repeated_build:String=db.query_one("INSERT INTO public.qwiz_builds VALUES(gen_random_uuid()) RETURNING id::text",&[]).unwrap().get(0);
+        db.execute("INSERT INTO public.qwiz_fixture_compiled_builds(build_id,owner_id,title,questions,timeline)
+          VALUES($1::text::uuid,$2::text::uuid,'Два визита географии',$3,$4)",
+          &[&repeated_build,&builder,&repeated_questions,&Value::Array(repeated_timeline.clone())]).unwrap();
+        let repeated=http_post(mixed_http,Some(&map_host),prep,&json!({"p_build":repeated_build,"p_title":null,"p_teams":1}));
+        assert_eq!(repeated.0,200,"two geography visits should prepare: {}",repeated.1);
+        assert_eq!(repeated.1["total_questions"],3);
+        let repeated_room=repeated.1["room_id"].as_str().unwrap();
+        db.execute("INSERT INTO public.qwiz_fixture_event_rooms VALUES($1::text::uuid)",&[&repeated_room]).unwrap();
+        let repeat_ticket=http_post(mixed_http,Some(&map_host),"qwiz_room_projector_ticket",&json!({"p_room":repeated_room}));
+        assert_eq!(repeat_ticket.0,200);
+        let repeat_fixture=json!({"rust":format!("http://{mixed_http}"),"room":repeated_room,"code":repeated.1["code"],
+            "host":map_host,"player":map_player,"host_user":builder,"player_user":DEVICE,"build":repeated_build,
+            "projector":repeat_ticket.1,"outsider":map_outsider,"geography":true,"geographyVisits":visits,
+            "regions":map_regions,"timeline":repeated_timeline,
+            "topics":[{"id":map_topic,"name":"География России"},{"id":ordinary_topic,"name":"Стенд"}]});
+        {
+            use std::{io::{BufRead,BufReader,Write},process::{Command,Stdio}};
+            let mut child=Command::new("node")
+                .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/full-role-pages-e2e.mjs"))
+                .env("QWIZ_FULL_BROWSER_FIXTURE",repeat_fixture.to_string())
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+            let mut pipe=child.stdin.take().unwrap();
+            let mut steps=0usize;
+            let mut regions=std::collections::HashSet::new();
+            for line in BufReader::new(child.stdout.take().unwrap()).lines(){
+                let line=line.unwrap();
+                let Some(step)=line.strip_prefix("QWIZ_TEST_GEO_ANSWER ") else{println!("{line}");continue;};
+                let (visit,index)=step.split_once(' ').unwrap();
+                let (visit,index):(usize,usize)=(visit.parse().unwrap(),index.parse().unwrap());
+                assert_eq!((visit,index),(steps/2,steps%2));
+                let card=visits[visit]["cardPosition"].as_i64().unwrap() as i32;
+                let task:Value=db.query_one("SELECT g.tasks->($4::int) FROM public.qwiz_geo_runs g
+                    JOIN public.org_next_players p ON (p.room_id,p.id)=(g.room_id,g.player_id)
+                    WHERE g.room_id=$1::text::uuid AND g.card_position=$3 AND p.user_id=$2::text::uuid
+                    AND g.current_index=$4::int AND g.score=$4::int*10 AND jsonb_array_length(g.tasks)=2",
+                    &[&repeated_room,&DEVICE,&card,&(index as i32)]).unwrap().get(0);
+                assert_eq!(task["mode"],visits[visit]["modes"][index]);
+                assert!(regions.insert(task["region"].as_str().unwrap().to_owned()),"same region across visits");
+                writeln!(pipe,"{}",json!({"mode":task["mode"],"answer":task["answer"],"region":task["region"]})).unwrap();
+                pipe.flush().unwrap();
+                steps+=1;
+            }
+            assert!(child.wait().unwrap().success(),"original three-page repeat geography browser fixture");
+            assert_eq!(steps,4);
+        }
+        let repeat_saved=public_state(db,repeated_room);
+        assert_eq!(repeat_saved["phase"],"finished");
+        assert_eq!(repeat_saved["raw_receipts"],3);
+        assert_eq!(repeat_saved["score"],70);
+        let repeat_runs:Value=db.query_one("SELECT jsonb_agg(jsonb_build_array(card_position,current_index,correct_count,score)
+          ORDER BY card_position) FROM public.qwiz_geo_runs WHERE room_id=$1::text::uuid",&[&repeated_room]).unwrap().get(0);
+        assert_eq!(repeat_runs,json!([[1,2,2,20],[3,2,2,20]]));
+        let clocks=db.query_one("SELECT count(DISTINCT g.started_at),count(DISTINCT (g.config->>'seconds'))
+          FROM public.qwiz_fixture_geo_cards g WHERE g.room_id=$1::text::uuid",&[&repeated_room]).unwrap();
+        assert_eq!((clocks.get::<_,i64>(0),clocks.get::<_,i64>(1)),(2,2));
+        println!("PUBLIC_ANSWER_HTTP_REPEAT_GEOGRAPHY visits=2 ordinary_answers=3 geo_runs=2 geo_answers=4 geo_points=40 unique_regions=4 independent_clocks=2 final_score=70");
+
         // Supplement the original-page run: two authenticated members have
         // independent eight-mode runs in one UUID room. This focused case
         // starts at the rules card; ordinary transitions were exercised above.
-        let mut private_timeline=map_timeline.clone();
+        let mut private_timeline=repeated_timeline.clone();
         let private_modes=["locate","identify","flag","silhouette","neighbour","detective","district","capital"];
         private_timeline[1]["settings"]["geo_modes"]=json!(private_modes);
         private_timeline[1]["settings"]["geo_count"]=json!(private_modes.len());
         private_timeline[1]["settings"]["geo_seconds"]=json!(38*private_modes.len());
-        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET timeline=$2 WHERE build_id=$1::text::uuid",
-            &[&map_build,&private_timeline]).unwrap();
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET timeline=$2,questions=$3 WHERE build_id=$1::text::uuid",
+            &[&map_build,&Value::Array(private_timeline.clone()),&repeated_questions]).unwrap();
         let private_launch=http_post(mixed_http,Some(&map_host),prep,&map_create);
         assert_eq!(private_launch.0,200,"private decks prepare: {}",private_launch.1);
         let private_room=private_launch.1["room_id"].as_str().unwrap();
@@ -3600,20 +3683,61 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         assert_eq!(other_view["score"],0);
         assert_eq!(public_state(db,private_room)["score"],70);
         assert_eq!(http_post(mixed_http,Some(&map_host),read,&private_code).1["activity"]["type"],"round");
-        let own=saved_decks[1][0]["answer"].as_str().unwrap();
-        let tag=etag(&h);
-        let (s,v,_)=private_play(&map_outsider,&tag,2,Some(own));
-        assert_eq!(s,200);assert_eq!(v["last_award"],10);
-        let (s,stale,_)=private_play(&map_outsider,&tag,3,Some(own));
-        assert_eq!(s,409);assert_eq!(stale["error"],"stale_question");
-        assert_eq!(public_state(db,private_room)["score"],80);
-        // Manual Next goes to geography results even though the second
-        // player deliberately has not completed the deck on this test room.
+        // Seed an assigned-but-unanswered *valid* locate task whose region
+        // is the deterministic rank winner for a history-less second visit.
+        // This is an out-of-band oracle fixture, not a way to enter or
+        // change a live game. Both browser visits above remained unseeded.
+        let second_player:String=db.query_one("SELECT id::text FROM public.org_next_players
+          WHERE room_id=$1::text::uuid AND user_id=$2::text::uuid",&[&private_room,&outsider]).unwrap().get(0);
+        let would_repeat:Value=db.query_one("SELECT jsonb_build_object('mode','locate','region',id,'answer',id,
+             'name',name,'capital',capital,'district',fd,'region_type',kind,'flag',flag,
+             'options',jsonb_build_array(jsonb_build_object('id',id,'text',name)))
+          FROM public.qwiz_geo_regions
+          ORDER BY md5(id||':'||$2::text||':'||$1::text||':3:1'),id LIMIT 1",&[&private_room,&second_player]).unwrap().get(0);
+        assert_eq!(db.execute("UPDATE public.qwiz_geo_runs SET tasks=jsonb_set(tasks,'{0}',$3::jsonb)
+            WHERE room_id=$1::text::uuid AND player_id=$2::text::uuid AND current_index=0 AND card_position=1",
+            &[&private_room,&second_player,&would_repeat]).unwrap(),1);
+        let expected:String=db.query_one("SELECT candidate.id FROM public.qwiz_geo_regions candidate WHERE NOT EXISTS(
+          SELECT FROM public.qwiz_geo_runs g CROSS JOIN LATERAL jsonb_array_elements(g.tasks) t
+          WHERE (g.room_id,g.player_id,g.card_position)=($1::text::uuid,$2::text::uuid,1) AND t.value->>'region'=candidate.id)
+          ORDER BY md5(candidate.id||':'||$2::text||':'||$1::text||':3:1'),candidate.id LIMIT 1",
+          &[&private_room,&second_player]).unwrap().get(0);
+        assert_ne!(would_repeat["region"],expected,"the seeded prior deck must change selection");
+
+        // Manual Next goes to geography results while the other player
+        // has not played. The original browser path already traversed the
+        // middle round; this focused fixture fast-forwards to the next intro.
         let (_,current)=http_post(mixed_http,Some(&map_host),read,&private_code);
         assert_eq!(http_post(mixed_http,Some(&map_host),checked,&json!({"p_room":private_room,
             "p_action":"next","p_revision":current["control_revision"]})).0,200);
         assert_eq!(http_post(mixed_http,Some(&map_host),read,&private_code).1["activity"]["type"],"round_stats");
+        db.execute("UPDATE public.org_next_rooms SET question_index=1 WHERE id=$1::text::uuid",&[&private_room]).unwrap();
+        db.execute("UPDATE public.qwiz_room_activity SET card_position=3,kind='card_intro',title='Вторая карта',
+          settings=$2,entered_at=clock_timestamp() WHERE room_id=$1::text::uuid",
+          &[&private_room,&json!({"queued_kind":"round","queued_settings":private_timeline[3]["settings"],"lead_seconds":10})]).unwrap();
+        let (_,current)=http_post(mixed_http,Some(&map_host),read,&private_code);
+        assert_eq!(http_post(mixed_http,Some(&map_host),checked,&json!({"p_room":private_room,
+            "p_action":"next","p_revision":current["control_revision"]})).0,200);
+        let (s,new_view,new_headers)=private_read(&map_outsider);
+        assert_eq!(s,200);assert_eq!(new_view,json!({"active":true,"_write_required":true}));
+        let first_card_tag=etag(&h);
+        let (s,stale,_)=private_play(&map_outsider,&first_card_tag,2,Some(would_repeat["answer"].as_str().unwrap()));
+        assert_eq!(s,409);assert_eq!(stale["error"],"stale_question");
+        let (s,new_view,new_headers)=private_play(&map_outsider,&etag(&new_headers),3,None);
+        assert_eq!(s,200);assert_eq!(new_view["index"],0);assert_eq!(new_view["question_seconds"],40);
+        let second_answer:Value=db.query_one("SELECT tasks->0 FROM public.qwiz_geo_runs
+            WHERE (room_id,player_id,card_position)=($1::text::uuid,$2::text::uuid,3)",
+            &[&private_room,&second_player]).unwrap().get(0);
+        assert_eq!(second_answer["region"],expected,"the native generator must use all assigned history");
+        let (s,v,_)=private_play(&map_outsider,&etag(&new_headers),4,Some(second_answer["answer"].as_str().unwrap()));
+        assert_eq!(s,200);assert_eq!(v["last_award"],10);
+        assert_eq!(public_state(db,private_room)["score"],80);
+        let prior=db.query_one("SELECT current_index,score FROM public.qwiz_geo_runs
+            WHERE (room_id,player_id,card_position)=($1::text::uuid,$2::text::uuid,1)",
+            &[&private_room,&second_player]).unwrap();
+        assert_eq!((prior.get::<_,i32>(0),prior.get::<_,i32>(1)),(0,0));
         println!("PUBLIC_ANSWER_HTTP_MAP_PRIVATE modes=8 players=2 separate_decks=2 correct_awards=8 wrong_awards=0 stale_denied=1 shared_score=80");
+        println!("PUBLIC_ANSWER_HTTP_REPEAT_HISTORY prior_unanswered=1 seeded_collision_rejected=1 same_player=1 prior_score_untouched=1");
 
         let _=mixed_stop.send(());
         mixed_server.join().unwrap();

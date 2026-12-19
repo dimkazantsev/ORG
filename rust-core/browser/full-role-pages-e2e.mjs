@@ -8,6 +8,7 @@ import {readFile} from 'node:fs/promises';
 import {resolve,relative,isAbsolute,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
+import {randomUUID} from 'node:crypto';
 import {geoVisualAssets,geoModeNames,questionExposesKey,observeGeoQuestion,submitGeoQuestion} from './public-geo-roles.mjs';
 const fixture=JSON.parse(process.env.QWIZ_FULL_BROWSER_FIXTURE);
 delete process.env.QWIZ_FULL_BROWSER_FIXTURE;
@@ -17,8 +18,20 @@ assert.equal(upstream.hostname,'127.0.0.1');
 const root=fileURLToPath(new URL('../../next/',import.meta.url));
 const audioFixture=await readFile(resolve(root,'assets/music-v1/m7b277975bfbbae74.mp3'));
 const imageFixture=await readFile(resolve(root,'pwa-icon.svg'));
-const geoModes=fixture.geographyModes??[];
-const mixedGeo=geoModes.length>0;
+const repeatedGeo=Array.isArray(fixture.geographyVisits);
+const visits=repeatedGeo?fixture.geographyVisits:[{modes:fixture.geographyModes??['capital']}];
+const geoModes=visits[0].modes;
+const mixedGeo=repeatedGeo||Array.isArray(fixture.geographyModes);
+const ordinaryQuestions=fixture.ordinaryQuestions??[
+ {prompt:'Pick an option',choice:1},
+ {prompt:'Pick an option again',choice:0},
+ ...(repeatedGeo?[{prompt:'Pick the final option',choice:1}]:[])
+];
+if(repeatedGeo){
+ assert.equal(visits.length,2);
+ assert.equal(ordinaryQuestions.length,visits.length+1);
+ assert.equal(new Set(visits.map(v=>v.roundTitle)).size,2);
+}
 const geoAssets=mixedGeo?geoVisualAssets(fixture.regions,JSON.parse(await readFile(new URL('../../data/regions.topojson',import.meta.url)))):null;
 let mapDelivery; // Held only by the loopback test driver, never by any role page.
 const geoPlayer=new Set(['qwiz_geo_read','qwiz_geo_play']);
@@ -47,6 +60,16 @@ const server=createServer(async(req,res)=>{
    const role=!headers.authorization?'projector':headers.authorization==='Bearer '+fixture.host?'host':'player';
    seen.push({method,status:reply.status,phase:data.phase,accepted:data===true,args:JSON.parse(body),authorized:!!headers.authorization,
     role,activity:data.activity?.type,revision:data.control_revision,tiles:data.extra?.tiles?.length,vote:data.vote?.stage,matched:data.match});
+   if(repeatedGeo&&(method==='qwiz_party_state_read'||method==='qwiz_party_projection_read')){
+    const row=seen.at(-1);
+    row.activityTitle=data.activity?.title;
+    row.activityMode=data.activity?.settings?.arcade_mode;
+    row.memberId=data.me?.id;
+    row.teamScore=data.teams?.[0]?.score;
+    row.roundScore=data.round_results?.teams?.[0]?.score;
+    row.roundMode=data.round_results?.mode;
+    row.roundCard=data.activity?.settings?.round_card;
+   }
    if(role==='projector'&&fixture.geography)seen.at(-1).leakedGeo=method==='qwiz_party_projection_read'&&
     ((data.activity?.settings?.arcade_mode==='russia_map'&&!!data.question)||
      (data.round_results?.mode==='russia_map'&&(data.round_results.players?.length>0||!!data.round_results.mine)));
@@ -56,10 +79,13 @@ const server=createServer(async(req,res)=>{
     row.needsInit=data._write_required===true;
     row.privateKeyExposed=questionExposesKey(data);
     row.geoIndex=data.index;
+    const context=(headers['if-match']??reply.headers.get('etag'))?.match(/^"qg:([^:]+):(\d+):(\d+):(\d+)"$/);
+    if(context)row.geoContext={room:context[1],generation:context[2],card:Number(context[3]),index:Number(context[4])};
     row.geoMode=q?.mode;
     row.award=data.last_award;
     row.paused=data.paused;
     row.remaining=data.remaining;
+    row.questionSeconds=data.question_seconds;
     if(fixture.geography&&method==='qwiz_geo_play'&&row.args.p_answer!=null&&reply.ok){
      mapDelivery={path,headers:{...headers},body,result:data};
     }
@@ -250,141 +276,249 @@ try{
    await wait(()=>control('next')===prior+1,'host Next did not reach Rust');
    await phase(host,expected);
   };
-  const submit=async(prompt,index,count)=>{
-   const panel=phone.locator('#gameContent').filter({hasText:prompt});
-   await panel.locator('[data-answer="'+index+'"]').click({timeout:14000});
-   await wait(()=>submissions().length===count,'ordinary answer did not reach Rust');
-   await phase(host,'result');
-  };
-  await submit('Pick an option',1,1);
-  await next('intermission');
-  await visible(screen,'.projection-round-results');
-  await next('intermission');
-  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber')]);
-  const beforeAuto=control('next');
+  const allGeo=()=>seen.filter(x=>geoPlayer.has(x.method)&&x.role==='player');
+  const reads=()=>allGeo().filter(x=>x.method==='qwiz_geo_read'&&x.status===200);
+  const plays=()=>allGeo().filter(x=>x.method==='qwiz_geo_play');
+  const playerWrites=()=>plays().filter(x=>x.args.p_answer!==null);
   const panel=phone.locator('#gameContent .geo-game');
-  const firstMode=mixedGeo?geoModes[0]:'capital';
-  const geometryCount=fixture.regions?.length;
-  const observe=(mode,index,points=index*10,timeout)=>observeGeoQuestion(panel,mode,index,geoModes.length||1,points,geometryCount,timeout);
-  const first=await observe(firstMode,0,0,18000);
-  await visible(screen,'.geo-projector');
-  const publicScreen=async()=>{
+  const publicScreen=async title=>{
    await visible(screen,'.geo-projector');
+   if(title)assert.equal(await screen.locator('.geo-projector h1').innerText(),title);
    assert.match(await screen.locator('.geo-projector').innerText(),/Ответы на общий экран не выводятся/);
    assert.equal(await screen.locator('[data-geo-answer],.geo-header,.geo-message,.geo-clues,.geo-map-svg').count(),0);
   };
-  await publicScreen();
-  assert.match(await host.locator('#liveNext').innerText(),/Следующий вопрос/);
-  assert.equal(control('next'),beforeAuto,'map intro must open without another control');
-  const reads=()=>seen.filter(x=>x.method==='qwiz_geo_read'&&x.role==='player'&&x.status===200);
-  const plays=()=>seen.filter(x=>x.method==='qwiz_geo_play'&&x.role==='player');
-  assert.ok(reads().length>0);
-  assert.equal(plays().filter(x=>x.args.p_answer!==null).length,0);
-  const restored=async(mode,index,points,snapshot)=>{
-   const beforeReload=reads().length;
-   await phone.reload({waitUntil:'domcontentloaded'});
-   await wait(()=>reads().length>beforeReload,'reloaded original phone did not read the saved run');
-   assert.deepEqual(await observe(mode,index,points),snapshot);
+  const submitOrdinary=async index=>{
+   const {prompt,choice}=ordinaryQuestions[index];
+   const control=phone.locator('#gameContent').filter({hasText:prompt}).locator('[data-answer="'+choice+'"]');
+   await control.waitFor({state:'visible',timeout:14000});
+   const before=allGeo().length;
+   if(repeatedGeo){
+    await screen.locator('#projectionMain').getByText(prompt,{exact:true}).first().waitFor({state:'visible',timeout:8000});
+    assert.equal(await phone.locator('#gameContent .geo-game,.geo-selected').count(),0);
+    assert.equal(await screen.locator('.geo-projector').count(),0);
+   }
+   await control.click();
+   await wait(()=>submissions().length===index+1,'ordinary answer did not reach Rust');
+   await phase(host,'result');
+   if(repeatedGeo)assert.equal(allGeo().length,before,'ordinary question must not make geography RPCs');
   };
-  await restored(firstMode,0,0,first);
-  const pauseButton=host.locator('#livePause');
-  const pauseReads=reads().length;
-  await pauseButton.click();
-  await wait(async()=>control('pause')===1&&(await pauseButton.getAttribute('aria-pressed'))==='true'&&
-   reads().slice(pauseReads).some(r=>r.paused===true),'host pause did not reach the original phone');
-  // The phone's existing watchdog supplies two real snapshots. No new read
-  // is injected by the test and the unchanged click handler sends no answer.
-  const frozen=reads().slice(pauseReads).find(r=>r.paused===true);
-  assert.ok(frozen.remaining>0);
-  if(firstMode==='locate'){
-   await panel.locator('.geo-map-frame .geo-region').first().press('Enter');
-   assert.equal(await panel.locator('.geo-selected').count(),0);
-  }else await panel.locator('[data-geo-answer]').first().click();
-  await wait(()=>reads().slice(pauseReads).filter(r=>r.paused===true).length>=2,
-   'no second paused map snapshot from the original client');
-  assert.equal(reads().filter(r=>r.paused===true).at(-1).remaining,frozen.remaining);
-  assert.equal(plays().filter(x=>x.args.p_answer!==null).length,0,'paused phone must not write a map answer');
-  assert.equal(await screen.locator('.geo-projector').count(),1);
-  const resumeReads=reads().length;
-  await pauseButton.click();
-  await wait(async()=>control('resume')===1&&(await pauseButton.getAttribute('aria-pressed'))==='false'&&
-   reads().slice(resumeReads).some(r=>r.paused===false),'host resume did not reach the original phone');
-  assert.deepEqual(await observe(firstMode,0,0),first);
-  assert.ok(reads().every(x=>!x.privateKeyExposed));
-  const playerWrites=()=>plays().filter(x=>x.args.p_answer!==null);
+  const replay=async delivery=>{
+   assert.ok(delivery);
+   const out=await fetch(new URL(delivery.path,upstream),{method:'POST',headers:delivery.headers,
+    body:delivery.body,redirect:'error',signal:AbortSignal.timeout(8000)});
+   assert.equal(out.status,200);
+   assert.equal(out.headers.get('x-qwiz-replayed'),'true');
+   assert.equal(out.headers.get('etag'),null,'a past receipt must not give an active phase tag');
+   assert.deepEqual(await out.json(),delivery.result);
+  };
+  const stale=async delivery=>{
+   const headers={...delivery.headers,'idempotency-key':randomUUID().replaceAll('-','')};
+   const out=await fetch(new URL(delivery.path,upstream),{method:'POST',headers,
+    body:delivery.body,redirect:'error',signal:AbortSignal.timeout(8000)});
+   assert.equal(out.status,409);
+   assert.equal((await out.json()).error,'stale_question');
+   assert.equal(out.headers.get('etag'),null);
+  };
   const channel=createInterface({input:process.stdin});
   const lines=channel[Symbol.asyncIterator]();
-  const modes=mixedGeo?geoModes:[firstMode];
-  let preAnswer;
-  for(const [index,mode] of modes.entries()){
-   assert.equal(playerWrites().length,index);
-   const before=await observe(mode,index);
-   await publicScreen();
-   if(mixedGeo&&index===1)await restored(mode,index,10,before);
-   console.log(mixedGeo?'QWIZ_TEST_GEO_ANSWER '+index:'QWIZ_TEST_GEO_ANSWER');
-   const line=await lines.next();
-   assert.equal(line.done,false);
-   const key=JSON.parse(line.value);
-   const {answer}=mixedGeo?key:{answer:key};
-   if(mixedGeo)assert.equal(key.mode,mode);
-   assert.equal(typeof answer,'string');
-   preAnswer=seen.length;
-   await submitGeoQuestion(panel,mode,answer,()=>playerWrites().length,index);
-   await wait(()=>playerWrites().length===index+1,'geo answer did not reach Rust: '+mode);
-   const write=playerWrites().at(-1);
-   assert.equal(write.status,200,'geo answer status: '+mode);
-   assert.equal(write.fenced,true);
-   assert.equal(write.award,10,'correct geo answer points: '+mode);
-   assert.equal(write.geoIndex,index+1);
-   assert.equal(write.privateKeyExposed,false);
-   if(index+1<modes.length)await panel.locator(mode==='locate'?'.geo-confirm-result.is-correct':'.geo-option-correct')
-    .first().waitFor({state:'visible',timeout:4000});
+  const issuedRegions=new Set(),visitGenerations=new Set();
+  let playerId,previousDelivery,geoAnswers=0;
+  await submitOrdinary(0);
+  for(const [visitNo,{modes,roundTitle,cardPosition,seconds}] of visits.entries()){
+   const firstMode=modes[0],total=modes.length;
+   const expectedTeamAtStart=(visitNo+1+geoAnswers)*10;
+   await next('intermission');
+   await visible(screen,'.projection-round-results');
+   const visitStart=seen.length;
+   await next('intermission');
+   await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),
+    visible(screen,'[data-mini-rules="russia_map"]')]);
+   const beforeAuto=control('next');
+   const observe=(mode,index,points=index*10,timeout)=>observeGeoQuestion(panel,mode,index,total,points,fixture.regions?.length,timeout);
+   const first=await observe(firstMode,0,0,18000);
+   await publicScreen(roundTitle);
+   await wait(async()=>{
+    const label=await host.locator('#liveNext').innerText();
+    if(!label.includes('Следующий вопрос'))return false;
+    return !roundTitle||(await host.locator('#liveQuestion').innerText()).includes(roundTitle);
+   },'host did not show the current geography activity');
+   assert.equal(control('next'),beforeAuto,'map intro must open without another control');
+   assert.equal(playerWrites().length,geoAnswers);
+   if(firstMode==='locate'){
+    assert.equal(await panel.locator('.geo-selected,.geo-correct-answer').count(),0);
+    assert.equal(await panel.locator('.geo-map-frame .geo-map-svg').getAttribute('viewBox'),'0 0 1120 480');
+   }
+   if(repeatedGeo){
+    const playerState=()=>seen.slice(visitStart).find(x=>x.role==='player'&&x.method==='qwiz_party_state_read'&&
+     x.activityMode==='russia_map'&&x.activityTitle===roundTitle&&typeof x.memberId==='string');
+    await wait(()=>playerState(),'original phone did not open the correct map visit');
+    const active=playerState();
+    playerId??=active.memberId;
+    assert.equal(active.memberId,playerId,'second visit must keep the original member id');
+    assert.equal(active.teamScore,expectedTeamAtStart);
+   }
+   const restored=async(mode,index,points,snapshot)=>{
+    const beforeReload=reads().length;
+    const beforeSockets=subscriptions.filter(x=>x.role==='player').length;
+    await phone.reload({waitUntil:'domcontentloaded'});
+    await wait(()=>reads().length>beforeReload&&subscriptions.filter(x=>x.role==='player').length>beforeSockets,
+     'reloaded original phone did not restore its WebSocket and saved map run');
+    assert.deepEqual(await observe(mode,index,points),snapshot);
+   };
+   const pauseVisit=async verifySecondSnapshot=>{
+    const pauseButton=host.locator('#livePause');
+    const pauseReads=reads().length;
+    await pauseButton.click();
+    await wait(async()=>control('pause')===1&&(await pauseButton.getAttribute('aria-pressed'))==='true'&&
+     reads().slice(pauseReads).some(r=>r.paused===true),'host pause did not reach the original phone');
+    // The phone's existing watchdog supplies two real snapshots. No new read
+    // is injected by the test and the unchanged click handler sends no answer.
+    const frozen=reads().slice(pauseReads).find(r=>r.paused===true);
+    assert.ok(frozen.remaining>0);
+    if(firstMode==='locate'){
+     await panel.locator('.geo-map-frame .geo-region').first().press('Enter');
+     assert.equal(await panel.locator('.geo-selected').count(),0);
+    }else await panel.locator('[data-geo-answer]').first().click();
+    if(verifySecondSnapshot){
+     await wait(()=>reads().slice(pauseReads).filter(r=>r.paused===true).length>=2,
+      'no second paused map snapshot from the original client');
+     assert.equal(reads().filter(r=>r.paused===true).at(-1).remaining,frozen.remaining);
+    }
+    assert.equal(playerWrites().length,geoAnswers,'paused phone must not write a map answer');
+    assert.equal(await screen.locator('.geo-projector').count(),1);
+    const resumeReads=reads().length;
+    await pauseButton.click();
+    await wait(async()=>control('resume')===1&&(await pauseButton.getAttribute('aria-pressed'))==='false'&&
+     reads().slice(resumeReads).some(r=>r.paused===false),'host resume did not reach the original phone');
+    const resumed=reads().slice(resumeReads).find(r=>r.paused===false);
+    assert.equal(resumed.geoIndex,0);
+    if(repeatedGeo){
+     assert.equal(frozen.geoContext?.card,cardPosition);
+     assert.deepEqual(resumed.geoContext,frozen.geoContext,'pausing the second visit must not change its phase fence');
+    }
+    assert.deepEqual(await observe(firstMode,0,0),first);
+   };
+   if(!repeatedGeo){
+    await restored(firstMode,0,0,first);
+    await pauseVisit(true);
+   }else if(visitNo>0){
+    await pauseVisit(false);
+    // Replay the first run's exact receipt while the second run is live.
+    // These are direct test-controller RPCs, not extra application traffic.
+    const initial=reads().find(r=>r.needsInit&&r.geoContext?.card===cardPosition);
+    assert.ok(initial,'second visit did not expose a distinct initial phase tag');
+    const beforeReplay=initial.geoContext;
+    await replay(previousDelivery);
+    await stale(previousDelivery);
+    await restored(firstMode,0,0,first);
+    const after=reads().findLast(r=>r.geoContext?.card===cardPosition&&r.geoIndex===0&&!r.needsInit);
+    assert.ok(after,'no current phase fence after replay and reload');
+    assert.deepEqual(after.geoContext,beforeReplay,'old request or reload changed the current phase fence');
+    assert.equal(playerWrites().length,geoAnswers,'old request or reload changed the current run');
+   }
+   let preAnswer;
+   for(const [index,mode] of modes.entries()){
+    const ordinal=geoAnswers+index;
+    assert.equal(playerWrites().length,ordinal);
+    const before=await observe(mode,index);
+    await publicScreen(roundTitle);
+    if(mixedGeo&&index===1&&(!repeatedGeo||visitNo>0))await restored(mode,index,10,before);
+    console.log(repeatedGeo?'QWIZ_TEST_GEO_ANSWER '+visitNo+' '+index:
+     mixedGeo?'QWIZ_TEST_GEO_ANSWER '+index:'QWIZ_TEST_GEO_ANSWER');
+    const line=await lines.next();
+    assert.equal(line.done,false);
+    const key=JSON.parse(line.value);
+    const {answer}=mixedGeo?key:{answer:key};
+    if(mixedGeo)assert.equal(key.mode,mode);
+    if(repeatedGeo){
+     assert.ok(fixture.regions.includes(key.region));
+     assert.ok(!issuedRegions.has(key.region),'the second visit reused an already issued region despite available unseen ones');
+     issuedRegions.add(key.region);
+     if(mode==='locate')assert.equal(answer,key.region);
+    }
+    assert.equal(typeof answer,'string');
+    preAnswer=seen.length;
+    await submitGeoQuestion(panel,mode,answer,()=>playerWrites().length,ordinal);
+    await wait(()=>playerWrites().length===ordinal+1,'geo answer did not reach Rust: '+mode);
+    const write=playerWrites().at(-1);
+    assert.equal(write.status,200,'geo answer status: '+mode);
+    assert.equal(write.fenced,true);
+    assert.equal(write.award,10,'correct geo answer points: '+mode);
+    assert.equal(write.geoIndex,index+1);
+    assert.equal(write.privateKeyExposed,false);
+    if(repeatedGeo){
+     assert.equal(write.geoContext?.room,fixture.room);
+     assert.equal(write.geoContext?.card,cardPosition,'write must use current visit fence');
+     assert.equal(write.geoContext?.index,index);
+     if(seconds!==undefined)assert.equal(write.questionSeconds,seconds,'geo visit must use its own editor timing');
+     if(index===0){
+      assert.ok(!visitGenerations.has(write.geoContext.generation));
+      visitGenerations.add(write.geoContext.generation);
+     }else assert.equal(write.geoContext.generation,playerWrites().at(-2).geoContext.generation);
+    }
+    if(index+1<total)await panel.locator(mode==='locate'?'.geo-confirm-result.is-correct':'.geo-option-correct')
+     .first().waitFor({state:'visible',timeout:4000});
+   }
+   geoAnswers+=total;
+   previousDelivery=mapDelivery;
+   await visible(screen,'.projection-round-results');
+   await wait(()=>seen.slice(preAnswer).some(x=>x.role==='host'&&x.activity==='round_stats'),
+    'host did not observe the map results');
+   if(repeatedGeo){
+    await panel.waitFor({state:'detached',timeout:6000});
+    await wait(()=>seen.slice(preAnswer).some(x=>x.role==='projector'&&x.activity==='round_stats'&&x.roundCard===cardPosition&&
+     x.roundMode==='russia_map'&&x.roundScore===total*10&&x.teamScore===expectedTeamAtStart+total*10),
+    'projector did not see fresh aggregate results of the current map visit');
+   }
+   assert.match(await screen.locator('.projection-round-results').innerText(),/Личные результаты смотрите в игре на своём устройстве/);
+   const playerResults=seen.length;
+   if(!repeatedGeo||visitNo===visits.length-1){
+    await phone.reload({waitUntil:'domcontentloaded'});
+    await wait(()=>seen.slice(playerResults).some(x=>x.role==='player'&&x.activity==='round_stats'),
+     'phone did not return to map results after its accepted answer');
+    assert.equal(seen.slice(playerResults).filter(x=>geoPlayer.has(x.method)).length,0,'settled phone must not retry a map answer');
+   }
+   const init=seen.slice(visitStart).filter(x=>x.method==='qwiz_geo_play'&&x.role==='player'&&x.args.p_answer===null);
+   assert.equal(init.length,1,'fresh player map is initialized once per visit');
+   assert.ok(reads().some(r=>r.needsInit&&seen.indexOf(r)>=visitStart&&seen.indexOf(r)<seen.indexOf(init[0])));
+   if(repeatedGeo)assert.equal(init[0].geoContext?.card,cardPosition);
+   // Do not skip round results. Existing room deadline reads must take all
+   // three pages back to the next ordinary question without an extra command.
+   await phase(host,'countdown');
+   assert.equal(control('next'),beforeAuto);
+   await submitOrdinary(visitNo+1);
   }
   channel.close();
-  await visible(screen,'.projection-round-results');
-  await wait(()=>seen.slice(preAnswer).some(x=>x.role==='host'&&x.activity==='round_stats'),
-   'host did not observe the map results');
-  assert.match(await screen.locator('.projection-round-results').innerText(),/Личные результаты смотрите в игре на своём устройстве/);
-  const playerResults=seen.length;
-  await phone.reload({waitUntil:'domcontentloaded'});
-  await wait(()=>seen.slice(playerResults).some(x=>x.role==='player'&&x.activity==='round_stats'),
-   'phone did not return to map results after its accepted answer');
-  const actual=plays().filter(x=>x.args.p_answer!==null);
-  const init=plays().filter(x=>x.args.p_answer===null);
-  assert.equal(actual.length,modes.length);
+  assert.equal(playerWrites().length,geoAnswers);
   assert.ok(reads().every(r=>!r.privateKeyExposed));
   assert.ok(plays().every(x=>x.status===200&&x.fenced));
-  assert.equal(init.length,1,'fresh player map is initialized once');
-  if(init.length)assert.ok(reads().some(r=>r.needsInit&&seen.indexOf(r)<seen.indexOf(init[0])));
   assert.ok(!seen.some(x=>x.role==='projector'&&x.method.startsWith('qwiz_geo_')));
   assert.ok(!seen.some(x=>x.leakedGeo),'projector received private geography data in the room snapshot');
   assert.equal(seen.filter(x=>x.method==='org_next_join').length,1,'reload must not rejoin the player');
-  assert.equal(seen.slice(playerResults).filter(x=>geoPlayer.has(x.method)).length,0,'settled phone must not retry a map answer');
-  // Do not skip round results. Existing room deadline reads must take all
-  // three pages back to the next ordinary question without an extra command.
-  await phase(host,'countdown');
-  assert.equal(control('next'),beforeAuto);
-  await submit('Pick an option again',0,2);
   await next('intermission');
   await visible(screen,'.projection-round-results');
   await next('finished');
   await visible(screen,'.projection-finale');
-  assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),String(20+10*modes.length));
-  assert.deepEqual(submissions().map(x=>x.args.p_payload.expected_question_index),[0,1]);
-  assert.equal(new Set(submissions().map(x=>x.args.p_payload.expected_question_generation)).size,2);
-  // Simulate duplicate transport delivery after the room has *finished*.
-  // Bypass the browser fixture proxy: it must still see only one player click.
-  assert.ok(mapDelivery);
-  const retry=await fetch(new URL(mapDelivery.path,upstream),{method:'POST',headers:mapDelivery.headers,
-   body:mapDelivery.body,redirect:'error',signal:AbortSignal.timeout(8000)});
-  assert.equal(retry.status,200);
-  assert.equal(retry.headers.get('x-qwiz-replayed'),'true');
-  assert.deepEqual(await retry.json(),mapDelivery.result);
+  const finalScore=10*(ordinaryQuestions.length+geoAnswers);
+  assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),String(finalScore));
+  assert.deepEqual(submissions().map(x=>x.args.p_payload.expected_question_index),ordinaryQuestions.map((_,i)=>i));
+  assert.equal(new Set(submissions().map(x=>x.args.p_payload.expected_question_generation)).size,ordinaryQuestions.length);
+  await replay(mapDelivery);
   mapDelivery=null;
   assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>
    Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);
-  console.log((mixedGeo?'PUBLIC_ANSWER_BROWSER_MIXED_GEOGRAPHY':'PUBLIC_ANSWER_BROWSER_FULL_MAP')+' modes='+modes.join(',')+' role_pages=3 saved_options_on_reload=1 paused_and_resumed=1 frozen_timer=1 actual_map_posts='+modes.length+' server_replay=1 projector_map_rpc=0 geo_points='+10*modes.length+' final_score='+(20+10*modes.length));
+  if(repeatedGeo){
+   assert.equal(visitGenerations.size,visits.length);
+   assert.equal(issuedRegions.size,geoAnswers);
+   console.log('PUBLIC_ANSWER_BROWSER_REPEAT_GEOGRAPHY visits='+visits.length+' role_pages=3 ordinary='+ordinaryQuestions.length+
+    ' unique_regions='+issuedRegions.size+' visited_pause=1 individual_run_recovered=1 active_old_replay=1 old_fresh_id_stale=1 actual_map_posts='+geoAnswers+
+    ' projector_map_rpc=0 geo_points='+10*geoAnswers+' final_score='+finalScore);
+  }else{
+   console.log((mixedGeo?'PUBLIC_ANSWER_BROWSER_MIXED_GEOGRAPHY':'PUBLIC_ANSWER_BROWSER_FULL_MAP')+' modes='+geoModes.join(',')+
+    ' role_pages=3 saved_options_on_reload=1 paused_and_resumed=1 frozen_timer=1 actual_map_posts='+geoAnswers+
+    ' server_replay=1 projector_map_rpc=0 geo_points='+10*geoAnswers+' final_score='+finalScore);
+  }
  }else if(fixture.mixed){
   const next=async expected=>{
    const prior=control('next');
