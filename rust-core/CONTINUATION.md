@@ -1,3 +1,9 @@
+# Public-schema checkpoint: prepared sequence card
+
+Resumed beb26c2883044ef08ca76428b5e8dc0e9692d565, all jobs green in 50407337914. Ordinary sequence reuses order validation, grading and reveal while retaining its authored kind and the original player controls. It does not activate the Secret Code mini-game. Require PUBLIC_ANSWER_BROWSER_SEQUENCE and 13-round full-page acceptance at exact head. Continue with remaining ordinary formats after verification. No application assets or production routing changed.
+
+---
+
 # Public-schema checkpoint: prepared puzzle card
 
 Resumed cc78ada02daeb6e90d805ec7b8f64ab22f27cd25, all jobs green in 50397456403. Prepared puzzle reuses the established text grader and redaction rules. HTTP validation and the original browser input are exercised in the same suite as earlier formats. No application assets or production routing changed.

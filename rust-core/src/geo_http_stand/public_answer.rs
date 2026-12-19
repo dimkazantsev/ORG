@@ -121,7 +121,7 @@ fn numeric_value(value:&Value)->Option<std::borrow::Cow<'_,str>> {
 }
 fn supported_question(q:&Value)->bool {
     let kind=q["kind"].as_str().unwrap_or("");
-    if !matches!(kind,"text"|"date"|"riddle"|"puzzle"|"number"|"estimate"|"order"|"match"|"poll") {return choice_indices(q).is_some();}
+    if !matches!(kind,"text"|"date"|"riddle"|"puzzle"|"number"|"estimate"|"order"|"sequence"|"match"|"poll") {return choice_indices(q).is_some();}
     if ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()) {
         return false;
     }
@@ -137,7 +137,7 @@ fn supported_question(q:&Value)->bool {
         return !left.is_empty() && !choices.is_empty() && left.len()==matches.len() &&
             left.iter().chain(choices).chain(matches).all(valid);
     }
-    if kind=="order" {
+    if matches!(kind,"order"|"sequence") {
         let (Some(options),Some(order))=(q["options"].as_array(),solution["order"].as_array()) else{return false;};
         let valid=|v:&Value|v.as_str().is_some_and(|s|!s.trim().is_empty());
         return !options.is_empty() && options.len()==order.len() &&
@@ -262,7 +262,7 @@ impl PublicAnswer {
                     label.push_str(b.as_str().ok_or(Error::Unsupported)?);
                 }
                 json!({"indices":[],"text":label,"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
-            }else if source["kind"]=="order" {
+            }else if matches!(source["kind"].as_str(),Some("order"|"sequence")) {
                 let order=source["solution"]["order"].as_array().ok_or(Error::Unsupported)?;
                 let label=order.iter().map(Value::as_str).collect::<Option<Vec<_>>>()
                     .ok_or(Error::Unsupported)?.join(" → ");
