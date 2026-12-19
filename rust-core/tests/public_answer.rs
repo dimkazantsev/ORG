@@ -830,7 +830,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         c["session_id"]=json!(sid);
         c["sub"]=json!(user);
         // The multi-round browser fixture uses these three fresh synthetic identities.
-        if (25..=27).contains(&n) {c["exp"]=json!(now()+270);}
+        if (25..=27).contains(&n) {c["exp"]=json!(now()+300);}
         (sid,sign(k,&c,"stand-1"))
     };
     let (_,teacher)=token(db,1,host);
@@ -1750,6 +1750,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let room_order=n.1["room_id"].as_str().unwrap();
         let code_order=json!({"p_code":n.1["code"]});
         let join_order=json!({"p_code":n.1["code"],"p_name":"Ordering participant"});
+        if marker=="FLAG_ASSEMBLY" {
+            assert_eq!(http_post(address,Some(&linked),join,&join_order).0,200);
+        }
         for token in [&stranger,&other]{
             assert_eq!(http_post(address,Some(token),join,&join_order).0,200);
         }
@@ -1770,6 +1773,12 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
             assert!(audience["question"].get("solution").is_none());
             assert!(audience["answer"].is_null());
         }
+        let verdict="qwiz_my_question_result";
+        let result_request=json!({"p_room":room_order,"p_index":0});
+        if marker=="FLAG_ASSEMBLY" {
+            assert_eq!(http_post(address,None,verdict,&result_request).0,401);
+            assert_eq!(http_post(address,Some(&stranger),verdict,&result_request).0,409);
+        }
         let gen_o=player_o["question_generation"].as_str().unwrap();
         let invalid=fenced(json!({"items":&expected[..2]}),gen_o);
         assert_eq!(http_rpc(address,Some(&stranger),room_order,&invalid).0,400);
@@ -1777,6 +1786,19 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let correct=fenced(json!({"items":expected}),gen_o);
         assert_eq!(http_rpc(address,Some(&stranger),room_order,&reversed).0,200);
         assert_eq!(http_rpc(address,Some(&other),room_order,&correct).0,200);
+        if marker=="FLAG_ASSEMBLY" {
+            assert_eq!(control_order("reveal")["phase"],"result");
+            assert_eq!(http_post(address,Some(&stranger),verdict,&result_request),
+                (200,json!({"answered":true,"correct":false})));
+            assert_eq!(http_post(address,Some(&other),verdict,&result_request),
+                (200,json!({"answered":true,"correct":true})));
+            assert_eq!(http_post(address,Some(&linked),verdict,&result_request),
+                (200,json!({"answered":false,"correct":false})));
+            assert_eq!(http_post(address,Some(&builder_token),verdict,&result_request).0,403);
+            assert_eq!(http_post(address,Some(&player),verdict,&result_request).0,403);
+            assert_eq!(http_post(address,Some(&other),verdict,&json!({"p_room":room_order,"p_index":1})).0,400);
+            println!("PUBLIC_ANSWER_HTTP_FLAG_ASSEMBLY_VERDICT own_only=1 early_denied=1 correct=1 incorrect=1 unanswered=1");
+        }
         let reveal_o=http_post(address,None,screen,&code_order).1;
         assert_eq!(reveal_o["phase"],"result");
         assert_eq!(reveal_o["answer"]["text"],expected.join(" → "));
@@ -2897,7 +2919,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         flag_history_browser["round_index"]=json!(29);
         let mut flag_multi_browser=flag_multi_card.clone();
         flag_multi_browser["round_index"]=json!(30);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser,flag_browser,picker_browser,similar_browser,colors_browser,symbol_browser,crop_browser,pixel_browser,flag_error_browser,flag_geo_browser,flag_history_browser,flag_multi_browser]);
+        let mut assembly_browser=assembly_card.clone();
+        assembly_browser["round_index"]=json!(31);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser,flag_browser,picker_browser,similar_browser,colors_browser,symbol_browser,crop_browser,pixel_browser,flag_error_browser,flag_geo_browser,flag_history_browser,flag_multi_browser,assembly_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2928,6 +2952,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":28,"settings":{},"title":"Flag by outline"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":29,"settings":{},"title":"Flag history"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":30,"settings":{},"title":"Several correct flags"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":31,"settings":{},"title":"Flag assembly"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2958,8 +2983,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],31);
-        assert_eq!(full_state["score"],300);
+        assert_eq!(full_state["raw_receipts"],32);
+        assert_eq!(full_state["score"],310);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared flag assembly and personal verdict
+
+Resumed 0a0430963c548992ba83b3971723defa4410b870 after the green backend gate. The disposable Rust listener now serves the existing personal-result RPC with the original two booleans. One scoped prepared database call validates room membership, session, phase and index and reads only the caller's result. The public projector stays separate. The original drag/drop and OK button need no request before confirmation, submit once, and use the existing result read after reveal. No production frontend, routing, or database changed.
+
+Require PUBLIC_ANSWER_HTTP_FLAG_ASSEMBLY_VERDICT, PUBLIC_ANSWER_BROWSER_FLAG_ASSEMBLY, 32-round full-page acceptance and retained load/replay on exact head. Next verify one complete prepared transition from an ordinary round into the existing captain Memory duel and back to the next ordinary question through the integrated listener and unchanged role screens; do not redo the native board or settlement. This is separate from flag assembly.
+
+---
+
 # Public-schema checkpoint: prepared flag assembly backend
 
 Resumed 0ec38ab87710f8fcc4ad87579511ca64b6e29e75. Prepared flag assembly reuses the established palette validator and ordered color grader. Public views expose the palette during answering and only the authored order at reveal. The HTTP regression checks incomplete, reversed and correct orders and durable receipts.

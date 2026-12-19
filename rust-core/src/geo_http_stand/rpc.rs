@@ -29,7 +29,7 @@ struct ProjectorSettings {p_room:String,p_enabled:Option<bool>,p_volume:Option<i
 struct ProjectorMusic {p_room:String,p_enable:Option<bool>}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct VerdictRead {p_room:String,p_index:i32}
+pub(super) struct VerdictRead {pub(super) p_room:String,pub(super) p_index:i32}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StudentIdentityRequest {p_action:String,#[serde(default="empty_data")] p_data:serde_json::Value}

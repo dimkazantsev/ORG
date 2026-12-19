@@ -102,6 +102,7 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
         router=router.route("/rest/v1/rpc/qwiz_party_state_read",post(member_view))
             .route("/rest/v1/rpc/qwiz_party_projection_read",post(projector_view))
             .route("/rest/v1/rpc/qwiz_cinema_ready",post(cinema_ready))
+            .route("/rest/v1/rpc/qwiz_my_question_result",post(question_verdict))
             .route("/rest/v1/rpc/qwiz_party_control_checked",post(host_control))
             .route("/rest/v1/rpc/org_next_join",post(join_by_code))
             .route("/rest/v1/rpc/qwiz_join_team",post(join_team))
@@ -170,6 +171,22 @@ async fn submit(State(g): State<Gate>, r: Request) -> Response {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReadLane { p_code: String }
+
+async fn question_verdict(State(g):State<Gate>,r:Request)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some() {return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers){
+        Ok(who)=>who,Err(error)=>return failure(error),
+    };
+    let p:rpc::VerdictRead=match body_json(&parts.headers,body).await{
+        Ok(p)=>p,Err(error)=>return failure(error),
+    };
+    if !jwt::uuid(&p.p_room) || p.p_index<0 {return failure(Problem::Input);}
+    match enqueue_on(&g.queue,Call::OrdinaryVerdict{room:p.p_room,index:p.p_index},Some(who)).await{
+        Ok(reply)=>response(StatusCode::OK,reply.value),
+        Err(error)=>failure(error),
+    }
+}
 
 async fn member_view(State(g):State<Gate>,r:Request)->Response {
     read_view(g,r,false).await
@@ -398,6 +415,11 @@ pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Clie
     identity:Option<&jwt::Verified>,call:Call, sample:Option<&mut AnswerSample>)->Result<Reply,Problem> {
     if let Call::CinemaReady{ref code,index,ref expected,ref mode,ref key}=call {
         let value=adapter.cinema_ready(conn,code,index,expected,mode,key.as_deref(),identity).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::OrdinaryVerdict{ref room,index}=call {
+        let who=identity.ok_or(Problem::Token)?;
+        let value=adapter.question_verdict(conn,who,room,index).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});
     }
     if let Call::OrdinaryView { ref code, projector }=call {

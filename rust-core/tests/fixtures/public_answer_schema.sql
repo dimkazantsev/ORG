@@ -1352,6 +1352,36 @@ $lane$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_role_lane(text,bool,uuid,uuid,bigint) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_role_lane(text,bool,uuid,uuid,bigint) TO qwiz_fixture_answer_runtime;
 
+-- A single scoped read for the original participant result page. Unlike the
+-- public projection this can see only the caller's own answer, not its payload.
+CREATE FUNCTION public.qwiz_fixture_question_verdict(p_room uuid,p_index int,p_sub uuid,p_sid uuid,p_exp bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $verdict$
+DECLARE at timestamptz:=clock_timestamp(); ids uuid[]; result jsonb;
+BEGIN
+ IF p_exp IS NULL OR at>=to_timestamp(p_exp::double precision)
+    OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
+ THEN RETURN jsonb_build_object('status','session'); END IF;
+ SELECT array_agg(member.id) INTO ids FROM (
+   SELECT p.id FROM public.org_next_players p WHERE p.room_id=p_room AND p.user_id=p_sub
+   UNION SELECT p.id FROM public.qwiz_player_device_access d JOIN public.org_next_players p
+     ON p.id=d.player_id AND p.room_id=d.room_id WHERE d.room_id=p_room AND d.user_id=p_sub
+ ) member;
+ IF coalesce(cardinality(ids),0)<>1 THEN RETURN jsonb_build_object('status','denied'); END IF;
+ SELECT CASE
+   WHEN p_index<0 OR p_index>=jsonb_array_length(q.questions) THEN jsonb_build_object('status','invalid')
+   WHEN r.phase NOT IN ('result','finished') OR (r.phase='result' AND r.question_index<>p_index)
+     THEN jsonb_build_object('status','closed')
+   ELSE jsonb_build_object('status','open','correct',a.correct)
+ END INTO result
+ FROM public.org_next_rooms r JOIN public.org_next_quizzes q ON q.id=r.quiz_id
+ LEFT JOIN public.org_next_answers a ON a.room_id=r.id AND a.player_id=ids[1] AND a.question_index=p_index
+ WHERE r.id=p_room;
+ RETURN coalesce(result,jsonb_build_object('status','denied'));
+END
+$verdict$;
+REVOKE ALL ON FUNCTION public.qwiz_fixture_question_verdict(uuid,int,uuid,uuid,bigint) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_question_verdict(uuid,int,uuid,uuid,bigint) TO qwiz_fixture_answer_runtime;
+
 -- Prepared random room, lobby and plain-question phases only. Enrollment, selection and capacity stay under a
 -- single room lock, the actual request still uses the original org_next_join.
 -- Staged lobby fixtures; never installed on the live database.

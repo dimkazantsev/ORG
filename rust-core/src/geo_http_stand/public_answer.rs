@@ -41,6 +41,7 @@ pub struct PublicAnswer {
     context: Statement,
     persist: Statement,
     view: Statement,
+    verdict: Statement,
     cinema_ready: Statement,
     host_context: Statement,
     host_start: Statement,
@@ -357,6 +358,7 @@ impl PublicAnswer {
             context: db.prepare(CONTEXT)?,
             persist: db.prepare(PERSIST)?,
             view: db.prepare("SELECT public.qwiz_fixture_role_lane($1::text,$2::bool,$3::text::uuid,$4::text::uuid,$5::bigint)")?,
+            verdict: db.prepare("SELECT public.qwiz_fixture_question_verdict($1::text::uuid,$2::int,$3::text::uuid,$4::text::uuid,$5::bigint)")?,
             cinema_ready: db.prepare("SELECT public.qwiz_fixture_cinema_ready($1::text,$2::int,$3::text,$4::text,$5::text::uuid,$6::text::uuid,$7::text::uuid,$8::bigint)")?,
             host_context:db.prepare("SELECT public.qwiz_fixture_host_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             host_start:db.prepare("SELECT public.qwiz_fixture_host_start($1::text::uuid,$2::integer)")?,
@@ -379,6 +381,22 @@ impl PublicAnswer {
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
+    }
+
+    pub(super) fn question_verdict(&self,db:&mut Client,who:&Verified,room:&str,index:i32)->Result<Value,Error> {
+        let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
+        let row:Value=db.query_one(&self.verdict,&[&room,&index,&who.sub,&who.session_id,&expiry])?.get(0);
+        match row["status"].as_str() {
+            Some("session")=>Err(Error::Session),
+            Some("denied")=>Err(Error::Denied),
+            Some("invalid")=>Err(Error::Invalid),
+            Some("closed")=>Err(Error::Closed),
+            Some("open")=>{
+                let correct=row["correct"].as_bool();
+                Ok(json!({"answered":correct.is_some(),"correct":correct.unwrap_or(false)}))
+            }
+            _=>Err(Error::Database),
+        }
     }
 
     pub(super) fn role_view(&self, db: &mut Client, code: &str, projector: bool,
