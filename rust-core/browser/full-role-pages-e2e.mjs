@@ -11,6 +11,7 @@ import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import {geoVisualAssets,geoModeNames,questionExposesKey,observeGeoQuestion,submitGeoQuestion} from './public-geo-roles.mjs';
 import {auditSecretWire,playSecret} from './public-secret-roles.mjs';
+import {attachSyntheticMic,auditNoiseWire,noiseMethods,playNoise} from './public-noise-roles.mjs';
 const fixture=JSON.parse(process.env.QWIZ_FULL_BROWSER_FIXTURE);
 delete process.env.QWIZ_FULL_BROWSER_FIXTURE;
 const {chromium}=createRequire(import.meta.url)(process.env.QWIZ_PLAYWRIGHT_MODULE||'playwright');
@@ -20,7 +21,9 @@ const root=fileURLToPath(new URL('../../next/',import.meta.url));
 const audioFixture=await readFile(resolve(root,'assets/music-v1/m7b277975bfbbae74.mp3'));
 const imageFixture=await readFile(resolve(root,'pwa-icon.svg'));
 const secret=fixture.secretCode===true;
-const editor=secret||fixture.geography||fixture.mixed;
+const noise=fixture.noiseMode;
+if(noise)assert.ok(['hall','devices'].includes(noise)&&!secret&&!fixture.geography&&!fixture.mixed&&fixture.second_player);
+const editor=secret||noise||fixture.geography||fixture.mixed;
 if(secret)assert.ok(!fixture.geography&&!fixture.mixed);
 const captainFirst=fixture.captainFirst===true;
 const geoCaptain=fixture.geographyCaptain===true;
@@ -48,7 +51,7 @@ const geoAssets=mixedGeo?geoVisualAssets(fixture.regions,JSON.parse(await readFi
 let mapDelivery; // Held only by the loopback test driver, never by any role page.
 const geoPlayer=new Set(['qwiz_geo_read','qwiz_geo_play']);
 const game=new Set(['qwiz_geo_read','qwiz_geo_play','qwiz_geo_projection','org_next_join','qwiz_lobby_action','qwiz_party_state_read','qwiz_party_projection_read',
- 'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready','qwiz_my_question_result','qwiz_party_arcade_read','qwiz_arcade_play','qwiz_vote_boost','qwiz_prepare_room',...(secret?['qwiz_secret_code_state','qwiz_secret_code_submit']:[])]);
+ 'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready','qwiz_my_question_result','qwiz_party_arcade_read','qwiz_arcade_play','qwiz_vote_boost','qwiz_prepare_room',...(secret?['qwiz_secret_code_state','qwiz_secret_code_submit']:[]),...(noise?noiseMethods:[])]);
 const seen=[],bad=[],errors=[],external=[],stubs=[],unexpected=[],subscriptions=[],frames=[];
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
  '.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json',
@@ -69,10 +72,11 @@ const server=createServer(async(req,res)=>{
    const bytes=Buffer.from(await reply.arrayBuffer());
    const data=JSON.parse(bytes.toString('utf8'))??{};
    // Capture metadata, never decks or private answers, for role and budget assertions.
-   const role=!headers.authorization?'projector':headers.authorization==='Bearer '+fixture.host?'host':'player';
+   const role=!headers.authorization?'projector':headers.authorization==='Bearer '+fixture.host?'host':noise&&headers.authorization==='Bearer '+fixture.second_player?'player2':'player';
    seen.push({method,status:reply.status,phase:data.phase,accepted:data===true,args:JSON.parse(body),authorized:!!headers.authorization,
     role,activity:data.activity?.type,revision:data.control_revision,tiles:data.extra?.tiles?.length,vote:data.vote?.stage,matched:data.match});
    if(secret)Object.assign(seen.at(-1),auditSecretWire(method,data,role));
+   if(noise)Object.assign(seen.at(-1),auditNoiseWire(method,data));
    if((repeatedGeo||captainFirst)&&(method==='qwiz_party_state_read'||method==='qwiz_party_projection_read')){
     const row=seen.at(-1);
     row.activityTitle=data.activity?.title;
@@ -138,7 +142,7 @@ const sdk=String.raw`
  }));
  let geoClient;
  const game=new Set(["qwiz_geo_projection","org_next_join","qwiz_lobby_action","qwiz_party_state_read","qwiz_party_projection_read",
-   "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready","qwiz_my_question_result","qwiz_party_arcade_read","qwiz_arcade_play","qwiz_vote_boost","qwiz_prepare_room",...(window.__rustFixture.secret?["qwiz_secret_code_state","qwiz_secret_code_submit"]:[])]);
+   "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready","qwiz_my_question_result","qwiz_party_arcade_read","qwiz_arcade_play","qwiz_vote_boost","qwiz_prepare_room",...(window.__rustFixture.secret?["qwiz_secret_code_state","qwiz_secret_code_submit"]:[]),...(window.__rustFixture.noise?["qwiz_noise_snapshot","qwiz_noise_claim","qwiz_noise_submit"]:[])]);
  const channels=new Set();
  window.supabase={createClient:()=>({
   auth:{getSession:async()=>({data:{session},error:null})},
@@ -190,8 +194,9 @@ let browser,rolePages;
 try{
  browser=await chromium.launch({headless:true,timeout:15000});
  const href={player:'index.html',host:'workspace.html',projector:'presenter.html'};
- async function open(role,token,user,viewport){
+ async function open(role,token,user,viewport,roleLabel=role){
   const c=await browser.newContext({viewport,hasTouch:role==='player'&&mixedGeo,serviceWorkers:'block',reducedMotion:'reduce'});
+  if(noise)await c.addInitScript(attachSyntheticMic);
   await c.addInitScript(value=>{
    window.__rustFixture=value;
    window.QwizRustRealtime={enabled:true,nativeRpc:true,endpoint:value.endpoint,projectorCredential:async()=>value.projector};
@@ -201,7 +206,7 @@ try{
    };
    window.__rustDropSocket=()=>{for(const ws of sockets)ws.close();};
    if(value.role==='host')window.open=url=>{window.__rustProjectedUrl=url;return null;};
-  },{role,token,user,room:fixture.room,code:fixture.code,geography:!!fixture.geography,secret,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
+  },{role,token,user,room:fixture.room,code:fixture.code,geography:!!fixture.geography,secret,noise,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
     projector:role==='projector'?fixture.projector:null,catalog:role==='host'&&editor?{build:fixture.build,timeline:fixture.timeline,topics:fixture.topics}:null});
   await c.exposeBinding('__rustStub',(_src,method)=>stubs.push({role,method}));
   await c.exposeBinding('__rustUnexpected',(_src,method)=>unexpected.push({role,method}));
@@ -230,10 +235,10 @@ try{
   page.on('websocket',socket=>{
    if(socket.url()!=='ws://'+upstream.host+'/stand/room-events/ws'){external.push('unexpected socket '+new URL(socket.url()).origin);return;}
    socket.on('framesent',({payload})=>{
-    try{const p=JSON.parse(payload.toString());subscriptions.push({role,after:p.after,kind:p.auth?.kind});}catch{}
+    try{const p=JSON.parse(payload.toString());subscriptions.push({role:roleLabel,after:p.after,kind:p.auth?.kind});}catch{}
    });
    socket.on('framereceived',({payload})=>{
-    try{const p=JSON.parse(payload.toString());frames.push({role,next:p.next,events:p.events,reset:p.reset});}catch{}
+    try{const p=JSON.parse(payload.toString());frames.push({role:roleLabel,next:p.next,events:p.events,reset:p.reset});}catch{}
    });
   });
   const url=origin+'/next/'+href[role]+(role==='host'&&editor?'#rooms':'?room='+fixture.code+(role==='projector'&&fixture.cinema_key?'#cinema='+fixture.cinema_key:''));
@@ -246,6 +251,7 @@ try{
   open('player',fixture.player,fixture.player_user,{width:390,height:844}),
   open('projector',null,null,{width:1440,height:900})
  ]);
+ const other=noise?await open('player',fixture.second_player,fixture.second_user,{width:392,height:850},'player2'):null;
  rolePages={host,phone,screen};
  const visible=(page,selector)=>page.locator(selector).first().waitFor({state:'visible',timeout:12000});
  const wait=async (check,message)=>{
@@ -257,8 +263,8 @@ try{
  const phase=(page,expected)=>page.locator('#liveConsole[data-host-phase="'+expected+'"]').waitFor({state:'visible',timeout:12000});
  if(editor){
   await host.locator('#launchBuild').selectOption(fixture.build);
-  await host.locator('#launchPlanCards').getByText(fixture.geography?(mixedGeo?geoModeNames[geoModes[0]].editor:'Административный центр'):secret?'Секретный код':'Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
-  if(secret){
+  await host.locator('#launchPlanCards').getByText(fixture.geography?(mixedGeo?geoModeNames[geoModes[0]].editor:'Административный центр'):secret?'Секретный код':noise?'Шум и гам':'Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
+  if(secret||noise){
    const rows=host.locator('#launchPlanCards li');
    for(const [i,card] of fixture.timeline.entries())await rows.nth(i).getByText(card.title,{exact:false}).first().waitFor({state:'visible',timeout:8000});
   }
@@ -274,8 +280,13 @@ try{
  }
  await phone.locator('#joinName').fill('Контрольный игрок');
  await phone.locator('#joinButton').click();
- await wait(()=>seen.some(x=>x.method==='org_next_join'&&x.status===200),'join did not reach Rust');
+ if(other){
+  await other.locator('#joinName').fill('Контрольный игрок 2');
+  await other.locator('#joinButton').click();
+ }
+ await wait(()=>seen.filter(x=>x.method==='org_next_join'&&x.status===200).length===(noise?2:1),'join did not reach Rust');
  await phase(host,'lobby');
+ if(noise)await wait(()=>frames.some(x=>x.role==='player2'),'second player must open a Rust WebSocket');
  await wait(()=>frames.some(x=>x.role==='player')&&frames.some(x=>x.role==='host')&&frames.some(x=>x.role==='projector'),'all original pages must open a Rust WebSocket');
  const denied=await screen.evaluate(({room,token,endpoint})=>new Promise((resolve,reject)=>{
   const ws=new WebSocket(endpoint);
@@ -707,6 +718,11 @@ try{
   // These independent rejection probes are not UI requests and are never forwarded by the application.
   const negativeProbe=p_answer=>fetch(new URL('/rest/v1/rpc/qwiz_secret_code_submit',upstream),{method:'POST',headers:{authorization:'Bearer '+fixture.player,'content-type':'application/json'},body:JSON.stringify({p_room:fixture.room,p_answer}),redirect:'error',signal:AbortSignal.timeout(8000)});
   const marker=await playSecret({host,phone,screen,seen,control,submissions,phase,visible,wait,questions:ordinaryQuestions,subscriptions,negativeProbe});
+  assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);console.log(marker);
+ }
+ if(noise){
+  const marker=await playNoise({mode:noise,host,phone,other,screen,seen,control,submissions,phase,visible,wait,questions:ordinaryQuestions,subscriptions,frames});
   assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);console.log(marker);
  }

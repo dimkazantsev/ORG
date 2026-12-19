@@ -107,6 +107,9 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
             .route("/rest/v1/rpc/qwiz_cinema_ready",post(cinema_ready))
             .route("/rest/v1/rpc/qwiz_my_question_result",post(question_verdict))
             .route("/rest/v1/rpc/qwiz_party_arcade_read",post(captain_read))
+            .route("/rest/v1/rpc/qwiz_noise_snapshot",post(noise_snapshot))
+            .route("/rest/v1/rpc/qwiz_noise_claim",post(noise_claim))
+            .route("/rest/v1/rpc/qwiz_noise_submit",post(noise_submit))
             .route("/rest/v1/rpc/qwiz_secret_code_state",post(secret_read))
             .route("/rest/v1/rpc/qwiz_secret_code_submit",post(secret_submit))
             .route("/rest/v1/rpc/qwiz_arcade_play",post(captain_flip))
@@ -222,6 +225,60 @@ struct ReadLane { p_code: String }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CaptainFlip {p_room:String,p_action:String,p_tile:Option<u8>}
+
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoiseSnapshot {p_code:Option<String>}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoiseClaim {p_attempt:Option<String>,p_instance:Option<String>}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoiseSubmit {p_attempt:Option<String>,p_slot:Option<i32>,p_quiet:Option<i32>,p_observed:Option<i32>,p_instance:Option<String>}
+
+async fn noise_snapshot(State(g):State<Gate>,r:Request)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=if parts.headers.contains_key(axum::http::header::AUTHORIZATION) {
+        match authenticate_with(&g.verifier,&parts.headers){Ok(who)=>Some(who),Err(e)=>return failure(e)}
+    }else{None};
+    let p:NoiseSnapshot=match body_json(&parts.headers,body).await{Ok(p)=>p,Err(e)=>return failure(e)};
+    let Some(code)=p.p_code.filter(|code|code.len()==8&&code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F'))) else {
+        return response(StatusCode::OK,serde_json::Value::Null);
+    };
+    noise_reply(&g,Call::NoiseRead{code},who).await
+}
+
+async fn noise_claim(State(g):State<Gate>,r:Request)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+    let p:NoiseClaim=match body_json(&parts.headers,body).await{Ok(p)=>p,Err(e)=>return failure(e)};
+    if p.p_attempt.as_deref().is_some_and(|x|!jwt::uuid(x))||p.p_instance.as_deref().is_some_and(|x|!jwt::uuid(x)){return failure(Problem::Input);}
+    let (Some(attempt),Some(instance))=(p.p_attempt,p.p_instance) else {
+        return response(StatusCode::OK,serde_json::Value::Bool(false));
+    };
+    noise_reply(&g,Call::NoiseClaim{attempt,instance},Some(who)).await
+}
+
+async fn noise_submit(State(g):State<Gate>,r:Request)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+    let p:NoiseSubmit=match body_json(&parts.headers,body).await{Ok(p)=>p,Err(e)=>return failure(e)};
+    if p.p_attempt.as_deref().is_some_and(|x|!jwt::uuid(x))||p.p_instance.as_deref().is_some_and(|x|!jwt::uuid(x)){return failure(Problem::Input);}
+    let (Some(attempt),Some(slot),Some(quiet),Some(observed))=(p.p_attempt,p.p_slot,p.p_quiet,p.p_observed) else {
+        return response(StatusCode::OK,serde_json::Value::Bool(false));
+    };
+    noise_reply(&g,Call::NoiseSubmit{attempt,slot,quiet,observed,instance:p.p_instance},Some(who)).await
+}
+
+async fn noise_reply(g:&Gate,call:Call,who:Option<jwt::Verified>)->Response {
+    match enqueue_on(&g.queue,call,who).await {
+        Ok(reply)=>response(StatusCode::OK,reply.value),Err(e)=>failure(e),
+    }
+}
 
 async fn captain_read(State(g):State<Gate>,r:Request)->Response { arcade_read(g,r,true).await }
 async fn secret_read(State(g):State<Gate>,r:Request)->Response { arcade_read(g,r,false).await }
@@ -529,6 +586,18 @@ pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Clie
     }
     if let Call::Play{ref room,context,id,ref answer}=call{
         return adapter.geo.call(conn,identity.ok_or(Problem::Token)?,room,Some((context,id,answer.as_deref()))).map_err(answer_problem);
+    }
+    if let Call::NoiseRead {ref code}=call {
+        let value=super::public_noise::read(conn,code,identity).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::NoiseClaim {ref attempt,ref instance}=call {
+        let value=super::public_noise::claim(conn,identity.ok_or(Problem::Token)?,attempt,instance).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::NoiseSubmit {ref attempt,slot,quiet,observed,ref instance}=call {
+        let value=super::public_noise::submit(conn,identity.ok_or(Problem::Token)?,attempt,slot,quiet,observed,instance.as_deref()).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
     }
     if let Call::SecretRead{ref code,arcade}=call {
         let value=adapter.captain.read(conn,code,identity,arcade).map_err(answer_problem)?;

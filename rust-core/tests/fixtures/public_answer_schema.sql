@@ -1152,7 +1152,7 @@ REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_lane_revision(public.org_next_roo
 -- The copied qwiz_cinema_entry trigger already rotates the generation on every opening.
 CREATE FUNCTION public.qwiz_fixture_host_context(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $host_context$
-DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz; prepared boolean; round_stats boolean; captain_pending boolean; captain_intro boolean:=false; next_is_captain boolean:=false; captain_settled boolean:=false; geo_intro boolean:=false; geo_active boolean:=false; next_is_geo boolean:=false; geo_pending boolean:=false;
+DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz; prepared boolean; round_stats boolean; captain_pending boolean; captain_intro boolean:=false; next_is_captain boolean:=false; captain_settled boolean:=false; geo_intro boolean:=false; geo_active boolean:=false; next_is_geo boolean:=false; geo_pending boolean:=false; noise_active bool:=false; next_is_noise bool:=false; noise_pending bool:=false;
 BEGIN
  IF NOT public.qwiz_fixture_lock_answer_room(p_room) THEN
    RETURN jsonb_build_object('error','denied');
@@ -1163,9 +1163,9 @@ BEGIN
  SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room;
  IF r.owner_id IS DISTINCT FROM p_sub OR NOT EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub)
  THEN RETURN jsonb_build_object('error','denied'); END IF;
- SELECT z.captain_config IS NOT NULL,
+ SELECT z.captain_config IS NOT NULL,z.noise_config IS NOT NULL,
      r.phase='intermission' AND EXISTS(SELECT FROM public.qwiz_fixture_geo_cards g WHERE g.room_id=r.id)
-   INTO captain_pending,geo_pending
+   INTO captain_pending,noise_pending,geo_pending
    FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
  prepared:=FOUND;
  round_stats:=prepared AND r.phase='intermission' AND EXISTS(
@@ -1188,9 +1188,14 @@ BEGIN
    LEFT JOIN public.qwiz_fixture_geo_cards next_geo ON (next_geo.room_id,next_geo.card_position)=(a.room_id,a.card_position+1)
    WHERE a.room_id=r.id;
  END IF;
- IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT round_stats AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND NOT coalesce(geo_intro,false) AND NOT coalesce(geo_active,false)) OR (r.cinema_mode IS NOT NULL AND NOT prepared)
+ IF noise_pending AND r.phase='intermission' THEN
+   SELECT coalesce(a.kind='bonus' AND a.settings->>'arcade_mode'='noise' AND (z.noise_config->>'card')::int=a.card_position,false),
+     coalesce(a.kind='round_stats' AND (z.noise_config->>'card')::int=a.card_position+1,false)
+   INTO noise_active,next_is_noise FROM public.qwiz_room_activity a JOIN public.qwiz_fixture_prepared_rooms z USING(room_id) WHERE a.room_id=r.id;
+ END IF;
+ IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT coalesce(noise_active,false) AND NOT round_stats AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND NOT coalesce(geo_intro,false) AND NOT coalesce(geo_active,false)) OR (r.cinema_mode IS NOT NULL AND NOT prepared)
    OR (NOT prepared AND EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id))
-   OR (NOT round_stats AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND NOT coalesce(geo_intro,false) AND NOT coalesce(geo_active,false) AND EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id))
+   OR (NOT round_stats AND NOT coalesce(noise_active,false) AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND NOT coalesce(geo_intro,false) AND NOT coalesce(geo_active,false) AND EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id))
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  SELECT q.questions INTO questions FROM public.org_next_quizzes q WHERE q.id=r.quiz_id;
  RETURN jsonb_build_object('phase',r.phase,'revision',public.qwiz_fixture_lane_revision(r),
@@ -1203,6 +1208,7 @@ BEGIN
    'lobby_ready',public.qwiz_fixture_lobby_ready(r.id,r.team_mode),'prepared_intro',prepared,'round_stats',round_stats,
    'geo_intro',coalesce(geo_intro,false),'geo_active',coalesce(geo_active,false),'next_is_geo',coalesce(next_is_geo,false),
    'secret_intro',coalesce(captain_intro AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id AND z.captain_config->>'mode'='sequence_memory'),false),
+   'noise_active',coalesce(noise_active,false),'next_is_noise',coalesce(next_is_noise,false),
    'captain_pending',coalesce(captain_pending,false),'captain_intro',coalesce(captain_intro,false),
    'next_is_captain',coalesce(next_is_captain,false),'captain_settled',coalesce(captain_settled,false),
    'paused',public.qwiz_party_paused(r.id));
@@ -1234,6 +1240,18 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'Unsupported fixture transition'; END IF;
  IF r.phase='intermission' AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id) THEN
    SELECT x.* INTO a FROM public.qwiz_room_activity x WHERE x.room_id=r.id;
+   IF a.kind='bonus' AND a.settings->>'arcade_mode'='noise' THEN
+     at:=clock_timestamp();deadline:=public.qwiz_fixture_noise_deadline(r.id);
+     IF deadline IS NULL THEN RAISE EXCEPTION 'Missing Noise deadline'; END IF;
+     IF p_action='pause' THEN
+       INSERT INTO public.qwiz_room_pauses(room_id,paused_at,remaining_ms) VALUES(r.id,at,
+        greatest(0,floor(extract(epoch FROM deadline-at)*1000)::bigint)) ON CONFLICT DO NOTHING;
+     ELSIF p_action='resume' THEN
+       DELETE FROM public.qwiz_room_pauses WHERE room_id=r.id RETURNING paused_at INTO stopped;
+       IF FOUND THEN UPDATE public.qwiz_room_activity SET entered_at=entered_at+(at-stopped) WHERE room_id=r.id; END IF;
+     ELSE RAISE EXCEPTION 'Unsupported Noise control'; END IF;
+     RETURN 'intermission';
+   END IF;
    SELECT z.config INTO cfg FROM public.qwiz_fixture_geo_cards z
      WHERE (z.room_id,z.card_position)=(r.id,a.card_position);
    IF cfg IS NOT NULL AND (a.kind='card_intro' AND a.settings->'queued_settings'->>'arcade_mode'='russia_map'
@@ -1300,7 +1318,7 @@ DECLARE r public.org_next_rooms%rowtype; q jsonb; candidate jsonb; me jsonb; hos
  role_name text:='projector'; teams jsonb; size int; at timestamptz:=clock_timestamp();
  frozen bigint; deck jsonb; participants bigint; stats jsonb:='[]'; intro jsonb;
  prepared boolean; rounds jsonb; activity_row public.qwiz_room_activity%rowtype; show_seconds integer; stage_deadline timestamptz;
- finale_title text;
+ finale_title text; noise_active bool:=false;
 BEGIN
  IF NOT p_projector AND (p_exp IS NULL OR at>=to_timestamp(p_exp::double precision)
     OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)) THEN
@@ -1364,6 +1382,13 @@ BEGIN
        FROM public.qwiz_fixture_geo_cards z WHERE (z.room_id,z.card_position)=(r.id,activity_row.card_position);
      IF show_seconds IS NULL THEN RETURN jsonb_build_object('error','unsupported'); END IF;
      stage_deadline:=activity_row.entered_at+make_interval(secs=>show_seconds);
+   ELSIF activity_row.kind='bonus' AND activity_row.settings->>'arcade_mode'='noise'
+       AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id
+           AND (z.noise_config->>'card')::int=activity_row.card_position) THEN
+     stage_deadline:=public.qwiz_fixture_noise_deadline(r.id);
+     IF stage_deadline IS NULL THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+     show_seconds:=ceil(extract(epoch FROM stage_deadline-activity_row.entered_at))::int;
+     noise_active:=true;
    ELSIF EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id
        AND (z.captain_config->>'card')::int=activity_row.card_position) THEN
      IF activity_row.kind='card_intro' AND activity_row.settings->'queued_settings'->>'arcade_mode' IN ('captain','sequence_memory') THEN
@@ -1387,6 +1412,7 @@ BEGIN
    'intro_due',intro IS NOT NULL AND frozen IS NULL AND stage_deadline<=at,
    'prepared_due',prepared AND (r.phase IN ('question','result') OR rounds IS NOT NULL OR activity_row.settings->>'arcade_mode'='russia_map' OR activity_row.settings->'queued_settings'->>'arcade_mode'='russia_map') AND frozen IS NULL
       AND coalesce(stage_deadline,CASE WHEN r.cinema_mode='waiting' THEN r.cinema_wait_until END)<=at,
+   'noise_due',noise_active AND frozen IS NULL AND stage_deadline<=at,
    'secret_intro',activity_row.kind='card_intro' AND activity_row.settings->'queued_settings'->>'arcade_mode'='sequence_memory',
    'captain_intro_due',activity_row.kind='card_intro' AND activity_row.settings->'queued_settings'->>'arcade_mode' IN ('captain','sequence_memory')
      AND frozen IS NULL AND stage_deadline<=at,
@@ -1815,7 +1841,8 @@ CREATE TABLE public.qwiz_fixture_compiled_builds (
 );
 CREATE TABLE public.qwiz_fixture_prepared_rooms (
  room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id),
- captain_config jsonb CHECK(captain_config IS NULL OR jsonb_typeof(captain_config)='object')
+ captain_config jsonb CHECK(captain_config IS NULL OR jsonb_typeof(captain_config)='object'),
+ noise_config jsonb CHECK(noise_config IS NULL OR jsonb_typeof(noise_config)='object')
 );
 CREATE TABLE public.qwiz_fixture_geo_cards (
  room_id uuid NOT NULL REFERENCES public.qwiz_fixture_prepared_rooms(room_id) ON DELETE CASCADE,
@@ -2076,8 +2103,10 @@ BEGIN
    SELECT r.id INTO STRICT v_room FROM public.org_next_rooms r WHERE r.code=v_code AND r.owner_id=p_sub;
    INSERT INTO public.qwiz_room_builds(room_id,build_id,timeline) VALUES(v_room,p_build,compiled.timeline);
  END IF;
- INSERT INTO public.qwiz_fixture_prepared_rooms(room_id,captain_config) VALUES(v_room,p_captain)
- ON CONFLICT(room_id) DO UPDATE SET captain_config=excluded.captain_config;
+ INSERT INTO public.qwiz_fixture_prepared_rooms(room_id,captain_config,noise_config)
+ VALUES(v_room,CASE WHEN p_captain->>'mode'='noise' THEN NULL ELSE p_captain END,
+  CASE WHEN p_captain->>'mode'='noise' THEN p_captain END)
+ ON CONFLICT(room_id) DO UPDATE SET captain_config=excluded.captain_config,noise_config=excluded.noise_config;
  -- A reused room is still empty and has never opened any card.
  DELETE FROM public.qwiz_fixture_geo_cards WHERE room_id=v_room;
  INSERT INTO public.qwiz_fixture_geo_cards(room_id,card_position,config)

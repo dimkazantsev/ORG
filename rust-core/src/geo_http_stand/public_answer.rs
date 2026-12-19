@@ -338,11 +338,12 @@ fn supported_question(q:&Value)->bool {
 // Without a duel, at most two geography visits are supported.
 fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec<Value>),Error> {
     if timeline.is_empty() || timeline.len()>60 {return Err(Error::Unsupported);}
-    let mixed=timeline.iter().any(|c|matches!(c["settings"]["arcade_mode"].as_str(),Some("captain"|"russia_map"|"sequence_memory")));
+    let mixed=timeline.iter().any(|c|matches!(c["settings"]["arcade_mode"].as_str(),Some("captain"|"russia_map"|"sequence_memory"|"noise")));
     let mut geo=Vec::with_capacity(2);
     let mut last_special_after_questions=None;
     let mut next=0;
     let mut captain:Option<Value>=None;
+    let mut noise:Option<Value>=None;
     for (index,card) in timeline.iter().enumerate() {
         let settings=card["settings"].as_object().ok_or(Error::Unsupported)?;
         if card["first_question"].as_u64()!=Some(next as u64) {return Err(Error::Unsupported);}
@@ -358,19 +359,24 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec
                 if next==start {return Err(Error::Unsupported);}
             }
             Some("round") if mode.is_some_and(|v|v=="russia_map")=>{
-                if captain.as_ref().is_some_and(|c|c["mode"]=="sequence_memory") || (captain.is_some() && !geo.is_empty()) || geo.len()>=2 || last_special_after_questions==Some(next) || next==0 || next>=deck.len(){
+                if noise.is_some() || captain.as_ref().is_some_and(|c|c["mode"]=="sequence_memory") || (captain.is_some() && !geo.is_empty()) || geo.len()>=2 || last_special_after_questions==Some(next) || next==0 || next>=deck.len(){
                     return Err(Error::Unsupported);
                 }
                 geo.push(super::public_geography::config(index,card)?);
                 last_special_after_questions=Some(next);
             }
+            Some("bonus") if mode.is_some_and(|v|v=="noise")=>{
+                if noise.is_some() || captain.is_some() || !geo.is_empty() || next==0 || next>=deck.len(){return Err(Error::Unsupported);}
+                noise=Some(super::public_noise::config(index,settings));
+                last_special_after_questions=Some(next);
+            }
             Some("bonus") if mode.is_some_and(|v|v=="sequence_memory")=>{
-                if captain.is_some() || !geo.is_empty() || next==0 || next>=deck.len(){return Err(Error::Unsupported);}
+                if noise.is_some() || captain.is_some() || !geo.is_empty() || next==0 || next>=deck.len(){return Err(Error::Unsupported);}
                 captain=Some(super::public_secret::config(index,settings)?);
                 last_special_after_questions=Some(next);
             }
             Some("duel"|"bonus") if mode.is_some_and(|v|v=="captain")=>{
-                if captain.is_some() || geo.len()>1 || last_special_after_questions==Some(next) || next==0 || next>=deck.len() {
+                if noise.is_some() || captain.is_some() || geo.len()>1 || last_special_after_questions==Some(next) || next==0 || next>=deck.len() {
                     return Err(Error::Unsupported);
                 }
                 let setting=|key,default,min,max|match settings.get(key){
@@ -389,10 +395,12 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec
             _=>return Err(Error::Unsupported),
         }
     }
-    if next!=deck.len() || (mixed && ((captain.is_none()&&geo.is_empty())||timeline.last().is_none_or(|c|c["type"]!="finale"))) {
+    if next!=deck.len() || (mixed && ((noise.is_none()&&captain.is_none()&&geo.is_empty())||timeline.last().is_none_or(|c|c["type"]!="finale"))) {
         return Err(Error::Unsupported);
     }
-    Ok((captain,geo))
+    // The existing fixture function groups single special cards in this
+    // parameter and persists Noise independently of Captain/Secret Code.
+    Ok((noise.or(captain),geo))
 }
 
 impl PublicAnswer {
@@ -496,6 +504,10 @@ impl PublicAnswer {
         } else if raw["captain_vote_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             self.captain.vote_due(db,room)?;
+            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+        } else if raw["noise_due"]==true {
+            let room=raw["room_id"].as_str().ok_or(Error::Database)?;
+            super::public_noise::next_due(db,room)?;
             raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
         } else if raw["prepared_due"]==true {
             if matches!(raw["phase"].as_str(),Some("question"|"result")) && !supported_question(&raw["raw_question"]){
@@ -772,12 +784,12 @@ impl PublicAnswer {
             return Err(Error::Unsupported);
         }
         let timeline=ctx["timeline"].as_array().ok_or(Error::Unsupported)?;
-        let (captain,geo)=prepared_timeline(deck,timeline)?;
+        let (special,geo)=prepared_timeline(deck,timeline)?;
         let geo=Value::Array(geo);
         let title=title.map(|t|t.trim_matches(' ')).filter(|t|!t.is_empty())
             .or_else(||ctx["title"].as_str()).ok_or(Error::Unsupported)?;
         let title:String=title.chars().take(140).collect();
-        let reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new,&captain,&geo])?.get(0);
+        let reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new,&special,&geo])?.get(0);
         tx.commit()?;
         Ok(reply)
     }
@@ -818,12 +830,13 @@ impl PublicAnswer {
             ("result","next",false) if supported_question(&ctx["successor"])=>("next","question"),
             ("result","next",false) if prepared && ctx["successor"].is_null()=>("next","intermission"),
             ("result","next",false) if !prepared && ctx["successor"].is_null()=>("next","finished"),
+            ("intermission","next",false) if ctx["noise_active"]==true=>("noise_next","countdown"),
             ("intermission","next",false) if ctx["captain_settled"]==true=>("captain_next","countdown"),
             ("intermission","next",false) if ctx["captain_intro"]==true=>("captain_open","intermission"),
-            ("intermission","next",false) if ctx["geo_active"]==true || ctx["geo_intro"]==true || (ctx["round_stats"]==true && (ctx["next_is_geo"]==true || ctx["next_is_captain"]==true))=>("next","intermission"),
+            ("intermission","next",false) if ctx["geo_active"]==true || ctx["geo_intro"]==true || (ctx["round_stats"]==true && (ctx["next_is_geo"]==true || ctx["next_is_captain"]==true || ctx["next_is_noise"]==true))=>("next","intermission"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true && ctx["successor"].is_object()=>("next","countdown"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true=>("next","finished"),
-            ("intermission","pause"|"resume",_) if prepared && (ctx["round_stats"]==true || ctx["geo_active"]==true || ctx["geo_intro"]==true)=>(requested,current),
+            ("intermission","pause"|"resume",_) if prepared && (ctx["round_stats"]==true || ctx["geo_active"]==true || ctx["geo_intro"]==true || ctx["noise_active"]==true)=>(requested,current),
             ("question"|"result","finish",false) if !prepared=>("finish","finished"),
             ("question"|"result","pause"|"resume",_)=>(requested,current),
             _=>return Err(Error::Unsupported),
@@ -833,6 +846,9 @@ impl PublicAnswer {
             tx.query_one(&self.host_start,&[&room,&seconds])?.get(0)
         } else if action=="intro_start" {
             tx.query_one(&self.intro_start,&[&room])?.get(0)
+        } else if action=="noise_next"{
+            if !super::public_noise::next(&mut tx,room,true)? {return Err(Error::StaleControl);}
+            "countdown".to_owned()
         } else if action=="captain_next"{
             if !self.captain.next(&mut tx,room)? {return Err(Error::Closed);}
             "countdown".to_owned()
@@ -942,5 +958,36 @@ impl LegacyOracle {
                 Err(Error::Database)
             }
         }
+    }
+}
+
+
+#[cfg(test)]
+mod editor_noise_timeline_tests {
+    use super::*;
+
+    #[test]
+    fn one_original_noise_bonus_between_ordinary_rounds_only() {
+        let q = json!([{"round_index":0},{"round_index":2}]);
+        let mut cards = json!([
+            {"type":"round","first_question":0,"settings":{"lead_seconds":5}},
+            {"type":"bonus","first_question":1,"settings":{"arcade_mode":"noise","noise_mode":"devices","arcade_seconds":7}},
+            {"type":"round","first_question":1,"settings":{}},
+            {"type":"finale","first_question":2,"settings":{}}
+        ]).as_array().unwrap().clone();
+        let questions = q.as_array().unwrap();
+        let (special, geo) = prepared_timeline(questions,&cards).unwrap();
+        assert_eq!(special,Some(json!({"mode":"noise","card":1,"noise_mode":"devices","duration_seconds":7})));
+        assert!(geo.is_empty());
+        assert!(matches!(prepared_timeline(questions,&cards[..3]),Err(Error::Unsupported)));
+        cards[1]["type"]=json!("round");
+        assert!(matches!(prepared_timeline(questions,&cards),Err(Error::Unsupported)));
+        cards[1]["type"]=json!("bonus");
+        let later_question=json!([{"round_index":0},{"round_index":3}]);
+        let extra=cards[1].clone();
+        cards.insert(2,extra);
+        assert!(matches!(prepared_timeline(later_question.as_array().unwrap(),&cards),Err(Error::Unsupported)));
+        cards[2]["settings"]["arcade_mode"]=json!("sequence_memory");
+        assert!(matches!(prepared_timeline(later_question.as_array().unwrap(),&cards),Err(Error::Unsupported)));
     }
 }

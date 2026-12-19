@@ -1,3 +1,38 @@
+# Editor Noise checkpoint: two modes, one prepared bonus
+
+Base: e2ed177aecee0912dde526e5cfebb75fcf4cab00 (draft PR #276). The
+public-schema Rust role harness admits the existing editor timeline ordinary
+round -> one Noise bonus -> ordinary round -> finale, in hall or devices mode.
+It uses the original three Noise RPCs, the frozen team roster, Rust timing
+and rating, idempotent PostgreSQL receipts and the existing room transition.
+A Noise rating never changes ordinary team scores. No production schema,
+route, original next/ client, timer or polling change. Unsupported repetitions
+and combinations with other special cards remain rejected at prepare time.
+
+On the disposable PostgreSQL stand the actual Rust HTTP contract passed for
+both modes, including early/late input, replay without a duplicate receipt,
+exclusion of late joiners, and automatic continuation. Pause/resume retained
+the same attempt and cancelled its readings; moderator override returned to
+the ordinary round. The complete local Chromium run passed both modes on the
+original moderator, participant and projector pages (two participants). Each
+room finished with four ordinary answers and 40 team points. Devices submitted
+two aggregate receipts; hall submitted one from the moderator. Participants
+reconnected and advanced automatically. The microphone was synthetic; no
+claim about physical devices. Network observations are not a SQL parity
+benchmark.
+The local invitation-only pilot still admits its separate, two-question
+ordinary scenario: Noise storage, its role-specific ingress and a full media
+run have not been accepted on the protected container or a public host.
+
+Resume: use the existing editor **Blitz Consensus** bonus (arcade_mode=blitz,
+not the similarly named ordinary question), the existing Rust/PG implementation
+and the original three role pages. Keep the actual release gates: protected
+pilot with a separate database, real devices, representative mixed sessions,
+load/performance parity, rollback rehearsal and no live rooms at cutover.
+No production deployment or switch.
+
+---
+
 # Closed container pilot checkpoint
 
 Base 8f1f4f07320a70291e5204315de4a5da9e941987: accepted local pilot in draft PR #276.
