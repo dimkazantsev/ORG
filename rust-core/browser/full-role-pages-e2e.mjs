@@ -575,9 +575,11 @@ try{
   assert.equal(await screen.locator('[data-arcade-tile]').count(),0);
   assert.equal(await host.locator('[data-arcade-tile]').count(),0);
   assert.ok(seen.filter(x=>x.method==='qwiz_party_arcade_read'&&x.role!=='player'&&x.status===200).every(x=>x.tiles===0));
-  const channels=createInterface({input:process.stdin})[Symbol.asyncIterator]();
+  const pairChannel=createInterface({input:process.stdin});
+  const channels=pairChannel[Symbol.asyncIterator]();
   console.log('QWIZ_TEST_PAIR_PLAN');
   const response=await channels.next();
+  pairChannel.close();
   assert.equal(response.done,false);
   const pairs=JSON.parse(response.value);
   assert.equal(pairs.length,6);assert.equal(new Set(pairs.flat()).size,12);
