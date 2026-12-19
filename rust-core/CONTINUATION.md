@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared static map card
+
+Resumed 8d8174201ffcea8555bba4e6fc3af896e880f2f1, all jobs green in 50434946157. The ordinary static map uses the HTTPS illustration and indexed grading contract. Geographic arcade settings remain outside prepared ordinary admission. Original participant and projector pages test image decode and one answer POST. No production assets or routing changed.
+
+Require PUBLIC_ANSWER_BROWSER_MAP and 17-round full-page acceptance at exact head. Next verify remaining audio, video and hotspot contracts.
+
+---
+
 # Public-schema checkpoint: prepared portrait cards
 
 Resumed 15b694b641d68bb1b165f34b24d17b0ab2188520, all jobs green in 50429419055. The ordinary portrait uses the existing HTTPS image and indexed answer contract, preserving its original kind and controls. The role-page test verifies the decoded portrait appears for participant and projector, and checks one answer POST. No production assets or routing changed.
