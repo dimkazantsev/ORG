@@ -111,18 +111,42 @@ export async function submitGeoQuestion(panel,mode,answer,numWrites,index){
   for(const rx of ratios)for(const ry of ratios){
    const p=new DOMPoint(box.x+rx*box.width,box.y+ry*box.height);
    const v=p.matrixTransform(matrix);
-   if(path.isPointInFill(p)&&document.elementFromPoint(Math.round(v.x),Math.round(v.y))===path){
-    return {x:Math.round(v.x),y:Math.round(v.y)};
-   }
+   const x=Math.round(v.x),y=Math.round(v.y);
+   // A mouse hit at one CSS pixel is not a reliable finger target. Chromium
+   // may adjust a touch to an adjacent polygon. Require a clear 24px-wide
+   // interior around the tap; otherwise use the accessibility path below.
+   const offsets=[-12,-6,0,6,12];
+   if(path.isPointInFill(p)&&offsets.every(dx=>offsets.every(dy=>
+    document.elementFromPoint(x+dx,y+dy)===path)))return {x,y};
   }
   return null;
  });
- const point=await tappable(region);
+ let point=await tappable(region);
+ // Use the original map's anchored zoom instead of trusting a retargeted
+ // touch on a tiny full-map polygon. A wheel only changes the local view.
+ for(let i=0;!point&&i<12;i++){
+  const center=await region.evaluate(path=>{
+   const box=path.getBBox(),m=path.getScreenCTM();
+   if(!m)return null;
+   const p=new DOMPoint(box.x+box.width/2,box.y+box.height/2).matrixTransform(m);
+   return document.elementFromPoint(p.x,p.y)?.closest('.geo-map-svg')===path.ownerSVGElement?{x:p.x,y:p.y}:null;
+  });
+  if(!center)break;
+  const before=await map.getAttribute('viewBox');
+  await panel.page().mouse.move(center.x,center.y);
+  await panel.page().mouse.wheel(0,-100);
+  await panel.page().evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  if(await map.getAttribute('viewBox')===before)break;
+  point=await tappable(region);
+ }
+ assert.equal(numWrites(),index,'targeted zoom must not submit an answer');
  if(point){
   await panel.page().touchscreen.tap(point.x,point.y);
  }else{
   // Exercise an actual touch selection before the keyboard accessibility
   // fallback for an unusually small or fragmented target.
+  await panel.getByRole('button',{name:'Вся карта',exact:true}).click();
+  await map.scrollIntoViewIfNeeded();
   const large=map.locator('[data-region="sakha"]');
   const reachable=await tappable(large);
   assert.ok(reachable,'the original map is not touch-selectable');
