@@ -2212,6 +2212,62 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       &[&build,&ordered_questions]).unwrap();
     println!("PUBLIC_ANSWER_HTTP_PREPARED_VIDEO player_still_only=1 projector_video=1 wrong_role_denied=1 stale_denied=1 video_started=1 fallback_deadline_preserved=1 repeat_denied=1 durable_score=20");
 
+    let flag_card=json!({"kind":"flag","prompt":"Флаг какой страны показан?","options":["Польша","Франция","Италия","Греция"],
+        "media_url":"https://qwiz-test.invalid/flag.svg","illustration_url":"","correct":1,
+        "flag_visual":null,"flag_assembly":null,"flag_memory":null,"round_sound":"fanfare",
+        "solution":{"flag_mode":"country","correct":1,"private_fixture":"host-only"}});
+    for excluded in ["memory","assemble","picker"] {
+        let mut bad=flag_card.clone();
+        bad["solution"]["flag_mode"]=json!(excluded);
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+          &[&build,&json!([bad])]).unwrap();
+        assert_ne!(http_post(address,Some(&builder_token),prep,&body).0,200);
+    }
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([&flag_card])]).unwrap();
+    let launch_flag=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(launch_flag.0,200);
+    let room_flag=launch_flag.1["room_id"].as_str().unwrap();
+    let code_flag=json!({"p_code":launch_flag.1["code"]});
+    for token in [&stranger,&other] {
+        assert_eq!(http_post(address,Some(token),join,&json!({"p_code":launch_flag.1["code"],"p_name":"Flag viewer"})).0,200);
+    }
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+      &json!({"p_room":room_flag,"p_action":"confirm","p_input":{}})).0,200);
+    let control_flag=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&code_flag).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":room_flag,"p_action":action,
+          "p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(control_flag("start")["phase"],"countdown");
+    assert_eq!(control_flag("next")["phase"],"question");
+    let player_flag=http_post(address,Some(&stranger),read,&code_flag).1;
+    let projector_flag=http_post(address,None,screen,&code_flag).1;
+    for view in [&player_flag,&projector_flag] {
+        assert_eq!(view["question"]["kind"],"flag");
+        assert_eq!(view["question"]["media_url"],flag_card["media_url"]);
+        assert_eq!(view["question"]["options"],flag_card["options"]);
+        assert!(view["question"].get("correct").is_none());
+        assert!(view["question"].get("solution").is_none());
+        assert!(view["answer"].is_null());
+    }
+    let generation=player_flag["question_generation"].as_str().unwrap();
+    let flag_answer=|index|fenced(json!({"index":index}),generation);
+    assert_eq!(http_rpc(address,Some(&stranger),room_flag,&flag_answer(4)).0,400);
+    assert_eq!(http_rpc(address,Some(&stranger),room_flag,&flag_answer(0)).0,200);
+    assert_eq!(http_rpc(address,Some(&other),room_flag,&flag_answer(1)).0,200);
+    let visible_flag=http_post(address,None,screen,&code_flag).1;
+    assert_eq!(visible_flag["answer"]["text"],"Франция");
+    assert_eq!(visible_flag["answer"]["indices"],json!([1]));
+    assert_eq!(control_flag("next")["phase"],"intermission");
+    assert_eq!(control_flag("next")["phase"],"finished");
+    let saved_flag=public_state(db,room_flag);
+    assert_eq!(saved_flag["raw_receipts"],2);
+    assert_eq!(saved_flag["score"],10);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_FLAG compiler_shape=1 wrong_zero=1 invalid_no_receipt=1 key_hidden=1 modes_excluded=1 score=10");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -2297,7 +2353,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         hotspot_browser["round_index"]=json!(18);
         let mut video_browser=video_card.clone();
         video_browser["round_index"]=json!(19);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser]);
+        let mut flag_browser=flag_card.clone();
+        flag_browser["round_index"]=json!(20);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser,flag_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2317,6 +2375,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":17,"settings":{},"title":"Audio"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":18,"settings":{},"title":"Hotspot"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":19,"settings":{},"title":"Video"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":20,"settings":{},"title":"Flag"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);

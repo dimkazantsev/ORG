@@ -97,22 +97,37 @@ fn media_location(value: &Value) -> Option<&str> {
 }
 fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let options=q["options"].as_array()?;
-    if options.is_empty() || !options.iter().all(Value::is_string)
-        || ["flag_memory","flag_assembly","flag_visual","round_sound"].iter().any(|field|q.get(*field).is_some()){
-        return None;
-    }
     let kind=q["kind"].as_str()?;
-    if matches!(kind,"image"|"portrait"|"map"|"audio") {
-        if q["solution"]["cinema"]==true || media_location(&q["media_url"]).is_none()
-            || q["illustration_url"].as_str().is_some_and(|url| !url.is_empty())
+    if options.is_empty() || !options.iter().all(Value::is_string) {return None;}
+    if kind=="flag" {
+        // Country identification only; the compiler emits null optional
+        // flag fields, an empty illustration URL and a normal round sound.
+        if !(2..=6).contains(&options.len())
+            || options.iter().any(|v|v.as_str().is_none_or(|s|s.trim().is_empty()))
+            || ["flag_memory","flag_assembly","flag_visual"].iter().any(|key|
+                !q[*key].is_null() || !q["solution"][*key].is_null())
+            || q["solution"]["cinema"]==true
+            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country")
+            || !(q["flag_mode"].is_null() || q["flag_mode"]=="country")
+            || media_location(&q["media_url"]).is_none()
+            || !q["illustration_url"].is_null() && q["illustration_url"]!="" && media_location(&q["illustration_url"]).is_none()
         {return None;}
-    } else if kind=="video" {
-        if media_location(&q["media_url"]).is_none() || !(2..=6).contains(&options.len())
-            || (!q["illustration_url"].is_null() && media_location(&q["illustration_url"]).is_none()) {return None;}
-    } else if q.get("media_url").is_some() {return None;}
+    } else {
+        if ["flag_memory","flag_assembly","flag_visual","round_sound"].iter().any(|field|q.get(*field).is_some()){
+            return None;
+        }
+        if matches!(kind,"image"|"portrait"|"map"|"audio") {
+            if q["solution"]["cinema"]==true || media_location(&q["media_url"]).is_none()
+                || q["illustration_url"].as_str().is_some_and(|url| !url.is_empty())
+            {return None;}
+        } else if kind=="video" {
+            if media_location(&q["media_url"]).is_none() || !(2..=6).contains(&options.len())
+                || (!q["illustration_url"].is_null() && media_location(&q["illustration_url"]).is_none()) {return None;}
+        } else if q.get("media_url").is_some() {return None;}
+    }
     let index=|i:&Value|i.as_u64().filter(|n|*n<=5 && *n<options.len() as u64).map(|n|n as usize);
     match kind {
-        "single" | "image" | "portrait" | "map" | "audio" | "video"=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
+        "single" | "image" | "portrait" | "map" | "audio" | "video" | "flag"=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
         "boolean" if options.len()==2=>Some(([index(&q["correct"])?,0,0,0,0,0],1)),
         "multi"=>{
             if options.len()>6 {return None;}
@@ -279,6 +294,13 @@ impl PublicAnswer {
                 "options":if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"puzzle"|"blitz"|"number"|"estimate"|"hotspot")) { json!([]) } else {source["options"].clone()},
                 "duration":raw["duration"]});
             if matches!(source["kind"].as_str(),Some("image"|"portrait"|"map"|"audio"|"hotspot")) {shown["media_url"]=source["media_url"].clone();}
+            if source["kind"]=="flag" {
+                shown["media_url"]=source["media_url"].clone();
+                if let Some(url)=media_location(&source["illustration_url"]) {shown["illustration_url"]=json!(url);}
+                for field in ["topic","round_title","round_sound"] {
+                    if let Some(value)=source[field].as_str() {shown[field]=json!(value);}
+                }
+            }
             if source["kind"]=="video" {
                 if projector && media_location(&source["media_url"]).is_some() {shown["media_url"]=source["media_url"].clone();}
                 let still=media_location(&raw["cinema_frame_url"]).or_else(||media_location(&source["illustration_url"]));

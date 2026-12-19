@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared country-identification flag
+
+Resumed 3cda755f208965abe99ef4e9f66f65f7ef90f0a5 after the green video/fallback gate. The existing ordinary country-identification card retains its HTTPS flag and string choices in the original player and projector. Reuse indexed grading and reveal the authored country only in the result. The correctly compiled null flag fields and round sound are supported; alternate flag mechanics are not implicitly enabled. No frontend or production database changes.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_FLAG, PUBLIC_ANSWER_BROWSER_FLAG, 21-round full-page acceptance and retained load/replay on exact head. Next verify the existing image-option flag picker, independently of assembly and memory.
+
+---
+
 # Public-schema checkpoint: prepared video and cinema fallback
 
 Resumed d155125dc2eee52b977d93682858e7785fbe3958 after the hotspot acceptance. Prepared video preserves the existing projector-only clip, the player's still, the projector-key/host readiness contract, and the same timer when a playing clip switches to a still. The disposable Rust listener handles the existing cinema RPC; the original frontend is unchanged. The PostgreSQL fixture atomically applies transitions under the room lock and validates session, key and current question. Before publishing, verify key issuance through the real host projector launch, actual playback across devices and hosted delivery. The browser test uses a fixture key and a deliberately unavailable test clip. No production changes.

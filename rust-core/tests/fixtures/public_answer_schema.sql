@@ -1285,7 +1285,7 @@ BEGIN
    q:=deck->r.question_index;
    -- Cheap fixture boundary; Rust validates the kind, options and key
    -- before rendering a view or making a prepared transition.
-   IF coalesce(q->>'kind','') NOT IN ('single','multi','text','number','order','sequence','match','boolean','poll','estimate','date','riddle','puzzle','blitz','image','portrait','map','audio','hotspot','video') OR (r.cinema_mode IS NOT NULL AND NOT (prepared AND q->>'kind'='video'))
+   IF coalesce(q->>'kind','') NOT IN ('single','multi','text','number','order','sequence','match','boolean','poll','estimate','date','riddle','puzzle','blitz','image','portrait','map','audio','hotspot','video','flag') OR (r.cinema_mode IS NOT NULL AND NOT (prepared AND q->>'kind'='video'))
    THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  ELSIF r.phase='finished' THEN
    IF prepared THEN SELECT b.timeline->(jsonb_array_length(b.timeline)-1)->>'title' INTO finale_title
