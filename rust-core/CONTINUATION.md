@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared flag symbols and coats of arms
+
+Resumed e9dace3df0169015901b27e58cd770e03fcfb201 after the green flag stripes gate. The existing symbols card reuses indexed grading and the shared native flag visual validator. Player and projector receive the original bounded focus and zoom; the original frontend displays the magnified fragment until result and the full flag afterward. The image is the same public asset throughout; this is presentation, not image secrecy. Malformed coordinates and other visual types cannot be admitted as a symbols card. No production assets, routing or database changes.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_FLAG_SYMBOL, PUBLIC_ANSWER_BROWSER_FLAG_SYMBOL, 25-round full-page acceptance and retained load/replay at the exact head. Next verify «Скрытые фрагменты и пиксели» (crop and pixel rendering).
+
+---
+
 # Public-schema checkpoint: prepared flag stripes
 
 Resumed 413324af627c3bb029d7ffb076caf5bde5c04e31 after the green similar-flags gate. The existing colors card reuses indexed grading and the shared stripe validator, with no allocation in stripe validation. Original screens show only the authored palettes and common orientation; the answer reveal uses the original stripe rendering. Malformed colors and mixed orientations fail before launch. No production assets, routing or database changes.

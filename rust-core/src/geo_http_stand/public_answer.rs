@@ -134,11 +134,23 @@ fn valid_color_options(options: &[Value], labels: &[Value]) -> bool {
     }
     true
 }
+fn symbol_flag(q: &Value) -> bool {
+    q["kind"]=="flag" && q["solution"]["flag_mode"]=="symbols"
+}
+fn valid_symbol(q: &Value) -> bool {
+    let Some(url)=media_location(&q["media_url"]) else{return false;};
+    let path=url.split_once('?').map_or(url,|(path,_)|path);
+    path.ends_with(".svg")
+        && q["flag_visual"]["type"]=="symbol"
+        && crate::ordinary_clock::flag_visual(q).is_some()
+        && (q["solution"]["flag_visual"].is_null() || q["solution"]["flag_visual"]==q["flag_visual"])
+}
 fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let options=q["options"].as_array()?;
     let kind=q["kind"].as_str()?;
     let images=image_option_flag(q);
     let stripes=stripe_option_flag(q);
+    let symbol=symbol_flag(q);
     if images {
         let labels=q["solution"]["option_labels"].as_array()?;
         if options.len()!=4 || labels.len()!=options.len()
@@ -151,16 +163,18 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
         if !valid_color_options(options,q["solution"]["option_labels"].as_array()?) {return None;}
     } else if options.is_empty() || !options.iter().all(Value::is_string) {return None;}
     if kind=="flag" {
-        // Ordinary country, image and stripe choices share the same
+        // Ordinary country, image, symbol and stripe choices share the same
         // indexed key. The compiler emits null optional
         // flag fields, an empty illustration URL and a normal round sound.
         if !(2..=6).contains(&options.len())
             || (!images && !stripes && options.iter().any(|v|v.as_str().is_none_or(|s|s.trim().is_empty())))
-            || ["flag_memory","flag_assembly","flag_visual"].iter().any(|key|
+            || ["flag_memory","flag_assembly"].iter().any(|key|
                 !q[*key].is_null() || !q["solution"][*key].is_null())
+            || (if symbol { options.len()!=4 || !valid_symbol(q) }
+                else { !q["flag_visual"].is_null() || !q["solution"]["flag_visual"].is_null() })
             || q["solution"]["cinema"]==true
-            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || images || stripes)
-            || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!images && !stripes && q["flag_mode"]=="country"))
+            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || images || stripes || symbol)
+            || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!images && !stripes && !symbol && q["flag_mode"]=="country"))
             || (if images || stripes { !q["media_url"].is_null() && q["media_url"]!="" } else { media_location(&q["media_url"]).is_none() })
             || !q["illustration_url"].is_null() && q["illustration_url"]!="" && media_location(&q["illustration_url"]).is_none()
         {return None;}
@@ -348,6 +362,9 @@ impl PublicAnswer {
             if matches!(source["kind"].as_str(),Some("image"|"portrait"|"map"|"audio"|"hotspot")) {shown["media_url"]=source["media_url"].clone();}
             if source["kind"]=="flag" {
                 shown["media_url"]=source["media_url"].clone();
+                if symbol_flag(source) {
+                    if let Some(visual)=crate::ordinary_clock::flag_visual(source) {shown["flag_visual"]=visual;}
+                }
                 if let Some(url)=media_location(&source["illustration_url"]) {shown["illustration_url"]=json!(url);}
                 for field in ["topic","round_title","round_sound"] {
                     if let Some(value)=source[field].as_str() {shown[field]=json!(value);}
