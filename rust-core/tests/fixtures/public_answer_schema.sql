@@ -2390,7 +2390,7 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path TO '' AS $board$
    'completed_us',(extract(epoch FROM p_board.completed_at)*1000000)::bigint) END
 $board$;
 
-CREATE FUNCTION public.qwiz_fixture_captain_read(p_code text,p_sub uuid,p_sid uuid,p_exp bigint)
+CREATE FUNCTION public.qwiz_fixture_captain_read(p_code text,p_sub uuid,p_sid uuid,p_exp bigint,p_frame boolean DEFAULT false)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $read$
 DECLARE at timestamptz:=clock_timestamp(); ids uuid[]; r public.org_next_rooms%rowtype;
  a public.qwiz_room_activity%rowtype; b public.qwiz_arcade_runs%rowtype; own public.qwiz_arcade_memory_players%rowtype;
@@ -2413,9 +2413,23 @@ BEGIN
  SELECT x.* INTO a FROM public.qwiz_room_activity x JOIN public.qwiz_fixture_prepared_rooms z ON z.room_id=x.room_id
   WHERE x.room_id=r.id AND r.phase='intermission' AND x.kind IN ('duel','bonus')
     AND x.settings->>'arcade_mode'=coalesce(z.captain_config->>'mode','captain') AND x.card_position=(z.captain_config->>'card')::int;
- IF NOT FOUND THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ IF NOT FOUND THEN RETURN CASE WHEN p_frame THEN '{}'::jsonb ELSE jsonb_build_object('error','unsupported') END; END IF;
  SELECT run.* INTO b FROM public.qwiz_arcade_runs run WHERE (run.room_id,run.card_position)=(r.id,a.card_position) AND run.mode=a.settings->>'arcade_mode';
- IF NOT FOUND THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ IF NOT FOUND THEN RETURN CASE WHEN p_frame THEN '{}'::jsonb ELSE jsonb_build_object('error','unsupported') END; END IF;
+ -- The existing symbol-only request never needs rankings, awards, the full
+ -- ballot or the memory board. Check role/session above once for both shapes.
+ IF p_frame THEN
+  IF b.mode<>'sequence_memory' THEN RETURN jsonb_build_object('mode',b.mode); END IF;
+  IF b.awarded_at IS NOT NULL AND at>=r.ends_at THEN
+   SELECT o.bonus_pending INTO outcome.bonus_pending FROM public.qwiz_fixture_captain_outcomes o
+     WHERE (o.room_id,o.card_position)=(r.id,b.card_position);
+  END IF;
+  RETURN jsonb_build_object('room_id',r.id,'mode',b.mode,
+    'secret',public.qwiz_fixture_secret_detail(r.id,a.card_position,
+      CASE WHEN r.owner_id IS DISTINCT FROM p_sub AND cardinality(ids)=1 THEN ids[1] END,at),
+    'settlement_due',b.awarded_at IS NULL AND at>=r.ends_at AND NOT public.qwiz_party_paused(r.id),
+    'vote_due',coalesce(outcome.bonus_pending,false) AND NOT public.qwiz_party_paused(r.id));
+ END IF;
  -- A host or a public display receives progress only, even when the owner has a player account.
  IF r.owner_id IS DISTINCT FROM p_sub AND cardinality(ids)=1 THEN
    SELECT m.* INTO own FROM public.qwiz_arcade_memory_players m JOIN public.org_next_players p
@@ -2505,10 +2519,10 @@ BEGIN
 END
 $save$;
 REVOKE ALL ON FUNCTION public.qwiz_fixture_captain_open(uuid,bool),
- public.qwiz_fixture_captain_board(public.qwiz_arcade_memory_players),public.qwiz_fixture_captain_read(text,uuid,uuid,bigint),
+ public.qwiz_fixture_captain_board(public.qwiz_arcade_memory_players),public.qwiz_fixture_captain_read(text,uuid,uuid,bigint,boolean),
  public.qwiz_fixture_captain_lock(uuid,uuid,uuid,bigint),public.qwiz_fixture_captain_save(uuid,int,uuid,jsonb,int,int,bigint,int,bigint)
  FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.qwiz_fixture_captain_open(uuid,bool),public.qwiz_fixture_captain_read(text,uuid,uuid,bigint),
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_captain_open(uuid,bool),public.qwiz_fixture_captain_read(text,uuid,uuid,bigint,boolean),
  public.qwiz_fixture_captain_lock(uuid,uuid,uuid,bigint),public.qwiz_fixture_captain_save(uuid,int,uuid,jsonb,int,int,bigint,int,bigint)
  TO qwiz_fixture_answer_runtime;
 

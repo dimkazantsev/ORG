@@ -140,7 +140,7 @@ impl Captain {
             secret_lock:db.prepare("SELECT public.qwiz_fixture_secret_lock($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             secret_save:db.prepare("SELECT public.qwiz_fixture_secret_save($1::text::uuid,$2::int,$3::text::uuid,$4::text::uuid,$5::jsonb,$6::int,$7::int)")?,
             open:db.prepare("SELECT public.qwiz_fixture_captain_open($1::text::uuid,$2::bool)")?,
-            read:db.prepare("SELECT public.qwiz_fixture_captain_read($1::text,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
+            read:db.prepare("SELECT public.qwiz_fixture_captain_read($1::text,$2::text::uuid,$3::text::uuid,$4::bigint,$5::boolean)")?,
             lock:db.prepare("SELECT public.qwiz_fixture_captain_lock($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             save:db.prepare("SELECT public.qwiz_fixture_captain_save($1::text::uuid,$2::int,$3::text::uuid,$4::jsonb,$5::int,$6::int,$7::bigint,$8::int,$9::bigint)")?,
             settlement:db.prepare("SELECT public.qwiz_fixture_captain_settlement($1::text::uuid)")?,
@@ -261,32 +261,33 @@ impl Captain {
         let sub=who.map(|w|w.sub.as_str());
         let sid=who.map(|w|w.session_id.as_str());
         let expiry=who.map(|w|i64::try_from(w.exp).map_err(|_|Error::Session)).transpose()?;
-        let mut raw:Value=db.query_one(&self.read,&[&code,&sub,&sid,&expiry])?.get(0);
+        let mut raw:Value=db.query_one(&self.read,&[&code,&sub,&sid,&expiry,&!arcade])?.get(0);
         check(&raw)?;
         if raw["settlement_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             self.settle_due(db,room)?;
-            raw=db.query_one(&self.read,&[&code,&sub,&sid,&expiry])?.get(0);
+            raw=db.query_one(&self.read,&[&code,&sub,&sid,&expiry,&!arcade])?.get(0);
             check(&raw)?;
         }
         if raw["vote_due"]==true{
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             self.vote_due(db,room)?;
-            raw=db.query_one(&self.read,&[&code,&sub,&sid,&expiry])?.get(0);
+            raw=db.query_one(&self.read,&[&code,&sub,&sid,&expiry,&!arcade])?.get(0);
             check(&raw)?;
+        }
+        if !arcade {
+            return if raw["mode"]=="sequence_memory" {super::public_secret::snapshot(raw["secret"].take())} else {Ok(Value::Null)};
         }
         let ballot:Option<Ballot>=serde_json::from_value(raw["ballot"].clone()).map_err(|_|Error::Database)?;
         let vote=ballot.map(|p|p.snapshot()).transpose()?;
         if raw["mode"]=="sequence_memory" {
             let secret=super::public_secret::snapshot(raw["secret"].take())?;
-            if !arcade{return Ok(secret);}
             return Ok(json!({"mode":"sequence_memory","running":raw["running"],"card_position":raw["card_position"],
                 "started_at":raw["started_at"],"ends_at":raw["ends_at"],"server_now":raw["server_now"],
                 "awarded_at":raw["awarded_at"],"teams":raw["teams"],"mine":raw["mine"],"vote":vote,
                 "winner_team":raw["winner_team"],"awards":raw["awards"],"bonus_pending":raw["bonus_pending"],
                 "secret_code":secret,"question":null,"consensus":null,"extra":{}}));
         }
-        if !arcade{return Ok(Value::Null);}
         let now=raw["now_us"].as_i64().ok_or(Error::Database)?;
         let board:Option<Board>=serde_json::from_value(raw["board"].clone()).map_err(|_|Error::Unsupported)?;
         let (tiles,pairs,moves,completed_ms)=if let Some(board)=board{

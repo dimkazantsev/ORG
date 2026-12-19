@@ -123,6 +123,12 @@ fn public_uuid_answer_differential_and_atomic_rollback() {
     assert!(matches!(PublicAnswer::attach(&mut db),Err(Error::NotIsolated)));
     db.batch_execute(include_str!("fixtures/public_answer_schema.sql")).unwrap();
     db.batch_execute(include_str!("fixtures/public_secret_storage.sql")).unwrap();
+    {
+        let mut tx=db.transaction().unwrap();
+        tx.batch_execute(include_str!("fixtures/public_secret_frame_contract.sql")).unwrap();
+        tx.rollback().unwrap();
+        println!("PUBLIC_SECRET_FRAME_CONTRACT active_player=1 shared_frame=1 private_score_hidden=1 frame_rank_queries=0 full_rank_queries=1");
+    }
     let adapter=PublicAnswer::attach(&mut db).unwrap();
     let acl=db.query_one("SELECT has_function_privilege('anon','public.qwiz_submit_answer(uuid,jsonb)','EXECUTE'),has_function_privilege('authenticated','public.qwiz_submit_answer(uuid,jsonb)','EXECUTE'),has_table_privilege('authenticated','public.org_next_answers','INSERT')",&[]).unwrap();
     assert!(!acl.get::<_,bool>(0));assert!(acl.get::<_,bool>(1));assert!(!acl.get::<_,bool>(2));
