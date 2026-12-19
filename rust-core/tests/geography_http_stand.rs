@@ -3167,7 +3167,7 @@ async fn captain_timeline(timeout:bool) {
             tx.execute("INSERT INTO qwiz_round_stand.rewind_questions VALUES($1::text::uuid,1,$2)",&[&r,&return_q]).unwrap();
         }
         tx.execute("INSERT INTO qwiz_round_stand.ordinary_runs(room,question_index,generation,started_us,duration_seconds,closed_us)
-            VALUES($1::text::uuid,0,'ordinary-visit',(extract(epoch FROM clock_timestamp())*1000000)::bigint,30,$2)",&[&r,&timeout.then_some(30000000_i64)]).unwrap();
+            VALUES($1::text::uuid,0,'ordinary-visit',CASE WHEN $2::bigint IS NULL THEN (extract(epoch FROM clock_timestamp())*1000000)::bigint ELSE 0 END,30,$2)",&[&r,&timeout.then_some(30000000_i64)]).unwrap();
         tx.execute("INSERT INTO qwiz_round_stand.captain_config(room,card,duration_seconds,rating_points,bonus_gap,bonus_min_points) VALUES($1::text::uuid,1,60,15,0,1)",&[&r]).unwrap();
         for team in 1..=2_i64{
             tx.execute("INSERT INTO qwiz_round_stand.teams VALUES($1::text::uuid,$2,0)",&[&r,&team]).unwrap();
