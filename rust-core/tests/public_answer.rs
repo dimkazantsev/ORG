@@ -2868,6 +2868,13 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     db.execute("UPDATE public.qwiz_fixture_compiled_builds SET timeline=$2 WHERE build_id=$1::text::uuid",&[&mixed_build,&timeline]).unwrap();
     assert_eq!(db.query_one("SELECT timeline FROM public.qwiz_room_builds WHERE room_id=$1::text::uuid",&[&mixed_room])
         .unwrap().get::<_,Value>(0),timeline);
+    let mut prize_timeline=timeline.clone();
+    prize_timeline[1]["settings"]["arcade_score_points"]=json!(15);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET timeline=$2 WHERE build_id=$1::text::uuid",
+      &[&mixed_build,&prize_timeline]).unwrap();
+    let prize=http_post(address,Some(&builder_token),prep,&mixed_arg);
+    assert_eq!(prize.1["room_id"],mixed_room);
+    assert_eq!(prize.1["reused"],true);
     let code_mixed=json!({"p_code":prepared_mixed.1["code"]});
     assert_eq!(http_post(address,Some(&stranger),join,&json!({"p_code":prepared_mixed.1["code"],"p_name":"Mixed player"})).0,200);
     assert_eq!(http_post(address,Some(&builder_token),lobby_action,
@@ -2967,10 +2974,96 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(http_post(address,Some(&stranger),play,&pick(0)).0,409);
     assert_eq!(db.query_one("SELECT moves FROM public.qwiz_arcade_memory_players WHERE room_id=$1::text::uuid",&[&mixed_room])
         .unwrap().get::<_,i32>(0),1);
-    // Retire this synthetic room only, so subsequent ordinary cases can use
-    // the same host without attempting to close an active game.
+    println!("PUBLIC_ANSWER_HTTP_CAPTAIN_ACTIVE same_room=1 intro=1 one_open=1 private_board=1 matches=1 expired_denied=1");
+    assert_eq!(http_post(address,Some(&teacher),view,&code_mixed).0,403);
+    assert_eq!(public_state(db,mixed_room)["score"],0);
+    // Failing wallet persistence must undo the run's completion marker,
+    // ranking, rating increment and both achievement rows.
+    db.batch_execute("ALTER TABLE public.qwiz_arcade_wallets ADD CONSTRAINT captain_fixture_reject_wallet CHECK(credits<>15) NOT VALID").unwrap();
+    assert_eq!(http_post(address,None,view,&code_mixed).0,503);
+    db.batch_execute("ALTER TABLE public.qwiz_arcade_wallets DROP CONSTRAINT captain_fixture_reject_wallet").unwrap();
+    let pending_before=public_state(db,mixed_room);
+    assert_eq!(pending_before["score"],0);
+    assert_eq!(pending_before["awards"],0);
+    assert_eq!(pending_before["credits"],0);
+    assert!(!db.query_one("SELECT awarded_at IS NOT NULL FROM public.qwiz_arcade_runs WHERE room_id=$1::text::uuid",&[&mixed_room]).unwrap().get::<_,bool>(0));
+    // The existing ordinary and arcade role reads race at the deadline.
+    let settled=std::thread::scope(|scope|{
+        let p=scope.spawn(||http_post(address,None,screen,&code_mixed));
+        let a=scope.spawn(||http_post(address,None,view,&code_mixed));
+        assert_eq!(p.join().unwrap().0,200);
+        a.join().unwrap()
+    });
+    let team=first_captain.1["team_id"].clone();
+    assert_eq!(settled.0,200);
+    assert_eq!(settled.1["winner_team"],team);
+    assert_eq!(settled.1["teams"][0]["points"],10.0);
+    assert_eq!(settled.1["bonus_pending"],true);
+    assert_eq!(settled.1["running"],false);
+    assert!(!settled.1["awarded_at"].is_null());
+    assert_eq!(settled.1["awards"].as_array().unwrap().len(),2);
+    let replay=http_post(address,Some(&stranger),view,&code_mixed).1;
+    assert_eq!(replay["awarded_at"],settled.1["awarded_at"]);
+    assert_eq!(replay["extra"]["pairs"],1);
+    let settled_once=public_state(db,mixed_room);
+    assert_eq!(settled_once["score"],15);
+    assert_eq!(settled_once["awards"],2);
+    assert_eq!(settled_once["credits"],20);
+    assert_eq!(settled_once["raw_receipts"],2);
+    if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some(){
+        let f=json!({"rust":format!("http://{address}"),"room":mixed_room,"code":prepared_mixed.1["code"],
+            "captain":stranger,"teammate":other,"host":builder_token,"settled_pairs":1});
+        let run=std::process::Command::new("node")
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/captain-native-rpc-e2e.mjs"))
+            .env("QWIZ_BROWSER_FIXTURE",f.to_string()).output().unwrap();
+        assert!(run.status.success(),"public captain result browser: {}",String::from_utf8_lossy(&run.stderr));
+        print!("{}",String::from_utf8_lossy(&run.stdout));
+    }
+    // Retire this synthetic room only, without invoking a production action.
     db.execute("UPDATE public.org_next_rooms SET phase='finished',ends_at=NULL WHERE id=$1::text::uuid",&[&mixed_room]).unwrap();
-    println!("PUBLIC_ANSWER_HTTP_CAPTAIN_ACTIVE same_room=1 intro=1 one_open=1 private_board=1 matches=1 expired_denied=1 no_award=1");
+
+    let fast=http_post(address,Some(&builder_token),prep,&mixed_arg);
+    assert_eq!(fast.0,200);
+    let room_fast=fast.1["room_id"].as_str().unwrap();
+    let code_fast=json!({"p_code":fast.1["code"]});
+    let only=http_post(address,Some(&stranger),join,&json!({"p_code":fast.1["code"],"p_name":"Early captain"}));
+    assert_eq!(only.0,200);
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+        &json!({"p_room":room_fast,"p_action":"confirm","p_input":{}})).0,200);
+    // Seed only the rules screen for this second outcome; opening and every
+    // flip use the production-shaped RPC calls on the disposable listener.
+    db.execute("UPDATE public.org_next_rooms SET phase='intermission',question_index=0 WHERE id=$1::text::uuid",&[&room_fast]).unwrap();
+    db.execute("INSERT INTO public.qwiz_room_activity(room_id,card_position,title,kind,settings)
+        VALUES($1::text::uuid,1,'Дуэль капитанов','card_intro',$2)",&[&room_fast,
+            &json!({"queued_kind":"duel","queued_settings":prize_timeline[1]["settings"],"lead_seconds":10})]).unwrap();
+    let rules=http_post(address,Some(&builder_token),read,&code_fast);
+    assert_eq!(rules.0,200);
+    assert_eq!(http_post(address,Some(&builder_token),checked,&json!({"p_room":room_fast,"p_action":"next",
+        "p_revision":rules.1["control_revision"]})).0,200);
+    let board_fast=db.query_one("SELECT deck FROM public.qwiz_arcade_memory_players WHERE room_id=$1::text::uuid",&[&room_fast]).unwrap();
+    let deck_fast:Vec<u8>=serde_json::from_value(board_fast.get(0)).unwrap();
+    for pair in 0..6{
+        for (i,&symbol) in deck_fast.iter().enumerate(){
+            if pair==symbol{
+                let got=http_post(address,Some(&stranger),play,&json!({"p_room":room_fast,"p_action":"flip","p_tile":i}));
+                assert_eq!(got.0,200,"early flip: {}",got.1);
+                assert_eq!(got.1["ok"],true);
+            }
+        }
+        if pair<5{assert_eq!(public_state(db,room_fast)["score"],0);}
+    }
+    // Confirm the final flip persisted the result before any read of it.
+    assert_eq!(public_state(db,room_fast)["score"],15);
+    let early=http_post(address,None,view,&code_fast).1;
+    assert_eq!(early["winner_team"],early["teams"][0]["id"]);
+    assert!(!early["winner_team"].is_null());
+    assert_eq!(early["extra"]["players"][0]["pairs"],6);
+    assert!(!early["awarded_at"].is_null());
+    assert!(early["teams"][0]["points"].as_f64().unwrap()>=60.0);
+    assert_eq!(http_post(address,Some(&stranger),play,&json!({"p_room":room_fast,"p_action":"flip","p_tile":0})).0,409);
+    assert_eq!(public_state(db,room_fast)["awards"],2);
+    db.execute("UPDATE public.org_next_rooms SET phase='finished',ends_at=NULL WHERE id=$1::text::uuid",&[&room_fast]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_CAPTAIN_SETTLED timer=1 all_completed=1 atomic_retry=1 concurrent_reads_once=1 rating=15 credits=20");
 
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The

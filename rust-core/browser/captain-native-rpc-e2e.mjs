@@ -75,6 +75,20 @@ try{
   return page;
  };
  const [captain,teammate,screen,host]=await Promise.all(['captain','teammate','screen','host'].map(open));
+ if(Number.isInteger(f.settled_pairs)){
+  const progress=screen.getByLabel(f.settled_pairs+' из 6 пар',{exact:true});
+  await progress.waitFor({state:'visible',timeout:8000});
+  assert.equal(await progress.locator('.is-found').count(),f.settled_pairs);
+  await captain.locator('[data-arcade-tile]').first().waitFor({state:'attached',timeout:8000});
+  assert.equal(await captain.locator('[data-arcade-tile]:enabled').count(),0);
+  assert.equal(await screen.locator('[data-arcade-tile]').count(),0);
+  assert.ok(seen.some(x=>x.role==='screen'&&x.method==='qwiz_party_arcade_read'&&
+   x.status===200&&x.data.awarded_at&&x.data.winner_team));
+  assert.equal(seen.filter(x=>x.method==='qwiz_arcade_play').length,0);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(external,[]);
+  console.log('PUBLIC_ANSWER_BROWSER_CAPTAIN_RESULT original_projector_ranks=1 closed_board=1 writes=0');
+ }else{
  const tiles=captain.locator('[data-arcade-tile]');
  await tiles.first().waitFor({state:'visible',timeout:8000});
  await teammate.getByText('Играет капитан вашей команды',{exact:true}).waitFor({state:'visible',timeout:8000});
@@ -104,4 +118,5 @@ try{
  assert.deepEqual(errors,[]);
  assert.deepEqual(external,[]);
  console.log('CAPTAIN_BROWSER_COMPONENT original_tiles=12 private_roles=3 matched_pair=1 online_recovery=1 flips=2 repeat_flips=0');
+ }
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

@@ -460,6 +460,10 @@ impl PublicAnswer {
             let seconds=bounded_seconds(&raw["intro_question_duration"])?;
             db.query_one(&self.intro_open,&[&room,&seconds,&false])?;
             raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+        } else if raw["captain_due"]==true {
+            let room=raw["room_id"].as_str().ok_or(Error::Database)?;
+            self.captain.settle_due(db,room)?;
+            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
         } else if raw["prepared_due"]==true {
             if matches!(raw["phase"].as_str(),Some("question"|"result")) && !supported_question(&raw["raw_question"]){
                 return Err(Error::Unsupported);

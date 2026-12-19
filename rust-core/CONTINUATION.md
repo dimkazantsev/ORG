@@ -1,3 +1,11 @@
+# Public-schema checkpoint: settle the Captain Duel in the prepared editor room
+
+Resumed c132d0bf3d8d4763a21ac752a0b8833d77c58f5c. Freeze the eligible roster at open. The final completed board or an existing authorized role read at the deadline settles under the same room lock. Reuse native Rust scoring, ranking and bonus eligibility; persist the winner, ranking, one rating increment and existing achievements/wallet credits in one transaction. Replays and concurrent reads cannot award twice. The original scoreboard and closed board have a Chromium gate. No production files or data changed.
+
+Require PUBLIC_ANSWER_HTTP_CAPTAIN_SETTLED and PUBLIC_ANSWER_BROWSER_CAPTAIN_RESULT at exact head. Next route existing strategy/effect ballot with the frozen winner roster and its configured deadline, resolve once and advance to the next ordinary question. Then remove the mixed Start guard only after full-page mixed acceptance. Pending eligibility alone is not a playable ballot. This is not a public release.
+
+---
+
 # Public-schema checkpoint: one active captain board per team in the prepared editor room
 
 Resumed 3c851903cc500b5b455a66026a3c3ed437845e1c. With the first question opened in the actual mixed editor test room, real answer requests and checked Next run first-round standings, captain rules and one atomic opening with the original duration. Use the existing room, memberships and captain board store. Rust shares the native Memory engine and flip reply with the other stand. The existing read and flip RPCs admit only the captain's own authorized board; other roles get progress. The original component exercises two touches and reconnect on the public-schema listener. No frontend or live data changed.
