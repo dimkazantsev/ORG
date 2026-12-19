@@ -16,7 +16,9 @@ assert.equal(upstream.hostname,'127.0.0.1');
 const root=fileURLToPath(new URL('../../next/',import.meta.url));
 const audioFixture=await readFile(resolve(root,'assets/music-v1/m7b277975bfbbae74.mp3'));
 const imageFixture=await readFile(resolve(root,'pwa-icon.svg'));
-const game=new Set(['org_next_join','qwiz_lobby_action','qwiz_party_state_read','qwiz_party_projection_read',
+let mapDelivery; // Held only by the loopback test driver, never by any role page.
+const geoPlayer=new Set(['qwiz_geo_read','qwiz_geo_play']);
+const game=new Set(['qwiz_geo_read','qwiz_geo_play','qwiz_geo_projection','org_next_join','qwiz_lobby_action','qwiz_party_state_read','qwiz_party_projection_read',
  'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready','qwiz_my_question_result','qwiz_party_arcade_read','qwiz_arcade_play','qwiz_vote_boost','qwiz_prepare_room']);
 const seen=[],bad=[],errors=[],external=[],stubs=[],unexpected=[],subscriptions=[],frames=[];
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
@@ -31,6 +33,9 @@ const server=createServer(async(req,res)=>{
    let body='';for await(const chunk of req){body+=chunk;if(body.length>8192)throw Error('body size');}
    const headers={'content-type':'application/json'};
    if(req.headers.authorization)headers.authorization=req.headers.authorization;
+   if(geoPlayer.has(method))for(const key of ['if-match','idempotency-key']){
+    if(req.headers[key])headers[key]=req.headers[key];
+   }
    const reply=await fetch(new URL(path,upstream),{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(8000)});
    const bytes=Buffer.from(await reply.arrayBuffer());
    const data=JSON.parse(bytes.toString('utf8'));
@@ -38,7 +43,26 @@ const server=createServer(async(req,res)=>{
    const role=!headers.authorization?'projector':headers.authorization==='Bearer '+fixture.host?'host':'player';
    seen.push({method,status:reply.status,phase:data.phase,accepted:data===true,args:JSON.parse(body),authorized:!!headers.authorization,
     role,activity:data.activity?.type,revision:data.control_revision,tiles:data.extra?.tiles?.length,vote:data.vote?.stage,matched:data.match});
-   return res.writeHead(reply.status,{'content-type':'application/json','cache-control':'no-store'}).end(bytes);
+   if(geoPlayer.has(method)){
+    const row=seen.at(-1),q=data.question;
+    row.fenced=typeof headers['if-match']==='string'&&/^[a-f0-9]{32}$/.test(headers['idempotency-key']||'');
+    row.needsInit=data._write_required===true;
+    row.privateKeyExposed=!!q&&['answer','capital','region','district','region_type','flag'].some(k=>Object.hasOwn(q,k));
+    row.award=data.last_award;
+    row.paused=data.paused;
+    row.remaining=data.remaining;
+    if(fixture.geography&&method==='qwiz_geo_play'&&row.args.p_answer!=null&&reply.ok){
+     mapDelivery={path,headers:{...headers},body,result:data};
+    }
+   }
+   const downstream={'content-type':'application/json','cache-control':'no-store'};
+   if(geoPlayer.has(method))for(const key of ['etag','x-qwiz-replayed']){
+    const value=reply.headers.get(key);if(value)downstream[key]=value;
+   }
+   return res.writeHead(reply.status,downstream).end(bytes);
+  }
+  if(fixture.geography&&req.method==='GET'&&path==='/fixture/native-rpc.mjs'){
+   return res.writeHead(200,{'content-type':'text/javascript'}).end(await readFile(new URL('./native-rpc.mjs',import.meta.url)));
   }
   if(req.method!=='GET'||!path.startsWith('/next/'))return res.writeHead(404).end();
   const file=resolve(root,decodeURIComponent(path.slice('/next/'.length))||'index.html');
@@ -58,13 +82,14 @@ const sdk=String.raw`
  const session=token?{access_token:token,user:{id:user,is_anonymous:role==="player"}}:null;
  const boot=new Map(Object.entries({
    org_quiz_is_admin_check:role==="host",
-   qwiz_studio:{topics:[],builds:window.__rustFixture.catalog?[{id:window.__rustFixture.catalog.build,title:"Смешанная сборка"}]:[]},
+   qwiz_studio:{topics:window.__rustFixture.catalog?.topics||[],builds:window.__rustFixture.catalog?[{id:window.__rustFixture.catalog.build,title:"Смешанная сборка"}]:[]},
    qwiz_projector_settings:{sound_enabled:false,music_enabled:false,volume:0},
    qwiz_room_projector_ticket:null,qwiz_host_slide_deck:{slides:[]},
    qwiz_host_rooms:[],qwiz_clear_finished_rooms:{count:0},
    qwiz_student_identity:null
  }));
- const game=new Set(["org_next_join","qwiz_lobby_action","qwiz_party_state_read","qwiz_party_projection_read",
+ let geoClient;
+ const game=new Set(["qwiz_geo_projection","org_next_join","qwiz_lobby_action","qwiz_party_state_read","qwiz_party_projection_read",
    "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready","qwiz_my_question_result","qwiz_party_arcade_read","qwiz_arcade_play","qwiz_vote_boost","qwiz_prepare_room"]);
  const channels=new Set();
  window.supabase={createClient:()=>({
@@ -72,6 +97,14 @@ const sdk=String.raw`
   rpc(method,args={}){
    let pending;
    async function run(signal){
+    if(window.__rustFixture.geography&&(method==="qwiz_geo_read"||method==="qwiz_geo_play")){
+     geoClient??=import(location.origin+'/fixture/native-rpc.mjs').then(({nativeRpc})=>nativeRpc({
+      enabled:true,disposable:true,origin:location.origin,role,room:window.__rustFixture.room,
+      code:window.__rustFixture.code,client:{auth:{getSession:async()=>({data:{session},error:null})}}
+     }));
+     const query=(await geoClient).rpc(method,args);
+     return signal?query.abortSignal(signal):query;
+    }
     if(boot.has(method)){
      await window.__rustStub(method);
      if(method==="qwiz_studio"&&args.p_action==="build_get"&&window.__rustFixture.catalog){
@@ -120,8 +153,8 @@ try{
    };
    window.__rustDropSocket=()=>{for(const ws of sockets)ws.close();};
    if(value.role==='host')window.open=url=>{window.__rustProjectedUrl=url;return null;};
-  },{role,token,user,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
-    projector:role==='projector'?fixture.projector:null,catalog:role==='host'&&fixture.mixed?{build:fixture.build,timeline:fixture.timeline}:null});
+  },{role,token,user,room:fixture.room,code:fixture.code,geography:!!fixture.geography,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
+    projector:role==='projector'?fixture.projector:null,catalog:role==='host'&&(fixture.mixed||fixture.geography)?{build:fixture.build,timeline:fixture.timeline,topics:fixture.topics}:null});
   await c.exposeBinding('__rustStub',(_src,method)=>stubs.push({role,method}));
   await c.exposeBinding('__rustUnexpected',(_src,method)=>unexpected.push({role,method}));
   await c.route('**/*',r=>{
@@ -151,7 +184,7 @@ try{
     try{const p=JSON.parse(payload.toString());frames.push({role,next:p.next,events:p.events,reset:p.reset});}catch{}
    });
   });
-  const url=origin+'/next/'+href[role]+(role==='host'&&fixture.mixed?'#rooms':'?room='+fixture.code+(role==='projector'&&fixture.cinema_key?'#cinema='+fixture.cinema_key:''));
+  const url=origin+'/next/'+href[role]+(role==='host'&&(fixture.mixed||fixture.geography)?'#rooms':'?room='+fixture.code+(role==='projector'&&fixture.cinema_key?'#cinema='+fixture.cinema_key:''));
   const result=await page.goto(url,{waitUntil:'domcontentloaded'});
   assert.equal(result.status(),200);
   return page;
@@ -170,9 +203,9 @@ try{
  const control=action=>seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.args.p_action===action&&x.status===200).length;
  const submissions=()=>seen.filter(x=>x.method==='qwiz_submit_answer'&&x.status===200);
  const phase=(page,expected)=>page.locator('#liveConsole[data-host-phase="'+expected+'"]').waitFor({state:'visible',timeout:12000});
- if(fixture.mixed){
+ if(fixture.mixed||fixture.geography){
   await host.locator('#launchBuild').selectOption(fixture.build);
-  await host.locator('#launchPlanCards').getByText('Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
+  await host.locator('#launchPlanCards').getByText(fixture.geography?'Административный центр':'Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
   await host.locator('#launchButton').click();
   await phase(host,'lobby');
   assert.equal(await host.locator('#activeRoomCode').textContent(),fixture.code);
@@ -197,7 +230,123 @@ try{
  await wait(()=>control('start')===1,'host Start did not reach Rust');
  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
- if(fixture.mixed){
+ if(fixture.geography){
+  const next=async expected=>{
+   const prior=control('next');
+   await host.locator('#liveNext').click();
+   await wait(()=>control('next')===prior+1,'host Next did not reach Rust');
+   await phase(host,expected);
+  };
+  const submit=async(prompt,index,count)=>{
+   const panel=phone.locator('#gameContent').filter({hasText:prompt});
+   await panel.locator('[data-answer="'+index+'"]').click({timeout:14000});
+   await wait(()=>submissions().length===count,'ordinary answer did not reach Rust');
+   await phase(host,'result');
+  };
+  await submit('Pick an option',1,1);
+  await next('intermission');
+  await visible(screen,'.projection-round-results');
+  await next('intermission');
+  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber')]);
+  const beforeAuto=control('next');
+  const panel=phone.locator('#gameContent .geo-game');
+  await panel.locator('[data-geo-answer]').first().waitFor({state:'visible',timeout:18000});
+  await visible(screen,'.geo-projector');
+  assert.match(await panel.locator('.geo-header strong').innerText(),/0 \/ 1 пройдено · 0 очков/);
+  assert.match(await panel.locator('h2').innerText(),/Какой административный центр/);
+  assert.ok(await panel.locator('[data-geo-answer]').count()>1);
+  assert.equal(await panel.locator('.geo-option-correct,[aria-label^="Правильный ответ"]').count(),0);
+  assert.match(await screen.locator('.geo-projector').innerText(),/Ответы на общий экран не выводятся/);
+  assert.equal(await screen.locator('[data-geo-answer],.geo-header,.geo-message').count(),0);
+  assert.match(await host.locator('#liveNext').innerText(),/Следующий вопрос/);
+  assert.equal(control('next'),beforeAuto,'map intro must open without another control');
+  const reads=()=>seen.filter(x=>x.method==='qwiz_geo_read'&&x.role==='player'&&x.status===200);
+  const plays=()=>seen.filter(x=>x.method==='qwiz_geo_play'&&x.role==='player');
+  assert.ok(reads().length>0);
+  assert.equal(plays().filter(x=>x.args.p_answer!==null).length,0);
+  const questionsBefore=await panel.locator('[data-geo-answer]').evaluateAll(nodes=>nodes.map(n=>[n.dataset.geoAnswer,n.textContent]));
+  const beforeReload=reads().length;
+  await phone.reload({waitUntil:'domcontentloaded'});
+  await wait(()=>reads().length>beforeReload,'reloaded original phone did not read the saved run');
+  await panel.locator('[data-geo-answer]').first().waitFor({state:'visible',timeout:6000});
+  assert.deepEqual(await panel.locator('[data-geo-answer]').evaluateAll(nodes=>nodes.map(n=>[n.dataset.geoAnswer,n.textContent])),questionsBefore);
+  const pauseButton=host.locator('#livePause');
+  const pauseReads=reads().length;
+  await pauseButton.click();
+  await wait(async()=>control('pause')===1&&(await pauseButton.getAttribute('aria-pressed'))==='true'&&
+   reads().slice(pauseReads).some(r=>r.paused===true),'host pause did not reach the original phone');
+  // The phone's existing watchdog supplies two real snapshots. No new read
+  // is injected by the test and the unchanged click handler sends no answer.
+  const frozen=reads().slice(pauseReads).find(r=>r.paused===true);
+  assert.ok(frozen.remaining>0);
+  await panel.locator('[data-geo-answer]').first().click();
+  await wait(()=>reads().slice(pauseReads).filter(r=>r.paused===true).length>=2,
+   'no second paused map snapshot from the original client');
+  assert.equal(reads().filter(r=>r.paused===true).at(-1).remaining,frozen.remaining);
+  assert.equal(plays().filter(x=>x.args.p_answer!==null).length,0,'paused phone must not write a map answer');
+  assert.equal(await screen.locator('.geo-projector').count(),1);
+  const resumeReads=reads().length;
+  await pauseButton.click();
+  await wait(async()=>control('resume')===1&&(await pauseButton.getAttribute('aria-pressed'))==='false'&&
+   reads().slice(resumeReads).some(r=>r.paused===false),'host resume did not reach the original phone');
+  assert.match(await panel.locator('.geo-header strong').innerText(),/0 \/ 1 пройдено · 0 очков/);
+  assert.deepEqual(await panel.locator('[data-geo-answer]').evaluateAll(nodes=>nodes.map(n=>[n.dataset.geoAnswer,n.textContent])),questionsBefore);
+  assert.ok(reads().every(x=>!x.privateKeyExposed));
+  assert.equal(plays().filter(x=>x.args.p_answer!==null).length,0);
+  const channel=createInterface({input:process.stdin});
+  const lines=channel[Symbol.asyncIterator]();
+  console.log('QWIZ_TEST_GEO_ANSWER');
+  const line=await lines.next();
+  assert.equal(line.done,false);
+  const answer=JSON.parse(line.value);channel.close();
+  assert.equal(typeof answer,'string');
+  assert.ok(questionsBefore.some(([id])=>id===answer));
+  const preAnswer=seen.length;
+  await panel.locator('[data-geo-answer='+JSON.stringify(answer)+']').click();
+  await wait(()=>plays().some(x=>x.args.p_answer!==null&&x.status===200&&x.award===10),'single geo answer did not earn 10');
+  await visible(screen,'.projection-round-results');
+  await wait(()=>seen.slice(preAnswer).some(x=>x.role==='host'&&x.activity==='round_stats'),
+   'host did not observe the map results');
+  assert.match(await screen.locator('.projection-round-results').innerText(),/Личные результаты смотрите в игре на своём устройстве/);
+  const playerResults=seen.length;
+  await phone.reload({waitUntil:'domcontentloaded'});
+  await wait(()=>seen.slice(playerResults).some(x=>x.role==='player'&&x.activity==='round_stats'),
+   'phone did not return to map results after its accepted answer');
+  const actual=plays().filter(x=>x.args.p_answer!==null);
+  const init=plays().filter(x=>x.args.p_answer===null);
+  assert.equal(actual.length,1);
+  assert.ok(plays().every(x=>x.status===200&&x.fenced));
+  assert.equal(init.length,1,'fresh player map is initialized once');
+  if(init.length)assert.ok(reads().some(r=>r.needsInit&&seen.indexOf(r)<seen.indexOf(init[0])));
+  assert.ok(!seen.some(x=>x.role==='projector'&&x.method.startsWith('qwiz_geo_')));
+  assert.equal(seen.filter(x=>x.method==='org_next_join').length,1,'reload must not rejoin the player');
+  assert.equal(seen.slice(playerResults).filter(x=>geoPlayer.has(x.method)).length,0,'settled phone must not retry a map answer');
+  // Do not skip round results. Existing room deadline reads must take all
+  // three pages back to the next ordinary question without an extra command.
+  await phase(host,'countdown');
+  assert.equal(control('next'),beforeAuto);
+  await submit('Pick an option again',0,2);
+  await next('intermission');
+  await visible(screen,'.projection-round-results');
+  await next('finished');
+  await visible(screen,'.projection-finale');
+  assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'30');
+  assert.deepEqual(submissions().map(x=>x.args.p_payload.expected_question_index),[0,1]);
+  assert.equal(new Set(submissions().map(x=>x.args.p_payload.expected_question_generation)).size,2);
+  // Simulate duplicate transport delivery after the room has *finished*.
+  // Bypass the browser fixture proxy: it must still see only one player click.
+  assert.ok(mapDelivery);
+  const retry=await fetch(new URL(mapDelivery.path,upstream),{method:'POST',headers:mapDelivery.headers,
+   body:mapDelivery.body,redirect:'error',signal:AbortSignal.timeout(8000)});
+  assert.equal(retry.status,200);
+  assert.equal(retry.headers.get('x-qwiz-replayed'),'true');
+  assert.deepEqual(await retry.json(),mapDelivery.result);
+  mapDelivery=null;
+  assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>
+   Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);
+  console.log('PUBLIC_ANSWER_BROWSER_FULL_MAP capital=1 role_pages=3 saved_options_on_reload=1 paused_and_resumed=1 frozen_timer=1 actual_map_posts=1 server_replay=1 projector_map_rpc=0 geo_points=10 final_score=30');
+ }else if(fixture.mixed){
   const next=async expected=>{
    const prior=control('next');
    await host.locator('#liveNext').click();

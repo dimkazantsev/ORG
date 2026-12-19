@@ -1,3 +1,13 @@
+# Public-schema checkpoint: interactive Geography of Russia in a mixed editor room
+
+Base: `e3556abb97c1f090dd9e95f9a7a1ad8b42babb9a`, draft PR #276. The disposable Rust adapter now admits an ordinary → one interactive `round/russia_map` → ordinary → finale timeline, with no ordinary question consumed by the map. This is not the previously ported static map card. It uses the original geographic catalog, private per-player runs in the same UUID room, native task planning and grading, and one shared team score. Original RPCs and pages are unchanged. Stage expiry, checked host controls, pause/resume, host aggregates and role-filtered results use the existing room lifecycle.
+
+The new acceptance scenario uses the actual editor-format timeline and the capital mechanic: a phone initializes its private question, reconnects without a redraw and submits a real answer. The projector must not fetch geography answers. A matching retry cannot award twice. Require both `PUBLIC_ANSWER_BROWSER_FULL_MAP` and `PUBLIC_ANSWER_HTTP_FULL_MAP` and all existing CI gates on the exact new head. The scenario expects 10 geography points and 30 points at the two-ordinary-question finale. These are **acceptance expectations, not measured results**, until that CI run is green. No production deployment, changes to next/ assets, or new geography performance comparison.
+
+Resume: inspect that head's CI and repair its first actual failure if any. Once green, exercise the remaining existing editor-selected geography mechanics (especially map-click locate and mixed per-player decks) on the same role pages as one package; do not re-port the planner, captain duel or static cards. Multiple geography visits/mixed minigame combinations and the whole-game publication gates are not accepted by this change.
+
+---
+
 # Public-schema checkpoint: full mixed editor game on native Rust
 
 Resumed 4e4efe36742e48a54232688f4338a7e5ff34aad6. Enable Start for the admitted mixed plan in the disposable listener, retaining the usual nonempty confirmed-lobby guard and room revision. The original role reads open the captain card at rules expiry under the room lock, or the host can use the existing Next. Exercise three unchanged full pages from the editor's room button to the finale, including captain reconnect, two ballot stages and one bonus in the second ordinary question. The test driver obtains board click order out of band only; no deck appears in the application page or protocol.

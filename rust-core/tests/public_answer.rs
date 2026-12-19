@@ -3378,6 +3378,89 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let once=db.query_one("SELECT count(*) FROM public.qwiz_round_boosts WHERE room_id=$1::text::uuid
           AND card_position=1 AND choice='headstart' AND points_awarded=12 AND applied_at IS NOT NULL",&[&browser_mixed_room]).unwrap().get::<_,i64>(0);
         assert_eq!(once,1);
+        // A public quiz ID/code, two ordinary questions, and a live Russia Map
+        // card from the editor's existing compiled format. The only imported
+        // fixture is the catalog; no saved map, state, score or timer is seeded.
+        let map_build:String=db.query_one("INSERT INTO public.qwiz_builds VALUES(gen_random_uuid()) RETURNING id::text",&[]).unwrap().get(0);
+        let map_topic="3b050000-0000-4000-8000-000000000001";
+        let ordinary_topic="3b050000-0000-4000-8000-000000000002";
+        let mut map_timeline=timeline.clone();
+        let mut map_settings=defaults.clone();
+        for (field,val) in [("arcade_mode",json!("russia_map")),("geo_modes",json!(["capital"])),
+          ("geo_count",json!(1)),("seconds",json!(30)),("answer_seconds",json!(8)),
+          ("geo_seconds",json!(38))] {
+            map_settings[field]=val;
+        }
+        map_timeline[0]["topic_id"]=json!(ordinary_topic);
+        map_timeline[2]["topic_id"]=json!(ordinary_topic);
+        map_timeline[1]=json!({"type":"round","first_question":1,"title":"География России · карта 89 субъектов",
+            "topic_id":map_topic,"settings":map_settings});
+        db.execute("INSERT INTO public.qwiz_fixture_compiled_builds(build_id,owner_id,title,questions,timeline)
+          VALUES($1::text::uuid,$2::text::uuid,'География России в общей сборке',$3,$4)",
+          &[&map_build,&builder,&mixed_questions,&map_timeline]).unwrap();
+        let (_,map_host)=token(db,35,builder);
+        let (_,map_player)=token(db,36,DEVICE);
+        let (_,map_outsider)=token(db,37,outsider);
+        let map_create=json!({"p_build":map_build,"p_title":null,"p_teams":1});
+        let launch=http_post(mixed_http,Some(&map_host),prep,&map_create);
+        assert_eq!(launch.0,200,"public geography preparation must be real: {}",launch.1);
+        assert_eq!(launch.1["total_questions"],2);
+        let map_room=launch.1["room_id"].as_str().unwrap();
+        db.execute("INSERT INTO public.qwiz_fixture_event_rooms VALUES($1::text::uuid)",&[&map_room]).unwrap();
+        let ticket=http_post(mixed_http,Some(&map_host),"qwiz_room_projector_ticket",&json!({"p_room":map_room}));
+        assert_eq!(ticket.0,200);
+        let map_fixture=json!({"rust":format!("http://{mixed_http}"),"room":map_room,"code":launch.1["code"],
+            "host":map_host,"player":map_player,"host_user":builder,"player_user":DEVICE,"build":map_build,
+            "projector":ticket.1,"outsider":map_outsider,"geography":true,"timeline":map_timeline,
+            "topics":[{"id":map_topic,"name":"География России"},{"id":ordinary_topic,"name":"Стенд"}]});
+        {
+            use std::{io::{BufRead,BufReader,Write},process::{Command,Stdio}};
+            let mut child=Command::new("node")
+                .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/full-role-pages-e2e.mjs"))
+                .env("QWIZ_FULL_BROWSER_FIXTURE",map_fixture.to_string())
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+            let mut input=child.stdin.take();
+            let mut actual_answer=false;
+            for line in BufReader::new(child.stdout.take().unwrap()).lines(){
+                let line=line.unwrap();
+                if line!="QWIZ_TEST_GEO_ANSWER"{println!("{line}");continue;}
+                assert!(!actual_answer);
+                // Only this test driver sees the stored key. Neither role
+                // responses nor the browser application receive a test verdict.
+                let task=db.query_one("SELECT g.tasks->0->>'answer' FROM public.qwiz_geo_runs g
+                    JOIN public.org_next_players p ON (p.room_id,p.id)=(g.room_id,g.player_id)
+                    WHERE g.room_id=$1::text::uuid AND g.card_position=1 AND p.user_id=$2::text::uuid
+                    AND g.current_index=0 AND g.score=0",&[&map_room,&DEVICE]).unwrap();
+                let answer:String=task.get(0);
+                assert!(!answer.is_empty());
+                let by_room=json!({"p_room":map_room});
+                let by_code=json!({"p_code":launch.1["code"]});
+                assert_eq!(http_post(mixed_http,None,"qwiz_geo_read",&by_room).0,401);
+                assert_eq!(http_post(mixed_http,Some(&map_outsider),"qwiz_geo_read",&by_room).0,403);
+                let (status,aggregate)=http_post(mixed_http,Some(&map_host),"qwiz_geo_projection",&by_code);
+                assert_eq!(status,200,"map host aggregate: {aggregate}");
+                assert_eq!(aggregate["active"],true);
+                assert_eq!(aggregate["players"],1);
+                assert_eq!(aggregate["answered"],0);
+                for field in ["question","tasks","answer","players_detail","player_id"]{
+                    assert!(aggregate.get(field).is_none());
+                }
+                let mut pipe=input.take().unwrap();
+                writeln!(pipe,"{}",json!(answer)).unwrap();
+                actual_answer=true;
+            }
+            assert!(child.wait().unwrap().success(),"original three-page public map browser fixture");
+            assert!(actual_answer);
+        }
+        let saved=public_state(db,map_room);
+        assert_eq!(saved["phase"],"finished");
+        assert_eq!(saved["raw_receipts"],2);
+        assert_eq!(saved["score"],30);
+        let run=db.query_one("SELECT count(*)::int, sum(current_index)::int, sum(correct_count)::int, sum(score)::int
+            FROM public.qwiz_geo_runs WHERE room_id=$1::text::uuid AND card_position=1",&[&map_room]).unwrap();
+        assert_eq!((run.get::<_,i32>(0),run.get::<_,i32>(1),run.get::<_,i32>(2),run.get::<_,i32>(3)),(1,1,1,10));
+        println!("PUBLIC_ANSWER_HTTP_FULL_MAP ordinary_answers=2 geo_runs=1 geo_answers=1 geo_points=10 host_aggregate=1 outsider_denied=1 final_score=30");
+
         let _=mixed_stop.send(());
         mixed_server.join().unwrap();
         println!("PUBLIC_ANSWER_HTTP_FULL_MIXED persisted_answers=2 rating=15 one_boost=12 wallet=20 score=47");

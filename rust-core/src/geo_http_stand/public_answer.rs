@@ -14,6 +14,7 @@ pub enum Error {
     Closed,
     Stale,
     StaleControl,
+    RequestConflict,
     Invalid,
     Session,
     Full,
@@ -62,6 +63,7 @@ pub struct PublicAnswer {
     event_page:Statement,
     event_ticket:Statement,
     pub(super) captain:super::public_captain::Captain,
+    pub(super) geo:super::public_geography::Geography,
     grader: Grader,
     sessions_required: bool,
 }
@@ -333,9 +335,10 @@ fn supported_question(q:&Value)->bool {
 // Editor card positions and question indexes are independent: a duel
 // consumes no question. Retain the original snapshot and derive only the
 // bounded settings the existing captain lifecycle will use.
-fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<Option<Value>,Error> {
+fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Option<Value>),Error> {
     if timeline.is_empty() || timeline.len()>60 {return Err(Error::Unsupported);}
-    let mixed=timeline.iter().any(|c|c["settings"]["arcade_mode"]=="captain");
+    let mixed=timeline.iter().any(|c|matches!(c["settings"]["arcade_mode"].as_str(),Some("captain"|"russia_map")));
+    let mut geo=None;
     let mut next=0;
     let mut captain=None;
     for (index,card) in timeline.iter().enumerate() {
@@ -352,8 +355,12 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<Option<Value>,Erro
                 }
                 if next==start {return Err(Error::Unsupported);}
             }
+            Some("round") if mode.is_some_and(|v|v=="russia_map")=>{
+                if captain.is_some() || geo.is_some() || next==0 || next>=deck.len(){return Err(Error::Unsupported);}
+                geo=Some(super::public_geography::config(index,card)?);
+            }
             Some("duel"|"bonus") if mode.is_some_and(|v|v=="captain")=>{
-                if captain.is_some() || next==0 || next>=deck.len() {return Err(Error::Unsupported);}
+                if captain.is_some() || geo.is_some() || next==0 || next>=deck.len() {return Err(Error::Unsupported);}
                 let setting=|key,default,min,max|match settings.get(key){
                     None|Some(Value::Null)=>Ok(default),
                     Some(v)=>v.as_i64().filter(|n|(min..=max).contains(n)).ok_or(Error::Unsupported),
@@ -369,10 +376,10 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<Option<Value>,Erro
             _=>return Err(Error::Unsupported),
         }
     }
-    if next!=deck.len() || (mixed && (captain.is_none()||timeline.last().is_none_or(|c|c["type"]!="finale"))) {
+    if next!=deck.len() || (mixed && ((captain.is_none()&&geo.is_none())||timeline.last().is_none_or(|c|c["type"]!="finale"))) {
         return Err(Error::Unsupported);
     }
-    Ok(captain)
+    Ok((captain,geo))
 }
 
 impl PublicAnswer {
@@ -418,13 +425,14 @@ impl PublicAnswer {
             create_context:db.prepare("SELECT public.qwiz_fixture_create_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             create_apply:db.prepare("SELECT public.qwiz_fixture_create_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer)")?,
             prepare_context:db.prepare("SELECT public.qwiz_fixture_prepare_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
-            prepare_apply:db.prepare("SELECT public.qwiz_fixture_prepare_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer,$5::boolean,$6::jsonb)")?,
+            prepare_apply:db.prepare("SELECT public.qwiz_fixture_prepare_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer,$5::boolean,$6::jsonb,$7::jsonb)")?,
             intro_start:db.prepare("SELECT public.qwiz_fixture_intro_start($1::text::uuid)")?,
             intro_open:db.prepare("SELECT public.qwiz_fixture_intro_open($1::text::uuid,$2::integer,$3::boolean)")?,
             prepared_tick:db.prepare("SELECT public.qwiz_fixture_prepared_tick($1::text::uuid,$2::text,$3::integer)")?,
             event_page:db.prepare("SELECT public.qwiz_fixture_event_page($1::text::uuid,$2::bigint,$3::text::uuid,$4::text::uuid,$5::bigint,$6::bytea)")?,
             event_ticket:db.prepare("SELECT public.qwiz_fixture_event_ticket($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             captain:super::public_captain::Captain::attach(db)?,
+            geo:super::public_geography::Geography::attach(db)?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -747,11 +755,11 @@ impl PublicAnswer {
             return Err(Error::Unsupported);
         }
         let timeline=ctx["timeline"].as_array().ok_or(Error::Unsupported)?;
-        let captain=prepared_timeline(deck,timeline)?;
+        let (captain,geo)=prepared_timeline(deck,timeline)?;
         let title=title.map(|t|t.trim_matches(' ')).filter(|t|!t.is_empty())
             .or_else(||ctx["title"].as_str()).ok_or(Error::Unsupported)?;
         let title:String=title.chars().take(140).collect();
-        let reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new,&captain])?.get(0);
+        let reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new,&captain,&geo])?.get(0);
         tx.commit()?;
         Ok(reply)
     }
@@ -794,10 +802,10 @@ impl PublicAnswer {
             ("result","next",false) if !prepared && ctx["successor"].is_null()=>("next","finished"),
             ("intermission","next",false) if ctx["captain_settled"]==true=>("captain_next","countdown"),
             ("intermission","next",false) if ctx["captain_intro"]==true=>("captain_open","intermission"),
-            ("intermission","next",false) if ctx["round_stats"]==true && ctx["next_is_captain"]==true=>("next","intermission"),
+            ("intermission","next",false) if ctx["geo_active"]==true || ctx["geo_intro"]==true || (ctx["round_stats"]==true && (ctx["next_is_geo"]==true || ctx["next_is_captain"]==true))=>("next","intermission"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true && ctx["successor"].is_object()=>("next","countdown"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true=>("next","finished"),
-            ("intermission","pause"|"resume",_) if prepared && ctx["round_stats"]==true=>(requested,current),
+            ("intermission","pause"|"resume",_) if prepared && (ctx["round_stats"]==true || ctx["geo_active"]==true || ctx["geo_intro"]==true)=>(requested,current),
             ("question"|"result","finish",false) if !prepared=>("finish","finished"),
             ("question"|"result","pause"|"resume",_)=>(requested,current),
             _=>return Err(Error::Unsupported),

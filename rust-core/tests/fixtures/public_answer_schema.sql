@@ -1145,14 +1145,14 @@ RETURNS text LANGUAGE sql STABLE SET search_path TO '' AS $revision$
  SELECT md5(concat_ws('|',r.id::text,r.phase,coalesce(r.question_index::text,'-'),
    coalesce(extract(epoch from r.ends_at)::text,'-'),
    coalesce((SELECT extract(epoch from a.entered_at)::text FROM public.qwiz_room_activity a
-     WHERE a.room_id=r.id AND r.phase='intermission' AND a.kind IN ('round_stats','card_intro','duel','bonus')),'-'),'0',
+     WHERE a.room_id=r.id AND r.phase='intermission' AND (a.kind IN ('round_stats','card_intro','duel','bonus') OR a.settings->>'arcade_mode'='russia_map')),'-'),'0',
    CASE WHEN public.qwiz_party_paused(r.id) THEN 'paused' ELSE 'running' END))
 $revision$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_lane_revision(public.org_next_rooms) FROM PUBLIC,anon,authenticated;
 -- The copied qwiz_cinema_entry trigger already rotates the generation on every opening.
 CREATE FUNCTION public.qwiz_fixture_host_context(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $host_context$
-DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz; prepared boolean; round_stats boolean; captain_pending boolean; captain_intro boolean:=false; next_is_captain boolean:=false; captain_settled boolean:=false;
+DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz; prepared boolean; round_stats boolean; captain_pending boolean; captain_intro boolean:=false; next_is_captain boolean:=false; captain_settled boolean:=false; geo_intro boolean:=false; geo_active boolean:=false; next_is_geo boolean:=false; geo_pending boolean:=false;
 BEGIN
  IF NOT public.qwiz_fixture_lock_answer_room(p_room) THEN
    RETURN jsonb_build_object('error','denied');
@@ -1163,7 +1163,7 @@ BEGIN
  SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room;
  IF r.owner_id IS DISTINCT FROM p_sub OR NOT EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub)
  THEN RETURN jsonb_build_object('error','denied'); END IF;
- SELECT z.captain_config IS NOT NULL INTO captain_pending
+ SELECT z.captain_config IS NOT NULL,z.geo_config IS NOT NULL INTO captain_pending,geo_pending
    FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
  prepared:=FOUND;
  round_stats:=prepared AND r.phase='intermission' AND EXISTS(
@@ -1177,9 +1177,15 @@ BEGIN
    INTO captain_intro,next_is_captain,captain_settled FROM public.qwiz_room_activity a
    JOIN public.qwiz_fixture_prepared_rooms p USING(room_id) WHERE a.room_id=r.id;
  END IF;
- IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT round_stats AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false)) OR (r.cinema_mode IS NOT NULL AND NOT prepared)
+ IF geo_pending AND r.phase='intermission' THEN
+   SELECT a.kind='card_intro' AND a.card_position=(p.geo_config->>'card')::int AND a.settings->'queued_settings'->>'arcade_mode'='russia_map',
+      a.kind='round' AND a.card_position=(p.geo_config->>'card')::int AND a.settings->>'arcade_mode'='russia_map',
+      a.kind='round_stats' AND a.card_position+1=(p.geo_config->>'card')::int INTO geo_intro,geo_active,next_is_geo
+   FROM public.qwiz_room_activity a JOIN public.qwiz_fixture_prepared_rooms p USING(room_id) WHERE a.room_id=r.id AND p.geo_config IS NOT NULL;
+ END IF;
+ IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT round_stats AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND NOT coalesce(geo_intro,false) AND NOT coalesce(geo_active,false)) OR (r.cinema_mode IS NOT NULL AND NOT prepared)
    OR (NOT prepared AND EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id))
-   OR (NOT round_stats AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id))
+   OR (NOT round_stats AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND NOT coalesce(geo_intro,false) AND NOT coalesce(geo_active,false) AND EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id))
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  SELECT q.questions INTO questions FROM public.org_next_quizzes q WHERE q.id=r.quiz_id;
  RETURN jsonb_build_object('phase',r.phase,'revision',public.qwiz_fixture_lane_revision(r),
@@ -1190,6 +1196,7 @@ BEGIN
        coalesce(questions->r.question_index->>'round_index','0') <>
        coalesce(questions->(r.question_index+1)->>'round_index','0')),
    'lobby_ready',public.qwiz_fixture_lobby_ready(r.id,r.team_mode),'prepared_intro',prepared,'round_stats',round_stats,
+   'geo_intro',coalesce(geo_intro,false),'geo_active',coalesce(geo_active,false),'next_is_geo',coalesce(next_is_geo,false),
    'captain_pending',coalesce(captain_pending,false),'captain_intro',coalesce(captain_intro,false),
    'next_is_captain',coalesce(next_is_captain,false),'captain_settled',coalesce(captain_settled,false),
    'paused',public.qwiz_party_paused(r.id));
@@ -1214,15 +1221,33 @@ END
 $host_start$;
 CREATE FUNCTION public.qwiz_fixture_host_advance(p_room uuid,p_action text)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $host_advance$
-DECLARE r public.org_next_rooms%rowtype; remaining bigint; stats_seconds int; deadline timestamptz;
+DECLARE r public.org_next_rooms%rowtype; remaining bigint; stats_seconds int; deadline timestamptz; a public.qwiz_room_activity%rowtype; cfg jsonb; stopped timestamptz; at timestamptz;
 BEGIN
  IF p_action IN ('reveal','next','finish') THEN RETURN public.qwiz_advance_room(p_room,p_action); END IF;
  SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'Unsupported fixture transition'; END IF;
  IF r.phase='intermission' AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id) THEN
-   SELECT greatest(5,least(10,coalesce((a.settings->>'stats_seconds')::int,7))),a.entered_at
-     INTO stats_seconds,deadline FROM public.qwiz_room_activity a
-     WHERE a.room_id=r.id AND a.kind='round_stats';
+   SELECT x.* INTO a FROM public.qwiz_room_activity x WHERE x.room_id=r.id;
+   SELECT z.geo_config INTO cfg FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
+   IF a.card_position=(cfg->>'card')::int AND (a.kind='card_intro' AND a.settings->'queued_settings'->>'arcade_mode'='russia_map'
+       OR a.kind='round' AND a.settings->>'arcade_mode'='russia_map') THEN
+     at:=clock_timestamp(); stats_seconds:=CASE WHEN a.kind='card_intro' THEN 10 ELSE (cfg->>'duration')::int END;
+     IF p_action='pause' THEN
+       INSERT INTO public.qwiz_room_pauses(room_id,paused_at,remaining_ms) VALUES(r.id,at,
+          greatest(0,floor(extract(epoch FROM a.entered_at+make_interval(secs=>stats_seconds)-at)*1000)::bigint)) ON CONFLICT DO NOTHING;
+     ELSIF p_action='resume' THEN
+       DELETE FROM public.qwiz_room_pauses WHERE room_id=r.id RETURNING paused_at INTO stopped;
+       IF FOUND THEN
+         UPDATE public.qwiz_room_activity SET entered_at=entered_at+(at-stopped) WHERE room_id=r.id;
+         IF a.kind='round' THEN UPDATE public.qwiz_geo_runs SET updated_at=updated_at+(at-stopped)
+           WHERE room_id=r.id AND card_position=a.card_position AND current_index<jsonb_array_length(tasks); END IF;
+       END IF;
+     ELSE RAISE EXCEPTION 'Unsupported geo control'; END IF;
+     RETURN 'intermission';
+   END IF;
+   SELECT greatest(5,least(10,coalesce((x.settings->>'stats_seconds')::int,7))),x.entered_at
+     INTO stats_seconds,deadline FROM public.qwiz_room_activity x
+     WHERE x.room_id=r.id AND x.kind='round_stats';
    IF NOT FOUND THEN RAISE EXCEPTION 'Unsupported fixture intermission'; END IF;
    IF p_action='pause' THEN
      INSERT INTO public.qwiz_room_pauses(room_id,remaining_ms)
@@ -1326,6 +1351,12 @@ BEGIN
      show_seconds:=greatest(5,least(10,coalesce((activity_row.settings->>'stats_seconds')::int,7)));
      stage_deadline:=activity_row.entered_at+make_interval(secs=>show_seconds);
      rounds:=public.qwiz_fixture_ordinary_round_results(r.id,(me->>'id')::uuid,host,activity_row.card_position);
+   ELSIF (activity_row.kind='card_intro' AND activity_row.settings->'queued_settings'->>'arcade_mode'='russia_map'
+       OR activity_row.kind='round' AND activity_row.settings->>'arcade_mode'='russia_map') AND EXISTS(
+       SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id AND (z.geo_config->>'card')::int=activity_row.card_position) THEN
+     SELECT CASE WHEN activity_row.kind='card_intro' THEN 10 ELSE (z.geo_config->>'duration')::int END INTO show_seconds
+       FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
+     stage_deadline:=activity_row.entered_at+make_interval(secs=>show_seconds);
    ELSIF EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id
        AND (z.captain_config->>'card')::int=activity_row.card_position) THEN
      IF activity_row.kind='card_intro' AND activity_row.settings->'queued_settings'->>'arcade_mode'='captain' THEN
@@ -1347,7 +1378,7 @@ BEGIN
    'server_now',at,'ends_at',CASE WHEN frozen>=0 THEN at+make_interval(secs=>frozen/1000.0) ELSE stage_deadline END,
    'cinema_wait_until',r.cinema_wait_until,'cinema_mode',r.cinema_mode,'cinema_frame_url',r.cinema_frame_url,
    'intro_due',intro IS NOT NULL AND frozen IS NULL AND stage_deadline<=at,
-   'prepared_due',prepared AND (r.phase IN ('question','result') OR rounds IS NOT NULL) AND frozen IS NULL
+   'prepared_due',prepared AND (r.phase IN ('question','result') OR rounds IS NOT NULL OR activity_row.settings->>'arcade_mode'='russia_map' OR activity_row.settings->'queued_settings'->>'arcade_mode'='russia_map') AND frozen IS NULL
       AND coalesce(stage_deadline,CASE WHEN r.cinema_mode='waiting' THEN r.cinema_wait_until END)<=at,
    'captain_intro_due',activity_row.kind='card_intro' AND activity_row.settings->'queued_settings'->>'arcade_mode'='captain'
      AND frozen IS NULL AND stage_deadline<=at,
@@ -1776,7 +1807,9 @@ CREATE TABLE public.qwiz_fixture_compiled_builds (
 );
 CREATE TABLE public.qwiz_fixture_prepared_rooms (
  room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id),
- captain_config jsonb CHECK(captain_config IS NULL OR jsonb_typeof(captain_config)='object')
+ captain_config jsonb CHECK(captain_config IS NULL OR jsonb_typeof(captain_config)='object'),
+ geo_config jsonb CHECK(geo_config IS NULL OR jsonb_typeof(geo_config)='object'),
+ geo_started_at timestamptz
 );
 CREATE FUNCTION public.qwiz_fixture_intro_start(p_room uuid)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $intro_start$
@@ -1811,26 +1844,74 @@ REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_intro_start(uuid),public.qwiz_fix
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_intro_start(uuid),public.qwiz_fixture_intro_open(uuid,integer,boolean)
  TO qwiz_fixture_answer_runtime;
 
+-- Geography of Russia: factual registry, individual per-player sessions, server-side scoring.
+-- Region metadata: factual reference of 89 subjects from two source datasets. Borders are NOT copied here.
+-- Boundaries runtime asset is separately sourced; publish only with license/provenance review.
+create table if not exists public.qwiz_geo_regions(
+ id text primary key, name text not null, capital text not null,
+ fd text not null, kind text not null, flag text, neighbors text[] not null default '{}');
+create table if not exists public.qwiz_geo_runs(
+ room_id uuid not null references public.org_next_rooms(id) on delete cascade,
+ player_id uuid not null references public.org_next_players(id) on delete cascade,
+ card_position integer not null,
+ tasks jsonb not null default '[]'::jsonb,
+ current_index integer not null default 0,
+ score integer not null default 0,
+ correct_count integer not null default 0,
+ updated_at timestamptz not null default now(),
+ primary key(room_id,player_id,card_position)
+);
+create index if not exists qwiz_geo_runs_room_index on public.qwiz_geo_runs(room_id,card_position);
+alter table public.qwiz_geo_regions enable row level security;
+alter table public.qwiz_geo_runs enable row level security;
+revoke all on table public.qwiz_geo_regions,public.qwiz_geo_runs from public,anon,authenticated;
+insert into public.qwiz_geo_regions(id,name,capital,fd,kind,flag,neighbors)
+select r.id,r.name,r.capital,r.fd,r.kind,r.flag,r.neighbors
+from jsonb_to_recordset($geo_reg$[{"id":"karachay-cherkessia","name":"Карачаево-Черкесская Республика","capital":"Черкесск","fd":"СКФО","kind":"Республика","flag":"kc","neighbors":["kabardino-balkaria","krasnodar","stavropol"]},{"id":"karelia","name":"Республика Карелия","capital":"Петрозаводск","fd":"СЗФО","kind":"Республика","flag":"kr","neighbors":["arkhangelsk","leningrad","murmansk","vologda"]},{"id":"kemerovo","name":"Кемеровская область — Кузбасс","capital":"Кемерово","fd":"СФО","kind":"Область","flag":"kem","neighbors":["khakassia","altai-kray","altai-rep","novosibirsk","tomsk","krasnoyarsk"]},{"id":"khabarovsk","name":"Хабаровский край","capital":"Хабаровск","fd":"ДФО","kind":"Край","flag":"kha","neighbors":["amur","magadan","primorsky","sakha","jewish-ao"]},{"id":"khakassia","name":"Республика Хакасия","capital":"Абакан","fd":"СФО","kind":"Республика","flag":"kk","neighbors":["kemerovo","altai-rep","tuva","krasnoyarsk"]},{"id":"khmao","name":"Ханты-Мансийский автономный округ — Югра","capital":"Ханты-Мансийск","fd":"УФО","kind":"Автономный округ","flag":"khm","neighbors":["komi","sverdlovsk","tomsk","tyumen","yamalo-nenets","krasnoyarsk"]},{"id":"adygea","name":"Республика Адыгея","capital":"Майкоп","fd":"ЮФО","kind":"Республика","flag":"ad","neighbors":["krasnodar"]},{"id":"altai-kray","name":"Алтайский край","capital":"Барнаул","fd":"СФО","kind":"Край","flag":"alt","neighbors":["kemerovo","altai-rep","novosibirsk"]},{"id":"amur","name":"Амурская область","capital":"Благовещенск","fd":"ДФО","kind":"Область","flag":"amu","neighbors":["khabarovsk","sakha","jewish-ao","zabaykalsky"]},{"id":"arkhangelsk","name":"Архангельская область","capital":"Архангельск","fd":"СЗФО","kind":"Область","flag":"ark","neighbors":["karelia","kirov","komi","nenets","vologda"]},{"id":"astrakhan","name":"Астраханская область","capital":"Астрахань","fd":"ЮФО","kind":"Область","flag":"ast","neighbors":["kalmykia","volgograd"]},{"id":"bashkortostan","name":"Республика Башкортостан","capital":"Уфа","fd":"ПФО","kind":"Республика","flag":"ba","neighbors":["chelyabinsk","orenburg","sverdlovsk","tatarstan","udmurtia","perm"]},{"id":"belgorod","name":"Белгородская область","capital":"Белгород","fd":"ЦФО","kind":"Область","flag":"bel","neighbors":["kursk","voronezh"]},{"id":"bryansk","name":"Брянская область","capital":"Брянск","fd":"ЦФО","kind":"Область","flag":"bry","neighbors":["kaluga","kursk","oryol","smolensk"]},{"id":"buryatia","name":"Республика Бурятия","capital":"Улан-Удэ","fd":"ДФО","kind":"Республика","flag":"bu","neighbors":["tuva","zabaykalsky","irkutsk"]},{"id":"chechnya","name":"Чеченская Республика","capital":"Грозный","fd":"СКФО","kind":"Республика","flag":"ce","neighbors":["dagestan","ingushetia","north-ossetia","stavropol"]},{"id":"chelyabinsk","name":"Челябинская область","capital":"Челябинск","fd":"УФО","kind":"Область","flag":"che","neighbors":["bashkortostan","kurgan","orenburg","sverdlovsk"]},{"id":"chuvashia","name":"Чувашская Республика","capital":"Чебоксары","fd":"ПФО","kind":"Республика","flag":"cu","neighbors":["mari-el","mordovia","nizhny-novgorod","tatarstan","ulyanovsk"]},{"id":"spb","name":"Санкт-Петербург","capital":"Санкт-Петербург","fd":"СЗФО","kind":"Город федерального значения","flag":"spe","neighbors":["leningrad"]},{"id":"dagestan","name":"Республика Дагестан","capital":"Махачкала","fd":"СКФО","kind":"Республика","flag":"da","neighbors":["chechnya","kalmykia","stavropol"]},{"id":"altai-rep","name":"Республика Алтай","capital":"Горно-Алтайск","fd":"СФО","kind":"Республика","flag":"al","neighbors":["kemerovo","khakassia","altai-kray","tuva"]},{"id":"ingushetia","name":"Республика Ингушетия","capital":"Магас","fd":"СКФО","kind":"Республика","flag":"in","neighbors":["chechnya","north-ossetia"]},{"id":"ivanovo","name":"Ивановская область","capital":"Иваново","fd":"ЦФО","kind":"Область","flag":"iva","neighbors":["kostroma","nizhny-novgorod","vladimir","yaroslavl"]},{"id":"kabardino-balkaria","name":"Кабардино-Балкарская Республика","capital":"Нальчик","fd":"СКФО","kind":"Республика","flag":"kb","neighbors":["karachay-cherkessia","north-ossetia","stavropol"]},{"id":"kaliningrad","name":"Калининградская область","capital":"Калининград","fd":"СЗФО","kind":"Область","flag":"kgd","neighbors":[]},{"id":"kalmykia","name":"Республика Калмыкия","capital":"Элиста","fd":"ЮФО","kind":"Республика","flag":"kl","neighbors":["astrakhan","dagestan","rostov","stavropol","volgograd"]},{"id":"kaluga","name":"Калужская область","capital":"Калуга","fd":"ЦФО","kind":"Область","flag":"klu","neighbors":["bryansk","moscow-oblast","oryol","smolensk","tula"]},{"id":"kirov","name":"Кировская область","capital":"Киров","fd":"ПФО","kind":"Область","flag":"kir","neighbors":["arkhangelsk","komi","kostroma","mari-el","nizhny-novgorod","tatarstan","udmurtia","vologda","perm"]},{"id":"komi","name":"Республика Коми","capital":"Сыктывкар","fd":"СЗФО","kind":"Республика","flag":"ko","neighbors":["khmao","arkhangelsk","kirov","nenets","sverdlovsk","yamalo-nenets","perm"]},{"id":"kostroma","name":"Костромская область","capital":"Кострома","fd":"ЦФО","kind":"Область","flag":"kos","neighbors":["ivanovo","kirov","nizhny-novgorod","vologda","yaroslavl"]},{"id":"krasnodar","name":"Краснодарский край","capital":"Краснодар","fd":"ЮФО","kind":"Край","flag":"kda","neighbors":["karachay-cherkessia","adygea","rostov","stavropol"]},{"id":"kurgan","name":"Курганская область","capital":"Курган","fd":"УФО","kind":"Область","flag":"kgn","neighbors":["chelyabinsk","sverdlovsk","tyumen"]},{"id":"kursk","name":"Курская область","capital":"Курск","fd":"ЦФО","kind":"Область","flag":"krs","neighbors":["belgorod","bryansk","lipetsk","oryol","voronezh"]},{"id":"leningrad","name":"Ленинградская область","capital":"Гатчина","fd":"СЗФО","kind":"Область","flag":"len","neighbors":["karelia","spb","novgorod","pskov","vologda"]},{"id":"lipetsk","name":"Липецкая область","capital":"Липецк","fd":"ЦФО","kind":"Область","flag":"lip","neighbors":["kursk","oryol","ryazan","tambov","tula","voronezh"]},{"id":"magadan","name":"Магаданская область","capital":"Магадан","fd":"ДФО","kind":"Область","flag":"mag","neighbors":["khabarovsk","sakha","kamchatka","chukotka"]},{"id":"mari-el","name":"Республика Марий Эл","capital":"Йошкар-Ола","fd":"ПФО","kind":"Республика","flag":"me","neighbors":["chuvashia","kirov","nizhny-novgorod","tatarstan"]},{"id":"mordovia","name":"Республика Мордовия","capital":"Саранск","fd":"ПФО","kind":"Республика","flag":"mo","neighbors":["chuvashia","nizhny-novgorod","penza","ryazan","ulyanovsk"]},{"id":"moscow-oblast","name":"Московская область","capital":"Красногорск","fd":"ЦФО","kind":"Область","flag":"mos","neighbors":["kaluga","ryazan","smolensk","tula","tver","vladimir","yaroslavl"]},{"id":"murmansk","name":"Мурманская область","capital":"Мурманск","fd":"СЗФО","kind":"Область","flag":"mur","neighbors":["karelia"]},{"id":"nenets","name":"Ненецкий автономный округ","capital":"Нарьян-Мар","fd":"СЗФО","kind":"Автономный округ","flag":"nen","neighbors":["arkhangelsk","komi","yamalo-nenets"]},{"id":"nizhny-novgorod","name":"Нижегородская область","capital":"Нижний Новгород","fd":"ПФО","kind":"Область","flag":"niz","neighbors":["chuvashia","ivanovo","kirov","kostroma","mari-el","mordovia","ryazan","vladimir"]},{"id":"north-ossetia","name":"Республика Северная Осетия — Алания","capital":"Владикавказ","fd":"СКФО","kind":"Республика","flag":"se","neighbors":["chechnya","ingushetia","kabardino-balkaria","stavropol"]},{"id":"novgorod","name":"Новгородская область","capital":"Великий Новгород","fd":"СЗФО","kind":"Область","flag":"ngr","neighbors":["leningrad","pskov","tver","vologda"]},{"id":"novosibirsk","name":"Новосибирская область","capital":"Новосибирск","fd":"СФО","kind":"Область","flag":"nvs","neighbors":["kemerovo","altai-kray","omsk","tomsk"]},{"id":"omsk","name":"Омская область","capital":"Омск","fd":"СФО","kind":"Область","flag":"oms","neighbors":["novosibirsk","tomsk","tyumen"]},{"id":"oryol","name":"Орловская область","capital":"Орёл","fd":"ЦФО","kind":"Область","flag":"orl","neighbors":["bryansk","kaluga","kursk","lipetsk","tula"]},{"id":"orenburg","name":"Оренбургская область","capital":"Оренбург","fd":"ПФО","kind":"Область","flag":"ore","neighbors":["bashkortostan","chelyabinsk","samara","saratov","tatarstan"]},{"id":"penza","name":"Пензенская область","capital":"Пенза","fd":"ПФО","kind":"Область","flag":"pnz","neighbors":["mordovia","ryazan","saratov","tambov","ulyanovsk"]},{"id":"primorsky","name":"Приморский край","capital":"Владивосток","fd":"ДФО","kind":"Край","flag":"pri","neighbors":["khabarovsk"]},{"id":"pskov","name":"Псковская область","capital":"Псков","fd":"СЗФО","kind":"Область","flag":"psk","neighbors":["leningrad","novgorod","smolensk","tver"]},{"id":"rostov","name":"Ростовская область","capital":"Ростов-на-Дону","fd":"ЮФО","kind":"Область","flag":"ros","neighbors":["kalmykia","krasnodar","stavropol","volgograd","voronezh"]},{"id":"ryazan","name":"Рязанская область","capital":"Рязань","fd":"ЦФО","kind":"Область","flag":"rya","neighbors":["lipetsk","mordovia","moscow-oblast","nizhny-novgorod","penza","tambov","tula","vladimir"]},{"id":"sakha","name":"Республика Саха (Якутия)","capital":"Якутск","fd":"ДФО","kind":"Республика","flag":"sa","neighbors":["khabarovsk","amur","magadan","krasnoyarsk","zabaykalsky","irkutsk","chukotka"]},{"id":"sakhalin","name":"Сахалинская область","capital":"Южно-Сахалинск","fd":"ДФО","kind":"Область","flag":"sak","neighbors":[]},{"id":"samara","name":"Самарская область","capital":"Самара","fd":"ПФО","kind":"Область","flag":"sam","neighbors":["orenburg","saratov","tatarstan","ulyanovsk"]},{"id":"saratov","name":"Саратовская область","capital":"Саратов","fd":"ПФО","kind":"Область","flag":"sar","neighbors":["orenburg","penza","samara","tambov","ulyanovsk","volgograd","voronezh"]},{"id":"smolensk","name":"Смоленская область","capital":"Смоленск","fd":"ЦФО","kind":"Область","flag":"smo","neighbors":["bryansk","kaluga","moscow-oblast","pskov","tver"]},{"id":"stavropol","name":"Ставропольский край","capital":"Ставрополь","fd":"СКФО","kind":"Край","flag":"sta","neighbors":["karachay-cherkessia","chechnya","dagestan","kabardino-balkaria","kalmykia","krasnodar","north-ossetia","rostov"]},{"id":"sverdlovsk","name":"Свердловская область","capital":"Екатеринбург","fd":"УФО","kind":"Область","flag":"sve","neighbors":["khmao","bashkortostan","chelyabinsk","komi","kurgan","tyumen","perm"]},{"id":"tambov","name":"Тамбовская область","capital":"Тамбов","fd":"ЦФО","kind":"Область","flag":"tam","neighbors":["lipetsk","penza","ryazan","saratov","voronezh"]},{"id":"tatarstan","name":"Республика Татарстан","capital":"Казань","fd":"ПФО","kind":"Республика","flag":"ta","neighbors":["bashkortostan","chuvashia","kirov","mari-el","orenburg","samara","udmurtia","ulyanovsk"]},{"id":"tomsk","name":"Томская область","capital":"Томск","fd":"СФО","kind":"Область","flag":"tom","neighbors":["kemerovo","khmao","novosibirsk","omsk","tyumen","krasnoyarsk"]},{"id":"tula","name":"Тульская область","capital":"Тула","fd":"ЦФО","kind":"Область","flag":"tul","neighbors":["kaluga","lipetsk","moscow-oblast","oryol","ryazan"]},{"id":"tuva","name":"Республика Тыва","capital":"Кызыл","fd":"СФО","kind":"Республика","flag":"ty","neighbors":["khakassia","buryatia","altai-rep","krasnoyarsk","irkutsk"]},{"id":"tver","name":"Тверская область","capital":"Тверь","fd":"ЦФО","kind":"Область","flag":"tve","neighbors":["moscow-oblast","novgorod","pskov","smolensk","vologda","yaroslavl"]},{"id":"tyumen","name":"Тюменская область","capital":"Тюмень","fd":"УФО","kind":"Область","flag":"tyu","neighbors":["khmao","kurgan","omsk","sverdlovsk","tomsk"]},{"id":"udmurtia","name":"Удмуртская Республика","capital":"Ижевск","fd":"ПФО","kind":"Республика","flag":"ud","neighbors":["bashkortostan","kirov","tatarstan","perm"]},{"id":"ulyanovsk","name":"Ульяновская область","capital":"Ульяновск","fd":"ПФО","kind":"Область","flag":"uly","neighbors":["chuvashia","mordovia","penza","samara","saratov","tatarstan"]},{"id":"vladimir","name":"Владимирская область","capital":"Владимир","fd":"ЦФО","kind":"Область","flag":"vla","neighbors":["ivanovo","moscow-oblast","nizhny-novgorod","ryazan","yaroslavl"]},{"id":"volgograd","name":"Волгоградская область","capital":"Волгоград","fd":"ЮФО","kind":"Область","flag":"vgg","neighbors":["astrakhan","kalmykia","rostov","saratov","voronezh"]},{"id":"vologda","name":"Вологодская область","capital":"Вологда","fd":"СЗФО","kind":"Область","flag":"vlg","neighbors":["karelia","arkhangelsk","kirov","kostroma","leningrad","novgorod","tver","yaroslavl"]},{"id":"voronezh","name":"Воронежская область","capital":"Воронеж","fd":"ЦФО","kind":"Область","flag":"vor","neighbors":["belgorod","kursk","lipetsk","rostov","saratov","tambov","volgograd"]},{"id":"yamalo-nenets","name":"Ямало-Ненецкий автономный округ","capital":"Салехард","fd":"УФО","kind":"Автономный округ","flag":"yan","neighbors":["khmao","komi","nenets","krasnoyarsk"]},{"id":"yaroslavl","name":"Ярославская область","capital":"Ярославль","fd":"ЦФО","kind":"Область","flag":"yar","neighbors":["ivanovo","kostroma","moscow-oblast","tver","vladimir","vologda"]},{"id":"jewish-ao","name":"Еврейская автономная область","capital":"Биробиджан","fd":"ДФО","kind":"Автономная область","flag":"yev","neighbors":["khabarovsk","amur"]},{"id":"crimea","name":"Республика Крым","capital":"Симферополь","fd":"ЮФО","kind":"Республика","flag":"cr","neighbors":["sevastopol"]},{"id":"sevastopol","name":"Севастополь","capital":"Севастополь","fd":"ЮФО","kind":"Город федерального значения","flag":"sev","neighbors":["crimea"]},{"id":"krasnoyarsk","name":"Красноярский край","capital":"Красноярск","fd":"СФО","kind":"Край","flag":"kya","neighbors":["kemerovo","khakassia","khmao","sakha","tomsk","tuva","yamalo-nenets","irkutsk"]},{"id":"zabaykalsky","name":"Забайкальский край","capital":"Чита","fd":"ДФО","kind":"Край","flag":"zab","neighbors":["amur","buryatia","sakha","irkutsk"]},{"id":"irkutsk","name":"Иркутская область","capital":"Иркутск","fd":"СФО","kind":"Область","flag":"irk","neighbors":["buryatia","sakha","tuva","krasnoyarsk","zabaykalsky"]},{"id":"perm","name":"Пермский край","capital":"Пермь","fd":"ПФО","kind":"Край","flag":"per","neighbors":["bashkortostan","kirov","komi","sverdlovsk","udmurtia"]},{"id":"kamchatka","name":"Камчатский край","capital":"Петропавловск-Камчатский","fd":"ДФО","kind":"Край","flag":"kam","neighbors":["magadan","chukotka"]},{"id":"moscow","name":"Москва","capital":"Москва","fd":"ЦФО","kind":"Город федерального значения","flag":"mow","neighbors":[]},{"id":"chukotka","name":"Чукотский автономный округ","capital":"Анадырь","fd":"ДФО","kind":"Автономный округ","flag":"chu","neighbors":["magadan","sakha","kamchatka"]},{"id":"kherson","name":"Херсонская область","capital":"Геническ","fd":"ЮФО","kind":"Область","flag":"khe","neighbors":["zaporozhye"]},{"id":"lnr","name":"Луганская Народная Республика","capital":"Луганск","fd":"ЮФО","kind":"Республика","flag":"lnr","neighbors":["dnr"]},{"id":"dnr","name":"Донецкая Народная Республика","capital":"Донецк","fd":"ЮФО","kind":"Республика","flag":"dnr","neighbors":["lnr","zaporozhye"]},{"id":"zaporozhye","name":"Запорожская область","capital":"Мелитополь","fd":"ЮФО","kind":"Область","flag":"zap","neighbors":["kherson","dnr"]}]$geo_reg$::jsonb)
+as r(id text,name text,capital text,fd text,kind text,flag text,neighbors text[])
+on conflict(id) do update set name=excluded.name,capital=excluded.capital,
+fd=excluded.fd,kind=excluded.kind,flag=excluded.flag,neighbors=excluded.neighbors;
+
+
+-- QWIZ-PARTY: atomic early completion of finite-answer stages.
+-- Keep timed tap competitions, existing score formulas, results and rule windows.
+CREATE OR REPLACE FUNCTION public.qwiz_geo_player_eligible(p_room uuid,p_player uuid,p_card integer,p_started timestamptz,p_settings jsonb)
+RETURNS boolean LANGUAGE sql STABLE SET search_path TO '' AS $fn$
+ SELECT EXISTS(
+  SELECT 1 FROM public.org_next_players p JOIN public.org_next_teams t ON t.id=p.team_id AND t.room_id=p_room
+  WHERE p.room_id=p_room AND p.id=p_player AND p.joined_at<=coalesce((SELECT z.geo_started_at FROM public.qwiz_fixture_prepared_rooms z
+      WHERE z.room_id=p_room AND (z.geo_config->>'card')::int=p_card),p_started)
+    AND NOT public.qwiz_roulette_skipped(p_room,p.id,p_card)
+    AND (nullif(p_settings->>'team_cap','') IS NULL OR t.position<=(p_settings->>'team_cap')::int)
+    AND (nullif(p_settings->>'player_cap','') IS NULL OR (SELECT count(*) FROM public.org_next_players other
+       WHERE other.room_id=p_room AND (other.joined_at,other.id)<=(p.joined_at,p.id))<=(p_settings->>'player_cap')::int)
+ );
+$fn$;
+REVOKE ALL ON FUNCTION public.qwiz_geo_player_eligible(uuid,uuid,integer,timestamptz,jsonb) FROM PUBLIC,anon,authenticated;
+
+
 CREATE FUNCTION public.qwiz_fixture_ordinary_round_results(p_room uuid,p_player uuid,p_host boolean,p_card integer)
 RETURNS jsonb LANGUAGE sql STABLE SET search_path TO '' AS $round_results$
  WITH bounds AS (
    SELECT (b.timeline->p_card->>'first_question')::int AS first_index,
+     coalesce(b.timeline->p_card->'settings'->>'arcade_mode','') AS mode,
      coalesce((b.timeline->(p_card+1)->>'first_question')::int,2147483647) AS end_index
    FROM public.qwiz_room_builds b WHERE b.room_id=p_room
  ), per_player AS MATERIALIZED (
-   SELECT p.id,p.name,p.team_id,coalesce(sum(a.points),0) score,count(a.id) answers,
-          count(a.id) FILTER(WHERE a.correct) correct
+   SELECT p.id,p.name,p.team_id,coalesce(g.score,sum(a.points),0) score,coalesce(g.current_index,count(a.id)) answers,
+          coalesce(g.correct_count,count(a.id) FILTER(WHERE a.correct)) correct
    FROM public.org_next_players p CROSS JOIN bounds
    LEFT JOIN public.org_next_answers a ON a.room_id=p.room_id AND a.player_id=p.id
      AND a.question_index>=bounds.first_index AND a.question_index<bounds.end_index
-   WHERE p.room_id=p_room GROUP BY p.id,p.name,p.team_id
+   LEFT JOIN public.qwiz_geo_runs g ON bounds.mode='russia_map' AND (g.room_id,g.player_id,g.card_position)=(p.room_id,p.id,p_card)
+   WHERE p.room_id=p_room GROUP BY p.id,p.name,p.team_id,g.score,g.current_index,g.correct_count
  ), per_team AS (
    SELECT t.id,t.name,t.position,t.score total_score,coalesce(sum(p.score),0) score,
           coalesce(sum(p.answers),0) answers,coalesce(sum(p.correct),0) correct
    FROM public.org_next_teams t LEFT JOIN per_player p ON p.team_id=t.id WHERE t.room_id=p_room
    GROUP BY t.id,t.name,t.position,t.score
  )
- SELECT jsonb_build_object('mode','round','team_unit','баллы за вопросы',
+ SELECT jsonb_build_object('mode',CASE WHEN (SELECT mode FROM bounds)='russia_map' THEN 'russia_map' ELSE 'round' END,'team_unit','баллы за вопросы',
   'teams',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'score',score,'total_score',total_score,
     'answers',answers,'correct',correct) ORDER BY score DESC,position),'[]'::jsonb) FROM per_team),
   'players',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',p.id,'nickname',p.name,'team_id',p.team_id,
@@ -1908,8 +1989,11 @@ BEGIN
  END IF;
  deadline:=r.ends_at;
  IF r.phase='intermission' THEN
-   SELECT a.entered_at+make_interval(secs=>greatest(5,least(10,coalesce((a.settings->>'stats_seconds')::int,7))))
-    INTO deadline FROM public.qwiz_room_activity a WHERE a.room_id=r.id AND a.kind='round_stats';
+   SELECT a.entered_at+make_interval(secs=>CASE
+     WHEN a.kind='round_stats' THEN greatest(5,least(10,coalesce((a.settings->>'stats_seconds')::int,7)))
+     WHEN a.card_position=(z.geo_config->>'card')::int AND a.kind='card_intro' AND a.settings->'queued_settings'->>'arcade_mode'='russia_map' THEN 10
+     WHEN a.card_position=(z.geo_config->>'card')::int AND a.kind='round' AND a.settings->>'arcade_mode'='russia_map' THEN (z.geo_config->>'duration')::int END)
+    INTO deadline FROM public.qwiz_room_activity a JOIN public.qwiz_fixture_prepared_rooms z USING(room_id) WHERE a.room_id=r.id;
  END IF;
  IF deadline IS NULL OR deadline>clock_timestamp() THEN RETURN false; END IF;
  PERFORM public.qwiz_advance_room(r.id,CASE WHEN r.phase='question' THEN 'reveal' ELSE 'next' END);
@@ -1947,7 +2031,7 @@ BEGIN
  RETURN jsonb_build_object('title',compiled.title,'questions',compiled.questions,'timeline',compiled.timeline,'issues',compiled.issues);
 END
 $prepare_context$;
-CREATE FUNCTION public.qwiz_fixture_prepare_apply(p_build uuid,p_sub uuid,p_title text,p_teams integer,p_force_new boolean,p_captain jsonb)
+CREATE FUNCTION public.qwiz_fixture_prepare_apply(p_build uuid,p_sub uuid,p_title text,p_teams integer,p_force_new boolean,p_captain jsonb,p_geo jsonb)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $prepare_apply$
 DECLARE compiled public.qwiz_fixture_compiled_builds%rowtype; v_quiz uuid; v_room uuid; v_code text; reused boolean:=false;
 BEGIN
@@ -1977,17 +2061,17 @@ BEGIN
    SELECT r.id INTO STRICT v_room FROM public.org_next_rooms r WHERE r.code=v_code AND r.owner_id=p_sub;
    INSERT INTO public.qwiz_room_builds(room_id,build_id,timeline) VALUES(v_room,p_build,compiled.timeline);
  END IF;
- INSERT INTO public.qwiz_fixture_prepared_rooms(room_id,captain_config) VALUES(v_room,p_captain)
- ON CONFLICT(room_id) DO UPDATE SET captain_config=excluded.captain_config;
+ INSERT INTO public.qwiz_fixture_prepared_rooms(room_id,captain_config,geo_config) VALUES(v_room,p_captain,p_geo)
+ ON CONFLICT(room_id) DO UPDATE SET captain_config=excluded.captain_config,geo_config=excluded.geo_config;
  INSERT INTO public.qwiz_lobby_config(room_id) VALUES(v_room) ON CONFLICT DO NOTHING;
  RETURN jsonb_build_object('code',v_code,'room_id',v_room,'total_questions',jsonb_array_length(compiled.questions),
    'issues',compiled.issues,'reused',reused);
 END
 $prepare_apply$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_prepare_context(uuid,uuid,uuid,bigint),
- public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean,jsonb) FROM PUBLIC,anon,authenticated;
+ public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_prepare_context(uuid,uuid,uuid,bigint),
- public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean,jsonb) TO qwiz_fixture_answer_runtime;
+ public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean,jsonb,jsonb) TO qwiz_fixture_answer_runtime;
 
 CREATE FUNCTION public.qwiz_fixture_room_setup(p_room uuid,p_player uuid,p_team uuid,p_count integer)
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $setup$
@@ -2597,3 +2681,100 @@ REVOKE ALL ON FUNCTION public.qwiz_fixture_captain_ballot(uuid,uuid,timestamptz)
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_captain_vote_lock(uuid,uuid,uuid,bigint),
  public.qwiz_fixture_captain_vote_save(uuid,int,uuid,text,text),public.qwiz_fixture_captain_vote_close(uuid,int,text,uuid),
  public.qwiz_fixture_captain_next(uuid) TO qwiz_fixture_answer_runtime;
+
+-- Private per-player geo receipts are in this same public UUID room, not stand rooms.
+CREATE TABLE public.qwiz_fixture_geo_receipts(
+ room_id uuid NOT NULL REFERENCES public.org_next_rooms(id) ON DELETE CASCADE,
+ player_id uuid NOT NULL REFERENCES public.org_next_players(id) ON DELETE CASCADE,
+ key bytea NOT NULL CHECK(octet_length(key)=16), request jsonb NOT NULL,response jsonb NOT NULL,
+ PRIMARY KEY(room_id,player_id,key));
+ALTER TABLE public.qwiz_fixture_geo_receipts ENABLE ROW LEVEL SECURITY;
+CREATE FUNCTION public.qwiz_fixture_geo_catalog() RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+ SELECT jsonb_agg(to_jsonb(g) ORDER BY g.id) FROM public.qwiz_geo_regions g
+$$;
+CREATE FUNCTION public.qwiz_fixture_geo_context(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint,p_write bool,p_key bytea)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE r public.org_next_rooms%rowtype;a public.qwiz_room_activity%rowtype;g public.qwiz_geo_runs%rowtype;cfg jsonb;
+ p uuid;ids uuid[];at timestamptz;receipt jsonb;frozen bigint;stopped timestamptz;started timestamptz;
+BEGIN
+ IF p_write AND NOT public.qwiz_fixture_lock_answer_room(p_room) THEN RETURN jsonb_build_object('error','denied'); END IF;
+ at:=clock_timestamp();
+ IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
+ THEN RETURN jsonb_build_object('error','session'); END IF;
+ SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room;
+ SELECT array_agg(x.id) INTO ids FROM public.org_next_players x WHERE x.room_id=p_room AND x.team_id IS NOT NULL
+ AND (x.user_id=p_sub OR EXISTS(SELECT FROM public.qwiz_player_device_access d WHERE (d.room_id,d.player_id,d.user_id)=(p_room,x.id,p_sub)));
+ IF cardinality(ids) IS DISTINCT FROM 1 THEN RETURN jsonb_build_object('error','denied'); END IF;
+ p:=ids[1];
+ IF p_key IS NOT NULL THEN
+  SELECT jsonb_build_object('request',v.request,'response',v.response) INTO receipt FROM public.qwiz_fixture_geo_receipts v
+    WHERE (v.room_id,v.player_id,v.key)=(p_room,p,p_key);
+  IF FOUND THEN RETURN jsonb_build_object('receipt',receipt); END IF;
+ END IF;
+ SELECT * INTO a FROM public.qwiz_room_activity WHERE room_id=p_room;
+ IF r.phase IS DISTINCT FROM 'intermission' OR a.kind IS DISTINCT FROM 'round' OR a.settings->>'arcade_mode' IS DISTINCT FROM 'russia_map'
+ THEN RETURN jsonb_build_object('active',false); END IF;
+ SELECT z.geo_config,z.geo_started_at INTO STRICT cfg,started FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=p_room AND (z.geo_config->>'card')::int=a.card_position;
+ IF NOT public.qwiz_geo_player_eligible(p_room,p,a.card_position,a.entered_at,a.settings) THEN RETURN jsonb_build_object('active',false,'eligible',false);END IF;
+ SELECT * INTO g FROM public.qwiz_geo_runs x WHERE (x.room_id,x.player_id,x.card_position)=(p_room,p,a.card_position);
+ SELECT remaining_ms,paused_at INTO frozen,stopped FROM public.qwiz_room_pauses WHERE room_id=p_room;
+ at:=coalesce(stopped,at);
+ RETURN jsonb_build_object('active',true,'cfg',cfg,'player',p,'tasks',g.tasks,'index',coalesce(g.current_index,0),
+ 'score',coalesce(g.score,0),'correct',coalesce(g.correct_count,0),'updated_us',(extract(epoch FROM coalesce(g.updated_at,at))*1000000)::bigint,
+ 'now_us',(extract(epoch FROM at)*1000000)::bigint,'generation',(extract(epoch FROM started)*1000000)::bigint,'paused',frozen IS NOT NULL,
+ 'remaining',greatest(0,coalesce(ceil(frozen/1000.0)::int,ceil(extract(epoch FROM a.entered_at+make_interval(secs=>(cfg->>'duration')::int)-at))::int)));
+END $$;
+CREATE FUNCTION public.qwiz_fixture_geo_save(pr uuid,pp uuid,pc int,tasks_new jsonb,idx int,points int,hits int,updated_us bigint,delta int,check_finish boolean)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE ts timestamptz:=timestamptz 'epoch'+(updated_us/1000000)*interval '1 second'+(updated_us%1000000)*interval '1 microsecond';
+BEGIN
+ IF tasks_new IS NOT NULL THEN
+   INSERT INTO public.qwiz_geo_runs(room_id,player_id,card_position,tasks,current_index,score,correct_count,updated_at)
+     VALUES(pr,pp,pc,tasks_new,idx,points,hits,ts);
+ ELSE
+   UPDATE public.qwiz_geo_runs SET current_index=idx,score=points,correct_count=hits,updated_at=ts
+    WHERE (room_id,player_id,card_position)=(pr,pp,pc);
+   IF NOT FOUND THEN RAISE EXCEPTION 'Missing geography run'; END IF;
+ END IF;
+ IF delta>0 THEN UPDATE public.org_next_teams t SET score=t.score+delta FROM public.org_next_players p
+   WHERE (p.room_id,p.id)=(pr,pp) AND (t.room_id,t.id)=(pr,p.team_id);
+   IF NOT FOUND THEN RAISE EXCEPTION 'Missing team'; END IF;
+ END IF;
+ IF check_finish AND public.qwiz_stage_everyone_done(pr) THEN PERFORM public.qwiz_advance_room(pr,'next'); END IF;
+ RETURN true;
+END $$;
+CREATE FUNCTION public.qwiz_fixture_geo_record(pr uuid, pp uuid,k bytea,req jsonb,res jsonb) RETURNS void
+ LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $$
+ INSERT INTO public.qwiz_fixture_geo_receipts(room_id,player_id,key,request,response) VALUES(pr,pp,k,req,res)
+$$;
+CREATE FUNCTION public.qwiz_fixture_geo_projection(code_in text) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+ SELECT coalesce((SELECT jsonb_build_object('active',true,'title',a.title,'count',z.geo_config->'count','paused',p.room_id IS NOT NULL,
+ 'remaining',greatest(0,coalesce(ceil(p.remaining_ms/1000.0)::int,ceil(extract(epoch FROM a.entered_at+make_interval(secs=>(z.geo_config->>'duration')::int)-clock_timestamp()))::int)),
+ 'players',counts.players,'answered',counts.answered,'correct',counts.correct)
+ FROM public.org_next_rooms r JOIN public.qwiz_room_activity a ON a.room_id=r.id JOIN public.qwiz_fixture_prepared_rooms z ON z.room_id=r.id
+ LEFT JOIN public.qwiz_room_pauses p ON p.room_id=r.id
+ CROSS JOIN LATERAL(SELECT count(*) players,coalesce(sum(g.current_index),0) answered,coalesce(sum(g.correct_count),0) correct
+   FROM public.qwiz_geo_runs g WHERE (g.room_id,g.card_position)=(r.id,a.card_position)) counts
+ WHERE r.code=code_in AND r.phase='intermission' AND a.kind='round' AND a.settings->>'arcade_mode'='russia_map'
+ AND a.card_position=(z.geo_config->>'card')::int),jsonb_build_object('active',false))
+$$;
+REVOKE ALL ON FUNCTION public.qwiz_fixture_geo_catalog(),public.qwiz_fixture_geo_context(uuid,uuid,uuid,bigint,bool,bytea),
+ public.qwiz_fixture_geo_save(uuid,uuid,int,jsonb,int,int,int,bigint,int,boolean),public.qwiz_fixture_geo_record(uuid,uuid,bytea,jsonb,jsonb),
+ public.qwiz_fixture_geo_projection(text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_geo_catalog(),public.qwiz_fixture_geo_context(uuid,uuid,uuid,bigint,bool,bytea),
+ public.qwiz_fixture_geo_save(uuid,uuid,int,jsonb,int,int,int,bigint,int,boolean),public.qwiz_fixture_geo_record(uuid,uuid,bytea,jsonb,jsonb),
+ public.qwiz_fixture_geo_projection(text) TO qwiz_fixture_answer_runtime;
+CREATE TRIGGER qwiz_fixture_event_geo_activity AFTER UPDATE ON public.qwiz_room_activity FOR EACH ROW
+ WHEN (NEW.settings->>'arcade_mode'='russia_map' OR NEW.settings->'queued_settings'->>'arcade_mode'='russia_map'
+    OR OLD.settings->>'arcade_mode'='russia_map') EXECUTE FUNCTION public.qwiz_fixture_log_event('room_id');
+
+-- The cutoff/generation is immutable across pauses; entered_at is the adjustable stage clock.
+CREATE FUNCTION public.qwiz_fixture_geo_begin() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+BEGIN
+ UPDATE public.qwiz_fixture_prepared_rooms SET geo_started_at=NEW.entered_at WHERE room_id=NEW.room_id
+ AND (geo_config->>'card')::int=NEW.card_position; RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION public.qwiz_fixture_geo_begin() FROM PUBLIC,anon,authenticated;
+CREATE TRIGGER qwiz_fixture_geo_begin AFTER UPDATE ON public.qwiz_room_activity FOR EACH ROW
+ WHEN(OLD.kind='card_intro' AND NEW.kind='round' AND NEW.settings->>'arcade_mode'='russia_map')
+ EXECUTE FUNCTION public.qwiz_fixture_geo_begin();

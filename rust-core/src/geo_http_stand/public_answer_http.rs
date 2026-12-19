@@ -101,6 +101,9 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
     if matches!(mode,WorkerMode::RustAnswer) {
         router=router.route("/rest/v1/rpc/qwiz_party_state_read",post(member_view))
             .route("/rest/v1/rpc/qwiz_party_projection_read",post(projector_view))
+            .route("/rest/v1/rpc/qwiz_geo_projection",post(geo_projection))
+            .route("/rest/v1/rpc/qwiz_geo_read",post(geo_read))
+            .route("/rest/v1/rpc/qwiz_geo_play",post(geo_play))
             .route("/rest/v1/rpc/qwiz_cinema_ready",post(cinema_ready))
             .route("/rest/v1/rpc/qwiz_my_question_result",post(question_verdict))
             .route("/rest/v1/rpc/qwiz_party_arcade_read",post(captain_read))
@@ -148,6 +151,45 @@ async fn projector_ticket(State(g):State<Gate>,r:Request)->Response{
     match enqueue_on(&g.queue,Call::ProjectorTicket{room:p.p_room},Some(who)).await{
         Ok(reply)=>response(StatusCode::OK,reply.value),
         Err(error)=>failure(error),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GeoPlay {p_room:String,p_answer:Option<String>}
+async fn geo_projection(State(g):State<Gate>,r:Request)->Response{
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let p:ReadLane=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+    if p.p_code.len()!=8 || !p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')){return failure(Problem::Input);}
+    match enqueue_on(&g.queue,Call::Projection{code:p.p_code},None).await{
+        Ok(reply)=>response(StatusCode::OK,reply.value),Err(e)=>failure(e)
+    }
+}
+async fn geo_read(State(g):State<Gate>,r:Request)->Response{geo_request(g,r,false).await}
+async fn geo_play(State(g):State<Gate>,r:Request)->Response{geo_request(g,r,true).await}
+async fn geo_request(g:Gate,r:Request,write:bool)->Response{
+    use axum::http::{header,HeaderValue};
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers){Ok(w)=>w,Err(e)=>return failure(e)};
+    let call=if write{
+        let p:GeoPlay=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room)||p.p_answer.as_ref().is_some_and(|a|a.is_empty()||a.len()>800){return failure(Problem::Input);}
+        let Some(context)=rpc::one(&parts.headers,header::IF_MATCH).and_then(|v|rpc::context(&p.p_room,v)) else{return failure(Problem::Precondition)};
+        let Some(id)=rpc::one(&parts.headers,"idempotency-key").and_then(jwt::hex::<16>) else{return failure(Problem::Precondition)};
+        Call::Play{room:p.p_room,context,id,answer:p.p_answer}
+    }else{
+        let p:TicketRoom=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+        if !jwt::uuid(&p.p_room){return failure(Problem::Input);} Call::Read{room:p.p_room}
+    };
+    match enqueue_on(&g.queue,call,Some(who)).await{
+        Err(e)=>failure(e),Ok(ok)=>{
+            let mut r=response(StatusCode::OK,ok.value);
+            if let Some(tag)=ok.tag{r.headers_mut().insert(header::ETAG,tag);}
+            if let Some(b)=ok.replayed{r.headers_mut().insert("x-qwiz-replayed",HeaderValue::from_static(if b{"true"}else{"false"}));}
+            r
+        }
     }
 }
 
@@ -461,6 +503,16 @@ async fn host_control(State(g):State<Gate>,r:Request)->Response {
 
 pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Client,
     identity:Option<&jwt::Verified>,call:Call, sample:Option<&mut AnswerSample>)->Result<Reply,Problem> {
+    if let Call::Projection{ref code}=call{
+        let value=adapter.geo.projection(conn,code).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::Read{ref room}=call{
+        return adapter.geo.call(conn,identity.ok_or(Problem::Token)?,room,None).map_err(answer_problem);
+    }
+    if let Call::Play{ref room,context,id,ref answer}=call{
+        return adapter.geo.call(conn,identity.ok_or(Problem::Token)?,room,Some((context,id,answer.as_deref()))).map_err(answer_problem);
+    }
     if let Call::SecretRead{ref code,arcade:true}=call {
         let value=adapter.captain.read(conn,code,identity).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});
@@ -558,6 +610,7 @@ fn answer_problem(e:public_answer::Error)->Problem {
         Error::Closed => Problem::RoundClosed,
         Error::Stale => Problem::Stale,
         Error::StaleControl => Problem::StaleControl,
+        Error::RequestConflict => Problem::Conflict,
         Error::FlagLocked => Problem::RoundFlag,
         Error::TimeFog => Problem::RoundTimeFog,
         Error::Duplicate => Problem::RoundDuplicate,

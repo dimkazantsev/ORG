@@ -102,7 +102,7 @@ pub(super) fn tag(room: &str, c: QuestionContext) -> HeaderValue {
     .expect("validated UUID and integers")
 }
 
-fn one(h: &HeaderMap, name: impl axum::http::header::AsHeaderName) -> Option<&str> {
+pub(super) fn one(h: &HeaderMap, name: impl axum::http::header::AsHeaderName) -> Option<&str> {
     let mut v = h.get_all(name).iter();
     match (v.next(), v.next()) {
         (Some(x), None) => x.to_str().ok(),
@@ -110,7 +110,7 @@ fn one(h: &HeaderMap, name: impl axum::http::header::AsHeaderName) -> Option<&st
     }
 }
 
-fn context(room: &str, raw: &str) -> Option<QuestionContext> {
+pub(super) fn context(room: &str, raw: &str) -> Option<QuestionContext> {
     if raw.len() > 90 {
         return None;
     }
