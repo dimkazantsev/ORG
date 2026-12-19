@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared similar flags
+
+Resumed fed925743da2d536de3847adb2d76a02a0a6c753 after the green flag picker gate. The existing similar-flags card reuses indexed grading and public image options, preserves their compiled order, and reveals only the correct SVG and label after scoring. It accepts four distinct valid image choices without leaking authored labels before reveal. Assembly and memory are unchanged. No frontend assets or production routing changed.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_FLAG_SIMILAR, PUBLIC_ANSWER_BROWSER_FLAG_SIMILAR, 23-round full-page acceptance and retained load/replay at the exact head. Next verify the existing «Цвета и полосы» mode separately from assembly and memory.
+
+---
+
 # Public-schema checkpoint: prepared image-option flag picker
 
 Resumed 1f5ef15ef98b8c60c4e721dc91ea725fe14d9ccc. Picker accepts four HTTPS image options, preserves the existing option order and grades by index. The test checks the original player and projector, hidden labels, and result reveal. Assembly and memory remain separate.
