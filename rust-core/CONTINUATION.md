@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared portrait cards
+
+Resumed 15b694b641d68bb1b165f34b24d17b0ab2188520, all jobs green in 50429419055. The ordinary portrait uses the existing HTTPS image and indexed answer contract, preserving its original kind and controls. The role-page test verifies the decoded portrait appears for participant and projector, and checks one answer POST. No production assets or routing changed.
+
+Require PUBLIC_ANSWER_BROWSER_PORTRAIT and 16-round full-page acceptance at exact head. Next verify the ordinary static map contract independently of geographic mini-games, then the remaining media formats.
+
+---
+
 # Public-schema checkpoint: prepared image cards
 
 Resumed e7feaa7fdf482ebc69c73e30d003689df893f6eb, all jobs green in 50424079064. The prepared image card exposes the authored HTTPS image URL to the player and projector, and reuses indexed grading. The browser test serves the existing test image locally and checks decoded image visibility and one answer POST. No production assets or routing changed.
