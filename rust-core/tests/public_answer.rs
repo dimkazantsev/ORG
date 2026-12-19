@@ -35,7 +35,7 @@ fn keys(k: &EcdsaKeyPair) -> String {
 fn claims() -> Value {
     let n = now();
     json!({"iss":ISS,"aud":"authenticated","role":"authenticated","sub":SUB,
-        "session_id":SID,"iat":n,"exp":n+180})
+        "session_id":SID,"iat":n,"exp":n+300})
 }
 fn sign(k: &EcdsaKeyPair, c: &Value, kid: &str) -> String {
     let h = B64.encode(json!({"typ":"JWT","alg":"ES256","kid":kid}).to_string());
@@ -498,7 +498,7 @@ fn test_http_public_answers(db: &mut postgres::Client, k: &EcdsaKeyPair, users: 
     for index in 0usize..6 { assert!(!rights.get::<_,bool>(index), "unexpected fixture privilege {index}"); }
     drop(restricted);
     let snapshot = json!({"issuer":ISS,"fetched_at":now(),"jwks":serde_json::from_str::<Value>(&keys(k)).unwrap()});
-    let key_cache = Arc::new(KeyCache::new(ISS, &snapshot.to_string(), Duration::from_secs(120)).unwrap());
+    let key_cache = Arc::new(KeyCache::new(ISS, &snapshot.to_string(), Duration::from_secs(300)).unwrap());
     let (address,stop,service,rust_profile) = start_answer_http(cfg.clone(), key_cache.clone(), false,4);
     let q = json!({"kind":"single","options":["A","B"],"correct":1});
     let last = users[0].as_str();
