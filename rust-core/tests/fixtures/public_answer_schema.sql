@@ -2418,12 +2418,12 @@ BEGIN
    SELECT m.team_id,count(*) AS members FROM public.qwiz_fixture_captain_members m
    WHERE (m.room_id,m.card_position)=(p_room,a.card_position) GROUP BY m.team_id
  )
- SELECT jsonb_agg(jsonb_build_object('id',t.id,'name',t.name,'position',t.position,'members',r.members,
+ SELECT jsonb_agg(jsonb_build_object('id',t.id,'name',t.name,'position',t.position,'members',ro.members,
   'pairs',jsonb_array_length(m.matched)/2,'moves',m.moves,'completed_us',(extract(epoch FROM m.completed_at)*1000000)::bigint)
   ORDER BY t.position,t.id),bool_and(m.completed_at IS NOT NULL)
  INTO teams,all_done FROM public.qwiz_arcade_memory_players m
  JOIN public.org_next_teams t ON (t.room_id,t.id)=(m.room_id,m.team_id)
- JOIN roster r ON r.team_id=t.id WHERE (m.room_id,m.card_position)=(p_room,a.card_position);
+ JOIN roster ro ON ro.team_id=t.id WHERE (m.room_id,m.card_position)=(p_room,a.card_position);
  IF teams IS NULL OR (NOT all_done AND clock_timestamp()<r.ends_at) THEN RETURN NULL; END IF;
  RETURN cfg||jsonb_build_object('start_us',(extract(epoch FROM b.started_at)*1000000)::bigint,'teams',teams);
 END

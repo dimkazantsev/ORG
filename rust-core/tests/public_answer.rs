@@ -2991,9 +2991,22 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     let settled=std::thread::scope(|scope|{
         let p=scope.spawn(||http_post(address,None,screen,&code_mixed));
         let a=scope.spawn(||http_post(address,None,view,&code_mixed));
-        assert_eq!(p.join().unwrap().0,200);
-        a.join().unwrap()
+        (p.join().unwrap(),a.join().unwrap())
     });
+    if settled.0.0!=200||settled.1.0!=200{
+        let mut diagnostic=db.transaction().unwrap();
+        let raw:Option<Value>=diagnostic.query_one("SELECT public.qwiz_fixture_captain_settlement($1::text::uuid)",
+            &[&mixed_room]).unwrap().get(0);
+        if raw.is_some(){
+            let winner=first_captain.1["team_id"].as_str().unwrap();
+            let result=diagnostic.query_one("SELECT public.qwiz_fixture_captain_commit($1::text::uuid,1,$2::text::uuid,15,$3,true)",
+                &[&mixed_room,&winner,&json!([{"id":winner,"name":"Fixture team","points":10,"place":1,"active":1,"members":2}])]);
+            diagnostic.rollback().unwrap();
+            assert!(result.is_ok(),"settlement storage: {result:?}");
+        }
+        panic!("Concurrent ordinary and arcade results: {settled:?}; locked snapshot: {raw:?}");
+    }
+    let (_,settled)=settled;
     let team=first_captain.1["team_id"].clone();
     assert_eq!(settled.0,200);
     assert_eq!(settled.1["winner_team"],team);
