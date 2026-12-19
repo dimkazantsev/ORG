@@ -21,6 +21,7 @@ pub enum Error {
     Ineligible,
     FlagLocked,
     TimeFog,
+    TapRate,
     Duplicate,
     Unsupported,
 }
@@ -338,7 +339,7 @@ fn supported_question(q:&Value)->bool {
 // Without a duel, at most two geography visits are supported.
 fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec<Value>),Error> {
     if timeline.is_empty() || timeline.len()>60 {return Err(Error::Unsupported);}
-    let mixed=timeline.iter().any(|c|matches!(c["settings"]["arcade_mode"].as_str(),Some("captain"|"russia_map"|"sequence_memory"|"noise"|"blitz")));
+    let mixed=timeline.iter().any(|c|matches!(c["settings"]["arcade_mode"].as_str(),Some("captain"|"russia_map"|"sequence_memory"|"noise"|"blitz"|"tug")));
     let mut geo=Vec::with_capacity(2);
     let mut last_special_after_questions=None;
     let mut next=0;
@@ -368,6 +369,11 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec
             Some("bonus") if mode.is_some_and(|v|v=="blitz")=>{
                 if single_bonus.is_some() || captain.is_some() || !geo.is_empty() || next==0 || next>=deck.len(){return Err(Error::Unsupported);}
                 single_bonus=Some(super::public_roulette::config(index,&card["settings"])?);
+                last_special_after_questions=Some(next);
+            }
+            Some("bonus") if mode.is_some_and(|v|v=="tug")=>{
+                if single_bonus.is_some() || captain.is_some() || !geo.is_empty() || next==0 || next>=deck.len(){return Err(Error::Unsupported);}
+                single_bonus=Some(super::public_tug::config(index,&card["settings"])?);
                 last_special_after_questions=Some(next);
             }
             Some("bonus") if mode.is_some_and(|v|v=="noise")=>{
@@ -843,6 +849,7 @@ impl PublicAnswer {
             ("result","next",false) if !prepared && ctx["successor"].is_null()=>("next","finished"),
             ("intermission","next",false) if ctx["roulette_active"]==true=>("roulette_next","intermission"),
             ("intermission","next",false) if ctx["noise_active"]==true=>("noise_next","countdown"),
+            ("intermission","next",false) if ctx["tug_active"]==true=>("tug_next","intermission"),
             ("intermission","next",false) if ctx["captain_settled"]==true=>("captain_next","countdown"),
             ("intermission","next",false) if ctx["captain_intro"]==true=>("captain_open","intermission"),
             ("intermission","next",false) if ctx["geo_active"]==true || ctx["geo_intro"]==true || (ctx["round_stats"]==true && (ctx["next_is_geo"]==true || ctx["next_is_captain"]==true || ctx["next_is_noise"]==true || ctx["next_is_roulette"]==true))=>("next","intermission"),
@@ -865,6 +872,9 @@ impl PublicAnswer {
         } else if action=="noise_next"{
             if !super::public_noise::next(&mut tx,room,true)? {return Err(Error::StaleControl);}
             "countdown".to_owned()
+        } else if action=="tug_next"{
+            self.captain.manual_tug_next(&mut tx,room)?;
+            "intermission".to_string()
         } else if action=="captain_next"{
             if !self.captain.next(&mut tx,room)? {return Err(Error::Closed);}
             "countdown".to_owned()
@@ -982,6 +992,21 @@ impl LegacyOracle {
 mod editor_noise_timeline_tests {
     use super::*;
 
+    #[test]
+    fn single_prepared_tug_does_not_admit_mixed_or_repeated_bonuses() {
+        let q=json!([{"round_index":0},{"round_index":2}]);
+        let mut cards=json!([{"type":"round","first_question":0,"settings":{}},
+          {"type":"bonus","first_question":1,"settings":{"arcade_mode":"tug","arcade_score_points":15}},
+          {"type":"round","first_question":1,"settings":{}},{"type":"finale","first_question":2,"settings":{}}]);
+        let good=prepared_timeline(q.as_array().unwrap(),cards.as_array().unwrap()).unwrap();
+        assert_eq!(good.0.unwrap()["rating_points"],15);
+        let q=json!([{"round_index":0},{"round_index":3}]);
+        let extra=cards[1].clone();cards.as_array_mut().unwrap().insert(2,extra);
+        for mode in ["tug","blitz","noise","sequence_memory","captain"]{
+            cards[2]["settings"]["arcade_mode"]=json!(mode);
+            assert!(matches!(prepared_timeline(q.as_array().unwrap(),cards.as_array().unwrap()),Err(Error::Unsupported)));
+        }
+    }
     #[test]
     fn one_original_noise_bonus_between_ordinary_rounds_only() {
         let q = json!([{"round_index":0},{"round_index":2}]);

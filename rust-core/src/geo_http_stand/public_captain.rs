@@ -143,7 +143,7 @@ impl Captain {
             read:db.prepare("SELECT public.qwiz_fixture_captain_read($1::text,$2::text::uuid,$3::text::uuid,$4::bigint,$5::boolean)")?,
             lock:db.prepare("SELECT public.qwiz_fixture_captain_lock($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             save:db.prepare("SELECT public.qwiz_fixture_captain_save($1::text::uuid,$2::int,$3::text::uuid,$4::jsonb,$5::int,$6::int,$7::bigint,$8::int,$9::bigint)")?,
-            settlement:db.prepare("SELECT public.qwiz_fixture_captain_settlement($1::text::uuid)")?,
+            settlement:db.prepare("SELECT public.qwiz_fixture_captain_settlement($1::text::uuid,$2::boolean)")?,
             commit_settlement:db.prepare("SELECT public.qwiz_fixture_captain_commit($1::text::uuid,$2::int,$3::text::uuid,$4::int,$5::jsonb,$6::bool)")?,
             lock_vote:db.prepare("SELECT public.qwiz_fixture_captain_vote_lock($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             save_vote:db.prepare("SELECT public.qwiz_fixture_captain_vote_save($1::text::uuid,$2::int,$3::text::uuid,$4,$5)")?,
@@ -175,15 +175,15 @@ impl Captain {
         let player=data["player"].as_str().ok_or(Error::Denied)?;
         let team=data["team"].as_str().ok_or(Error::Denied)?;
         if !tx.query_one(&self.secret_save,&[&room,&card,&player,&team,&json!(answer),&exact,&points])?.get::<_,bool>(0){return Err(Error::Closed);}
-        self.settle(&mut tx,room)?;
+        self.settle(&mut tx,room,false)?;
         tx.commit()?;Ok(json!({"ok":true,"submitted":true}))
     }
 
-    fn settle(&self,tx:&mut postgres::Transaction<'_>,room:&str)->Result<bool,Error>{
-        let row:Option<Value>=tx.query_one(&self.settlement,&[&room])?.get(0);
+    fn settle(&self,tx:&mut postgres::Transaction<'_>,room:&str,manual_tug:bool)->Result<bool,Error>{
+        let row:Option<Value>=tx.query_one(&self.settlement,&[&room,&manual_tug])?.get(0);
         let Some(row)=row else{return Ok(false);};
-        let (card,points,ranking,winner,pending)=if row["mode"]=="sequence_memory" {
-            let (ranking,winner,pending)=super::public_secret::outcome(&row)?;
+        let (card,points,ranking,winner,pending)=if row["mode"]=="sequence_memory" || row["mode"]=="tug" {
+            let (ranking,winner,pending)=if row["mode"]=="tug"{super::public_tug::outcome(&row)?}else{super::public_secret::outcome(&row)?};
             let field=|key:&str|row[key].as_i64().and_then(|v|i32::try_from(v).ok()).ok_or(Error::Database);
             (field("card")?,field("rating_points")?,ranking,winner,pending)
         } else {
@@ -199,7 +199,7 @@ impl Captain {
 
     pub(super) fn settle_due(&self,db:&mut Client,room:&str)->Result<(),Error>{
         let mut tx=db.transaction()?;
-        self.settle(&mut tx,room)?;
+        self.settle(&mut tx,room,false)?;
         tx.commit()?;Ok(())
     }
 
@@ -212,24 +212,31 @@ impl Captain {
         Ok(())
     }
 
-    fn resolve_due(&self,tx:&mut postgres::Transaction<'_>,room:&str)->Result<(),Error>{
+    fn resolve_due(&self,tx:&mut postgres::Transaction<'_>,room:&str,force_tug:bool)->Result<(),Error>{
         let raw:Value=tx.query_one(&self.lock_vote,&[&room,&None::<&str>,&None::<&str>,&None::<i64>])?.get(0);
         check(&raw)?;
         if raw["ballot"].is_null(){return Ok(());}
         let ballot:Ballot=serde_json::from_value(raw["ballot"].clone()).map_err(|_|Error::Database)?;
         let tally=ballot.tally()?;
-        if ballot.elapsed>=ballot.window()||tally.complete(ballot.elapsed,ballot.window()){
+        if force_tug||ballot.elapsed>=ballot.window()||tally.complete(ballot.elapsed,ballot.window()){
             self.finish_vote(tx,room,&ballot,&tally)?;
         }
         Ok(())
     }
 
+    pub(super) fn manual_tug_next(&self,tx:&mut postgres::Transaction<'_>,room:&str)->Result<(),Error>{
+        // The checked host control already locked the room and its revision.
+        // Settle current taps first; an open ballot uses only existing votes.
+        self.settle(tx,room,true)?;
+        self.resolve_due(tx,room,true)
+    }
+
     pub(super) fn vote_due(&self,db:&mut Client,room:&str)->Result<(),Error>{
-        let mut tx=db.transaction()?;self.resolve_due(&mut tx,room)?;tx.commit()?;Ok(())
+        let mut tx=db.transaction()?;self.resolve_due(&mut tx,room,false)?;tx.commit()?;Ok(())
     }
 
     pub(super) fn next(&self,tx:&mut postgres::Transaction<'_>,room:&str)->Result<bool,Error>{
-        self.resolve_due(tx,room)?;
+        self.resolve_due(tx,room,false)?;
         Ok(tx.query_one(&self.next,&[&room])?.get(0))
     }
 
@@ -291,6 +298,14 @@ impl Captain {
         }
         let ballot:Option<Ballot>=serde_json::from_value(raw["ballot"].clone()).map_err(|_|Error::Database)?;
         let vote=ballot.map(|p|p.snapshot()).transpose()?;
+        if raw["mode"]=="tug" {
+            let teams=if raw["awarded_at"].is_null(){super::public_tug::outcome(&raw)?.0}else{raw["teams"].take()};
+            return Ok(json!({"mode":"tug","running":raw["running"],"card_position":raw["card_position"],
+                "started_at":raw["started_at"],"ends_at":raw["ends_at"],"server_now":raw["server_now"],
+                "awarded_at":raw["awarded_at"],"teams":teams,"mine":raw["mine"],"vote":vote,
+                "winner_team":raw["winner_team"],"awards":raw["awards"],"bonus_pending":raw["bonus_pending"],
+                "question":null,"consensus":null,"extra":{}}));
+        }
         if raw["mode"]=="sequence_memory" {
             let secret=super::public_secret::snapshot(raw["secret"].take())?;
             return Ok(json!({"mode":"sequence_memory","running":raw["running"],"card_position":raw["card_position"],
@@ -335,7 +350,7 @@ impl Captain {
             if !saved{return Err(Error::Closed);}
         }
         if model.completed_us.is_none()&&completed.is_some(){
-            self.settle(&mut tx,room)?;
+            self.settle(&mut tx,room,false)?;
         }
         tx.commit()?;
         Ok(reply)

@@ -1,3 +1,39 @@
+# Prepared editor Tap Battle (Tug)
+
+Base 2169d39ff4a08dfb825ee93066253223489314f2. The public-UUID Rust stand
+accepts one editor `type=bonus, arcade_mode=tug` between ordinary rounds.
+The unchanged players' existing tap batches are acknowledged through
+`qwiz_arcade_tap_once(p_room,p_batch,p_count)`. A shared room lock fences
+settlement; a player-row lock and per-subject receipt make fresh taps and
+their acknowledgement atomic. A lost ACK can be retried after the deadline
+without spending tokens or incrementing the score again. The checked host
+Next finalizes immediately; a timed round without a ballot goes straight to
+its normal results screen, without an extra results timer. Existing native
+ranking, participation gates and the two-stage winner ballot are reused.
+
+The exact-base preparation failed with HTTP 409 before this adapter. In
+Chromium, two original player pages issued three tap writes for two batches (3 and
+2 taps) when the fixture dropped one successful ACK. The original host and
+projector, socket reconnection, four ordinary answers and a final team rating
+of 45 were checked. A separate synthetic HTTP/PG room exercises concurrent
+delivery, rate/deadline rejection and checked Next. A second two-team HTTP
+case uses the editor defaults: 18 taps qualify the winner for 15 rating
+points and the original strategy/effect ballot. The loser cannot vote.
+The selected +12 headstart is queued once, on the following ordinary card
+only (15 to 27); duplicate late votes cannot award it twice. Native tests compare raw
+team taps with normalized starting-roster scores, check the 12-token/8 per
+second public bucket, and reject mixed/repeated editor bonuses. UI files and
+the browser's poll/subscription schedule are unchanged. This measures tap
+writes in a specific replay scenario, not total traffic or a speed advantage.
+
+Next: validate the remaining combinations of existing editor special cards.
+Do not repeat the individual editor lanes as new migration work. Editor save
+(the fixture starts at a compiled build), the external private pilot and its
+separate ingress/database, physical devices, paired load/latency, fallback
+and an empty-live-room switch remain separate gates. No production deployment.
+
+---
+
 # Prepared editor Roulette: modern blitz alias
 
 Base 4c9f580601134e4241e4b0b805ad52bb19b826e6. This separate fixture lane

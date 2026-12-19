@@ -154,15 +154,19 @@ pub fn bonus_eligible(mode:Mode,awarded:bool,winner:Option<RankInput>,other:Opti
 }
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum TapError{BadCount,RateLimit,Overflow}
-pub struct TapBudget{touched_us:i64,tokens_micro:u64,total:u64}
+pub struct TapBudget{touched_us:i64,tokens_micro:u64,total:u64,cap:u64,refill:u64}
 impl TapBudget{
  pub fn new(touched_us:i64,tokens_micro:u64)->Option<Self>{
-  (tokens_micro<=18_000_000).then_some(Self{touched_us,tokens_micro,total:0})
+  (tokens_micro<=18_000_000).then_some(Self{touched_us,tokens_micro,total:0,cap:18_000_000,refill:16})
  }
+ pub fn editor(touched_us:i64,tokens_micro:u64)->Option<Self>{
+  (tokens_micro<=12_000_000).then_some(Self{touched_us,tokens_micro,total:0,cap:12_000_000,refill:8})
+ }
+ pub fn remaining_micro(&self)->u64{self.tokens_micro}
  pub fn accept(&mut self,count:u32,now_us:i64)->Result<u64,TapError>{
   if !(1..=6).contains(&count){return Err(TapError::BadCount)}
   let elapsed=now_us.saturating_sub(self.touched_us).max(0) as u64;
-  let tokens=self.tokens_micro.saturating_add(elapsed.saturating_mul(16)).min(18_000_000);
+  let tokens=self.tokens_micro.saturating_add(elapsed.saturating_mul(self.refill)).min(self.cap);
   let cost=u64::from(count)*1_000_000;
   if tokens<cost{return Err(TapError::RateLimit)}
   let total=self.total.checked_add(u64::from(count)).ok_or(TapError::Overflow)?;

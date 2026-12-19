@@ -107,6 +107,7 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
             .route("/rest/v1/rpc/qwiz_cinema_ready",post(cinema_ready))
             .route("/rest/v1/rpc/qwiz_my_question_result",post(question_verdict))
             .route("/rest/v1/rpc/qwiz_party_arcade_read",post(captain_read))
+            .route("/rest/v1/rpc/qwiz_arcade_tap_once",post(tug_tap))
             .route("/rest/v1/rpc/qwiz_roulette_pick",post(roulette_pick))
             .route("/rest/v1/rpc/qwiz_noise_snapshot",post(noise_snapshot))
             .route("/rest/v1/rpc/qwiz_noise_claim",post(noise_claim))
@@ -238,6 +239,31 @@ struct NoiseClaim {p_attempt:Option<String>,p_instance:Option<String>}
 #[serde(deny_unknown_fields)]
 struct NoiseSubmit {p_attempt:Option<String>,p_slot:Option<i32>,p_quiet:Option<i32>,p_observed:Option<i32>,p_instance:Option<String>}
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TugTap {p_room:String,p_batch:String,p_count:i32}
+async fn tug_tap(State(g):State<Gate>,r:Request)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+    let p:TugTap=match body_json(&parts.headers,body).await{Ok(p)=>p,Err(e)=>return failure(e)};
+    if !jwt::uuid(&p.p_room)||!jwt::uuid(&p.p_batch)||!(1..=6).contains(&p.p_count){return tug_failure(Problem::Input);}
+    match enqueue_on(&g.queue,Call::TugTap{room:p.p_room,batch:p.p_batch,count:p.p_count},Some(who)).await{
+        Ok(reply)=>response(StatusCode::OK,reply.value),Err(e)=>tug_failure(e)
+    }
+}
+fn tug_failure(e:Problem)->Response{
+    // The existing client uses these SQL error messages to distinguish a
+    // permanent rejection from a lost acknowledgement (which it must retry).
+    let (status,code,message)=match e{
+        Problem::Input=>(StatusCode::BAD_REQUEST,"invalid_request","Неверный пакет нажатий"),
+        Problem::TapRate=>(StatusCode::TOO_MANY_REQUESTS,"tap_rate_limit","Слишком быстрые нажатия: часть не засчитана"),
+        Problem::RoundClosed=>(StatusCode::CONFLICT,"round_closed","Время нажатий истекло"),
+        Problem::Conflict=>(StatusCode::CONFLICT,"request_id_conflict","Пакет нажатий не удалось подтвердить"),
+        _=>return failure(e),
+    };
+    response(status,serde_json::json!({"error":code,"message":message}))
+}
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RoulettePick {p_room:String,p_card:i32,p_slot:i32}
@@ -599,6 +625,10 @@ pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Clie
     if let Call::Play{ref room,context,id,ref answer}=call{
         return adapter.geo.call(conn,identity.ok_or(Problem::Token)?,room,Some((context,id,answer.as_deref()))).map_err(answer_problem);
     }
+    if let Call::TugTap{ref room,ref batch,count}=call{
+        let value=super::public_tug::tap(conn,identity.ok_or(Problem::Token)?,room,batch,count).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
     if let Call::RoulettePick{ref room,card,slot}=call{
         let value=super::public_roulette::pick(conn,identity.ok_or(Problem::Token)?,room,card,slot).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});
@@ -719,6 +749,7 @@ fn answer_problem(e:public_answer::Error)->Problem {
         Error::RequestConflict => Problem::Conflict,
         Error::FlagLocked => Problem::RoundFlag,
         Error::TimeFog => Problem::RoundTimeFog,
+        Error::TapRate => Problem::TapRate,
         Error::Duplicate => Problem::RoundDuplicate,
         Error::Unsupported => Problem::Legacy,
         Error::Database | Error::NotIsolated => Problem::Database,

@@ -6,6 +6,7 @@ mod public_captain;
 mod public_secret;
 mod public_noise;
 mod public_roulette;
+mod public_tug;
 mod public_geography;
 mod rpc;
 mod realtime;
@@ -52,6 +53,7 @@ enum Call {
     BonusVote {room:String,choice:String},
     BlitzVote {room:String,choice:i32,phase:String},
     CaptainFlip {room:String,tile:u8},
+    TugTap {room:String,batch:String,count:i32},
     RoulettePick {room:String,card:i32,slot:i32},
     NoiseRead {code:String},
     RoomEvents {room:String,after:i64},
@@ -133,6 +135,7 @@ enum Problem {
     RoomFull,
     RoundFlag,
     RoundTimeFog,
+    TapRate,
     RoundDuplicate,
     Stale,
     StaleControl,
@@ -185,6 +188,7 @@ fn failure(problem: Problem) -> Response {
         MediaType => (415, "json_required"),
         Precondition => (428, "phase_context_required"),
         Busy => (503, "stand_busy"),
+        TapRate => (429, "tap_rate_limit"),
         RoundClosed => (409, "round_closed"),
         RoomFull => (409,"room_full"),
         RoundFlag => (409, "flag_memory_opening"),
@@ -377,6 +381,7 @@ fn dispatch(
         Call::ProjectorEvents{..}=>unreachable!("handled before member authentication"),
         Call::NoiseClaim{attempt,instance}=>return Ok(Reply{value:api.noise_claim_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&attempt,&instance)?,replayed:None,tag:None}),
         Call::NoiseSubmit{attempt,slot,quiet,observed,instance}=>return Ok(Reply{value:api.noise_submit_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&attempt,slot,quiet,observed,instance.as_deref())?,replayed:None,tag:None}),
+        Call::TugTap{..}=>return Err(Problem::Legacy), // public-schema fixture only
         Call::RoulettePick{room,card,slot}=>return Ok(Reply{value:api.roulette_pick_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,card,slot)?,replayed:None,tag:None}),
         Call::CaptainFlip{room,tile}=>return Ok(Reply{value:api.captain_flip_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,tile)?,replayed:None,tag:None}),
         Call::BlitzVote{room,choice,phase}=>return Ok(Reply{value:api.blitz_vote_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&room,choice,&phase)?,replayed:None,tag:None}),

@@ -13,6 +13,7 @@ import {geoVisualAssets,geoModeNames,questionExposesKey,observeGeoQuestion,submi
 import {auditSecretWire,playSecret} from './public-secret-roles.mjs';
 import {attachSyntheticMic,auditNoiseWire,noiseMethods,playNoise} from './public-noise-roles.mjs';
 import {auditRouletteWire,playRoulette} from './public-roulette-roles.mjs';
+import {auditTugWire,playTug} from './public-tug-roles.mjs';
 const fixture=JSON.parse(process.env.QWIZ_FULL_BROWSER_FIXTURE);
 delete process.env.QWIZ_FULL_BROWSER_FIXTURE;
 const {chromium}=createRequire(import.meta.url)(process.env.QWIZ_PLAYWRIGHT_MODULE||'playwright');
@@ -25,9 +26,11 @@ const secret=fixture.secretCode===true;
 const noise=fixture.noiseMode;
 if(noise)assert.ok(['hall','devices'].includes(noise)&&!secret&&!fixture.geography&&!fixture.mixed&&fixture.second_player);
 const roulette=fixture.roulette===true;
-const twoPlayers=!!noise||roulette;
+const tug=fixture.tug===true;
+const twoPlayers=!!noise||roulette||tug;
+if(tug)assert.ok(!noise&&!secret&&!roulette&&!fixture.geography&&!fixture.mixed&&fixture.second_player);
 if(roulette)assert.ok(!noise&&!secret&&!fixture.geography&&!fixture.mixed&&fixture.second_player);
-const editor=secret||noise||roulette||fixture.geography||fixture.mixed;
+const editor=secret||noise||roulette||tug||fixture.geography||fixture.mixed;
 if(secret)assert.ok(!fixture.geography&&!fixture.mixed);
 const captainFirst=fixture.captainFirst===true;
 const geoCaptain=fixture.geographyCaptain===true;
@@ -55,7 +58,7 @@ const geoAssets=mixedGeo?geoVisualAssets(fixture.regions,JSON.parse(await readFi
 let mapDelivery; // Held only by the loopback test driver, never by any role page.
 const geoPlayer=new Set(['qwiz_geo_read','qwiz_geo_play']);
 const game=new Set(['qwiz_geo_read','qwiz_geo_play','qwiz_geo_projection','org_next_join','qwiz_lobby_action','qwiz_party_state_read','qwiz_party_projection_read',
- 'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready','qwiz_my_question_result','qwiz_party_arcade_read','qwiz_arcade_play','qwiz_vote_boost','qwiz_prepare_room',...(secret?['qwiz_secret_code_state','qwiz_secret_code_submit']:[]),...(noise?noiseMethods:[]),...(roulette?["qwiz_roulette_pick"]:[])]);
+ 'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready','qwiz_my_question_result','qwiz_party_arcade_read','qwiz_arcade_play','qwiz_vote_boost','qwiz_prepare_room',...(secret?['qwiz_secret_code_state','qwiz_secret_code_submit']:[]),...(noise?noiseMethods:[]),...(roulette?["qwiz_roulette_pick"]:[]),...(tug?["qwiz_arcade_tap_once"]:[])]);
 const seen=[],bad=[],errors=[],external=[],stubs=[],unexpected=[],subscriptions=[],frames=[];
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
  '.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json',
@@ -82,6 +85,7 @@ const server=createServer(async(req,res)=>{
    if(secret)Object.assign(seen.at(-1),auditSecretWire(method,data,role));
    if(noise)Object.assign(seen.at(-1),auditNoiseWire(method,data));
    if(roulette)Object.assign(seen.at(-1),auditRouletteWire(method,data,role));
+   if(tug)Object.assign(seen.at(-1),auditTugWire(method,data,role));
    if((repeatedGeo||captainFirst)&&(method==='qwiz_party_state_read'||method==='qwiz_party_projection_read')){
     const row=seen.at(-1);
     row.activityTitle=data.activity?.title;
@@ -116,6 +120,11 @@ const server=createServer(async(req,res)=>{
    if(geoPlayer.has(method))for(const key of ['etag','x-qwiz-replayed']){
     const value=reply.headers.get(key);if(value)downstream[key]=value;
    }
+   // Simulate one lost acknowledgement only after the actual Rust commit.
+   // The original client must retry its existing batch UUID without assistance.
+   if(tug&&method==='qwiz_arcade_tap_once'&&role==='player'&&reply.ok&&data.ok===true&&!seen.some(row=>row.lostTestAck)){
+    seen.at(-1).lostTestAck=true;res.destroy();return;
+   }
    return res.writeHead(reply.status,downstream).end(bytes);
   }
   if(fixture.geography&&req.method==='GET'&&path==='/fixture/native-rpc.mjs'){
@@ -147,7 +156,7 @@ const sdk=String.raw`
  }));
  let geoClient;
  const game=new Set(["qwiz_geo_projection","org_next_join","qwiz_lobby_action","qwiz_party_state_read","qwiz_party_projection_read",
-   "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready","qwiz_my_question_result","qwiz_party_arcade_read","qwiz_arcade_play","qwiz_vote_boost","qwiz_prepare_room",...(window.__rustFixture.secret?["qwiz_secret_code_state","qwiz_secret_code_submit"]:[]),...(window.__rustFixture.noise?["qwiz_noise_snapshot","qwiz_noise_claim","qwiz_noise_submit"]:[]),...(window.__rustFixture.roulette?["qwiz_roulette_pick"]:[])]);
+   "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready","qwiz_my_question_result","qwiz_party_arcade_read","qwiz_arcade_play","qwiz_vote_boost","qwiz_prepare_room",...(window.__rustFixture.secret?["qwiz_secret_code_state","qwiz_secret_code_submit"]:[]),...(window.__rustFixture.noise?["qwiz_noise_snapshot","qwiz_noise_claim","qwiz_noise_submit"]:[]),...(window.__rustFixture.roulette?["qwiz_roulette_pick"]:[]),...(window.__rustFixture.tug?["qwiz_arcade_tap_once"]:[])]);
  const channels=new Set();
  window.supabase={createClient:()=>({
   auth:{getSession:async()=>({data:{session},error:null})},
@@ -178,7 +187,7 @@ const sdk=String.raw`
      if(token)headers.authorization="Bearer "+token;
      const r=await fetch("/rest/v1/rpc/"+method,{method:"POST",headers,body:JSON.stringify(args),signal,redirect:"error",cache:"no-store"});
      const data=await r.json();
-     return r.ok?{data,error:null}:{data:null,error:{code:data.error,message:data.error}};
+     return r.ok?{data,error:null}:{data:null,error:{code:data.error,message:data.message??data.error}};
     }catch(error){return {data:null,error:{message:String(error)}};}
    }
    const start=s=>pending??=run(s);
@@ -211,7 +220,7 @@ try{
    };
    window.__rustDropSocket=()=>{for(const ws of sockets)ws.close();};
    if(value.role==='host')window.open=url=>{window.__rustProjectedUrl=url;return null;};
-  },{role,token,user,room:fixture.room,code:fixture.code,geography:!!fixture.geography,secret,noise,roulette,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
+  },{role,token,user,room:fixture.room,code:fixture.code,geography:!!fixture.geography,secret,noise,roulette,tug,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
     projector:role==='projector'?fixture.projector:null,catalog:role==='host'&&editor?{build:fixture.build,timeline:fixture.timeline,topics:fixture.topics}:null});
   await c.exposeBinding('__rustStub',(_src,method)=>stubs.push({role,method}));
   await c.exposeBinding('__rustUnexpected',(_src,method)=>unexpected.push({role,method}));
@@ -268,8 +277,8 @@ try{
  const phase=(page,expected)=>page.locator('#liveConsole[data-host-phase="'+expected+'"]').waitFor({state:'visible',timeout:12000});
  if(editor){
   await host.locator('#launchBuild').selectOption(fixture.build);
-  await host.locator('#launchPlanCards').getByText(fixture.geography?(mixedGeo?geoModeNames[geoModes[0]].editor:'Административный центр'):secret?'Секретный код':noise?'Шум и гам':roulette?'Русская рулетка':'Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
-  if(secret||noise||roulette){
+  await host.locator('#launchPlanCards').getByText(fixture.geography?(mixedGeo?geoModeNames[geoModes[0]].editor:'Административный центр'):secret?'Секретный код':noise?'Шум и гам':roulette?'Русская рулетка':tug?'Тап-баттл':'Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
+  if(secret||noise||roulette||tug){
    const rows=host.locator('#launchPlanCards li');
    for(const [i,card] of fixture.timeline.entries())await rows.nth(i).getByText(card.title,{exact:false}).first().waitFor({state:'visible',timeout:8000});
   }
@@ -733,6 +742,12 @@ try{
  }
  if(roulette){
   const marker=await playRoulette({host,phone,other,screen,seen,control,submissions,phase,visible,wait,questions:ordinaryQuestions,subscriptions,frames});
+  assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);
+  console.log(marker);
+ }
+ if(tug){
+  const marker=await playTug({host,phone,other,screen,seen,control,submissions,phase,visible,wait,questions:ordinaryQuestions,subscriptions,frames});
   assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);
   console.log(marker);
