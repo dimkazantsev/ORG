@@ -120,8 +120,9 @@ try{
   await c.route('**/*',r=>{
    const url=new URL(r.request().url());
    if(url.origin===origin)return r.continue();
-   if(url.origin==='https://qwiz-test.invalid'&&/^\/flags\/(it|fr|nl|be|td|md|ro|ad|al|me|mk|es|de)\.svg$/.test(url.pathname))
+   if(url.origin==='https://qwiz-test.invalid'&&/^\/flags\/(it|fr|nl|be|td|md|ro|ad|al|me|mk|es|de|br|in)\.svg$/.test(url.pathname))
     return r.fulfill({contentType:'image/svg+xml',path:resolve(root,'assets/flags-world',url.pathname.split('/').at(-1))});
+   if(url.href==='https://qwiz-test.invalid/flag-maps/outline-01.svg')return r.fulfill({contentType:'image/svg+xml',path:resolve(root,'assets/flag-maps/outline-01.svg')});
    if(url.href==='https://qwiz-test.invalid/missing.mp4')return r.fulfill({status:404,body:''});
    if(url.href==='https://qwiz-test.invalid/clip.mp3')return r.fulfill({contentType:'audio/mpeg',body:audioFixture});
    if(['https://qwiz-test.invalid/image.svg','https://qwiz-test.invalid/portrait.svg','https://qwiz-test.invalid/map.svg','https://qwiz-test.invalid/hotspot.svg','https://qwiz-test.invalid/still.svg','https://qwiz-test.invalid/flag.svg'].includes(url.href))return r.fulfill({contentType:'image/svg+xml',body:imageFixture});
@@ -180,11 +181,22 @@ try{
  await wait(()=>control('start')===1,'host Start did not reach Rust');
  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
- for(let round=0;round<28;round++){
+ for(let round=0;round<29;round++){
   if(round===0){
    const choice=phone.locator('#gameContent [data-answer="1"]');
    await choice.waitFor({state:'visible',timeout:12000});
    await choice.click();
+  }else if(round===28){
+   const outline='img[src="https://qwiz-test.invalid/flag-maps/outline-01.svg"]';
+   const image='img[src="https://qwiz-test.invalid/flags/it.svg"]';
+   for(const page of [phone,screen]){
+    const map=page.locator(outline).first();
+    await map.waitFor({state:'visible',timeout:12000});
+    await wait(()=>map.evaluate(img=>img.complete&&img.naturalWidth>0),'country outline did not load');
+    assert.equal(await page.locator('.flag-choice-label').count(),0);
+   }
+   await Promise.all([visible(phone,'#gameContent [data-answer="2"] '+image),visible(screen,image)]);
+   await phone.locator('#gameContent [data-answer="2"]').click();
   }else if(round===27){
    const image='img[src="https://qwiz-test.invalid/flags/es.svg"]';
    const playerChoice=phone.locator('#gameContent [data-answer="2"]');
@@ -361,6 +373,10 @@ try{
   }
   await wait(()=>submissions().length===round+1,'answer did not reach Rust');
   await phase(host,'result');
+  if(round===28){
+   await visible(screen,'.projection-answer-reveal img[src="https://qwiz-test.invalid/flags/it.svg"]');
+   assert.equal(await screen.locator('.projection-answer-explanation').textContent(),'На карте показан обобщённый контур Италии.');
+  }
   if(round===27){
    await visible(screen,'.projection-answer-reveal img[src="https://qwiz-test.invalid/flags/es.svg"]');
    assert.equal(await screen.locator('.projection-answer-explanation').textContent(),'Это флаг Испании, а не Португалии.');
@@ -432,8 +448,8 @@ try{
  }
  await phase(host,'finished');
  await visible(screen,'.projection-finale');
- assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'270');
- assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27]);
+ assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'280');
+ assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28]);
  assert.deepEqual(submissions()[1].args.p_payload.indices,[0,2]);
  assert.equal(submissions()[1].args.p_payload.index,undefined);
  assert.equal(submissions()[2].args.p_payload.text,'РОССИЙСКАЯ   ФЕДЕРАЦИЯ');
@@ -463,10 +479,11 @@ try{
  assert.equal(submissions()[25].args.p_payload.index,2);
  assert.equal(submissions()[26].args.p_payload.index,2);
  assert.equal(submissions()[27].args.p_payload.index,2);
- assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer').length,28);
- assert.equal(new Set(submissions().map(a=>a.args.p_payload.expected_question_generation)).size,28);
+ assert.equal(submissions()[28].args.p_payload.index,2);
+ assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer').length,29);
+ assert.equal(new Set(submissions().map(a=>a.args.p_payload.expected_question_generation)).size,29);
  assert.equal(seen.filter(x=>x.method==='org_next_join').length,1);
- assert.equal(control('next'),56);
+ assert.equal(control('next'),58);
  assert.ok(seen.some(x=>x.method==='qwiz_party_projection_read'&&x.authorized===false));
  assert.ok((await phone.evaluate(()=>document.documentElement.scrollWidth))<=392);
  assert.deepEqual(errors,[]);
@@ -502,7 +519,8 @@ try{
  console.log('PUBLIC_ANSWER_BROWSER_FLAG_SYMBOL original_crop=1 full_flag_reveal=1 one_post=1 round_score=10');
  console.log('PUBLIC_ANSWER_BROWSER_FLAG_FRAGMENT crop=1 pixel_canvas=1 full_flag_reveal=1 one_post_each=1 score_each=10');
  console.log('PUBLIC_ANSWER_BROWSER_FLAG_ERROR label_visible=1 explanation_at_reveal=1 one_post=1 round_score=10');
- console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=28 distinct_generations=1 scored_rounds=27 poll_score=0 final_score=270 answers=28 host_next=56 external_requests=0');
+ console.log('PUBLIC_ANSWER_BROWSER_FLAG_GEO original_outline=1 original_options=1 labels_hidden=1 one_post=1 round_score=10');
+ console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=29 distinct_generations=1 scored_rounds=28 poll_score=0 final_score=280 answers=29 host_next=58 external_requests=0');
 }catch(error){
  const ui={};
  for(const [role,page] of Object.entries(rolePages||{})){

@@ -96,7 +96,10 @@ fn media_location(value: &Value) -> Option<&str> {
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())).then_some(url)
 }
 fn image_option_flag(q: &Value) -> bool {
-    q["kind"] == "flag" && matches!(q["solution"]["flag_mode"].as_str(),Some("picker"|"similar"))
+    q["kind"] == "flag" && matches!(q["solution"]["flag_mode"].as_str(),Some("picker"|"similar"|"geo"))
+}
+fn geo_flag(q: &Value) -> bool {
+    q["kind"]=="flag" && q["solution"]["flag_mode"]=="geo"
 }
 fn valid_distinct_flag_options<'a>(
     options: &'a [Value], mut get_label: impl FnMut(usize,&'a Value)->Option<&'a str>,
@@ -165,6 +168,7 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let options=q["options"].as_array()?;
     let kind=q["kind"].as_str()?;
     let images=image_option_flag(q);
+    let geo=geo_flag(q);
     let stripes=stripe_option_flag(q);
     let masked=masked_flag(q);
     let mislabeled=mislabeled_flag(q);
@@ -174,7 +178,7 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
             || !options.iter().all(|v|v.as_object().is_some_and(|o|
                 o.len()==1 && media_location(&v["image_url"]).is_some()))
             || !labels.iter().all(|v|v.as_str().is_some_and(|s|!s.trim().is_empty()))
-            || (q["solution"]["flag_mode"]=="similar" && !valid_distinct_flag_options(options,|i,_|labels[i].as_str()))
+            || ((geo || q["solution"]["flag_mode"]=="similar") && !valid_distinct_flag_options(options,|i,_|labels[i].as_str()))
         {return None;}
     } else if mislabeled {
         if !valid_mislabeled_flag(q,options) {return None;}
@@ -194,7 +198,11 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
             || q["solution"]["cinema"]==true
             || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || images || mislabeled || stripes || masked)
             || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!images && !mislabeled && !stripes && !masked && q["flag_mode"]=="country"))
-            || (if images || mislabeled || stripes { !q["media_url"].is_null() && q["media_url"]!="" } else { media_location(&q["media_url"]).is_none() })
+            || (if geo {
+                !media_location(&q["media_url"]).is_some_and(|url|url.split('?').next().is_some_and(|path|path.ends_with(".svg")))
+            } else if images || mislabeled || stripes {
+                !q["media_url"].is_null() && q["media_url"]!=""
+            } else { media_location(&q["media_url"]).is_none() })
             || !q["illustration_url"].is_null() && q["illustration_url"]!="" && media_location(&q["illustration_url"]).is_none()
         {return None;}
     } else {
@@ -435,7 +443,10 @@ impl PublicAnswer {
                     } else {source["options"][i].as_str()}
                 }).collect::<Option<Vec<_>>>().ok_or(Error::Unsupported)?.join(" · ");
                 let image=if image_option_flag(source) || mislabeled_flag(source) {media_location(&source["options"][indices[0]]["image_url"])} else {None};
-                json!({"indices":indices,"text":label,"explanation":explanation,"image_url":image,"sources":[],"hotspot":null})
+                let sources=if geo_flag(source) {
+                    source["solution"]["source_urls"].as_array().into_iter().flatten().filter_map(media_location).collect::<Vec<_>>()
+                }else{Vec::new()};
+                json!({"indices":indices,"text":label,"explanation":explanation,"image_url":image,"sources":sources,"hotspot":null})
             }
         } else { Value::Null };
         let mut response=json!({
