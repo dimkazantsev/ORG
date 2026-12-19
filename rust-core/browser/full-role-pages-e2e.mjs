@@ -61,7 +61,7 @@ const sdk=String.raw`
    qwiz_student_identity:null
  }));
  const game=new Set(["org_next_join","qwiz_lobby_action","qwiz_party_state_read","qwiz_party_projection_read",
-   "qwiz_party_control_checked","qwiz_submit_answer"]);
+   "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready"]);
  const channels=new Set();
  window.supabase={createClient:()=>({
   auth:{getSession:async()=>({data:{session},error:null})},
