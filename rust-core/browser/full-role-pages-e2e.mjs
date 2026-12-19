@@ -37,7 +37,7 @@ const server=createServer(async(req,res)=>{
    // Capture metadata, never decks or private answers, for role and budget assertions.
    const role=!headers.authorization?'projector':headers.authorization==='Bearer '+fixture.host?'host':'player';
    seen.push({method,status:reply.status,phase:data.phase,accepted:data===true,args:JSON.parse(body),authorized:!!headers.authorization,
-    role,activity:data.activity?.type,tiles:data.extra?.tiles?.length,vote:data.vote?.stage,matched:data.match});
+    role,activity:data.activity?.type,revision:data.control_revision,tiles:data.extra?.tiles?.length,vote:data.vote?.stage,matched:data.match});
    return res.writeHead(reply.status,{'content-type':'application/json','cache-control':'no-store'}).end(bytes);
   }
   if(req.method!=='GET'||!path.startsWith('/next/'))return res.writeHead(404).end();
@@ -252,9 +252,18 @@ try{
   }
   await wait(()=>seen.some(x=>x.role==='projector'&&x.vote==='strategy'),'projector did not see the original strategy stage');
   await phone.locator('dialog[open] [data-boost-choice="support"]').click({timeout:14000});
+  const beforeClose=await host.evaluate(()=>state.room.control_revision);
   await phone.locator('dialog[open] [data-boost-choice="headstart"]').click({timeout:12000});
   const votes=()=>seen.filter(x=>x.method==='qwiz_vote_boost'&&x.status===200);
   await wait(()=>votes().length===2,'two ballot stages not received');
+  const voteWrite=seen.lastIndexOf(votes().at(-1));
+  // The committed ballot changes the room revision. Let the existing
+  // WebSocket-triggered host read update the original console before clicking.
+  await wait(async()=>{
+   const fresh=await host.evaluate(()=>state.room.control_revision);
+   return fresh!==beforeClose&&seen.slice(voteWrite+1).some(x=>
+    x.role==='host'&&x.method==='qwiz_party_state_read'&&x.status===200&&x.revision===fresh);
+  },'host did not receive committed ballot revision');
   await next('countdown');
   await submit('Pick an option again',0,2);
   await next('intermission');
