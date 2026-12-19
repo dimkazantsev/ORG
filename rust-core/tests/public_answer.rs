@@ -2708,6 +2708,71 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       &[&build,&ordered_questions]).unwrap();
     println!("PUBLIC_ANSWER_HTTP_PREPARED_FLAG_HISTORY source_required=1 invalid_source_denied=1 invalid_no_receipt=1 wrong_zero=1 answer_hidden=1 sources_at_reveal=1 score=10");
 
+    let flag_multi_card=json!({"kind":"multi","prompt":"Выберите все флаги с тремя равными вертикальными полосами без герба.",
+        "correct":null,"media_url":"","illustration_url":"","flag_visual":null,"flag_assembly":null,"flag_memory":null,"round_sound":"fanfare",
+        "explanation":"Правильный набор: Италия и Франция.",
+        "options":[{"image_url":"https://qwiz-test.invalid/flags/fr.svg"},{"image_url":"https://qwiz-test.invalid/flags/ru.svg"},
+            {"image_url":"https://qwiz-test.invalid/flags/it.svg"},{"image_url":"https://qwiz-test.invalid/flags/de.svg"}],
+        "solution":{"flag_mode":"multiple","correct_indices":[2,0],"option_labels":["Франция","Россия","Италия","Германия"],
+            "source_urls":["https://github.com/hampusborgos/country-flags/tree/c09927e63705529bbf59ca6684cd9b23225dddad"]}});
+    for invalid_key in [json!([0]),json!([0,1,2,3]),json!([0,0])] {
+        let mut invalid=flag_multi_card.clone();
+        invalid["solution"]["correct_indices"]=invalid_key;
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+          &[&build,&json!([invalid])]).unwrap();
+        assert_ne!(http_post(address,Some(&builder_token),prep,&body).0,200);
+    }
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([&flag_multi_card])]).unwrap();
+    let launch_flag_multi=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(launch_flag_multi.0,200);
+    let room_flag_multi=launch_flag_multi.1["room_id"].as_str().unwrap();
+    let code_flag_multi=json!({"p_code":launch_flag_multi.1["code"]});
+    for token in [&stranger,&other,&active_player] {
+        assert_eq!(http_post(address,Some(token),join,&json!({"p_code":launch_flag_multi.1["code"],"p_name":"Flag viewer"})).0,200);
+    }
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+      &json!({"p_room":room_flag_multi,"p_action":"confirm","p_input":{}})).0,200);
+    let control_flag_multi=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&code_flag_multi).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":room_flag_multi,"p_action":action,
+          "p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(control_flag_multi("start")["phase"],"countdown");
+    assert_eq!(control_flag_multi("next")["phase"],"question");
+    let player_flag_multi=http_post(address,Some(&stranger),read,&code_flag_multi).1;
+    let projector_flag_multi=http_post(address,None,screen,&code_flag_multi).1;
+    for view in [&player_flag_multi,&projector_flag_multi] {
+        assert_eq!(view["question"]["options"],flag_multi_card["options"]);
+        assert!(view["question"].get("sources").is_none());
+        assert!(view["question"].get("correct").is_none());
+        assert!(view["question"].get("solution").is_none());
+        assert!(view["answer"].is_null());
+    }
+    let generation=player_flag_multi["question_generation"].as_str().unwrap();
+    let flag_multi_answer=|indices:Value|fenced(json!({"indices":indices}),generation);
+    assert_eq!(http_rpc(address,Some(&stranger),room_flag_multi,&flag_multi_answer(json!([4]))).0,400);
+    assert_eq!(http_rpc(address,Some(&stranger),room_flag_multi,&flag_multi_answer(json!([0]))).0,200);
+    assert_eq!(http_rpc(address,Some(&other),room_flag_multi,&flag_multi_answer(json!([0,1,2]))).0,200);
+    assert_eq!(http_rpc(address,Some(&active_player),room_flag_multi,&flag_multi_answer(json!([0,2]))).0,200);
+    let revealed=http_post(address,None,screen,&code_flag_multi).1;
+    assert_eq!(revealed["answer"]["text"],"Италия · Франция");
+    assert_eq!(revealed["answer"]["sources"],flag_multi_card["solution"]["source_urls"]);
+    assert!(revealed["answer"]["image_url"].is_null());
+    assert_eq!(revealed["answer"]["explanation"],flag_multi_card["explanation"]);
+    assert_eq!(revealed["answer"]["indices"],json!([2,0]));
+    assert_eq!(control_flag_multi("next")["phase"],"intermission");
+    assert_eq!(control_flag_multi("next")["phase"],"finished");
+    let saved_flag_multi=public_state(db,room_flag_multi);
+    assert_eq!(saved_flag_multi["raw_receipts"],3);
+    for (indices,points) in [(json!([0]),0),(json!([0,1,2]),0),(json!([0,2]),10)] {
+        assert!(saved_flag_multi["receipts"].as_array().unwrap().iter().any(|r|r[2]==points && r[3]["indices"]==indices));
+    }
+    assert_eq!(saved_flag_multi["score"],10);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_FLAG_MULTI bad_compiled_key_denied=1 invalid_no_receipt=1 partial_zero=1 extra_zero=1 exact_set_ten=1 key_hidden=1 result_labels=1");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -2815,7 +2880,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         flag_geo_browser["round_index"]=json!(28);
         let mut flag_history_browser=flag_history_card.clone();
         flag_history_browser["round_index"]=json!(29);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser,flag_browser,picker_browser,similar_browser,colors_browser,symbol_browser,crop_browser,pixel_browser,flag_error_browser,flag_geo_browser,flag_history_browser]);
+        let mut flag_multi_browser=flag_multi_card.clone();
+        flag_multi_browser["round_index"]=json!(30);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser,flag_browser,picker_browser,similar_browser,colors_browser,symbol_browser,crop_browser,pixel_browser,flag_error_browser,flag_geo_browser,flag_history_browser,flag_multi_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2845,6 +2912,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":27,"settings":{},"title":"Mislabeled flag"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":28,"settings":{},"title":"Flag by outline"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":29,"settings":{},"title":"Flag history"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":30,"settings":{},"title":"Several correct flags"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2875,8 +2943,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],30);
-        assert_eq!(full_state["score"],290);
+        assert_eq!(full_state["raw_receipts"],31);
+        assert_eq!(full_state["score"],300);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

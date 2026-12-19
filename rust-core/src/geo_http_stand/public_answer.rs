@@ -182,22 +182,26 @@ fn valid_flag_history(q: &Value, options: &[Value]) -> bool {
     }
     true
 }
+fn multi_flag(q: &Value) -> bool {
+    q["kind"]=="multi" && q["solution"]["flag_mode"]=="multiple"
+}
 fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let options=q["options"].as_array()?;
     let kind=q["kind"].as_str()?;
     let images=image_option_flag(q);
+    let multi_flag=multi_flag(q);
     let geo=geo_flag(q);
     let history=history_flag(q);
     let stripes=stripe_option_flag(q);
     let masked=masked_flag(q);
     let mislabeled=mislabeled_flag(q);
-    if images {
+    if images || multi_flag {
         let labels=q["solution"]["option_labels"].as_array()?;
         if options.len()!=4 || labels.len()!=options.len()
             || !options.iter().all(|v|v.as_object().is_some_and(|o|
                 o.len()==1 && media_location(&v["image_url"]).is_some()))
             || !labels.iter().all(|v|v.as_str().is_some_and(|s|!s.trim().is_empty()))
-            || ((geo || q["solution"]["flag_mode"]=="similar") && !valid_distinct_flag_options(options,|i,_|labels[i].as_str()))
+            || ((geo || multi_flag || q["solution"]["flag_mode"]=="similar") && !valid_distinct_flag_options(options,|i,_|labels[i].as_str()))
         {return None;}
     } else if mislabeled {
         if !valid_mislabeled_flag(q,options) {return None;}
@@ -227,6 +231,15 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
             } else { media_location(&q["media_url"]).is_none() })
             || !q["illustration_url"].is_null() && q["illustration_url"]!="" && media_location(&q["illustration_url"]).is_none()
         {return None;}
+    } else if multi_flag {
+        // The prepared compiler emits optional null fields and a normal sound.
+        if ["flag_memory","flag_assembly","flag_visual"].iter().any(|key|
+                !q[*key].is_null() || !q["solution"][*key].is_null())
+            || q["solution"]["cinema"]==true
+            || !(q["flag_mode"].is_null() || q["flag_mode"]=="multiple")
+            || (!q["media_url"].is_null() && q["media_url"]!="")
+            || (!q["illustration_url"].is_null() && q["illustration_url"]!="" && media_location(&q["illustration_url"]).is_none())
+        {return None;}
     } else {
         if ["flag_memory","flag_assembly","flag_visual","round_sound"].iter().any(|field|q.get(*field).is_some()){
             return None;
@@ -247,7 +260,7 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
         "multi"=>{
             if options.len()>6 {return None;}
             let key=q["solution"]["correct_indices"].as_array()?;
-            if key.len()<2 || key.len()>6 {return None;}
+            if key.len()<2 || key.len()>6 || (multi_flag && key.len()>3) {return None;}
             let mut used=0u8;
             let mut indices=[0;6];
             for (position,raw) in key.iter().enumerate(){
@@ -409,7 +422,7 @@ impl PublicAnswer {
                 "options":if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"puzzle"|"blitz"|"number"|"estimate"|"hotspot")) { json!([]) } else {source["options"].clone()},
                 "duration":raw["duration"]});
             if matches!(source["kind"].as_str(),Some("image"|"portrait"|"map"|"audio"|"hotspot")) {shown["media_url"]=source["media_url"].clone();}
-            if source["kind"]=="flag" {
+            if source["kind"]=="flag" || multi_flag(source) {
                 shown["media_url"]=source["media_url"].clone();
                 if masked_flag(source) {
                     if let Some(visual)=crate::ordinary_clock::flag_visual(source) {shown["flag_visual"]=visual;}
@@ -465,7 +478,7 @@ impl PublicAnswer {
                     } else {source["options"][i].as_str()}
                 }).collect::<Option<Vec<_>>>().ok_or(Error::Unsupported)?.join(" · ");
                 let image=if image_option_flag(source) || mislabeled_flag(source) {media_location(&source["options"][indices[0]]["image_url"])} else {None};
-                let sources=if geo_flag(source) || history_flag(source) {
+                let sources=if geo_flag(source) || history_flag(source) || multi_flag(source) {
                     source["solution"]["source_urls"].as_array().into_iter().flatten().filter_map(media_location).collect::<Vec<_>>()
                 }else{Vec::new()};
                 json!({"indices":indices,"text":label,"explanation":explanation,"image_url":image,"sources":sources,"hotspot":null})

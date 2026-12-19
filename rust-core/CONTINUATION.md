@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared several-correct-flags choices
+
+Resumed 4300f0af14f2d489a0093c1848fec792eb01a642 after the green flag history gate. The existing multiple-flags editor card retains its four SVG choices and two or three distinct correct indices. The native set grader accepts the exact selection regardless of order, awarding ten only to the full set without extras. Public views expose just the images during play and authored labels and sources after reveal. The browser test uses the existing checkboxes and submits a single request on confirmation. No frontend assets, production routing or database changes.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_FLAG_MULTI, PUBLIC_ANSWER_BROWSER_FLAG_MULTI, 31-round full-page acceptance and retained load/replay at the exact head. Next verify the existing «Сборка флага» mode (ordered stripes and original drag/drop), separately from the memory mini-game.
+
+---
+
 # Public-schema checkpoint: prepared flag history and symbolism
 
 Resumed cd0b246325b8fef8af2e6f601f22070e433dfda5 after the green country-outline gate. The existing history mode uses four authored text choices and one to three HTTPS sources. The public question hides the correct index, explanation and sources; the original participant result renders the source link and the projector shows the authored answer and explanation without a layout change. Invalid or missing sources are rejected at preparation. No frontend assets, production routing or database changes.
