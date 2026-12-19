@@ -2094,6 +2094,65 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         println!("PUBLIC_ANSWER_HTTP_PREPARED_{marker} invalid_key_denied=1 aliases_hidden=1 normalized_alias_accepted=1 second_alias_accepted=1 unlisted_format_zero=1 canonical_revealed=1 durable_score=20");
     }
 
+    let hotspot_card=json!({"kind":"hotspot","prompt":"Укажите центр эмблемы","options":[],
+      "media_url":"https://qwiz-test.invalid/hotspot.svg","solution":{"x":50,"y":50,"radius":7.5}});
+    let mut broken_hotspot=hotspot_card.clone();
+    broken_hotspot["solution"]["radius"]=json!(0);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([broken_hotspot])]).unwrap();
+    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,409);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([hotspot_card])]).unwrap();
+    let launch_spot=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(launch_spot.0,200);
+    let room_spot=launch_spot.1["room_id"].as_str().unwrap();
+    let code_spot=json!({"p_code":launch_spot.1["code"]});
+    let join_spot=json!({"p_code":launch_spot.1["code"],"p_name":"Hotspot participant"});
+    for token in [&stranger,&other]{
+        assert_eq!(http_post(address,Some(token),join,&join_spot).0,200);
+    }
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+      &json!({"p_room":room_spot,"p_action":"confirm","p_input":{}})).0,200);
+    let control_spot=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&code_spot).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":room_spot,"p_action":action,
+          "p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(control_spot("start")["phase"],"countdown");
+    assert_eq!(control_spot("next")["phase"],"question");
+    let player_spot=http_post(address,Some(&stranger),read,&code_spot).1;
+    let projector_spot=http_post(address,None,screen,&code_spot).1;
+    for audience in [&player_spot,&projector_spot]{
+        assert_eq!(audience["question"]["kind"],"hotspot");
+        assert_eq!(audience["question"]["media_url"],"https://qwiz-test.invalid/hotspot.svg");
+        assert!(audience["question"].get("solution").is_none());
+        assert!(audience["answer"].is_null());
+    }
+    let gen_spot=player_spot["question_generation"].as_str().unwrap();
+    let invalid=fenced(json!({"x":101,"y":50}),gen_spot);
+    assert_eq!(http_rpc(address,Some(&stranger),room_spot,&invalid).0,400);
+    let miss=fenced(json!({"x":57.51,"y":50}),gen_spot);
+    let on_edge=fenced(json!({"x":57.5,"y":50}),gen_spot);
+    assert_eq!(http_rpc(address,Some(&stranger),room_spot,&miss).0,200);
+    assert_eq!(http_rpc(address,Some(&other),room_spot,&on_edge).0,200);
+    let reveal_spot=http_post(address,None,screen,&code_spot).1;
+    assert_eq!(reveal_spot["phase"],"result");
+    assert_eq!(reveal_spot["answer"]["text"],"Правильная область отмечена на иллюстрации");
+    assert_eq!(reveal_spot["answer"]["hotspot"],json!({"x":50,"y":50,"radius":7.5}));
+    assert!(reveal_spot["question"].get("solution").is_none());
+    assert_eq!(control_spot("next")["phase"],"intermission");
+    assert_eq!(control_spot("next")["phase"],"finished");
+    let saved_spot=public_state(db,room_spot);
+    assert_eq!(saved_spot["raw_receipts"],2);
+    assert_eq!(saved_spot["score"],10);
+    let spots=saved_spot["receipts"].as_array().unwrap();
+    for (payload,points) in [(&miss,0),(&on_edge,10)] {
+        assert!(spots.iter().any(|r|r[2]==points && r[3]["x"]==payload["x"]));
+    }
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_HOTSPOT invalid_key_denied=1 no_early_coordinates=1 out_of_bounds_no_receipt=1 edge_correct=1 just_outside_zero=1 region_revealed=1");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -2175,7 +2234,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
             "options":["Схема","Фотография"],"correct":0,"round_index":16});
         let audio_browser=json!({"kind":"audio","prompt":"Выберите название отрывка","media_url":"https://qwiz-test.invalid/clip.mp3",
             "options":["Первый отрывок","Второй отрывок"],"correct":0,"round_index":17});
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser]);
+        let mut hotspot_browser=hotspot_card.clone();
+        hotspot_browser["round_index"]=json!(18);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2193,6 +2254,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":15,"settings":{},"title":"Portrait"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":16,"settings":{},"title":"Map"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":17,"settings":{},"title":"Audio"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":18,"settings":{},"title":"Hotspot"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2222,8 +2284,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],18);
-        assert_eq!(full_state["score"],170);
+        assert_eq!(full_state["raw_receipts"],19);
+        assert_eq!(full_state["score"],180);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

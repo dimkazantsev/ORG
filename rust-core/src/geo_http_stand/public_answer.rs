@@ -134,6 +134,12 @@ fn numeric_value(value:&Value)->Option<std::borrow::Cow<'_,str>> {
 }
 fn supported_question(q:&Value)->bool {
     let kind=q["kind"].as_str().unwrap_or("");
+    if kind=="hotspot" {
+        return !["flag_memory","flag_assembly","flag_visual","round_sound"].iter().any(|field|q.get(*field).is_some())
+            && q["solution"]["cinema"]!=true
+            && media_location(&q["media_url"]).is_some()
+            && crate::ordinary_clock::hotspot_values(q).is_some();
+    }
     if !matches!(kind,"text"|"date"|"riddle"|"puzzle"|"blitz"|"number"|"estimate"|"order"|"sequence"|"match"|"poll") {return choice_indices(q).is_some();}
     if ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()) {
         return false;
@@ -255,15 +261,19 @@ impl PublicAnswer {
             shown
         }else{
             let mut shown=json!({"kind":source["kind"],"text":source["text"],"prompt":prompt,
-                "options":if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"puzzle"|"blitz"|"number"|"estimate")) { json!([]) } else {source["options"].clone()},
+                "options":if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"puzzle"|"blitz"|"number"|"estimate"|"hotspot")) { json!([]) } else {source["options"].clone()},
                 "duration":raw["duration"]});
-            if matches!(source["kind"].as_str(),Some("image"|"portrait"|"map"|"audio")) {shown["media_url"]=source["media_url"].clone();}
+            if matches!(source["kind"].as_str(),Some("image"|"portrait"|"map"|"audio"|"hotspot")) {shown["media_url"]=source["media_url"].clone();}
             if source["kind"]=="match" {shown["match_choices"]=source["match_choices"].clone();}
             shown
         };
         let answer=if phase=="result" {
             let explanation=source["explanation"].as_str().unwrap_or("");
-            if source["kind"]=="poll" {
+            if source["kind"]=="hotspot" {
+                let key=&source["solution"];
+                json!({"indices":[],"text":"Правильная область отмечена на иллюстрации","explanation":explanation,
+                    "image_url":null,"sources":[],"hotspot":{"x":key["x"],"y":key["y"],"radius":key["radius"]}})
+            }else if source["kind"]=="poll" {
                 json!({"indices":[],"text":"Голосование завершено","explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
             }else if source["kind"]=="match" {
                 let left=source["options"].as_array().ok_or(Error::Unsupported)?;

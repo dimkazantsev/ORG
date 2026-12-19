@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared hotspot card
+
+Resumed bee7b576210bfa37b53511205cd5bd841605e2ce after the static-map and audio steps. The existing hotspot uses the original HTTPS image and the existing exact coordinate grader, not an indexed map or a geographic mini-game. Player and projector receive only the image before reveal, with the original answer region returned when the result opens. The browser test selects the point through the original click control, confirms once and sees the projector marker. The HTTP regression checks that the radius edge counts, a point just beyond it scores zero, and an out-of-range click leaves no receipt.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_HOTSPOT, PUBLIC_ANSWER_BROWSER_HOTSPOT and 19-round full-page acceptance at exact head. Next verify the existing ordinary video contract and cinema fallback without changing the existing role-specific playback. No production changes.
+
+---
+
 # Public-schema checkpoint: prepared audio card
 
 Resumed b2807521daac28d304159b1a3a8dc8685761e50b, all jobs green in 50440973853. Ordinary audio uses the existing HTTPS media projection and indexed grading. The role-page test checks MP3 metadata on the original player and projector, and one answer POST. No production assets or routing changed.
