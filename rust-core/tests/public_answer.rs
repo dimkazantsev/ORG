@@ -2355,7 +2355,11 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         video_browser["round_index"]=json!(19);
         let mut flag_browser=flag_card.clone();
         flag_browser["round_index"]=json!(20);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser,flag_browser]);
+        let picker_browser=json!({"kind":"flag","prompt":"Выберите флаг Франции","correct":1,"round_index":21,
+            "options":[{"image_url":"https://qwiz-test.invalid/flags/it.svg"},{"image_url":"https://qwiz-test.invalid/flags/fr.svg"},
+                {"image_url":"https://qwiz-test.invalid/flags/nl.svg"},{"image_url":"https://qwiz-test.invalid/flags/be.svg"}],
+            "solution":{"flag_mode":"picker","option_labels":["Италия","Франция","Нидерланды","Бельгия"]}});
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser,flag_browser,picker_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2376,6 +2380,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":18,"settings":{},"title":"Hotspot"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":19,"settings":{},"title":"Video"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":20,"settings":{},"title":"Flag"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":21,"settings":{},"title":"Flag picker"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2406,8 +2411,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],21);
-        assert_eq!(full_state["score"],200);
+        assert_eq!(full_state["raw_receipts"],22);
+        assert_eq!(full_state["score"],210);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

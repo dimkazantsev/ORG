@@ -95,21 +95,31 @@ fn media_location(value: &Value) -> Option<&str> {
     (!host.is_empty() && !host.contains('@') && !url.contains('\\')
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())).then_some(url)
 }
+fn flag_picker(q: &Value) -> bool {
+    q["kind"] == "flag" && q["solution"]["flag_mode"] == "picker"
+}
 fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let options=q["options"].as_array()?;
     let kind=q["kind"].as_str()?;
-    if options.is_empty() || !options.iter().all(Value::is_string) {return None;}
+    if flag_picker(q) {
+        let labels=q["solution"]["option_labels"].as_array()?;
+        if options.len()!=4 || labels.len()!=options.len()
+            || !options.iter().all(|v|v.as_object().is_some_and(|o|
+                o.len()==1 && media_location(&v["image_url"]).is_some()))
+            || !labels.iter().all(|v|v.as_str().is_some_and(|s|!s.trim().is_empty()))
+        {return None;}
+    } else if options.is_empty() || !options.iter().all(Value::is_string) {return None;}
     if kind=="flag" {
         // Country identification only; the compiler emits null optional
         // flag fields, an empty illustration URL and a normal round sound.
         if !(2..=6).contains(&options.len())
-            || options.iter().any(|v|v.as_str().is_none_or(|s|s.trim().is_empty()))
+            || (!flag_picker(q) && options.iter().any(|v|v.as_str().is_none_or(|s|s.trim().is_empty())))
             || ["flag_memory","flag_assembly","flag_visual"].iter().any(|key|
                 !q[*key].is_null() || !q["solution"][*key].is_null())
             || q["solution"]["cinema"]==true
-            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country")
-            || !(q["flag_mode"].is_null() || q["flag_mode"]=="country")
-            || media_location(&q["media_url"]).is_none()
+            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || flag_picker(q))
+            || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!flag_picker(q) && q["flag_mode"]=="country"))
+            || (if flag_picker(q) { !q["media_url"].is_null() && q["media_url"]!="" } else { media_location(&q["media_url"]).is_none() })
             || !q["illustration_url"].is_null() && q["illustration_url"]!="" && media_location(&q["illustration_url"]).is_none()
         {return None;}
     } else {
@@ -340,11 +350,12 @@ impl PublicAnswer {
                 let (storage,len)=choice_indices(source).ok_or(Error::Unsupported)?;
                 let indices=&storage[..len];
                 let label=indices.iter().map(|&i|{
-                    if source["kind"]=="multi" {
+                    if source["kind"]=="multi" || flag_picker(source) {
                         source["solution"]["option_labels"][i].as_str().or_else(||source["options"][i].as_str())
                     } else {source["options"][i].as_str()}
                 }).collect::<Option<Vec<_>>>().ok_or(Error::Unsupported)?.join(" · ");
-                json!({"indices":indices,"text":label,"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
+                let image=if flag_picker(source) {media_location(&source["options"][indices[0]]["image_url"])} else {None};
+                json!({"indices":indices,"text":label,"explanation":explanation,"image_url":image,"sources":[],"hotspot":null})
             }
         } else { Value::Null };
         let mut response=json!({

@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared image-option flag picker
+
+Resumed 1f5ef15ef98b8c60c4e721dc91ea725fe14d9ccc. Picker accepts four HTTPS image options, preserves the existing option order and grades by index. The test checks the original player and projector, hidden labels, and result reveal. Assembly and memory remain separate.
+
+Require PUBLIC_ANSWER_BROWSER_FLAG_PICKER and 22-round full-page acceptance at exact head. Continue with the remaining flag mechanics after verification. No production assets or routing changed.
+
+---
+
 # Public-schema checkpoint: prepared country-identification flag
 
 Resumed 3cda755f208965abe99ef4e9f66f65f7ef90f0a5 after the green video/fallback gate. The existing ordinary country-identification card retains its HTTPS flag and string choices in the original player and projector. Reuse indexed grading and reveal the authored country only in the result. The correctly compiled null flag fields and round sound are supported; alternate flag mechanics are not implicitly enabled. No frontend or production database changes.
