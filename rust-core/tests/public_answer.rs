@@ -436,18 +436,26 @@ fn http_rpc(address: std::net::SocketAddr, token: Option<&str>, room: &str, payl
 }
 
 fn http_post(address:std::net::SocketAddr,token:Option<&str>,method:&str,data:&Value)->(u16,Value) {
+    let (status,value,_)=http_post_headers(address,token,method,data,&[]);
+    (status,value)
+}
+
+fn http_post_headers(address:std::net::SocketAddr,token:Option<&str>,method:&str,data:&Value,extra:&[(&str,&str)])
+    ->(u16,Value,String) {
     use std::{io::{Read, Write}, net::TcpStream, time::Duration};
     let body = data.to_string();
     let authorization = token.map(|token| format!("Authorization: Bearer {token}\r\n")).unwrap_or_default();
     let mut socket = TcpStream::connect_timeout(&address, Duration::from_secs(8)).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
-    write!(socket, "POST /rest/v1/rpc/{method} HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    write!(socket, "POST /rest/v1/rpc/{method} HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n", body.len()).unwrap();
+    for (name,value) in extra {write!(socket,"{name}: {value}\r\n").unwrap();}
+    write!(socket,"\r\n{body}").unwrap();
     let mut raw = String::new();
     socket.read_to_string(&mut raw).unwrap();
     let (headers, body) = raw.split_once("\r\n\r\n").unwrap();
     assert!(headers.lines().any(|line| line.eq_ignore_ascii_case("cache-control: no-store")));
     let status = headers.split_ascii_whitespace().nth(1).unwrap().parse().unwrap();
-    (status, serde_json::from_str(body).unwrap())
+    (status, serde_json::from_str(body).unwrap(),headers.to_owned())
 }
 
 use qwiz_core::geo_http_stand::public_answer_http::{AnswerProfile, AnswerSample};
@@ -3384,11 +3392,14 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         let map_build:String=db.query_one("INSERT INTO public.qwiz_builds VALUES(gen_random_uuid()) RETURNING id::text",&[]).unwrap().get(0);
         let map_topic="3b050000-0000-4000-8000-000000000001";
         let ordinary_topic="3b050000-0000-4000-8000-000000000002";
+        // Capital has its own previous acceptance. This room plays the seven
+        // remaining editor-selected mechanics in one native private deck.
+        let map_modes=["locate","identify","flag","silhouette","neighbour","detective","district"];
         let mut map_timeline=timeline.clone();
         let mut map_settings=defaults.clone();
-        for (field,val) in [("arcade_mode",json!("russia_map")),("geo_modes",json!(["capital"])),
-          ("geo_count",json!(1)),("seconds",json!(30)),("answer_seconds",json!(8)),
-          ("geo_seconds",json!(38))] {
+        for (field,val) in [("arcade_mode",json!("russia_map")),("geo_modes",json!(map_modes)),
+          ("geo_count",json!(map_modes.len())),("seconds",json!(30)),("answer_seconds",json!(8)),
+          ("geo_seconds",json!(38*map_modes.len()))] {
             map_settings[field]=val;
         }
         map_timeline[0]["topic_id"]=json!(ordinary_topic);
@@ -3409,9 +3420,11 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         db.execute("INSERT INTO public.qwiz_fixture_event_rooms VALUES($1::text::uuid)",&[&map_room]).unwrap();
         let ticket=http_post(mixed_http,Some(&map_host),"qwiz_room_projector_ticket",&json!({"p_room":map_room}));
         assert_eq!(ticket.0,200);
+        let map_regions:Vec<String>=db.query_one("SELECT array_agg(id ORDER BY id) FROM public.qwiz_geo_regions",&[]).unwrap().get(0);
+        assert_eq!(map_regions.len(),89);
         let map_fixture=json!({"rust":format!("http://{mixed_http}"),"room":map_room,"code":launch.1["code"],
             "host":map_host,"player":map_player,"host_user":builder,"player_user":DEVICE,"build":map_build,
-            "projector":ticket.1,"outsider":map_outsider,"geography":true,"timeline":map_timeline,
+            "projector":ticket.1,"outsider":map_outsider,"geography":true,"geographyModes":map_modes,"regions":map_regions,"timeline":map_timeline,
             "topics":[{"id":map_topic,"name":"География России"},{"id":ordinary_topic,"name":"Стенд"}]});
         {
             use std::{io::{BufRead,BufReader,Write},process::{Command,Stdio}};
@@ -3419,47 +3432,188 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
                 .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/full-role-pages-e2e.mjs"))
                 .env("QWIZ_FULL_BROWSER_FIXTURE",map_fixture.to_string())
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
-            let mut input=child.stdin.take();
-            let mut actual_answer=false;
+            let mut pipe=child.stdin.take().unwrap();
+            let mut actual_answers=0usize;
+            let mut regions=std::collections::HashSet::with_capacity(map_modes.len());
             for line in BufReader::new(child.stdout.take().unwrap()).lines(){
                 let line=line.unwrap();
-                if line!="QWIZ_TEST_GEO_ANSWER"{println!("{line}");continue;}
-                assert!(!actual_answer);
+                let Some(index)=line.strip_prefix("QWIZ_TEST_GEO_ANSWER ") else {println!("{line}");continue;};
+                let index:usize=index.parse().unwrap();
+                assert_eq!(index,actual_answers);
+                let mode=map_modes[index];
                 // Only this test driver sees the stored key. Neither role
                 // responses nor the browser application receive a test verdict.
-                let task=db.query_one("SELECT g.tasks->0->>'answer' FROM public.qwiz_geo_runs g
+                let task:Value=db.query_one("SELECT g.tasks->($3::int) FROM public.qwiz_geo_runs g
                     JOIN public.org_next_players p ON (p.room_id,p.id)=(g.room_id,g.player_id)
                     WHERE g.room_id=$1::text::uuid AND g.card_position=1 AND p.user_id=$2::text::uuid
-                    AND g.current_index=0 AND g.score=0",&[&map_room,&DEVICE]).unwrap();
-                let answer:String=task.get(0);
+                    AND g.current_index=$3::int AND g.score=($3::int)*10 AND jsonb_array_length(g.tasks)=$4::int",
+                    &[&map_room,&DEVICE,&(index as i32),&(map_modes.len() as i32)]).unwrap().get(0);
+                assert_eq!(task["mode"],mode);
+                assert!(regions.insert(task["region"].as_str().unwrap().to_owned()),"mixed deck repeated a region at {mode}");
+                let answer=task["answer"].as_str().unwrap();
                 assert!(!answer.is_empty());
+                // Assert the original player RPC type/allowlist with the
+                // actual persisted question, not a synthetic browser response.
                 let by_room=json!({"p_room":map_room});
-                let by_code=json!({"p_code":launch.1["code"]});
-                assert_eq!(http_post(mixed_http,None,"qwiz_geo_read",&by_room).0,401);
-                assert_eq!(http_post(mixed_http,Some(&map_outsider),"qwiz_geo_read",&by_room).0,403);
-                let (status,aggregate)=http_post(mixed_http,Some(&map_host),"qwiz_geo_projection",&by_code);
+                let (status,view)=http_post(mixed_http,Some(&map_player),"qwiz_geo_read",&by_room);
+                assert_eq!(status,200,"read failed for {mode}");
+                assert_eq!(view["open"],true);
+                assert_eq!(view["index"],index);
+                assert_eq!(view["total"],map_modes.len());
+                assert_eq!(view["score"],10*index);
+                assert!(view.get("tasks").is_none());
+                assert!(view.get("answer").is_none());
+                assert!(view["last_answer"].is_null());
+                let question=view["question"].as_object().unwrap();
+                let fields:&[&str]=match mode {
+                    "locate"=>&["mode","name"],
+                    "identify"|"silhouette"=>&["mode","region","options"],
+                    "flag"=>&["mode","flag","options"],
+                    "detective"=>&["mode","capital","district","region_type","options"],
+                    "neighbour"|"district"=>&["mode","name","options"],
+                    _=>unreachable!(),
+                };
+                assert_eq!(question.len(),fields.len(),"unexpected RPC fields for {mode}");
+                for &field in fields {assert_eq!(question.get(field),task.get(field),"{mode}/{field}");}
+                if mode=="locate" {
+                    assert_eq!(task["region"],answer);
+                } else {
+                    let choices=question["options"].as_array().unwrap();
+                    assert_eq!(choices.len(),4,"choice count for {mode}");
+                    assert_eq!(choices.iter().filter(|o|o["id"]==answer).count(),1,"one answer token for {mode}");
+                    for option in choices {
+                        assert_eq!(option.as_object().unwrap().len(),2);
+                        assert!(!option["text"].as_str().unwrap().trim().is_empty());
+                        let token=option["id"].as_str().unwrap();
+                        assert!(token.len()==32&&token.bytes().all(|c|c.is_ascii_digit()||matches!(c,b'a'..=b'f')));
+                    }
+                }
+                if index==0 {
+                    assert_eq!(http_post(mixed_http,None,"qwiz_geo_read",&by_room).0,401);
+                    assert_eq!(http_post(mixed_http,Some(&map_outsider),"qwiz_geo_read",&by_room).0,403);
+                }
+                let (status,aggregate)=http_post(mixed_http,Some(&map_host),"qwiz_geo_projection",&json!({"p_code":launch.1["code"]}));
                 assert_eq!(status,200,"map host aggregate: {aggregate}");
                 assert_eq!(aggregate["active"],true);
                 assert_eq!(aggregate["players"],1);
-                assert_eq!(aggregate["answered"],0);
+                assert_eq!(aggregate["answered"],index);
+                assert_eq!(aggregate["correct"],index);
                 for field in ["question","tasks","answer","players_detail","player_id"]{
                     assert!(aggregate.get(field).is_none());
                 }
-                let mut pipe=input.take().unwrap();
-                writeln!(pipe,"{}",json!(answer)).unwrap();
-                actual_answer=true;
+                writeln!(pipe,"{}",json!({"mode":mode,"answer":answer})).unwrap();
+                pipe.flush().unwrap();
+                actual_answers+=1;
             }
-            assert!(child.wait().unwrap().success(),"original three-page public map browser fixture");
-            assert!(actual_answer);
+            assert!(child.wait().unwrap().success(),"original three-page public mixed geography browser fixture");
+            assert_eq!(actual_answers,map_modes.len());
+            assert_eq!(regions.len(),map_modes.len());
         }
         let saved=public_state(db,map_room);
         assert_eq!(saved["phase"],"finished");
         assert_eq!(saved["raw_receipts"],2);
-        assert_eq!(saved["score"],30);
+        assert_eq!(saved["score"],90);
         let run=db.query_one("SELECT count(*)::int, sum(current_index)::int, sum(correct_count)::int, sum(score)::int
             FROM public.qwiz_geo_runs WHERE room_id=$1::text::uuid AND card_position=1",&[&map_room]).unwrap();
-        assert_eq!((run.get::<_,i32>(0),run.get::<_,i32>(1),run.get::<_,i32>(2),run.get::<_,i32>(3)),(1,1,1,10));
-        println!("PUBLIC_ANSWER_HTTP_FULL_MAP ordinary_answers=2 geo_runs=1 geo_answers=1 geo_points=10 host_aggregate=1 outsider_denied=1 final_score=30");
+        assert_eq!((run.get::<_,i32>(0),run.get::<_,i32>(1),run.get::<_,i32>(2),run.get::<_,i32>(3)),(1,7,7,70));
+        println!("PUBLIC_ANSWER_HTTP_FULL_MAP_MIXED ordinary_answers=2 geo_runs=1 modes=7 distinct_regions=7 geo_answers=7 geo_points=70 whitelist_checks=7 host_aggregate=7 outsider_denied=1 final_score=90");
+
+
+        // Supplement the original-page run: two authenticated members have
+        // independent eight-mode runs in one UUID room. This focused case
+        // starts at the rules card; ordinary transitions were exercised above.
+        let mut private_timeline=map_timeline.clone();
+        let private_modes=["locate","identify","flag","silhouette","neighbour","detective","district","capital"];
+        private_timeline[1]["settings"]["geo_modes"]=json!(private_modes);
+        private_timeline[1]["settings"]["geo_count"]=json!(private_modes.len());
+        private_timeline[1]["settings"]["geo_seconds"]=json!(38*private_modes.len());
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET timeline=$2 WHERE build_id=$1::text::uuid",
+            &[&map_build,&private_timeline]).unwrap();
+        let private_launch=http_post(mixed_http,Some(&map_host),prep,&map_create);
+        assert_eq!(private_launch.0,200,"private decks prepare: {}",private_launch.1);
+        let private_room=private_launch.1["room_id"].as_str().unwrap();
+        assert_ne!(private_room,map_room);
+        let private_code=json!({"p_code":private_launch.1["code"]});
+        let p_room=json!({"p_room":private_room});
+        for (bearer,name) in [(&map_player,"Private One"),(&map_outsider,"Private Two")] {
+            assert_eq!(http_post(mixed_http,Some(bearer),join,&json!({"p_code":private_launch.1["code"],"p_name":name})).0,200);
+        }
+        assert_eq!(http_post(mixed_http,Some(&map_host),lobby_action,
+            &json!({"p_room":private_room,"p_action":"confirm","p_input":{}})).0,200);
+        db.execute("UPDATE public.org_next_rooms SET phase='intermission',question_index=0 WHERE id=$1::text::uuid",&[&private_room]).unwrap();
+        db.execute("INSERT INTO public.qwiz_room_activity(room_id,card_position,title,kind,settings) VALUES($1::text::uuid,1,'География России','card_intro',$2)",
+            &[&private_room,&json!({"queued_kind":"round","queued_settings":private_timeline[1]["settings"],"lead_seconds":10})]).unwrap();
+        let (_,rules)=http_post(mixed_http,Some(&map_host),read,&private_code);
+        let start=http_post(mixed_http,Some(&map_host),checked,&json!({"p_room":private_room,"p_action":"next","p_revision":rules["control_revision"]}));
+        assert_eq!(start.0,200,"private decks open: {}",start.1);
+        let etag=|headers:&str|headers.lines().find_map(|line|{
+            let (field,value)=line.split_once(':')?;
+            field.eq_ignore_ascii_case("etag").then(||value.trim().to_owned())
+        }).expect("active native geo reply must carry an ETag");
+        let private_read=|token:&str|http_post_headers(mixed_http,Some(token),"qwiz_geo_read",&p_room,&[]);
+        let private_play=|token:&str,tag:&str,key:u32,answer:Option<&str>|http_post_headers(
+            mixed_http,Some(token),"qwiz_geo_play",&json!({"p_room":private_room,"p_answer":answer}),
+            &[("If-Match",tag),("Idempotency-Key",&format!("{key:032x}"))]);
+        let mut visits=Vec::new();
+        for token in [&map_player,&map_outsider] {
+            let (s,v,h)=private_read(token);
+            assert_eq!(s,200);assert_eq!(v,json!({"active":true,"_write_required":true}));
+            let (s,v,_)=private_play(token,&etag(&h),1,None);
+            assert_eq!(s,200);
+            assert_eq!(v["index"],0);assert_eq!(v["total"],private_modes.len());
+            visits.push(v["question"].clone());
+        }
+        let saved_decks:Vec<Value>=db.query("SELECT g.tasks FROM public.qwiz_geo_runs g
+            JOIN public.org_next_players p ON (p.room_id,p.id)=(g.room_id,g.player_id)
+            WHERE g.room_id=$1::text::uuid AND g.card_position=1 ORDER BY p.user_id=$2::text::uuid DESC",
+            &[&private_room,&DEVICE]).unwrap().into_iter().map(|r|r.get(0)).collect();
+        assert_eq!(saved_decks.len(),2);
+        for deck in &saved_decks {
+            let deck=deck.as_array().unwrap();
+            assert_eq!(deck.len(),private_modes.len());
+            assert!(deck.iter().zip(private_modes).all(|(q,mode)|q["mode"]==mode));
+        }
+        assert_ne!(saved_decks[0][1]["answer"],saved_decks[1][1]["answer"],"sealed textual tokens must be private");
+        // Finish one player; the other player's question and score do not move.
+        for (index,mode) in private_modes.iter().enumerate(){
+            let (s,v,h)=private_read(&map_player);
+            assert_eq!(s,200);
+            assert_eq!(v["index"],index);
+            assert_eq!(v["question"]["mode"],*mode);
+            let task=&saved_decks[0][index];
+            let right=task["answer"].as_str().unwrap();
+            let valid=*mode!="district";
+            // Choose a genuine wrong option only for the district question.
+            // Locate has a region-selection widget, not a textual choice list.
+            let answer=if valid {right} else {
+                task["options"].as_array().unwrap().iter().filter_map(|o|o["id"].as_str()).find(|id|*id!=right).unwrap()
+            };
+            let (s,v,_)=private_play(&map_player,&etag(&h),2+index as u32,Some(answer));
+            assert_eq!(s,200,"geo play {mode}: {v}");
+            assert_eq!(v["last_correct"],valid);
+            assert_eq!(v["last_award"],if valid{10}else{0});
+        }
+        let (s,other_view,h)=private_read(&map_outsider);
+        assert_eq!(s,200);
+        assert_eq!(other_view["question"],visits[1]);
+        assert_eq!(other_view["index"],0);
+        assert_eq!(other_view["score"],0);
+        assert_eq!(public_state(db,private_room)["score"],70);
+        assert_eq!(http_post(mixed_http,Some(&map_host),read,&private_code).1["activity"]["type"],"round");
+        let own=saved_decks[1][0]["answer"].as_str().unwrap();
+        let tag=etag(&h);
+        let (s,v,_)=private_play(&map_outsider,&tag,2,Some(own));
+        assert_eq!(s,200);assert_eq!(v["last_award"],10);
+        let (s,stale,_)=private_play(&map_outsider,&tag,3,Some(own));
+        assert_eq!(s,409);assert_eq!(stale["error"],"stale_question");
+        assert_eq!(public_state(db,private_room)["score"],80);
+        // Manual Next goes to geography results even though the second
+        // player deliberately has not completed the deck on this test room.
+        let (_,current)=http_post(mixed_http,Some(&map_host),read,&private_code);
+        assert_eq!(http_post(mixed_http,Some(&map_host),checked,&json!({"p_room":private_room,
+            "p_action":"next","p_revision":current["control_revision"]})).0,200);
+        assert_eq!(http_post(mixed_http,Some(&map_host),read,&private_code).1["activity"]["type"],"round_stats");
+        println!("PUBLIC_ANSWER_HTTP_MAP_PRIVATE modes=8 players=2 separate_decks=2 correct_awards=8 wrong_awards=0 stale_denied=1 shared_score=80");
 
         let _=mixed_stop.send(());
         mixed_server.join().unwrap();

@@ -1,3 +1,13 @@
+# Public-schema checkpoint: remaining interactive geography mechanics and mixed decks
+
+Resumed `b4d63a4c4b491213c2713f9d57752301ec45c2a2` (draft PR #276). Capital was already accepted as a standalone scenario. The existing native runtime already admits all eight editor modes for one geography card; do not rewrite it or change `next/`. The new original-page scenario plays locate, identify, flag, silhouette, neighbour, detective and district in one private deck between two ordinary rounds. Verify one actual answer submission per question, the map's explicit confirmation, role-filtered RPC fields, preserved progress after reconnect, a shared score of 90 (70 geography + 20 ordinary) and no private geography traffic from the projector. A focused companion HTTP test puts all eight modes into a deck with two players and verifies separate tokens, independent progress, wrong option worth zero, stale view rejection and shared scoring.
+
+Require `PUBLIC_ANSWER_BROWSER_MIXED_GEOGRAPHY`, `PUBLIC_ANSWER_HTTP_FULL_MAP_MIXED`, `PUBLIC_ANSWER_HTTP_MAP_PRIVATE` and the existing CI suite on the exact new head. The numbers above are acceptance expectations until CI is verified. Ordinary-load measurements do not measure geography performance. No production deployment.
+
+Resume at the first failing exact-head gate if needed. After acceptance, support a second interactive geography visit in one editor room, preserving the original per-player region/mode no-repeat history across both visits and the existing room/role/score contract. Do not repeat the seven mechanics, the standalone capital scenario or static map cards as a new task.
+
+---
+
 # Public-schema checkpoint: interactive Geography of Russia in a mixed editor room
 
 Base: `e3556abb97c1f090dd9e95f9a7a1ad8b42babb9a`, draft PR #276. The disposable Rust adapter now admits an ordinary → one interactive `round/russia_map` → ordinary → finale timeline, with no ordinary question consumed by the map. This is not the previously ported static map card. It uses the original geographic catalog, private per-player runs in the same UUID room, native task planning and grading, and one shared team score. Original RPCs and pages are unchanged. Stage expiry, checked host controls, pause/resume, host aggregates and role-filtered results use the existing room lifecycle.
