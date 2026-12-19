@@ -2648,6 +2648,66 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       &[&build,&ordered_questions]).unwrap();
     println!("PUBLIC_ANSWER_HTTP_PREPARED_FLAG_GEO outline_required=1 non_svg_denied=1 invalid_no_receipt=1 wrong_zero=1 labels_hidden=1 sources_at_reveal=1 score=10");
 
+    let source_url="https://www.canada.ca/en/canadian-heritage/services/flag-canada-history.html";
+    let flag_history_card=json!({"kind":"flag","prompt":"Когда состоялось торжественное первое поднятие современного флага Канады?",
+        "correct":2,"media_url":"","illustration_url":"","flag_visual":null,"flag_assembly":null,"flag_memory":null,"round_sound":"fanfare",
+        "explanation":"15 февраля 1965 года.",
+        "options":["1 июля 1867","28 января 1965","15 февраля 1965","1 января 1901"],
+        "solution":{"flag_mode":"history","correct":2,"source_urls":[source_url]}});
+    for invalid_sources in [json!([]),json!(["http://example.test/primary-source"]),json!(["https://example.test/"])] {
+        let mut invalid=flag_history_card.clone();
+        invalid["solution"]["source_urls"]=invalid_sources;
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+          &[&build,&json!([invalid])]).unwrap();
+        assert_ne!(http_post(address,Some(&builder_token),prep,&body).0,200);
+    }
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&json!([&flag_history_card])]).unwrap();
+    let launch_flag_history=http_post(address,Some(&builder_token),prep,&body);
+    assert_eq!(launch_flag_history.0,200);
+    let room_flag_history=launch_flag_history.1["room_id"].as_str().unwrap();
+    let code_flag_history=json!({"p_code":launch_flag_history.1["code"]});
+    for token in [&stranger,&other] {
+        assert_eq!(http_post(address,Some(token),join,&json!({"p_code":launch_flag_history.1["code"],"p_name":"Flag viewer"})).0,200);
+    }
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+      &json!({"p_room":room_flag_history,"p_action":"confirm","p_input":{}})).0,200);
+    let control_flag_history=|action:&str|{
+        let state=http_post(address,Some(&builder_token),read,&code_flag_history).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":room_flag_history,"p_action":action,
+          "p_revision":state["control_revision"]})).1
+    };
+    assert_eq!(control_flag_history("start")["phase"],"countdown");
+    assert_eq!(control_flag_history("next")["phase"],"question");
+    let player_flag_history=http_post(address,Some(&stranger),read,&code_flag_history).1;
+    let projector_flag_history=http_post(address,None,screen,&code_flag_history).1;
+    for view in [&player_flag_history,&projector_flag_history] {
+        assert_eq!(view["question"]["options"],flag_history_card["options"]);
+        assert!(view["question"].get("sources").is_none());
+        assert!(view["question"].get("correct").is_none());
+        assert!(view["question"].get("solution").is_none());
+        assert!(view["answer"].is_null());
+    }
+    let generation=player_flag_history["question_generation"].as_str().unwrap();
+    let flag_history_answer=|index|fenced(json!({"index":index}),generation);
+    assert_eq!(http_rpc(address,Some(&stranger),room_flag_history,&flag_history_answer(4)).0,400);
+    assert_eq!(http_rpc(address,Some(&stranger),room_flag_history,&flag_history_answer(0)).0,200);
+    assert_eq!(http_rpc(address,Some(&other),room_flag_history,&flag_history_answer(2)).0,200);
+    let revealed=http_post(address,None,screen,&code_flag_history).1;
+    assert_eq!(revealed["answer"]["text"],"15 февраля 1965");
+    assert_eq!(revealed["answer"]["sources"],flag_history_card["solution"]["source_urls"]);
+    assert!(revealed["answer"]["image_url"].is_null());
+    assert_eq!(revealed["answer"]["explanation"],flag_history_card["explanation"]);
+    assert_eq!(revealed["answer"]["indices"],json!([2]));
+    assert_eq!(control_flag_history("next")["phase"],"intermission");
+    assert_eq!(control_flag_history("next")["phase"],"finished");
+    let saved_flag_history=public_state(db,room_flag_history);
+    assert_eq!(saved_flag_history["raw_receipts"],2);
+    assert_eq!(saved_flag_history["score"],10);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+      &[&build,&ordered_questions]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_PREPARED_FLAG_HISTORY source_required=1 invalid_source_denied=1 invalid_no_receipt=1 wrong_zero=1 answer_hidden=1 sources_at_reveal=1 score=10");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -2753,7 +2813,9 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         flag_error_browser["round_index"]=json!(27);
         let mut flag_geo_browser=flag_geo_card.clone();
         flag_geo_browser["round_index"]=json!(28);
-        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser,flag_browser,picker_browser,similar_browser,colors_browser,symbol_browser,crop_browser,pixel_browser,flag_error_browser,flag_geo_browser]);
+        let mut flag_history_browser=flag_history_card.clone();
+        flag_history_browser["round_index"]=json!(29);
+        let browser_questions=json!([q,second_browser,third_browser,fourth_browser,fifth_browser,sixth_browser,seventh_browser,eighth_browser,ninth_browser,tenth_browser,eleventh_browser,twelfth_browser,thirteenth_browser,fourteenth_browser,image_browser,portrait_browser,map_browser,audio_browser,hotspot_browser,video_browser,flag_browser,picker_browser,similar_browser,colors_browser,symbol_browser,crop_browser,pixel_browser,flag_error_browser,flag_geo_browser,flag_history_browser]);
         let mut browser_cards=cards.clone();
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":2,"settings":{},"title":"Text"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":3,"settings":{},"title":"Number"}));
@@ -2782,6 +2844,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":26,"settings":{},"title":"Pixel flag"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":27,"settings":{},"title":"Mislabeled flag"}));
         browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":28,"settings":{},"title":"Flag by outline"}));
+        browser_cards.as_array_mut().unwrap().push(json!({"type":"round","first_question":29,"settings":{},"title":"Flag history"}));
         db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2,timeline=$3 WHERE build_id=$1::text::uuid",
           &[&build,&browser_questions,&browser_cards]).unwrap();
         let launch=http_post(address,Some(&builder_token),prep,&body);
@@ -2812,8 +2875,8 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
         print!("{}",String::from_utf8_lossy(&full_result.stdout));
         let full_state=public_state(db,full_room);
         assert_eq!(full_state["phase"],"finished");
-        assert_eq!(full_state["raw_receipts"],29);
-        assert_eq!(full_state["score"],280);
+        assert_eq!(full_state["raw_receipts"],30);
+        assert_eq!(full_state["score"],290);
 
         // Separate matched baseline and Realtime rooms; no production users.
         let (baseline,_)=public_seed_owned(db,&q,creator,&[],"lobby");

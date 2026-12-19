@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared flag history and symbolism
+
+Resumed cd0b246325b8fef8af2e6f601f22070e433dfda5 after the green country-outline gate. The existing history mode uses four authored text choices and one to three HTTPS sources. The public question hides the correct index, explanation and sources; the original participant result renders the source link and the projector shows the authored answer and explanation without a layout change. Invalid or missing sources are rejected at preparation. No frontend assets, production routing or database changes.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_FLAG_HISTORY, PUBLIC_ANSWER_BROWSER_FLAG_HISTORY, 30-round full-page acceptance and retained load/replay at the exact head. Next verify the existing flag-card «Несколько правильных ответов» mode (image options with a set of correct indices). Flag assembly remains a distinct next gate after that.
+
+---
+
 # Public-schema checkpoint: prepared flag geography and maps
 
 Resumed 968c3658bd0712a3efc92f4201efc08a24eceb7b after the green mislabeled-flags gate. The existing static country-outline flag mode uses the original HTTPS SVG and four compiled picture options. Authored labels and sources are kept out of the public question during answering; resolution uses the compiled index and the original result display. Sources use the existing HTTPS allowlist at reveal. The browser test uses the repository's existing Italy outline and flags; no interactive geography, production assets, routing or database changes.

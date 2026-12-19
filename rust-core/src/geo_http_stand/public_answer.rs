@@ -164,11 +164,30 @@ fn valid_masked_flag(q: &Value) -> bool {
         && crate::ordinary_clock::flag_visual(q).is_some()
         && (q["solution"]["flag_visual"].is_null() || q["solution"]["flag_visual"]==q["flag_visual"])
 }
+fn history_flag(q: &Value) -> bool {
+    q["kind"]=="flag" && q["solution"]["flag_mode"]=="history"
+}
+fn valid_flag_history(q: &Value, options: &[Value]) -> bool {
+    let Some(sources)=q["solution"]["source_urls"].as_array() else{return false;};
+    if options.len()!=4 || !(1..=3).contains(&sources.len())
+        || !sources.iter().all(|v|media_location(v).is_some_and(|url|
+            url.strip_prefix("https://").and_then(|u|u.split_once('/')).is_some_and(|(_,path)|!path.is_empty())))
+    {return false;}
+    let mut names: [String;4]=std::array::from_fn(|_|String::new());
+    for (i,option) in options.iter().enumerate() {
+        let Some(label)=option.as_str().map(str::trim) else{return false;};
+        let name=label.to_lowercase();
+        if !(1..=120).contains(&label.chars().count()) || names[..i].contains(&name) {return false;}
+        names[i]=name;
+    }
+    true
+}
 fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let options=q["options"].as_array()?;
     let kind=q["kind"].as_str()?;
     let images=image_option_flag(q);
     let geo=geo_flag(q);
+    let history=history_flag(q);
     let stripes=stripe_option_flag(q);
     let masked=masked_flag(q);
     let mislabeled=mislabeled_flag(q);
@@ -195,11 +214,14 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
                 !q[*key].is_null() || !q["solution"][*key].is_null())
             || (if masked { options.len()!=4 || !valid_masked_flag(q) }
                 else { !q["flag_visual"].is_null() || !q["solution"]["flag_visual"].is_null() })
+            || (history && !valid_flag_history(q,options))
             || q["solution"]["cinema"]==true
-            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || images || mislabeled || stripes || masked)
-            || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!images && !mislabeled && !stripes && !masked && q["flag_mode"]=="country"))
+            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || images || mislabeled || stripes || masked || history)
+            || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!images && !mislabeled && !stripes && !masked && !history && q["flag_mode"]=="country"))
             || (if geo {
                 !media_location(&q["media_url"]).is_some_and(|url|url.split('?').next().is_some_and(|path|path.ends_with(".svg")))
+            } else if history {
+                !q["media_url"].is_null() && q["media_url"]!="" && media_location(&q["media_url"]).is_none()
             } else if images || mislabeled || stripes {
                 !q["media_url"].is_null() && q["media_url"]!=""
             } else { media_location(&q["media_url"]).is_none() })
@@ -443,7 +465,7 @@ impl PublicAnswer {
                     } else {source["options"][i].as_str()}
                 }).collect::<Option<Vec<_>>>().ok_or(Error::Unsupported)?.join(" · ");
                 let image=if image_option_flag(source) || mislabeled_flag(source) {media_location(&source["options"][indices[0]]["image_url"])} else {None};
-                let sources=if geo_flag(source) {
+                let sources=if geo_flag(source) || history_flag(source) {
                     source["solution"]["source_urls"].as_array().into_iter().flatten().filter_map(media_location).collect::<Vec<_>>()
                 }else{Vec::new()};
                 json!({"indices":indices,"text":label,"explanation":explanation,"image_url":image,"sources":sources,"hotspot":null})
