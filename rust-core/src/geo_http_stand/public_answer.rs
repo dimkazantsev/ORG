@@ -115,10 +115,31 @@ fn valid_similar_options(options: &[Value], labels: &[Value]) -> bool {
     }
     true
 }
+fn stripe_option_flag(q: &Value) -> bool {
+    q["kind"]=="flag" && q["solution"]["flag_mode"]=="colors"
+}
+fn valid_color_options(options: &[Value], labels: &[Value]) -> bool {
+    if options.len()!=4 || labels.len()!=4 {return false;}
+    let orientation=&options[0]["orientation"];
+    let mut names=["";4];
+    for (i,(option,label)) in options.iter().zip(labels).enumerate() {
+        let Some(label)=label.as_str().map(str::trim).filter(|s|!s.is_empty()) else{return false;};
+        if names[..i].contains(&label)
+            || option.as_object().is_none_or(|o|o.len()!=2)
+            || &option["orientation"]!=orientation
+            || crate::ordinary_clock::stripe_parts(option).is_none()
+            || options[..i].contains(option)
+        {return false;}
+        names[i]=label;
+    }
+    true
+}
 fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let options=q["options"].as_array()?;
     let kind=q["kind"].as_str()?;
-    if image_option_flag(q) {
+    let images=image_option_flag(q);
+    let stripes=stripe_option_flag(q);
+    if images {
         let labels=q["solution"]["option_labels"].as_array()?;
         if options.len()!=4 || labels.len()!=options.len()
             || !options.iter().all(|v|v.as_object().is_some_and(|o|
@@ -126,19 +147,21 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
             || !labels.iter().all(|v|v.as_str().is_some_and(|s|!s.trim().is_empty()))
             || (q["solution"]["flag_mode"]=="similar" && !valid_similar_options(options,labels))
         {return None;}
+    } else if stripes {
+        if !valid_color_options(options,q["solution"]["option_labels"].as_array()?) {return None;}
     } else if options.is_empty() || !options.iter().all(Value::is_string) {return None;}
     if kind=="flag" {
-        // Ordinary country and image-option flag cards share the same
+        // Ordinary country, image and stripe choices share the same
         // indexed key. The compiler emits null optional
         // flag fields, an empty illustration URL and a normal round sound.
         if !(2..=6).contains(&options.len())
-            || (!image_option_flag(q) && options.iter().any(|v|v.as_str().is_none_or(|s|s.trim().is_empty())))
+            || (!images && !stripes && options.iter().any(|v|v.as_str().is_none_or(|s|s.trim().is_empty())))
             || ["flag_memory","flag_assembly","flag_visual"].iter().any(|key|
                 !q[*key].is_null() || !q["solution"][*key].is_null())
             || q["solution"]["cinema"]==true
-            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || image_option_flag(q))
-            || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!image_option_flag(q) && q["flag_mode"]=="country"))
-            || (if image_option_flag(q) { !q["media_url"].is_null() && q["media_url"]!="" } else { media_location(&q["media_url"]).is_none() })
+            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || images || stripes)
+            || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!images && !stripes && q["flag_mode"]=="country"))
+            || (if images || stripes { !q["media_url"].is_null() && q["media_url"]!="" } else { media_location(&q["media_url"]).is_none() })
             || !q["illustration_url"].is_null() && q["illustration_url"]!="" && media_location(&q["illustration_url"]).is_none()
         {return None;}
     } else {
@@ -369,7 +392,7 @@ impl PublicAnswer {
                 let (storage,len)=choice_indices(source).ok_or(Error::Unsupported)?;
                 let indices=&storage[..len];
                 let label=indices.iter().map(|&i|{
-                    if source["kind"]=="multi" || image_option_flag(source) {
+                    if source["kind"]=="multi" || image_option_flag(source) || stripe_option_flag(source) {
                         source["solution"]["option_labels"][i].as_str().or_else(||source["options"][i].as_str())
                     } else {source["options"][i].as_str()}
                 }).collect::<Option<Vec<_>>>().ok_or(Error::Unsupported)?.join(" · ");

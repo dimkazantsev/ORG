@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared flag stripes
+
+Resumed 413324af627c3bb029d7ffb076caf5bde5c04e31 after the green similar-flags gate. The existing colors card reuses indexed grading and the shared stripe validator, with no allocation in stripe validation. Original screens show only the authored palettes and common orientation; the answer reveal uses the original stripe rendering. Malformed colors and mixed orientations fail before launch. No production assets, routing or database changes.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_FLAG_COLORS, PUBLIC_ANSWER_BROWSER_FLAG_COLORS, 24-round full-page acceptance and retained load/replay at the exact head. Next verify «Символы и гербы» using the existing masked-flag rendering.
+
+---
+
 # Public-schema checkpoint: prepared similar flags
 
 Resumed fed925743da2d536de3847adb2d76a02a0a6c753 after the green flag picker gate. The existing similar-flags card reuses indexed grading and public image options, preserves their compiled order, and reveals only the correct SVG and label after scoring. It accepts four distinct valid image choices without leaking authored labels before reveal. Assembly and memory are unchanged. No frontend assets or production routing changed.

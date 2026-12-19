@@ -180,11 +180,22 @@ try{
  await wait(()=>control('start')===1,'host Start did not reach Rust');
  await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
- for(let round=0;round<23;round++){
+ for(let round=0;round<24;round++){
   if(round===0){
    const choice=phone.locator('#gameContent [data-answer="1"]');
    await choice.waitFor({state:'visible',timeout:12000});
    await choice.click();
+  }else if(round===23){
+   const choice='#gameContent [data-answer="2"]';
+   const playerArt=phone.locator(choice+' .flag-stripe-art.vertical').first();
+   const projectorArt=screen.locator('.projection-option').nth(2).locator('.flag-stripe-art.vertical').first();
+   const colors=['rgb(0, 85, 164)','rgb(255, 255, 255)','rgb(239, 65, 53)'];
+   for(const art of [playerArt,projectorArt]){
+    await art.waitFor({state:'visible',timeout:12000});
+    assert.deepEqual(await art.locator('span').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).backgroundColor)),colors);
+   }
+   for(const page of [phone,screen])assert.equal(await page.getByText('Первая скрытая подпись',{exact:true}).count(),0);
+   await phone.locator(choice).click();
   }else if(round===22){
    const image='img[src="https://qwiz-test.invalid/flags/ro.svg"]';
    const imageChoice=phone.locator('#gameContent [data-answer="2"] '+image);
@@ -307,6 +318,12 @@ try{
   }
   await wait(()=>submissions().length===round+1,'answer did not reach Rust');
   await phase(host,'result');
+  if(round===23){
+   const art=screen.locator('.projection-answer-reveal .correct-flag-art .flag-stripe-art.vertical').first();
+   await art.waitFor({state:'visible',timeout:12000});
+   assert.deepEqual(await art.locator('span').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).backgroundColor)),
+    ['rgb(0, 85, 164)','rgb(255, 255, 255)','rgb(239, 65, 53)']);
+  }
   if(round===22){
    await visible(screen,'.projection-answer-reveal img[src="https://qwiz-test.invalid/flags/ro.svg"]');
   }
@@ -355,8 +372,8 @@ try{
  }
  await phase(host,'finished');
  await visible(screen,'.projection-finale');
- assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'220');
- assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22]);
+ assert.equal(await screen.locator('.projection-finale .finale-rank-score').first().textContent(),'230');
+ assert.deepEqual(submissions().map(a=>a.args.p_payload.expected_question_index),[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]);
  assert.deepEqual(submissions()[1].args.p_payload.indices,[0,2]);
  assert.equal(submissions()[1].args.p_payload.index,undefined);
  assert.equal(submissions()[2].args.p_payload.text,'РОССИЙСКАЯ   ФЕДЕРАЦИЯ');
@@ -381,10 +398,11 @@ try{
  assert.equal(submissions()[20].args.p_payload.index,1);
  assert.equal(submissions()[21].args.p_payload.index,1);
  assert.equal(submissions()[22].args.p_payload.index,2);
- assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer').length,23);
- assert.equal(new Set(submissions().map(a=>a.args.p_payload.expected_question_generation)).size,23);
+ assert.equal(submissions()[23].args.p_payload.index,2);
+ assert.equal(seen.filter(x=>x.method==='qwiz_submit_answer').length,24);
+ assert.equal(new Set(submissions().map(a=>a.args.p_payload.expected_question_generation)).size,24);
  assert.equal(seen.filter(x=>x.method==='org_next_join').length,1);
- assert.equal(control('next'),46);
+ assert.equal(control('next'),48);
  assert.ok(seen.some(x=>x.method==='qwiz_party_projection_read'&&x.authorized===false));
  assert.ok((await phone.evaluate(()=>document.documentElement.scrollWidth))<=392);
  assert.deepEqual(errors,[]);
@@ -416,7 +434,8 @@ try{
  console.log('PUBLIC_ANSWER_BROWSER_FLAG original_flag=1 projector_flag=1 one_post=1 round_score=10');
  console.log('PUBLIC_ANSWER_BROWSER_FLAG_PICKER original_options=1 labels_hidden=1 one_post=1 round_score=10');
  console.log('PUBLIC_ANSWER_BROWSER_FLAG_SIMILAR original_options=1 labels_hidden=1 one_post=1 round_score=10');
- console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=23 distinct_generations=1 scored_rounds=22 poll_score=0 final_score=220 answers=23 host_next=46 external_requests=0');
+ console.log('PUBLIC_ANSWER_BROWSER_FLAG_COLORS stripes=1 labels_hidden=1 one_post=1 round_score=10');
+ console.log('PUBLIC_ANSWER_FULL_PAGES host=1 player=1 projector=1 original_html=1 rounds=24 distinct_generations=1 scored_rounds=23 poll_score=0 final_score=230 answers=24 host_next=48 external_requests=0');
 }catch(error){
  const ui={};
  for(const [role,page] of Object.entries(rolePages||{})){

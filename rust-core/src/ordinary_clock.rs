@@ -307,10 +307,14 @@ pub(crate) fn cinema_ready(db:&mut Client,code:&str,index:i32,expected:&str,mode
 }
 
 // Visual flag metadata is public presentation data, not a solution.
-pub(crate) fn stripe_option(v:&Value)->Option<Value>{
+pub(crate) fn stripe_parts(v:&Value)->Option<(&str,&[Value])>{
     let orientation=v["orientation"].as_str().filter(|x|matches!(*x,"horizontal"|"vertical"))?;
     let stripes=v["stripes"].as_array().filter(|v|(2..=4).contains(&v.len()))?;
     if !stripes.iter().all(|v|v.as_str().is_some_and(|s|s.len()==7&&s.starts_with('#')&&s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit))){return None}
+    Some((orientation,stripes.as_slice()))
+}
+pub(crate) fn stripe_option(v:&Value)->Option<Value>{
+    let (orientation,stripes)=stripe_parts(v)?;
     Some(json!({"orientation":orientation,"stripes":stripes}))
 }
 pub(crate) fn flag_visual(q:&Value)->Option<Value>{
