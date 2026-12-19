@@ -98,13 +98,16 @@ fn media_location(value: &Value) -> Option<&str> {
 fn image_option_flag(q: &Value) -> bool {
     q["kind"] == "flag" && matches!(q["solution"]["flag_mode"].as_str(),Some("picker"|"similar"))
 }
-fn valid_similar_options(options: &[Value], labels: &[Value]) -> bool {
+fn valid_distinct_flag_options<'a>(
+    options: &'a [Value], mut get_label: impl FnMut(usize,&'a Value)->Option<&'a str>,
+) -> bool {
+    if options.len()!=4 {return false;}
     let mut urls=["";4];
     let mut names: [String;4]=std::array::from_fn(|_|String::new());
-    for (i,(option,label)) in options.iter().zip(labels).enumerate() {
+    for (i,option) in options.iter().enumerate() {
         let Some(url)=media_location(&option["image_url"]) else{return false;};
         let path=url.split_once('?').map_or(url,|(path,_)|path);
-        let Some(label)=label.as_str().map(str::trim) else{return false;};
+        let Some(label)=get_label(i,option).map(str::trim) else{return false;};
         let len=label.chars().count();
         let name=label.to_lowercase();
         if !path.ends_with(".svg") || !(2..=110).contains(&len)
@@ -114,6 +117,15 @@ fn valid_similar_options(options: &[Value], labels: &[Value]) -> bool {
         names[i]=name;
     }
     true
+}
+fn mislabeled_flag(q: &Value) -> bool {
+    q["kind"]=="flag" && q["solution"]["flag_mode"]=="errors"
+}
+fn valid_mislabeled_flag(q: &Value, options: &[Value]) -> bool {
+    q["solution"]["error_kind"]=="mislabeled"
+        && q["solution"]["option_labels"].is_null()
+        && options.iter().all(|v|v.as_object().is_some_and(|o|o.len()==2))
+        && valid_distinct_flag_options(options,|_,option|option["label"].as_str())
 }
 fn stripe_option_flag(q: &Value) -> bool {
     q["kind"]=="flag" && q["solution"]["flag_mode"]=="colors"
@@ -155,14 +167,17 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let images=image_option_flag(q);
     let stripes=stripe_option_flag(q);
     let masked=masked_flag(q);
+    let mislabeled=mislabeled_flag(q);
     if images {
         let labels=q["solution"]["option_labels"].as_array()?;
         if options.len()!=4 || labels.len()!=options.len()
             || !options.iter().all(|v|v.as_object().is_some_and(|o|
                 o.len()==1 && media_location(&v["image_url"]).is_some()))
             || !labels.iter().all(|v|v.as_str().is_some_and(|s|!s.trim().is_empty()))
-            || (q["solution"]["flag_mode"]=="similar" && !valid_similar_options(options,labels))
+            || (q["solution"]["flag_mode"]=="similar" && !valid_distinct_flag_options(options,|i,_|labels[i].as_str()))
         {return None;}
+    } else if mislabeled {
+        if !valid_mislabeled_flag(q,options) {return None;}
     } else if stripes {
         if !valid_color_options(options,q["solution"]["option_labels"].as_array()?) {return None;}
     } else if options.is_empty() || !options.iter().all(Value::is_string) {return None;}
@@ -171,15 +186,15 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
         // indexed key. The compiler emits null optional
         // flag fields, an empty illustration URL and a normal round sound.
         if !(2..=6).contains(&options.len())
-            || (!images && !stripes && options.iter().any(|v|v.as_str().is_none_or(|s|s.trim().is_empty())))
+            || (!images && !mislabeled && !stripes && options.iter().any(|v|v.as_str().is_none_or(|s|s.trim().is_empty())))
             || ["flag_memory","flag_assembly"].iter().any(|key|
                 !q[*key].is_null() || !q["solution"][*key].is_null())
             || (if masked { options.len()!=4 || !valid_masked_flag(q) }
                 else { !q["flag_visual"].is_null() || !q["solution"]["flag_visual"].is_null() })
             || q["solution"]["cinema"]==true
-            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || images || stripes || masked)
-            || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!images && !stripes && !masked && q["flag_mode"]=="country"))
-            || (if images || stripes { !q["media_url"].is_null() && q["media_url"]!="" } else { media_location(&q["media_url"]).is_none() })
+            || !(q["solution"]["flag_mode"].is_null() || q["solution"]["flag_mode"]=="country" || images || mislabeled || stripes || masked)
+            || !(q["flag_mode"].is_null() || q["flag_mode"]==q["solution"]["flag_mode"] || (!images && !mislabeled && !stripes && !masked && q["flag_mode"]=="country"))
+            || (if images || mislabeled || stripes { !q["media_url"].is_null() && q["media_url"]!="" } else { media_location(&q["media_url"]).is_none() })
             || !q["illustration_url"].is_null() && q["illustration_url"]!="" && media_location(&q["illustration_url"]).is_none()
         {return None;}
     } else {
@@ -415,9 +430,11 @@ impl PublicAnswer {
                 let label=indices.iter().map(|&i|{
                     if source["kind"]=="multi" || image_option_flag(source) || stripe_option_flag(source) {
                         source["solution"]["option_labels"][i].as_str().or_else(||source["options"][i].as_str())
+                    } else if mislabeled_flag(source) {
+                        source["options"][i]["label"].as_str()
                     } else {source["options"][i].as_str()}
                 }).collect::<Option<Vec<_>>>().ok_or(Error::Unsupported)?.join(" · ");
-                let image=if image_option_flag(source) {media_location(&source["options"][indices[0]]["image_url"])} else {None};
+                let image=if image_option_flag(source) || mislabeled_flag(source) {media_location(&source["options"][indices[0]]["image_url"])} else {None};
                 json!({"indices":indices,"text":label,"explanation":explanation,"image_url":image,"sources":[],"hotspot":null})
             }
         } else { Value::Null };

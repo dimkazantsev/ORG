@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared mislabeled flag choices
+
+Resumed 74275202124cac4de9a7f8f76d8e1aba0e7fa103 after the green fragments gate. The existing error-detection card uses four distinct SVGs with their authored public labels, and grades only the compiled index. Public role views do not receive the correct index or solution while the question is open. The mistaken pair and its authored explanation are shown by the original screens when the result opens. Inline correctness markers and duplicate options are rejected. No frontend assets, production routing or database changes.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_FLAG_ERROR, PUBLIC_ANSWER_BROWSER_FLAG_ERROR, 28-round full-page acceptance and retained load/replay at the exact head. Next verify «География и карты» in the flag category, separately from the interactive geography mode.
+
+---
+
 # Public-schema checkpoint: prepared hidden flag fragments and pixel mode
 
 Resumed b5e4a9dd278621e86996df4110bcbf4415218466 after the green symbols PR gate. The fragments editor mode now admits only crop or pixel presentation using the existing bounded validator and answers by compiled index. The original pages render the clipped zoom or the pixel canvas, then the unobscured flag at reveal. The browser continues to use the original public image asset; the visual treatment does not make the asset private. Both variants are covered and out-of-range pixel values are rejected. No frontend assets, production routing or database changes.
