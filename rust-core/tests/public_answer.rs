@@ -2880,6 +2880,91 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
     assert_eq!(public_state(db,mixed_room)["raw_receipts"],0);
     println!("PUBLIC_ANSWER_HTTP_PREPARE_MIXED_CAPTAIN preserved_order=1 settings=1 reuse=1 invalid_no_write=1 lobby=1 guarded_start=1");
 
+    // The full mixed Start stays guarded. Advance a synthetic first result
+    // in the actual editor room, then exercise the real checked transitions.
+    let first_captain=http_post(address,Some(&stranger),join,&json!({"p_code":prepared_mixed.1["code"],"p_name":"Mixed player"}));
+    assert_eq!(first_captain.0,200);
+    let teammate=http_post(address,Some(&other),join,&json!({"p_code":prepared_mixed.1["code"],"p_name":"Mixed observer"}));
+    assert_eq!(teammate.0,200);
+    db.execute("INSERT INTO public.qwiz_lobby_captains(room_id,team_id,player_id)
+      SELECT room_id,team_id,id FROM public.org_next_players WHERE id=$1::text::uuid",
+      &[&first_captain.1["player_id"].as_str().unwrap()]).unwrap();
+    db.execute("UPDATE public.org_next_rooms SET phase='result',question_index=0,ends_at=clock_timestamp()+interval '20 seconds'
+        WHERE id=$1::text::uuid",&[&mixed_room]).unwrap();
+    let next_mixed=||{
+        let now=http_post(address,Some(&builder_token),read,&code_mixed).1;
+        http_post(address,Some(&builder_token),checked,&json!({"p_room":mixed_room,"p_action":"next","p_revision":now["control_revision"]}))
+    };
+    assert_eq!(next_mixed().0,200);
+    assert_eq!(http_post(address,None,screen,&code_mixed).1["activity"]["type"],"round_stats");
+    assert_eq!(next_mixed().0,200);
+    let intro=http_post(address,Some(&builder_token),read,&code_mixed).1;
+    assert_eq!(intro["activity"]["type"],"card_intro");
+    assert_eq!(intro["activity"]["settings"]["lead_seconds"],10);
+    assert_eq!(intro["index"],0);
+    let play="qwiz_arcade_play";
+    let view="qwiz_party_arcade_read";
+    let pick=|i:usize|json!({"p_room":mixed_room,"p_action":"flip","p_tile":i});
+    assert_eq!(http_post(address,Some(&stranger),play,&pick(0)).0,409);
+    let open=json!({"p_room":mixed_room,"p_action":"next","p_revision":intro["control_revision"]});
+    let starts=std::thread::scope(|scope|{
+        let x=scope.spawn(||http_post(address,Some(&builder_token),checked,&open).0);
+        let y=scope.spawn(||http_post(address,Some(&builder_token),checked,&open).0);
+        [x.join().unwrap(),y.join().unwrap()]
+    });
+    assert!(matches!(starts,[200,409]|[409,200]),"{starts:?}");
+    let opened=http_post(address,None,screen,&code_mixed).1;
+    assert_eq!(opened["activity"]["type"],"duel");
+    assert_eq!(opened["activity"]["settings"]["arcade_mode"],"captain");
+    assert_eq!(opened["index"],0);
+    let board=db.query_one("SELECT m.deck,m.player_id::text,extract(epoch FROM r.ends_at-a.started_at)::int
+      FROM public.qwiz_arcade_memory_players m JOIN public.org_next_rooms r ON r.id=m.room_id
+      JOIN public.qwiz_arcade_runs a USING(room_id,card_position) WHERE m.room_id=$1::text::uuid",&[&mixed_room]).unwrap();
+    assert_eq!(board.get::<_,String>(1),first_captain.1["player_id"].as_str().unwrap());
+    assert_eq!(board.get::<_,i32>(2),60);
+    let deck:Vec<u8>=serde_json::from_value(board.get(0)).unwrap();
+    let mut sorted=deck.clone(); sorted.sort_unstable();
+    assert_eq!(sorted,vec![0,0,1,1,2,2,3,3,4,4,5,5]);
+    assert_eq!(http_post(address,Some(&teacher),view,&code_mixed).0,403);
+    for token in [None,Some(builder_token.as_str()),Some(other.as_str())]{
+        let snapshot=http_post(address,token,view,&code_mixed);
+        assert_eq!(snapshot.0,200);
+        assert_eq!(snapshot.1["extra"]["tiles"],json!([]));
+        assert!(snapshot.1.get("board").is_none());
+    }
+    let private=http_post(address,Some(&stranger),view,&code_mixed).1;
+    assert!(private["extra"]["tiles"].as_array().unwrap().iter().all(|t|t["icon"].is_null()));
+    assert_eq!(http_post(address,None,play,&pick(0)).0,401);
+    assert_eq!(http_post(address,Some(&other),play,&pick(0)).0,403);
+    assert_eq!(http_post(address,Some(&stranger),play,&pick(12)).0,400);
+    let pair:Vec<usize>=deck.iter().enumerate().filter_map(|(i,&v)|(v==0).then_some(i)).collect();
+    if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some(){
+        let f=json!({"rust":format!("http://{address}"),"room":mixed_room,"code":prepared_mixed.1["code"],
+            "captain":stranger,"teammate":other,"host":builder_token,"pair":pair});
+        let run=std::process::Command::new("node")
+            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/captain-native-rpc-e2e.mjs"))
+            .env("QWIZ_BROWSER_FIXTURE",f.to_string()).output().unwrap();
+        assert!(run.status.success(),"public captain browser: {}",String::from_utf8_lossy(&run.stderr));
+        print!("{}",String::from_utf8_lossy(&run.stdout));
+        println!("PUBLIC_ANSWER_BROWSER_CAPTAIN existing_component=1 same_prepared_room=1");
+    }else{
+        assert_eq!(http_post(address,Some(&stranger),play,&pick(pair[0])).1["ok"],true);
+        assert_eq!(http_post(address,Some(&stranger),play,&pick(pair[1])).1["match"],true);
+    }
+    assert_eq!(http_post(address,Some(&stranger),view,&code_mixed).1["extra"]["pairs"],1);
+    assert_eq!(http_post(address,Some(&stranger),play,&pick(pair[0])).1["already_open"],true);
+    let score_after=public_state(db,mixed_room);
+    assert_eq!(score_after["score"],0);
+    assert_eq!(score_after["raw_receipts"],0);
+    db.execute("UPDATE public.org_next_rooms SET ends_at=clock_timestamp()-interval '1 second' WHERE id=$1::text::uuid",&[&mixed_room]).unwrap();
+    assert_eq!(http_post(address,Some(&stranger),play,&pick(0)).0,409);
+    assert_eq!(db.query_one("SELECT moves FROM public.qwiz_arcade_memory_players WHERE room_id=$1::text::uuid",&[&mixed_room])
+        .unwrap().get::<_,i32>(0),1);
+    // Retire this synthetic room only, so subsequent ordinary cases can use
+    // the same host without attempting to close an active game.
+    db.execute("UPDATE public.org_next_rooms SET phase='finished',ends_at=NULL WHERE id=$1::text::uuid",&[&mixed_room]).unwrap();
+    println!("PUBLIC_ANSWER_HTTP_CAPTAIN_ACTIVE same_room=1 intro=1 one_open=1 private_board=1 matches=1 expired_denied=1 no_award=1");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.

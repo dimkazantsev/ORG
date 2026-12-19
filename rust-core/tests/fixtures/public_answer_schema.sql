@@ -1145,14 +1145,14 @@ RETURNS text LANGUAGE sql STABLE SET search_path TO '' AS $revision$
  SELECT md5(concat_ws('|',r.id::text,r.phase,coalesce(r.question_index::text,'-'),
    coalesce(extract(epoch from r.ends_at)::text,'-'),
    coalesce((SELECT extract(epoch from a.entered_at)::text FROM public.qwiz_room_activity a
-     WHERE a.room_id=r.id AND r.phase='intermission' AND a.kind='round_stats'),'-'),'0',
+     WHERE a.room_id=r.id AND r.phase='intermission' AND a.kind IN ('round_stats','card_intro','duel','bonus')),'-'),'0',
    CASE WHEN public.qwiz_party_paused(r.id) THEN 'paused' ELSE 'running' END))
 $revision$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_lane_revision(public.org_next_rooms) FROM PUBLIC,anon,authenticated;
 -- The copied qwiz_cinema_entry trigger already rotates the generation on every opening.
 CREATE FUNCTION public.qwiz_fixture_host_context(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $host_context$
-DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz; prepared boolean; round_stats boolean; captain_pending boolean;
+DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz; prepared boolean; round_stats boolean; captain_pending boolean; captain_intro boolean:=false; next_is_captain boolean:=false;
 BEGIN
  IF NOT public.qwiz_fixture_lock_answer_room(p_room) THEN
    RETURN jsonb_build_object('error','denied');
@@ -1168,9 +1168,16 @@ BEGIN
  prepared:=FOUND;
  round_stats:=prepared AND r.phase='intermission' AND EXISTS(
    SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id AND a.kind='round_stats');
- IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT round_stats) OR (r.cinema_mode IS NOT NULL AND NOT prepared)
+ IF captain_pending AND r.phase='intermission' THEN
+   SELECT coalesce(a.kind='card_intro' AND a.settings->'queued_settings'->>'arcade_mode'='captain'
+     AND a.card_position=(p.captain_config->>'card')::int,false),
+     a.kind='round_stats' AND a.card_position+1=(p.captain_config->>'card')::int
+   INTO captain_intro,next_is_captain FROM public.qwiz_room_activity a
+   JOIN public.qwiz_fixture_prepared_rooms p USING(room_id) WHERE a.room_id=r.id;
+ END IF;
+ IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT round_stats AND NOT coalesce(captain_intro,false)) OR (r.cinema_mode IS NOT NULL AND NOT prepared)
    OR (NOT prepared AND EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id))
-   OR (NOT round_stats AND EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id))
+   OR (NOT round_stats AND NOT coalesce(captain_intro,false) AND EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id))
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  SELECT q.questions INTO questions FROM public.org_next_quizzes q WHERE q.id=r.quiz_id;
  RETURN jsonb_build_object('phase',r.phase,'revision',public.qwiz_fixture_lane_revision(r),
@@ -1181,7 +1188,8 @@ BEGIN
        coalesce(questions->r.question_index->>'round_index','0') <>
        coalesce(questions->(r.question_index+1)->>'round_index','0')),
    'lobby_ready',public.qwiz_fixture_lobby_ready(r.id,r.team_mode),'prepared_intro',prepared,'round_stats',round_stats,
-   'captain_pending',coalesce(captain_pending,false),
+   'captain_pending',coalesce(captain_pending,false),'captain_intro',coalesce(captain_intro,false),
+   'next_is_captain',coalesce(next_is_captain,false),
    'paused',public.qwiz_party_paused(r.id));
 END
 $host_context$;
@@ -1310,11 +1318,21 @@ BEGIN
      JOIN public.qwiz_fixture_prepared_rooms z ON z.room_id=b.room_id WHERE b.room_id=r.id;
    IF intro IS NULL THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  ELSIF r.phase='intermission' AND prepared THEN
-   SELECT * INTO activity_row FROM public.qwiz_room_activity x WHERE x.room_id=r.id AND x.kind='round_stats';
+   SELECT * INTO activity_row FROM public.qwiz_room_activity x WHERE x.room_id=r.id;
    IF NOT FOUND THEN RETURN jsonb_build_object('error','unsupported'); END IF;
-   show_seconds:=greatest(5,least(10,coalesce((activity_row.settings->>'stats_seconds')::int,7)));
-   stage_deadline:=activity_row.entered_at+make_interval(secs=>show_seconds);
-   rounds:=public.qwiz_fixture_ordinary_round_results(r.id,(me->>'id')::uuid,host,activity_row.card_position);
+   IF activity_row.kind='round_stats' THEN
+     show_seconds:=greatest(5,least(10,coalesce((activity_row.settings->>'stats_seconds')::int,7)));
+     stage_deadline:=activity_row.entered_at+make_interval(secs=>show_seconds);
+     rounds:=public.qwiz_fixture_ordinary_round_results(r.id,(me->>'id')::uuid,host,activity_row.card_position);
+   ELSIF EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id
+       AND (z.captain_config->>'card')::int=activity_row.card_position) THEN
+     IF activity_row.kind='card_intro' AND activity_row.settings->'queued_settings'->>'arcade_mode'='captain' THEN
+       show_seconds:=10;stage_deadline:=activity_row.entered_at+interval '10 seconds';
+     ELSIF activity_row.kind IN ('duel','bonus') AND activity_row.settings->>'arcade_mode'='captain' THEN
+       SELECT (z.captain_config->>'duration_seconds')::int INTO show_seconds
+       FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
+     ELSE RETURN jsonb_build_object('error','unsupported'); END IF;
+   ELSE RETURN jsonb_build_object('error','unsupported'); END IF;
  ELSIF r.phase<>'lobby' THEN RETURN jsonb_build_object('error','unsupported');
  END IF;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'position',position,
@@ -1327,7 +1345,7 @@ BEGIN
    'server_now',at,'ends_at',CASE WHEN frozen>=0 THEN at+make_interval(secs=>frozen/1000.0) ELSE stage_deadline END,
    'cinema_wait_until',r.cinema_wait_until,'cinema_mode',r.cinema_mode,'cinema_frame_url',r.cinema_frame_url,
    'intro_due',intro IS NOT NULL AND frozen IS NULL AND stage_deadline<=at,
-   'prepared_due',prepared AND r.phase IN ('question','result','intermission') AND frozen IS NULL
+   'prepared_due',prepared AND (r.phase IN ('question','result') OR rounds IS NOT NULL) AND frozen IS NULL
       AND coalesce(stage_deadline,CASE WHEN r.cinema_mode='waiting' THEN r.cinema_wait_until END)<=at,
    'intro_question_duration',CASE WHEN intro IS NOT NULL THEN deck->r.question_index->'duration' END,
    'paused',frozen IS NOT NULL,'duration',CASE WHEN intro IS NOT NULL THEN 5 WHEN show_seconds IS NOT NULL THEN show_seconds WHEN r.phase='result'
@@ -1348,7 +1366,7 @@ BEGIN
        'icon',CASE WHEN p_projector THEN coalesce(intro->>'icon','round') ELSE intro->>'icon' END)
      || CASE WHEN p_projector THEN jsonb_build_object('settings',intro->'settings')
        ELSE jsonb_build_object('topic_name',nullif(deck->r.question_index->>'topic','')) END
-     WHEN rounds IS NOT NULL THEN jsonb_build_object('type','round_stats','title',activity_row.title,'settings',activity_row.settings)
+     WHEN activity_row.kind IS NOT NULL THEN jsonb_build_object('type',activity_row.kind,'title',activity_row.title,'settings',activity_row.settings)
      WHEN r.phase='finished' THEN jsonb_build_object('type','finale','title',coalesce(finale_title,'Финал игры')) END);
 END
 $lane$;
@@ -2189,3 +2207,165 @@ GRANT EXECUTE ON FUNCTION public.qwiz_fixture_event_ticket(uuid,uuid,uuid,bigint
  public.qwiz_fixture_event_page(uuid,bigint,uuid,uuid,bigint,bytea) TO qwiz_fixture_answer_runtime;
 
 COMMIT;
+
+-- The mixed fixture uses the existing room, memberships, activity and boards.
+-- Opening consumes the current intro, not a second room or question position.
+CREATE FUNCTION public.qwiz_fixture_captain_open(p_room uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $open$
+DECLARE a public.qwiz_room_activity%rowtype; cfg jsonb; at timestamptz;
+BEGIN
+ PERFORM public.qwiz_fixture_lock_answer_room(p_room);
+ SELECT x.* INTO a FROM public.qwiz_room_activity x JOIN public.org_next_rooms r ON r.id=x.room_id
+  WHERE r.id=p_room AND r.phase='intermission' AND x.kind='card_intro'
+    AND x.settings->'queued_settings'->>'arcade_mode'='captain'
+    AND x.settings->>'queued_kind' IN ('duel','bonus')
+    AND NOT public.qwiz_party_paused(r.id);
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT z.captain_config INTO cfg FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=p_room;
+ IF (cfg->>'card')::int IS DISTINCT FROM a.card_position
+  OR EXISTS(SELECT FROM public.qwiz_arcade_runs b WHERE b.room_id=p_room AND b.card_position=a.card_position)
+  OR NOT EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=p_room AND p.team_id IS NOT NULL
+       AND NOT public.qwiz_roulette_skipped(p_room,p.id,a.card_position))
+ THEN RETURN false; END IF;
+ at:=clock_timestamp();
+ INSERT INTO public.qwiz_arcade_runs(room_id,card_position,mode,started_at)
+ VALUES(p_room,a.card_position,'captain',at);
+ WITH roster AS (
+  SELECT p.id,p.team_id,row_number() OVER(PARTITION BY p.team_id
+    ORDER BY coalesce(p.id=k.player_id,false) DESC,p.joined_at,p.id) AS priority
+  FROM public.org_next_players p LEFT JOIN public.qwiz_lobby_captains k
+   ON (k.room_id,k.team_id)=(p.room_id,p.team_id)
+  WHERE p.room_id=p_room AND p.team_id IS NOT NULL AND p.joined_at<=at
+    AND NOT public.qwiz_roulette_skipped(p_room,p.id,a.card_position)
+ )
+ INSERT INTO public.qwiz_arcade_memory_players(room_id,card_position,team_id,player_id,deck)
+ SELECT p_room,a.card_position,c.team_id,c.id,jsonb_agg(i/2 ORDER BY random())
+ FROM roster c CROSS JOIN generate_series(0,11) AS g(i) WHERE c.priority=1 GROUP BY c.team_id,c.id;
+ IF NOT FOUND THEN RAISE EXCEPTION 'No eligible captain board'; END IF;
+ UPDATE public.qwiz_room_activity SET kind=a.settings->>'queued_kind',
+  settings=a.settings->'queued_settings',entered_at=at WHERE room_id=p_room;
+ UPDATE public.org_next_rooms SET ends_at=at+make_interval(secs=>(cfg->>'duration_seconds')::int) WHERE id=p_room;
+ RETURN true;
+END
+$open$;
+
+CREATE FUNCTION public.qwiz_fixture_captain_board(p_board public.qwiz_arcade_memory_players)
+RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path TO '' AS $board$
+ SELECT CASE WHEN p_board.player_id IS NOT NULL THEN jsonb_build_object(
+   'deck',p_board.deck,'matched',p_board.matched,'first_tile',p_board.first_tile,'second_tile',p_board.second_tile,
+   'hide_us',(extract(epoch FROM p_board.hide_until)*1000000)::bigint,'moves',p_board.moves,
+   'completed_us',(extract(epoch FROM p_board.completed_at)*1000000)::bigint) END
+$board$;
+
+CREATE FUNCTION public.qwiz_fixture_captain_read(p_code text,p_sub uuid,p_sid uuid,p_exp bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $read$
+DECLARE at timestamptz:=clock_timestamp(); ids uuid[]; r public.org_next_rooms%rowtype;
+ a public.qwiz_room_activity%rowtype; b public.qwiz_arcade_runs%rowtype; own public.qwiz_arcade_memory_players%rowtype;
+ mine jsonb; progress jsonb; standings jsonb;
+BEGIN
+ SELECT * INTO r FROM public.org_next_rooms WHERE code=p_code;
+ IF NOT FOUND THEN RETURN jsonb_build_object('error','denied'); END IF;
+ IF p_sub IS NOT NULL THEN
+  IF p_exp IS NULL OR at>=to_timestamp(p_exp::double precision)
+    OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
+  THEN RETURN jsonb_build_object('error','session'); END IF;
+  SELECT array_agg(v.id) INTO ids FROM (
+    SELECT p.id FROM public.org_next_players p WHERE p.room_id=r.id AND p.user_id=p_sub
+    UNION SELECT d.player_id FROM public.qwiz_player_device_access d WHERE d.room_id=r.id AND d.user_id=p_sub
+  ) v;
+  IF coalesce(cardinality(ids),0)>1 OR (coalesce(cardinality(ids),0)=0 AND NOT (
+    r.owner_id=p_sub AND EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub)))
+  THEN RETURN jsonb_build_object('error','denied'); END IF;
+ END IF;
+ SELECT x.* INTO a FROM public.qwiz_room_activity x JOIN public.qwiz_fixture_prepared_rooms z ON z.room_id=x.room_id
+  WHERE x.room_id=r.id AND r.phase='intermission' AND x.kind IN ('duel','bonus')
+    AND x.settings->>'arcade_mode'='captain' AND x.card_position=(z.captain_config->>'card')::int;
+ IF NOT FOUND THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ SELECT run.* INTO b FROM public.qwiz_arcade_runs run WHERE (run.room_id,run.card_position)=(r.id,a.card_position) AND run.mode='captain';
+ IF NOT FOUND THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ -- A host or a public display receives progress only, even when the owner has a player account.
+ IF r.owner_id IS DISTINCT FROM p_sub AND cardinality(ids)=1 THEN
+   SELECT m.* INTO own FROM public.qwiz_arcade_memory_players m JOIN public.org_next_players p
+     ON (p.room_id,p.id,p.team_id)=(m.room_id,m.player_id,m.team_id)
+     WHERE (m.room_id,m.card_position,m.player_id)=(r.id,a.card_position,ids[1]);
+   SELECT jsonb_build_object('player_id',p.id,'team_id',p.team_id,'captain',own.player_id IS NOT NULL)
+   INTO mine FROM public.org_next_players p WHERE p.id=ids[1] AND p.room_id=r.id;
+ END IF;
+ WITH data AS (
+   SELECT t.id,t.name,t.position,m.moves,jsonb_array_length(m.matched)/2 AS pairs,m.completed_at,p.name AS captain,
+     round(extract(epoch FROM m.completed_at-b.started_at)*1000) AS completed_ms
+   FROM public.qwiz_arcade_memory_players m JOIN public.org_next_teams t ON (t.room_id,t.id)=(m.room_id,m.team_id)
+   JOIN public.org_next_players p ON (p.room_id,p.id)=(m.room_id,m.player_id)
+   WHERE (m.room_id,m.card_position)=(r.id,a.card_position)
+ ), ranked AS (
+   SELECT data.*,row_number() OVER(ORDER BY completed_at NULLS LAST,pairs DESC,moves,position) AS place FROM data
+ )
+ SELECT coalesce(jsonb_agg(jsonb_build_object('team_id',id,'captain',captain,'pairs',pairs,'moves',moves,
+   'completed_ms',completed_ms) ORDER BY place),'[]'),
+  coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'points',pairs*10,'place',place) ORDER BY place),'[]')
+ INTO progress,standings FROM ranked;
+ RETURN jsonb_build_object('now_us',(extract(epoch FROM at)*1000000)::bigint,'server_now',at,
+  'start_us',(extract(epoch FROM b.started_at)*1000000)::bigint,'started_at',b.started_at,'ends_at',r.ends_at,
+  'card_position',a.card_position,'awarded_at',b.awarded_at,'running',b.awarded_at IS NULL AND at<r.ends_at
+   AND NOT public.qwiz_party_paused(r.id),'players',progress,'teams',standings,'mine',mine,'board',public.qwiz_fixture_captain_board(own));
+END
+$read$;
+
+CREATE FUNCTION public.qwiz_fixture_captain_lock(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $lock$
+DECLARE at timestamptz; ids uuid[]; r public.org_next_rooms%rowtype;
+ a public.qwiz_room_activity%rowtype; b public.qwiz_arcade_runs%rowtype; m public.qwiz_arcade_memory_players%rowtype;
+BEGIN
+ IF NOT public.qwiz_fixture_lock_answer_room(p_room) THEN RETURN jsonb_build_object('error','denied'); END IF;
+ at:=clock_timestamp();
+ IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
+ THEN RETURN jsonb_build_object('error','session'); END IF;
+ SELECT * INTO r FROM public.org_next_rooms x WHERE x.id=p_room;
+ IF p_sub=r.owner_id THEN RETURN jsonb_build_object('error','denied'); END IF;
+ SELECT x.* INTO a FROM public.qwiz_room_activity x JOIN public.qwiz_fixture_prepared_rooms z ON z.room_id=x.room_id
+  WHERE x.room_id=p_room AND r.phase='intermission' AND x.kind IN ('duel','bonus')
+    AND x.settings->>'arcade_mode'='captain' AND x.card_position=(z.captain_config->>'card')::int;
+ IF NOT FOUND THEN RETURN jsonb_build_object('error','closed'); END IF;
+ SELECT run.* INTO b FROM public.qwiz_arcade_runs run WHERE (run.room_id,run.card_position)=(r.id,a.card_position) AND run.mode='captain';
+ IF NOT FOUND OR b.awarded_at IS NOT NULL OR r.ends_at IS NULL OR at<b.started_at OR at>=r.ends_at
+    OR public.qwiz_party_paused(p_room) THEN RETURN jsonb_build_object('error','closed'); END IF;
+ SELECT array_agg(v.id) INTO ids FROM (
+   SELECT p.id FROM public.org_next_players p WHERE p.room_id=p_room AND p.user_id=p_sub
+   UNION SELECT d.player_id FROM public.qwiz_player_device_access d WHERE d.room_id=p_room AND d.user_id=p_sub
+ ) v;
+ IF coalesce(cardinality(ids),0)<>1 THEN RETURN jsonb_build_object('error','denied'); END IF;
+ SELECT board.* INTO m FROM public.qwiz_arcade_memory_players board JOIN public.org_next_players p
+  ON (p.room_id,p.id,p.team_id)=(board.room_id,board.player_id,board.team_id)
+  WHERE (board.room_id,board.card_position,board.player_id)=(p_room,a.card_position,ids[1]) FOR UPDATE OF board;
+ IF NOT FOUND THEN RETURN jsonb_build_object('error','denied'); END IF;
+ RETURN jsonb_build_object('now_us',(extract(epoch FROM at)*1000000)::bigint,'card_position',a.card_position,
+  'player_id',m.player_id,'board',public.qwiz_fixture_captain_board(m));
+END
+$lock$;
+
+CREATE FUNCTION public.qwiz_fixture_captain_save(p_room uuid,p_card int,p_player uuid,p_matched jsonb,
+  p_first int,p_second int,p_hide bigint,p_moves int,p_complete bigint)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $save$
+BEGIN
+ UPDATE public.qwiz_arcade_memory_players m SET matched=p_matched,first_tile=p_first,second_tile=p_second,moves=p_moves,
+  hide_until=to_timestamp(p_hide::double precision/1000000),
+  completed_at=to_timestamp(p_complete::double precision/1000000)
+ WHERE (m.room_id,m.card_position,m.player_id)=(p_room,p_card,p_player) AND m.completed_at IS NULL;
+ RETURN FOUND;
+END
+$save$;
+REVOKE ALL ON FUNCTION public.qwiz_fixture_captain_open(uuid),
+ public.qwiz_fixture_captain_board(public.qwiz_arcade_memory_players),public.qwiz_fixture_captain_read(text,uuid,uuid,bigint),
+ public.qwiz_fixture_captain_lock(uuid,uuid,uuid,bigint),public.qwiz_fixture_captain_save(uuid,int,uuid,jsonb,int,int,bigint,int,bigint)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_captain_open(uuid),public.qwiz_fixture_captain_read(text,uuid,uuid,bigint),
+ public.qwiz_fixture_captain_lock(uuid,uuid,uuid,bigint),public.qwiz_fixture_captain_save(uuid,int,uuid,jsonb,int,int,bigint,int,bigint)
+ TO qwiz_fixture_answer_runtime;
+
+-- Rules and active duel are both intermission; notify existing subscribers
+-- when the activity changes without a room-phase change. No tile payload.
+CREATE TRIGGER qwiz_fixture_event_captain_activity
+ AFTER INSERT OR UPDATE ON public.qwiz_room_activity FOR EACH ROW
+ WHEN (NEW.settings->>'arcade_mode'='captain'
+    OR NEW.settings->'queued_settings'->>'arcade_mode'='captain')
+ EXECUTE FUNCTION public.qwiz_fixture_log_event('room_id');

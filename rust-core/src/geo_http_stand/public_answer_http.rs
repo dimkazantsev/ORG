@@ -103,6 +103,8 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
             .route("/rest/v1/rpc/qwiz_party_projection_read",post(projector_view))
             .route("/rest/v1/rpc/qwiz_cinema_ready",post(cinema_ready))
             .route("/rest/v1/rpc/qwiz_my_question_result",post(question_verdict))
+            .route("/rest/v1/rpc/qwiz_party_arcade_read",post(captain_read))
+            .route("/rest/v1/rpc/qwiz_arcade_play",post(captain_flip))
             .route("/rest/v1/rpc/qwiz_party_control_checked",post(host_control))
             .route("/rest/v1/rpc/org_next_join",post(join_by_code))
             .route("/rest/v1/rpc/qwiz_join_team",post(join_team))
@@ -171,6 +173,36 @@ async fn submit(State(g): State<Gate>, r: Request) -> Response {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReadLane { p_code: String }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaptainFlip {p_room:String,p_action:String,p_tile:Option<u8>}
+
+async fn captain_read(State(g):State<Gate>,r:Request)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=if parts.headers.contains_key(axum::http::header::AUTHORIZATION) {
+        match authenticate_with(&g.verifier,&parts.headers){Ok(who)=>Some(who),Err(e)=>return failure(e)}
+    }else{None};
+    let p:ReadLane=match body_json(&parts.headers,body).await{Ok(p)=>p,Err(e)=>return failure(e)};
+    if p.p_code.len()!=8 || !p.p_code.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'A'..=b'F')){
+        return failure(Problem::Input);
+    }
+    match enqueue_on(&g.queue,Call::SecretRead{code:p.p_code,arcade:true},who).await {
+        Ok(reply)=>response(StatusCode::OK,reply.value),Err(e)=>failure(e),
+    }
+}
+async fn captain_flip(State(g):State<Gate>,r:Request)->Response {
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};
+    let p:CaptainFlip=match body_json(&parts.headers,body).await{Ok(p)=>p,Err(e)=>return failure(e)};
+    let Some(tile)=p.p_tile.filter(|&t|t<12) else{return failure(Problem::Input);};
+    if !jwt::uuid(&p.p_room)||p.p_action!="flip" {return failure(Problem::Input);}
+    match enqueue_on(&g.queue,Call::CaptainFlip{room:p.p_room,tile},Some(who)).await{
+        Ok(reply)=>response(StatusCode::OK,reply.value),Err(e)=>failure(e),
+    }
+}
 
 async fn question_verdict(State(g):State<Gate>,r:Request)->Response {
     let (parts,body)=r.into_parts();
@@ -413,6 +445,15 @@ async fn host_control(State(g):State<Gate>,r:Request)->Response {
 
 pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Client,
     identity:Option<&jwt::Verified>,call:Call, sample:Option<&mut AnswerSample>)->Result<Reply,Problem> {
+    if let Call::SecretRead{ref code,arcade:true}=call {
+        let value=adapter.captain.read(conn,code,identity).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::CaptainFlip{ref room,tile}=call {
+        let who=identity.ok_or(Problem::Token)?;
+        let value=adapter.captain.flip(conn,who,room,tile).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
     if let Call::CinemaReady{ref code,index,ref expected,ref mode,ref key}=call {
         let value=adapter.cinema_ready(conn,code,index,expected,mode,key.as_deref(),identity).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});

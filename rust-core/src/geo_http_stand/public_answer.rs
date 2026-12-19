@@ -61,6 +61,7 @@ pub struct PublicAnswer {
     prepared_tick:Statement,
     event_page:Statement,
     event_ticket:Statement,
+    pub(super) captain:super::public_captain::Captain,
     grader: Grader,
     sessions_required: bool,
 }
@@ -423,6 +424,7 @@ impl PublicAnswer {
             prepared_tick:db.prepare("SELECT public.qwiz_fixture_prepared_tick($1::text::uuid,$2::text,$3::integer)")?,
             event_page:db.prepare("SELECT public.qwiz_fixture_event_page($1::text::uuid,$2::bigint,$3::text::uuid,$4::text::uuid,$5::bigint,$6::bytea)")?,
             event_ticket:db.prepare("SELECT public.qwiz_fixture_event_ticket($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
+            captain:super::public_captain::Captain::attach(db)?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
         })
@@ -781,6 +783,8 @@ impl PublicAnswer {
             ("result","next",false) if supported_question(&ctx["successor"])=>("next","question"),
             ("result","next",false) if prepared && ctx["successor"].is_null()=>("next","intermission"),
             ("result","next",false) if !prepared && ctx["successor"].is_null()=>("next","finished"),
+            ("intermission","next",false) if ctx["captain_intro"]==true=>("captain_open","intermission"),
+            ("intermission","next",false) if ctx["round_stats"]==true && ctx["next_is_captain"]==true=>("next","intermission"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true && ctx["successor"].is_object()=>("next","countdown"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true=>("next","finished"),
             ("intermission","pause"|"resume",_) if prepared && ctx["round_stats"]==true=>(requested,current),
@@ -793,6 +797,9 @@ impl PublicAnswer {
             tx.query_one(&self.host_start,&[&room,&seconds])?.get(0)
         } else if action=="intro_start" {
             tx.query_one(&self.intro_start,&[&room])?.get(0)
+        } else if action=="captain_open"{
+            if !self.captain.open(&mut tx,room)? {return Err(Error::StaleControl);}
+            "intermission".to_owned()
         } else if action=="intro_next" {
             let seconds=bounded_seconds(&ctx["current"]["duration"])?;
             let opened:bool=tx.query_one(&self.intro_open,&[&room,&seconds,&true])?.get(0);

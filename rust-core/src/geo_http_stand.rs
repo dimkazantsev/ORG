@@ -2,6 +2,7 @@
 mod jwt;
 pub mod public_answer;
 pub mod public_answer_http;
+mod public_captain;
 mod rpc;
 mod realtime;
 use crate::geo_pg_stand::{Adapter, Error as DbError, QuestionContext, RpcPlay, Submission};

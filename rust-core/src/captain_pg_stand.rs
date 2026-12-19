@@ -22,6 +22,23 @@ FROM locked l CROSS JOIN wall w
 WHERE (l.not_after IS NULL OR l.not_after>w.at) AND w.at<to_timestamp($3::bigint::double precision)
 "#;
 const ICONS:[&str;6]=["🚀","🌈","💎","⭐","🎮","🎯"];
+pub(crate) fn flip_wire(board:&mut Memory,tile:u8,now:i64,completed:&mut Option<i64>)->Result<Value,Error>{
+ Ok(match board.flip_us(tile,now){
+   Flip::Invalid=>return Err(Error::InvalidInput),
+   Flip::Completed=>json!({"ok":true,"completed":true}),
+   Flip::AlreadyOpen=>json!({"ok":false,"already_open":true}),
+   Flip::Wait(ms)=>json!({"ok":false,"wait":true,"retry_ms":ms}),
+   Flip::First(icon)=>json!({"ok":true,"first":tile,"icon":ICONS[icon as usize]}),
+   Flip::Match{first,second,pairs,completed:done}=>{
+    if done{*completed=Some(now)}
+    json!({"ok":true,"match":true,"pairs":pairs,"completed":done,"first_icon":ICONS[first as usize],"icon":ICONS[second as usize]})
+   },
+   Flip::Mismatch{first,second,hide_ms}=>json!({"ok":true,"match":false,"first_icon":ICONS[first as usize],"icon":ICONS[second as usize],"hide_ms":hide_ms}),
+ })
+}
+
+pub(crate) fn icon(id:u8)->Option<&'static str>{ICONS.get(id as usize).copied()}
+
 // A single authorized snapshot. Only the viewer's board is joined for
 // private tiles. Other boards contribute progress, never their deck.
 const READ:&str=r#"
@@ -116,18 +133,7 @@ impl Rpc{
   let mut completed:Option<i64>=r.get(13);
   if completed.is_some()!=(before.matched==4095){return Err(Error::LegacyDeck)}
   let mut board=Memory::restore(deck,before).ok_or(Error::LegacyDeck)?;
-  let reply=match board.flip_us(tile,now){
-   Flip::Invalid=>return Err(Error::InvalidInput),
-   Flip::Completed=>json!({"ok":true,"completed":true}),
-   Flip::AlreadyOpen=>json!({"ok":false,"already_open":true}),
-   Flip::Wait(ms)=>json!({"ok":false,"wait":true,"retry_ms":ms}),
-   Flip::First(icon)=>json!({"ok":true,"first":tile,"icon":ICONS[icon as usize]}),
-   Flip::Match{first,second,pairs,completed:done}=>{
-    if done{completed=Some(now)}
-    json!({"ok":true,"match":true,"pairs":pairs,"completed":done,"first_icon":ICONS[first as usize],"icon":ICONS[second as usize]})
-   },
-   Flip::Mismatch{first,second,hide_ms}=>json!({"ok":true,"match":false,"first_icon":ICONS[first as usize],"icon":ICONS[second as usize],"hide_ms":hide_ms}),
-  };
+  let reply=flip_wire(&mut board,tile,now,&mut completed)?;
   let after=board.snapshot();
   if after!=before{
    let card:i32=r.get(2);let player:i64=r.get(6);
