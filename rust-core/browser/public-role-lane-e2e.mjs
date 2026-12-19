@@ -658,6 +658,24 @@ try{
  assert.equal(await projector.locator('.projection-finale').count(),1);
  assert.equal(await projector.locator('.projection-finale .finale-rank-score').first().textContent(),'20');
  console.log('PUBLIC_ANSWER_BROWSER_PREPARED_FINALE original_projector_stats=1 original_projector_final=1 answered=2 score=20');
+ const mixedStart=seen.length;
+ await buildPage.evaluate(id=>{
+  document.getElementById('launchBuild').options[0].value=id;
+  document.getElementById('launchTitle').value='Дуэль в сборке из редактора';
+ },fixture.prepared.mixed_build);
+ const mixedNew=await invoke('Открыть сборку');
+ const mixedReopened=await invoke('Открыть сборку');
+ assert.equal(mixedNew.total_questions,2);
+ assert.equal(mixedNew.reused,false);
+ assert.equal(mixedReopened.reused,true);
+ assert.equal(mixedReopened.code,mixedNew.code);
+ const mixedStatus=await buildPage.evaluate(()=>window.latestPreparedState);
+ assert.equal(mixedStatus.title,'Дуэль в сборке из редактора');
+ assert.equal(mixedStatus.phase,'lobby');
+ assert.deepEqual(seen.slice(mixedStart).map(x=>[x.method,x.status]),[
+  ['qwiz_prepare_room',200],['qwiz_party_state_read',200],['qwiz_prepare_room',200],['qwiz_party_state_read',200]
+ ]);
+ console.log('PUBLIC_ANSWER_BROWSER_PREPARE_MIXED_CAPTAIN original_launch_handler=1 questions=2 reused=1 posts=2');
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);
  console.log('PUBLIC_ANSWER_BROWSER_LOBBY original_claim_handler=1 from_empty_room=1 pending_identity=1 claim_requests=1 original_qr=1 qr_requests=1 external_requests=0');
  console.log('PUBLIC_ANSWER_BROWSER_LIFECYCLE role_clients=4 original_join_requests=2 choice_handlers=3 original_host_controls=6 original_projector_finale=1 score=30 pause_resume=1 reconnect=1 replay=0 external_requests=0');

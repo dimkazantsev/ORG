@@ -1,3 +1,11 @@
+# Public-schema checkpoint: mixed editor lobby with a captain duel
+
+Resumed 7685afc7b49b55f2724b60881fb5429da1aea087 after the native duel round-trip. Both existing editor preparation RPCs now share validation for a bounded round → captain duel → round → finale plan. The duel's position does not consume a question. Preserve the compiled questions, timeline and visible card metadata unchanged; record the validated captain settings with the same room and update them on empty-lobby reuse. Start remains fail-closed in the disposable public-schema listener before any countdown or gameplay, because no shared captain execution authority exists for that room yet. Existing ordinary rooms retain their path. No production or client files changed.
+
+Require PUBLIC_ANSWER_HTTP_PREPARE_MIXED_CAPTAIN and PUBLIC_ANSWER_BROWSER_PREPARE_MIXED_CAPTAIN on the exact head. Next bind the existing captain lifecycle to this same prepared room, roster, clock and scores and wire original read/flip/vote and phase events. Once this is covered on all three original pages, remove the start guard and accept the completed mixed run. Do not mount a second room or recalculate awards in a separate authority.
+
+---
+
 # Native mixed timeline checkpoint: captain duel between ordinary rounds
 
 Resumed b1352dc5d68a1f86b1439e500032373b69cacf59. Extend the existing disposable native captain timeline from its first live ordinary question through the duel, winner vote and one-time bonus, with a second ordinary question and the finale. Preserve the existing timeout/rollback lane. The original arcade component test uses real authenticated Rust calls on Chromium, checks private boards by role and reconnects a successful two-flip pair without another write. No design, production browser files, production database or hosting changes.

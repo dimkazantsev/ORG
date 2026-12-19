@@ -329,6 +329,51 @@ fn supported_question(q:&Value)->bool {
         solution["alternatives"].as_array().is_some_and(|a|a.iter().all(valid)))
 }
 
+// Editor card positions and question indexes are independent: a duel
+// consumes no question. Retain the original snapshot and derive only the
+// bounded settings the existing captain lifecycle will use.
+fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<Option<Value>,Error> {
+    if timeline.is_empty() || timeline.len()>60 {return Err(Error::Unsupported);}
+    let mixed=timeline.iter().any(|c|c["settings"]["arcade_mode"]=="captain");
+    let mut next=0;
+    let mut captain=None;
+    for (index,card) in timeline.iter().enumerate() {
+        let settings=card["settings"].as_object().ok_or(Error::Unsupported)?;
+        if card["first_question"].as_u64()!=Some(next as u64) {return Err(Error::Unsupported);}
+        let mode=settings.get("arcade_mode").filter(|v|!v.is_null());
+        match card["type"].as_str() {
+            Some("round") if mode.is_none() && (mixed||settings.is_empty())=>{
+                let start=next;
+                while let Some(question)=deck.get(next) {
+                    let round=&question["round_index"];
+                    if round.as_u64()!=Some(index as u64) && !(index==0&&round.is_null()) {break;}
+                    next+=1;
+                }
+                if next==start {return Err(Error::Unsupported);}
+            }
+            Some("duel"|"bonus") if mode.is_some_and(|v|v=="captain")=>{
+                if captain.is_some() || next==0 || next>=deck.len() {return Err(Error::Unsupported);}
+                let setting=|key,default,min,max|match settings.get(key){
+                    None|Some(Value::Null)=>Ok(default),
+                    Some(v)=>v.as_i64().filter(|n|(min..=max).contains(n)).ok_or(Error::Unsupported),
+                };
+                captain=Some(json!({"card":index,
+                    "duration_seconds":setting("arcade_seconds",100,5,2147480000)?,
+                    "rating_points":setting("arcade_score_points",15,0,200)?,
+                    "bonus_gap":setting("bonus_lead",15,0,200)?,
+                    "bonus_min_points":setting("bonus_min_points",1,1,200)?,
+                    "bonus_vote_seconds":setting("bonus_vote_seconds",60,2,2147480000)?}));
+            }
+            Some("finale") if mixed && mode.is_none() && index+1==timeline.len() && next==deck.len()=>{},
+            _=>return Err(Error::Unsupported),
+        }
+    }
+    if next!=deck.len() || (mixed && (captain.is_none()||timeline.last().is_none_or(|c|c["type"]!="finale"))) {
+        return Err(Error::Unsupported);
+    }
+    Ok(captain)
+}
+
 impl PublicAnswer {
     /// Deliberately refuse attachment outside the dedicated disposable fixture.
     pub fn attach(db: &mut Client) -> Result<Self, Error> {
@@ -372,7 +417,7 @@ impl PublicAnswer {
             create_context:db.prepare("SELECT public.qwiz_fixture_create_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             create_apply:db.prepare("SELECT public.qwiz_fixture_create_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer)")?,
             prepare_context:db.prepare("SELECT public.qwiz_fixture_prepare_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
-            prepare_apply:db.prepare("SELECT public.qwiz_fixture_prepare_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer,$5::boolean)")?,
+            prepare_apply:db.prepare("SELECT public.qwiz_fixture_prepare_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer,$5::boolean,$6::jsonb)")?,
             intro_start:db.prepare("SELECT public.qwiz_fixture_intro_start($1::text::uuid)")?,
             intro_open:db.prepare("SELECT public.qwiz_fixture_intro_open($1::text::uuid,$2::integer,$3::boolean)")?,
             prepared_tick:db.prepare("SELECT public.qwiz_fixture_prepared_tick($1::text::uuid,$2::text,$3::integer)")?,
@@ -688,24 +733,11 @@ impl PublicAnswer {
             return Err(Error::Unsupported);
         }
         let timeline=ctx["timeline"].as_array().ok_or(Error::Unsupported)?;
-        if timeline.is_empty() {return Err(Error::Unsupported);}
-        let mut next=0;
-        for (index,card) in timeline.iter().enumerate() {
-            if card["type"]!="round" || card["first_question"]!=json!(next)
-                || card["settings"]!=json!({}) {return Err(Error::Unsupported);}
-            let start=next;
-            while let Some(question)=deck.get(next) {
-                let round=&question["round_index"];
-                if round!=&json!(index) && !(index==0 && round.is_null()) {break;}
-                next+=1;
-            }
-            if next==start {return Err(Error::Unsupported);}
-        }
-        if next!=deck.len() {return Err(Error::Unsupported);}
+        let captain=prepared_timeline(deck,timeline)?;
         let title=title.map(|t|t.trim_matches(' ')).filter(|t|!t.is_empty())
             .or_else(||ctx["title"].as_str()).ok_or(Error::Unsupported)?;
         let title:String=title.chars().take(140).collect();
-        let reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new])?.get(0);
+        let reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new,&captain])?.get(0);
         tx.commit()?;
         Ok(reply)
     }
@@ -732,6 +764,9 @@ impl PublicAnswer {
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
         if ctx["revision"].as_str()!=Some(revision) {return Err(Error::StaleControl);}
+        // The editor can reserve the mixed lobby but the public-schema
+        // listener must not start a match until the duel authority is wired.
+        if requested=="start" && ctx["captain_pending"]==true {return Err(Error::Unsupported);}
         let current=ctx["phase"].as_str().ok_or(Error::Unsupported)?;
         let paused=ctx["paused"].as_bool().ok_or(Error::Database)?;
         let prepared=ctx["prepared_intro"]==true;

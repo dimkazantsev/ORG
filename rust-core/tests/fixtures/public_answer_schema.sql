@@ -1152,7 +1152,7 @@ REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_lane_revision(public.org_next_roo
 -- The copied qwiz_cinema_entry trigger already rotates the generation on every opening.
 CREATE FUNCTION public.qwiz_fixture_host_context(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $host_context$
-DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz; prepared boolean; round_stats boolean;
+DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz; prepared boolean; round_stats boolean; captain_pending boolean;
 BEGIN
  IF NOT public.qwiz_fixture_lock_answer_room(p_room) THEN
    RETURN jsonb_build_object('error','denied');
@@ -1163,7 +1163,9 @@ BEGIN
  SELECT * INTO r FROM public.org_next_rooms WHERE id=p_room;
  IF r.owner_id IS DISTINCT FROM p_sub OR NOT EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub)
  THEN RETURN jsonb_build_object('error','denied'); END IF;
- prepared:=EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id);
+ SELECT z.captain_config IS NOT NULL INTO captain_pending
+   FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
+ prepared:=FOUND;
  round_stats:=prepared AND r.phase='intermission' AND EXISTS(
    SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id AND a.kind='round_stats');
  IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT round_stats) OR (r.cinema_mode IS NOT NULL AND NOT prepared)
@@ -1179,6 +1181,7 @@ BEGIN
        coalesce(questions->r.question_index->>'round_index','0') <>
        coalesce(questions->(r.question_index+1)->>'round_index','0')),
    'lobby_ready',public.qwiz_fixture_lobby_ready(r.id,r.team_mode),'prepared_intro',prepared,'round_stats',round_stats,
+   'captain_pending',coalesce(captain_pending,false),
    'paused',public.qwiz_party_paused(r.id));
 END
 $host_context$;
@@ -1744,7 +1747,8 @@ CREATE TABLE public.qwiz_fixture_compiled_builds (
  title text NOT NULL, questions jsonb NOT NULL, timeline jsonb NOT NULL, issues jsonb NOT NULL DEFAULT '[]'
 );
 CREATE TABLE public.qwiz_fixture_prepared_rooms (
- room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id)
+ room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id),
+ captain_config jsonb CHECK(captain_config IS NULL OR jsonb_typeof(captain_config)='object')
 );
 CREATE FUNCTION public.qwiz_fixture_intro_start(p_room uuid)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $intro_start$
@@ -1752,7 +1756,7 @@ BEGIN
  UPDATE public.org_next_rooms r
  SET phase='countdown',question_index=0,ends_at=clock_timestamp()+interval '5 seconds'
  WHERE r.id=p_room AND r.phase='lobby'
-   AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id)
+   AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id AND z.captain_config IS NULL)
    AND public.qwiz_fixture_lobby_ready(r.id,r.team_mode)
    AND EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=r.id AND p.team_id IS NOT NULL);
  IF NOT FOUND THEN RAISE EXCEPTION 'Fixture intro not ready'; END IF;
@@ -1915,7 +1919,7 @@ BEGIN
  RETURN jsonb_build_object('title',compiled.title,'questions',compiled.questions,'timeline',compiled.timeline,'issues',compiled.issues);
 END
 $prepare_context$;
-CREATE FUNCTION public.qwiz_fixture_prepare_apply(p_build uuid,p_sub uuid,p_title text,p_teams integer,p_force_new boolean)
+CREATE FUNCTION public.qwiz_fixture_prepare_apply(p_build uuid,p_sub uuid,p_title text,p_teams integer,p_force_new boolean,p_captain jsonb)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $prepare_apply$
 DECLARE compiled public.qwiz_fixture_compiled_builds%rowtype; v_quiz uuid; v_room uuid; v_code text; reused boolean:=false;
 BEGIN
@@ -1944,17 +1948,18 @@ BEGIN
    v_code:=public.qwiz_fixture_create_apply(v_quiz,p_sub,p_title,p_teams);
    SELECT r.id INTO STRICT v_room FROM public.org_next_rooms r WHERE r.code=v_code AND r.owner_id=p_sub;
    INSERT INTO public.qwiz_room_builds(room_id,build_id,timeline) VALUES(v_room,p_build,compiled.timeline);
-   INSERT INTO public.qwiz_fixture_prepared_rooms(room_id) VALUES(v_room);
  END IF;
+ INSERT INTO public.qwiz_fixture_prepared_rooms(room_id,captain_config) VALUES(v_room,p_captain)
+ ON CONFLICT(room_id) DO UPDATE SET captain_config=excluded.captain_config;
  INSERT INTO public.qwiz_lobby_config(room_id) VALUES(v_room) ON CONFLICT DO NOTHING;
  RETURN jsonb_build_object('code',v_code,'room_id',v_room,'total_questions',jsonb_array_length(compiled.questions),
    'issues',compiled.issues,'reused',reused);
 END
 $prepare_apply$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_prepare_context(uuid,uuid,uuid,bigint),
- public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean) FROM PUBLIC,anon,authenticated;
+ public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_prepare_context(uuid,uuid,uuid,bigint),
- public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean) TO qwiz_fixture_answer_runtime;
+ public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean,jsonb) TO qwiz_fixture_answer_runtime;
 
 CREATE FUNCTION public.qwiz_fixture_room_setup(p_room uuid,p_player uuid,p_team uuid,p_count integer)
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $setup$

@@ -2810,6 +2810,76 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
       &[&build,&ordered_questions]).unwrap();
     println!("PUBLIC_ANSWER_HTTP_PREPARED_FLAG_MULTI bad_compiled_key_denied=1 invalid_no_receipt=1 partial_zero=1 extra_zero=1 exact_set_ten=1 key_hidden=1 result_labels=1");
 
+    // Same compiler shape as the unchanged editor: two real question
+    // ranges, a no-question duel between them and an explicit finale.
+    let mixed_build:String=db.query_one("INSERT INTO public.qwiz_builds VALUES(gen_random_uuid()) RETURNING id::text",&[]).unwrap().get(0);
+    let mut before_duel=q.clone();
+    before_duel["round_index"]=json!(0);
+    let mut after_duel=q2.clone();
+    after_duel["round_index"]=json!(2);
+    let mixed_questions=json!([before_duel,after_duel]);
+    let defaults=json!({"count":5,"seconds":30,"answer_seconds":10,"order":"random","offset":0,"team_cap":null,
+      "player_cap":null,"sound":"fanfare","lead_seconds":5,"stats_seconds":7,"bonus_percent":70,
+      "bonus_lead":15,"flag_modes":[],"geo_modes":[]});
+    let mut duel=defaults.clone();
+    for (key,value) in [("arcade_mode",json!("captain")),("arcade_seconds",json!(60)),
+      ("arcade_score_points",json!(0)),("bonus_min_points",json!(2)),("bonus_vote_seconds",json!(19))] {
+        duel[key]=value;
+    }
+    let timeline=json!([
+      {"type":"round","first_question":0,"title":"Первый раунд","settings":defaults},
+      {"type":"duel","first_question":1,"title":"Дуэль капитанов","settings":duel},
+      {"type":"round","first_question":1,"title":"Второй раунд","settings":defaults},
+      {"type":"finale","first_question":2,"title":"Финал","settings":defaults}
+    ]);
+    db.execute("INSERT INTO public.qwiz_fixture_compiled_builds(build_id,owner_id,title,questions,timeline)
+        VALUES($1::text::uuid,$2::text::uuid,'Смешанная сборка',$3::jsonb,$4::jsonb)",
+      &[&mixed_build,&builder,&mixed_questions,&timeline]).unwrap();
+    let mixed_arg=json!({"p_build":mixed_build,"p_title":null,"p_teams":1});
+    assert_eq!(http_post(address,Some(&teacher),prep,&mixed_arg).0,403);
+    let prepared_mixed=http_post(address,Some(&builder_token),prep,&mixed_arg);
+    assert_eq!(prepared_mixed.0,200,"mixed editor build: {}",prepared_mixed.1);
+    assert_eq!(prepared_mixed.1["total_questions"],2);
+    assert_eq!(prepared_mixed.1["issues"],json!([]));
+    let mixed_room=prepared_mixed.1["room_id"].as_str().unwrap();
+    let row=db.query_one("SELECT b.timeline,q.questions,p.captain_config FROM public.qwiz_room_builds b
+      JOIN public.qwiz_fixture_prepared_rooms p USING(room_id) JOIN public.org_next_rooms r ON r.id=b.room_id
+      JOIN public.org_next_quizzes q ON q.id=r.quiz_id WHERE b.room_id=$1::text::uuid",&[&mixed_room]).unwrap();
+    assert_eq!(row.get::<_,Value>(0),timeline);
+    assert_eq!(row.get::<_,Value>(1),mixed_questions);
+    assert_eq!(row.get::<_,Value>(2),json!({"card":1,"duration_seconds":60,"rating_points":0,
+        "bonus_gap":15,"bonus_min_points":2,"bonus_vote_seconds":19}));
+    let restored=http_post(address,Some(&builder_token),prep,&mixed_arg);
+    assert_eq!(restored.1["room_id"],mixed_room);
+    assert_eq!(restored.1["reused"],true);
+    assert_eq!(http_post(address,Some(&builder_token),mode,&json!({
+        "p_build":mixed_build,"p_title":null,"p_teams":1,"p_force_new":false
+    })).1["room_id"],mixed_room);
+    for (i,key,value) in [(1,"first_question",json!(0)),(2,"first_question",json!(2)),(3,"type",json!("break"))]{
+        let mut bad_timeline=timeline.clone();
+        bad_timeline[i][key]=value;
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET timeline=$2 WHERE build_id=$1::text::uuid",&[&mixed_build,&bad_timeline]).unwrap();
+        assert_eq!(http_post(address,Some(&builder_token),prep,&mixed_arg).0,409);
+    }
+    let mut bad_timeline=timeline.clone();
+    bad_timeline[1]["settings"]["arcade_seconds"]=json!(4);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET timeline=$2 WHERE build_id=$1::text::uuid",&[&mixed_build,&bad_timeline]).unwrap();
+    assert_eq!(http_post(address,Some(&builder_token),prep,&mixed_arg).0,409);
+    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET timeline=$2 WHERE build_id=$1::text::uuid",&[&mixed_build,&timeline]).unwrap();
+    assert_eq!(db.query_one("SELECT timeline FROM public.qwiz_room_builds WHERE room_id=$1::text::uuid",&[&mixed_room])
+        .unwrap().get::<_,Value>(0),timeline);
+    let code_mixed=json!({"p_code":prepared_mixed.1["code"]});
+    assert_eq!(http_post(address,Some(&stranger),join,&json!({"p_code":prepared_mixed.1["code"],"p_name":"Mixed player"})).0,200);
+    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+        &json!({"p_room":mixed_room,"p_action":"confirm","p_input":{}})).1["confirmed"],true);
+    let state_mixed=http_post(address,Some(&builder_token),read,&code_mixed).1;
+    assert_eq!(state_mixed["phase"],"lobby");
+    let start_mixed=json!({"p_room":mixed_room,"p_action":"start","p_revision":state_mixed["control_revision"]});
+    assert_eq!(http_post(address,Some(&builder_token),checked,&start_mixed).0,409);
+    assert_eq!(http_post(address,None,screen,&code_mixed).1["phase"],"lobby");
+    assert_eq!(public_state(db,mixed_room)["raw_receipts"],0);
+    println!("PUBLIC_ANSWER_HTTP_PREPARE_MIXED_CAPTAIN preserved_order=1 settings=1 reuse=1 invalid_no_write=1 lobby=1 guarded_start=1");
+
     if std::env::var_os("QWIZ_PLAYWRIGHT_MODULE").is_some() {
         // The multi-card exercise finished the builder's last lobby. The
         // browser reuse scenario requires a fresh, empty single-card room.
@@ -2840,7 +2910,7 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
             "invite":{"room":qr_room,"code":qr_code,"team":qr_team},
             "election":{"quiz":source_quiz,"host":create_token,"late":stranger},
             "manual":{"room":ui_manual,"code":ui_manual_code,"team":ui_manual_team},
-            "prepared":{"build":build,"host":builder_token}});
+            "prepared":{"build":build,"mixed_build":mixed_build,"host":builder_token}});
         let output=std::process::Command::new("node")
             .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser/public-role-lane-e2e.mjs"))
             .env("QWIZ_ROLE_BROWSER_FIXTURE",fixture.to_string())
