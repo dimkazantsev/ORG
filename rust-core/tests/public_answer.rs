@@ -1730,60 +1730,75 @@ fn mixed_public_roles(db:&mut postgres::Client,k:&EcdsaKeyPair,address:std::net:
 
     let ordering_card=json!({"kind":"order","prompt":"Расставьте события по порядку","options":["Третье","Первое","Второе"],
       "solution":{"order":["Первое","Второе","Третье"]}});
-    let broken_order=json!([{"kind":"order","options":["Первое","Второе"],"solution":{"order":["Первое"]}}]);
-    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
-      &[&build,&broken_order]).unwrap();
-    assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,409);
-    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
-      &[&build,&json!([ordering_card])]).unwrap();
-    let n=http_post(address,Some(&builder_token),prep,&body);
-    assert_eq!(n.0,200);
-    let room_order=n.1["room_id"].as_str().unwrap();
-    let code_order=json!({"p_code":n.1["code"]});
-    let join_order=json!({"p_code":n.1["code"],"p_name":"Ordering participant"});
-    for token in [&stranger,&other]{
-        assert_eq!(http_post(address,Some(token),join,&join_order).0,200);
+    let assembly_card=json!({"kind":"order","prompt":"Соберите флаг Франции","options":["#ef4135","#0055a4","#ffffff"],
+        "flag_assembly":{"orientation":"vertical","colors":{"#ef4135":"#ef4135","#0055a4":"#0055a4","#ffffff":"#ffffff"}},
+        "solution":{"order":["#0055a4","#ffffff","#ef4135"],"flag_mode":"assemble"}});
+    for (marker,card,expected) in [
+        ("ORDER",&ordering_card,["Первое","Второе","Третье"]),
+        ("FLAG_ASSEMBLY",&assembly_card,["#0055a4","#ffffff","#ef4135"]),
+    ]{
+        let mut broken_card=card.clone();
+        broken_card["solution"]["order"]=json!([expected[0]]);
+        let broken_order=json!([broken_card]);
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+          &[&build,&broken_order]).unwrap();
+        assert_eq!(http_post(address,Some(&builder_token),prep,&body).0,409);
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+          &[&build,&json!([card])]).unwrap();
+        let n=http_post(address,Some(&builder_token),prep,&body);
+        assert_eq!(n.0,200);
+        let room_order=n.1["room_id"].as_str().unwrap();
+        let code_order=json!({"p_code":n.1["code"]});
+        let join_order=json!({"p_code":n.1["code"],"p_name":"Ordering participant"});
+        for token in [&stranger,&other]{
+            assert_eq!(http_post(address,Some(token),join,&join_order).0,200);
+        }
+        assert_eq!(http_post(address,Some(&builder_token),lobby_action,
+          &json!({"p_room":room_order,"p_action":"confirm","p_input":{}})).0,200);
+        let control_order=|action:&str|{
+            let state=http_post(address,Some(&builder_token),read,&code_order).1;
+            http_post(address,Some(&builder_token),checked,&json!({"p_room":room_order,"p_action":action,
+              "p_revision":state["control_revision"]})).1
+        };
+        assert_eq!(control_order("start")["phase"],"countdown");
+        assert_eq!(control_order("next")["phase"],"question");
+        let player_o=http_post(address,Some(&stranger),read,&code_order).1;
+        let projector_o=http_post(address,None,screen,&code_order).1;
+        for audience in [&player_o,&projector_o]{
+            assert_eq!(audience["question"]["kind"],"order");
+            assert_eq!(audience["question"]["options"],card["options"]);
+            assert!(audience["question"].get("solution").is_none());
+            assert!(audience["answer"].is_null());
+        }
+        let gen_o=player_o["question_generation"].as_str().unwrap();
+        let invalid=fenced(json!({"items":&expected[..2]}),gen_o);
+        assert_eq!(http_rpc(address,Some(&stranger),room_order,&invalid).0,400);
+        let reversed=fenced(json!({"items":[expected[2],expected[1],expected[0]]}),gen_o);
+        let correct=fenced(json!({"items":expected}),gen_o);
+        assert_eq!(http_rpc(address,Some(&stranger),room_order,&reversed).0,200);
+        assert_eq!(http_rpc(address,Some(&other),room_order,&correct).0,200);
+        let reveal_o=http_post(address,None,screen,&code_order).1;
+        assert_eq!(reveal_o["phase"],"result");
+        assert_eq!(reveal_o["answer"]["text"],expected.join(" → "));
+        if marker=="FLAG_ASSEMBLY" {
+            assert_eq!(player_o["question"]["flag_assembly"],card["flag_assembly"]);
+            assert_eq!(reveal_o["question"]["solution"],json!({"order":expected}));
+        }else{
+            assert!(reveal_o["question"].get("solution").is_none());
+        }
+        assert!(reveal_o["answer"]["indices"]==json!([]));
+        assert_eq!(control_order("next")["phase"],"intermission");
+        assert_eq!(control_order("next")["phase"],"finished");
+        let saved_order=public_state(db,room_order);
+        assert_eq!(saved_order["score"],10);
+        assert_eq!(saved_order["raw_receipts"],2);
+        let receipts=saved_order["receipts"].as_array().unwrap();
+        assert!(receipts.iter().any(|r|r[1]==false && r[2]==0 && r[3]["items"]==reversed["items"]));
+        assert!(receipts.iter().any(|r|r[1]==true && r[2]==10 && r[3]["items"]==correct["items"]));
+        db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
+          &[&build,&ordered_questions]).unwrap();
+        println!("PUBLIC_ANSWER_HTTP_PREPARED_{marker} invalid_key_denied=1 no_early_key=1 original_options=1 incomplete_no_receipt=1 reverse_zero=1 canonical_revealed=1 durable_score=10");
     }
-    assert_eq!(http_post(address,Some(&builder_token),lobby_action,
-      &json!({"p_room":room_order,"p_action":"confirm","p_input":{}})).0,200);
-    let control_order=|action:&str|{
-        let state=http_post(address,Some(&builder_token),read,&code_order).1;
-        http_post(address,Some(&builder_token),checked,&json!({"p_room":room_order,"p_action":action,
-          "p_revision":state["control_revision"]})).1
-    };
-    assert_eq!(control_order("start")["phase"],"countdown");
-    assert_eq!(control_order("next")["phase"],"question");
-    let player_o=http_post(address,Some(&stranger),read,&code_order).1;
-    let projector_o=http_post(address,None,screen,&code_order).1;
-    for audience in [&player_o,&projector_o]{
-        assert_eq!(audience["question"]["kind"],"order");
-        assert_eq!(audience["question"]["options"],json!(["Третье","Первое","Второе"]));
-        assert!(audience["question"].get("solution").is_none());
-        assert!(audience["answer"].is_null());
-    }
-    let gen_o=player_o["question_generation"].as_str().unwrap();
-    let invalid=fenced(json!({"items":["Первое","Второе"]}),gen_o);
-    assert_eq!(http_rpc(address,Some(&stranger),room_order,&invalid).0,400);
-    let reversed=fenced(json!({"items":["Третье","Второе","Первое"]}),gen_o);
-    let correct=fenced(json!({"items":["Первое","Второе","Третье"]}),gen_o);
-    assert_eq!(http_rpc(address,Some(&stranger),room_order,&reversed).0,200);
-    assert_eq!(http_rpc(address,Some(&other),room_order,&correct).0,200);
-    let reveal_o=http_post(address,None,screen,&code_order).1;
-    assert_eq!(reveal_o["phase"],"result");
-    assert_eq!(reveal_o["answer"]["text"],"Первое → Второе → Третье");
-    assert!(reveal_o["question"].get("solution").is_none());
-    assert!(reveal_o["answer"]["indices"]==json!([]));
-    assert_eq!(control_order("next")["phase"],"intermission");
-    assert_eq!(control_order("next")["phase"],"finished");
-    let saved_order=public_state(db,room_order);
-    assert_eq!(saved_order["score"],10);
-    assert_eq!(saved_order["raw_receipts"],2);
-    let receipts=saved_order["receipts"].as_array().unwrap();
-    assert!(receipts.iter().any(|r|r[1]==false && r[2]==0 && r[3]["items"]==reversed["items"]));
-    assert!(receipts.iter().any(|r|r[1]==true && r[2]==10 && r[3]["items"]==correct["items"]));
-    db.execute("UPDATE public.qwiz_fixture_compiled_builds SET questions=$2 WHERE build_id=$1::text::uuid",
-      &[&build,&ordered_questions]).unwrap();
-    println!("PUBLIC_ANSWER_HTTP_PREPARED_ORDER invalid_key_denied=1 no_early_key=1 original_options=1 incomplete_no_receipt=1 reverse_zero=1 canonical_revealed=1 durable_score=10");
 
     let matching_card=json!({"kind":"match","prompt":"Соотнесите столицу и страну","options":["Париж","Рим","Лиссабон"],
       "match_choices":["Италия","Испания","Португалия","Франция"],"solution":{"matches":["Франция","Италия","Португалия"]}});

@@ -1,3 +1,11 @@
+# Public-schema checkpoint: prepared flag assembly backend
+
+Resumed 0ec38ab87710f8fcc4ad87579511ca64b6e29e75. Prepared flag assembly reuses the established palette validator and ordered color grader. Public views expose the palette during answering and only the authored order at reveal. The HTTP regression checks incomplete, reversed and correct orders and durable receipts.
+
+Require PUBLIC_ANSWER_HTTP_PREPARED_FLAG_ASSEMBLY on exact head. Next route qwiz_my_question_result through the prepared public-schema listener and exercise existing drag/drop and the personal verdict in the original browser flow. No frontend assets or production routing changed.
+
+---
+
 # Public-schema checkpoint: prepared several-correct-flags choices
 
 Resumed 4300f0af14f2d489a0093c1848fec792eb01a642 after the green flag history gate. The existing multiple-flags editor card retains its four SVG choices and two or three distinct correct indices. The native set grader accepts the exact selection regardless of order, awarding ten only to the full set without extras. Public views expose just the images during play and authored labels and sources after reveal. The browser test uses the existing checkboxes and submits a single request on confirmation. No frontend assets, production routing or database changes.

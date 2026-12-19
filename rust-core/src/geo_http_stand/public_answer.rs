@@ -281,6 +281,13 @@ fn numeric_value(value:&Value)->Option<std::borrow::Cow<'_,str>> {
 }
 fn supported_question(q:&Value)->bool {
     let kind=q["kind"].as_str().unwrap_or("");
+    if !q["flag_assembly"].is_null() {
+        return q["flag_memory"].is_null() && q["flag_visual"].is_null()
+            && matches!(q["media_url"].as_str(),None|Some(""))
+            && q["solution"]["cinema"]!=true
+            && crate::ordinary_clock::active_flag_shape(q)
+            && crate::ordinary_clock::assembly_view(q,kind).is_some();
+    }
     if kind=="hotspot" {
         return !["flag_memory","flag_assembly","flag_visual","round_sound"].iter().any(|field|q.get(*field).is_some())
             && q["solution"]["cinema"]!=true
@@ -437,6 +444,12 @@ impl PublicAnswer {
                 let still=media_location(&raw["cinema_frame_url"]).or_else(||media_location(&source["illustration_url"]));
                 if let Some(still)=still {shown["illustration_url"]=json!(still);}
             }
+            if !source["flag_assembly"].is_null() {
+                let (palette,order)=crate::ordinary_clock::assembly_view(source,
+                    source["kind"].as_str().ok_or(Error::Unsupported)?).ok_or(Error::Unsupported)?;
+                shown["flag_assembly"]=palette;
+                if phase=="result" {shown["solution"]=json!({"order":order});}
+            }
             if source["kind"]=="match" {shown["match_choices"]=source["match_choices"].clone();}
             shown
         };
@@ -461,8 +474,12 @@ impl PublicAnswer {
                 json!({"indices":[],"text":label,"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
             }else if matches!(source["kind"].as_str(),Some("order"|"sequence")) {
                 let order=source["solution"]["order"].as_array().ok_or(Error::Unsupported)?;
-                let label=order.iter().map(Value::as_str).collect::<Option<Vec<_>>>()
-                    .ok_or(Error::Unsupported)?.join(" → ");
+                let label=if source["flag_assembly"].is_null() {
+                    order.iter().map(Value::as_str).collect::<Option<Vec<_>>>().ok_or(Error::Unsupported)?.join(" → ")
+                }else{
+                    crate::ordinary_clock::assembly_view(source,source["kind"].as_str().ok_or(Error::Unsupported)?)
+                        .ok_or(Error::Unsupported)?.1.join(" → ")
+                };
                 json!({"indices":[],"text":label,"explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
             }else if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"puzzle"|"blitz"|"number"|"estimate")) {
                 let canonical=numeric_value(&source["solution"]["answer"]).ok_or(Error::Unsupported)?;
