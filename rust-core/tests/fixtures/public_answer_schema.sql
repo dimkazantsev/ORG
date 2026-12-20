@@ -1152,7 +1152,7 @@ REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_lane_revision(public.org_next_roo
 -- The copied qwiz_cinema_entry trigger already rotates the generation on every opening.
 CREATE FUNCTION public.qwiz_fixture_host_context(p_room uuid,p_sub uuid,p_sid uuid,p_exp bigint)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $host_context$
-DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz; prepared boolean; round_stats boolean; captain_pending boolean; captain_intro boolean:=false; next_is_captain boolean:=false; captain_settled boolean:=false; tug_active boolean:=false; geo_intro boolean:=false; geo_active boolean:=false; next_is_geo boolean:=false; geo_pending boolean:=false; noise_active bool:=false; next_is_noise bool:=false; noise_pending bool:=false; roulette_pending bool:=false; roulette_active bool:=false; next_is_roulette bool:=false;
+DECLARE r public.org_next_rooms%rowtype; questions jsonb; at timestamptz; prepared boolean; round_stats boolean; captain_pending boolean; captain_intro boolean:=false; next_is_captain boolean:=false; captain_settled boolean:=false; tug_active boolean:=false; geo_intro boolean:=false; geo_active boolean:=false; next_is_geo boolean:=false; geo_pending boolean:=false; noise_active bool:=false; next_is_noise bool:=false; noise_pending bool:=false; roulette_pending bool:=false; editor_intro bool:=false; editor_starts bool:=false; roulette_active bool:=false; next_is_roulette bool:=false;
 BEGIN
  IF NOT public.qwiz_fixture_lock_answer_room(p_room) THEN
    RETURN jsonb_build_object('error','denied');
@@ -1164,12 +1164,15 @@ BEGIN
  IF r.owner_id IS DISTINCT FROM p_sub OR NOT EXISTS(SELECT FROM public.qwiz_fixture_host_acl h WHERE h.user_id=p_sub)
  THEN RETURN jsonb_build_object('error','denied'); END IF;
  SELECT z.captain_config IS NOT NULL,z.noise_config IS NOT NULL,z.roulette_config IS NOT NULL,
-     r.phase='intermission' AND EXISTS(SELECT FROM public.qwiz_fixture_geo_cards g WHERE g.room_id=r.id)
-   INTO captain_pending,noise_pending,roulette_pending,geo_pending
+     z.has_editor_intro AND r.phase='lobby',r.phase='intermission' AND EXISTS(SELECT FROM public.qwiz_fixture_geo_cards g WHERE g.room_id=r.id)
+   INTO captain_pending,noise_pending,roulette_pending,editor_starts,geo_pending
    FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
  prepared:=FOUND;
- round_stats:=prepared AND r.phase='intermission' AND EXISTS(
-   SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id AND a.kind='round_stats');
+ round_stats:=false;
+ IF prepared AND r.phase='intermission' THEN
+   SELECT coalesce(bool_or(a.kind='round_stats'),false),coalesce(bool_or(a.kind='intro' AND a.card_position=0),false)
+   INTO round_stats,editor_intro FROM public.qwiz_room_activity a WHERE a.room_id=r.id;
+ END IF;
  IF captain_pending AND r.phase='intermission' THEN
    SELECT coalesce(a.kind='card_intro' AND a.settings->'queued_settings'->>'arcade_mode' IN ('captain','sequence_memory','tug')
      AND a.card_position=(p.captain_config->>'card')::int,false),
@@ -1200,9 +1203,9 @@ BEGIN
      coalesce(a.kind='round_stats' AND (z.noise_config->>'card')::int=a.card_position+1,false)
    INTO noise_active,next_is_noise FROM public.qwiz_room_activity a JOIN public.qwiz_fixture_prepared_rooms z USING(room_id) WHERE a.room_id=r.id;
  END IF;
- IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT coalesce(tug_active,false) AND NOT coalesce(roulette_active,false) AND NOT coalesce(noise_active,false) AND NOT round_stats AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND NOT coalesce(geo_intro,false) AND NOT coalesce(geo_active,false)) OR (r.cinema_mode IS NOT NULL AND NOT prepared)
+ IF (r.phase NOT IN ('lobby','question','result') AND NOT (prepared AND r.phase='countdown') AND NOT editor_intro AND NOT coalesce(tug_active,false) AND NOT coalesce(roulette_active,false) AND NOT coalesce(noise_active,false) AND NOT round_stats AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND NOT coalesce(geo_intro,false) AND NOT coalesce(geo_active,false)) OR (r.cinema_mode IS NOT NULL AND NOT prepared)
    OR (NOT prepared AND EXISTS(SELECT FROM public.qwiz_room_builds b WHERE b.room_id=r.id))
-   OR (NOT round_stats AND NOT coalesce(tug_active,false) AND NOT coalesce(roulette_active,false) AND NOT coalesce(noise_active,false) AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND NOT coalesce(geo_intro,false) AND NOT coalesce(geo_active,false) AND EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id))
+   OR (NOT round_stats AND NOT editor_intro AND NOT coalesce(tug_active,false) AND NOT coalesce(roulette_active,false) AND NOT coalesce(noise_active,false) AND NOT coalesce(captain_intro,false) AND NOT coalesce(captain_settled,false) AND NOT coalesce(geo_intro,false) AND NOT coalesce(geo_active,false) AND EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id))
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
  SELECT q.questions INTO questions FROM public.org_next_quizzes q WHERE q.id=r.quiz_id;
  RETURN jsonb_build_object('phase',r.phase,'revision',public.qwiz_fixture_lane_revision(r),
@@ -1212,7 +1215,7 @@ BEGIN
    'round_boundary',prepared AND (questions->(r.question_index+1) IS NULL OR
        coalesce(questions->r.question_index->>'round_index','0') <>
        coalesce(questions->(r.question_index+1)->>'round_index','0')),
-   'lobby_ready',public.qwiz_fixture_lobby_ready(r.id,r.team_mode),'prepared_intro',prepared,'round_stats',round_stats,
+   'lobby_ready',public.qwiz_fixture_lobby_ready(r.id,r.team_mode),'editor_starts',editor_starts,'editor_intro',editor_intro,'prepared_intro',prepared,'round_stats',round_stats,
    'geo_intro',coalesce(geo_intro,false),'geo_active',coalesce(geo_active,false),'next_is_geo',coalesce(next_is_geo,false),
    'secret_intro',coalesce(captain_intro AND EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id AND z.captain_config->>'mode'='sequence_memory'),false),
    'roulette_active',coalesce(roulette_active,false),'roulette_card',CASE WHEN roulette_active THEN (SELECT card_position FROM public.qwiz_room_activity WHERE room_id=r.id) END,'next_is_roulette',coalesce(next_is_roulette,false),
@@ -1282,9 +1285,9 @@ BEGIN
      ELSE RAISE EXCEPTION 'Unsupported geo control'; END IF;
      RETURN 'intermission';
    END IF;
-   SELECT greatest(5,least(10,coalesce((x.settings->>'stats_seconds')::int,7))),x.entered_at
+   SELECT CASE WHEN x.kind='intro' THEN 9 ELSE greatest(5,least(10,coalesce((x.settings->>'stats_seconds')::int,7))) END,x.entered_at
      INTO stats_seconds,deadline FROM public.qwiz_room_activity x
-     WHERE x.room_id=r.id AND x.kind='round_stats';
+     WHERE x.room_id=r.id AND x.kind IN ('intro','round_stats');
    IF NOT FOUND THEN RAISE EXCEPTION 'Unsupported fixture intermission'; END IF;
    IF p_action='pause' THEN
      INSERT INTO public.qwiz_room_pauses(room_id,remaining_ms)
@@ -1294,7 +1297,7 @@ BEGIN
      DELETE FROM public.qwiz_room_pauses WHERE room_id=p_room RETURNING remaining_ms INTO remaining;
      IF FOUND THEN UPDATE public.qwiz_room_activity
        SET entered_at=clock_timestamp()+make_interval(secs=>greatest(0.001,remaining/1000.0)-stats_seconds)
-       WHERE room_id=p_room AND kind='round_stats';
+       WHERE room_id=p_room AND kind IN ('intro','round_stats');
      END IF;
    ELSE RAISE EXCEPTION 'Unsupported fixture transition'; END IF;
    RETURN 'intermission';
@@ -1330,7 +1333,7 @@ DECLARE r public.org_next_rooms%rowtype; q jsonb; candidate jsonb; me jsonb; hos
  role_name text:='projector'; teams jsonb; size int; at timestamptz:=clock_timestamp();
  frozen bigint; deck jsonb; participants bigint; stats jsonb:='[]'; intro jsonb;
  prepared boolean; rounds jsonb; activity_row public.qwiz_room_activity%rowtype; show_seconds integer; stage_deadline timestamptz;
- finale_title text; noise_active bool:=false; roulette_active bool:=false; roulette_position int; roulette_target int;
+ finale_title text; noise_active bool:=false; roulette_active bool:=false; roulette_position int; roulette_target int; editor_source bool:=false;
 BEGIN
  IF NOT p_projector AND (p_exp IS NULL OR at>=to_timestamp(p_exp::double precision)
     OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)) THEN
@@ -1352,7 +1355,7 @@ BEGIN
    role_name:=CASE WHEN host THEN 'host' ELSE 'player' END;
  END IF;
  SELECT questions INTO deck FROM public.org_next_quizzes WHERE id=r.quiz_id;
- SELECT (z.roulette_config->>'card')::int,(z.roulette_config->>'skip_card')::int INTO roulette_position,roulette_target FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
+ SELECT (z.roulette_config->>'card')::int,(z.roulette_config->>'skip_card')::int,z.has_editor_intro INTO roulette_position,roulette_target,editor_source FROM public.qwiz_fixture_prepared_rooms z WHERE z.room_id=r.id;
  prepared:=FOUND;
  stage_deadline:=r.ends_at;
  size:=jsonb_array_length(deck);
@@ -1385,7 +1388,9 @@ BEGIN
  ELSIF r.phase='intermission' AND prepared THEN
    SELECT * INTO activity_row FROM public.qwiz_room_activity x WHERE x.room_id=r.id;
    IF NOT FOUND THEN RETURN jsonb_build_object('error','unsupported'); END IF;
-   IF activity_row.kind='round_stats' THEN
+   IF activity_row.kind='intro' AND activity_row.card_position=0 THEN
+     show_seconds:=9;stage_deadline:=activity_row.entered_at+interval '9 seconds';
+   ELSIF activity_row.kind='round_stats' THEN
      show_seconds:=greatest(5,least(10,coalesce((activity_row.settings->>'stats_seconds')::int,7)));
      stage_deadline:=activity_row.entered_at+make_interval(secs=>show_seconds);
      IF roulette_position=activity_row.card_position THEN
@@ -1433,6 +1438,7 @@ BEGIN
    'revision',CASE WHEN host THEN public.qwiz_fixture_lane_revision(r) ELSE NULL END,
    'server_now',at,'ends_at',CASE WHEN frozen>=0 THEN at+make_interval(secs=>frozen/1000.0) ELSE stage_deadline END,
    'cinema_wait_until',r.cinema_wait_until,'cinema_mode',r.cinema_mode,'cinema_frame_url',r.cinema_frame_url,
+   'editor_intro_due',activity_row.kind='intro' AND activity_row.card_position=0 AND frozen IS NULL AND stage_deadline<=at,
    'intro_due',intro IS NOT NULL AND frozen IS NULL AND stage_deadline<=at,
    'prepared_due',prepared AND (r.phase IN ('question','result') OR rounds IS NOT NULL OR activity_row.settings->>'arcade_mode'='russia_map' OR activity_row.settings->'queued_settings'->>'arcade_mode'='russia_map') AND frozen IS NULL
       AND coalesce(stage_deadline,CASE WHEN r.cinema_mode='waiting' THEN r.cinema_wait_until END)<=at,
@@ -1448,7 +1454,7 @@ BEGIN
     AND frozen IS NULL AND stage_deadline<=at AND EXISTS(SELECT FROM public.qwiz_fixture_captain_outcomes o
      WHERE (o.room_id,o.card_position)=(r.id,activity_row.card_position) AND o.bonus_pending),
    'intro_question_duration',CASE WHEN intro IS NOT NULL THEN deck->r.question_index->'duration' END,
-   'paused',frozen IS NOT NULL,'duration',CASE WHEN intro IS NOT NULL THEN 5 WHEN show_seconds IS NOT NULL THEN show_seconds WHEN r.phase='result'
+   'paused',frozen IS NOT NULL,'duration',CASE WHEN intro IS NOT NULL AND editor_source THEN greatest(1,least(5,coalesce((intro->'settings'->>'lead_seconds')::int,5))) WHEN intro IS NOT NULL THEN 5 WHEN show_seconds IS NOT NULL THEN show_seconds WHEN r.phase='result'
       THEN greatest(5,least(30,coalesce((q->>'answer_duration')::int,10)))
       ELSE coalesce((q->>'duration')::int,30) END,'teams',teams,'me',me,
    'roulette_skip',CASE WHEN roulette_target IS NOT NULL AND me IS NOT NULL AND NOT host AND
@@ -1872,7 +1878,8 @@ CREATE TABLE public.qwiz_fixture_prepared_rooms (
  room_id uuid PRIMARY KEY REFERENCES public.org_next_rooms(id),
  captain_config jsonb CHECK(captain_config IS NULL OR jsonb_typeof(captain_config)='object'),
  roulette_config jsonb,
- noise_config jsonb CHECK(noise_config IS NULL OR jsonb_typeof(noise_config)='object')
+ noise_config jsonb CHECK(noise_config IS NULL OR jsonb_typeof(noise_config)='object'),
+ has_editor_intro boolean NOT NULL DEFAULT false
 );
 CREATE TABLE public.qwiz_fixture_geo_cards (
  room_id uuid NOT NULL REFERENCES public.qwiz_fixture_prepared_rooms(room_id) ON DELETE CASCADE,
@@ -1883,6 +1890,23 @@ CREATE TABLE public.qwiz_fixture_geo_cards (
 );
 ALTER TABLE public.qwiz_fixture_geo_cards ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.qwiz_fixture_geo_cards FROM PUBLIC,anon,authenticated,qwiz_fixture_answer_runtime;
+CREATE FUNCTION public.qwiz_fixture_editor_intro_start(p_room uuid)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $eis$
+DECLARE first_card jsonb;
+BEGIN
+ SELECT rb.timeline->0 INTO first_card FROM public.qwiz_room_builds rb WHERE rb.room_id=p_room;
+ IF first_card->>'type'='intro' THEN
+   UPDATE public.org_next_rooms r SET phase='intermission',question_index=0,ends_at=NULL WHERE r.id=p_room AND r.phase='lobby'
+    AND public.qwiz_fixture_lobby_ready(r.id,r.team_mode) AND EXISTS(SELECT FROM public.org_next_players p WHERE p.room_id=r.id AND p.team_id IS NOT NULL);
+   IF NOT FOUND THEN RAISE EXCEPTION 'Editor intro not ready'; END IF;
+   INSERT INTO public.qwiz_room_activity(room_id,card_position,title,kind,settings,entered_at)
+   VALUES(p_room,0,first_card->>'title','intro',first_card->'settings',clock_timestamp());
+   RETURN 'intermission';
+ END IF;
+ RAISE EXCEPTION 'No editor intro';
+END $eis$;
+REVOKE ALL ON FUNCTION public.qwiz_fixture_editor_intro_start(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_editor_intro_start(uuid) TO qwiz_fixture_answer_runtime;
 CREATE FUNCTION public.qwiz_fixture_intro_start(p_room uuid)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $intro_start$
 BEGIN
@@ -1896,6 +1920,22 @@ BEGIN
  RETURN 'countdown';
 END
 $intro_start$;
+CREATE FUNCTION public.qwiz_fixture_editor_intro_open(room uuid,manual bool) RETURNS bool LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $ii$
+DECLARE lead_secs int;
+BEGIN
+ IF NOT public.qwiz_fixture_lock_answer_room(room) THEN RETURN false;END IF;
+ SELECT greatest(1,least(5,coalesce((b.timeline->1->'settings'->>'lead_seconds')::int,5))) INTO lead_secs
+ FROM public.org_next_rooms r JOIN public.qwiz_room_builds b ON b.room_id=r.id JOIN public.qwiz_room_activity a ON a.room_id=r.id
+ WHERE r.id=room AND r.phase='intermission' AND a.kind='intro' AND a.card_position=0 AND NOT public.qwiz_party_paused(room)
+ AND (manual OR a.entered_at+interval '9 seconds'<=clock_timestamp());
+ IF NOT FOUND THEN RETURN false;END IF;
+ DELETE FROM public.qwiz_room_activity WHERE room_id=room;
+ UPDATE public.org_next_rooms r SET phase='countdown',question_index=0,ends_at=clock_timestamp()+make_interval(secs=>lead_secs) WHERE r.id=room;
+ RETURN true;
+END $ii$;
+REVOKE ALL ON FUNCTION public.qwiz_fixture_editor_intro_open(uuid,boolean) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.qwiz_fixture_editor_intro_open(uuid,boolean) TO qwiz_fixture_answer_runtime;
+
 CREATE FUNCTION public.qwiz_fixture_intro_open(p_room uuid,p_seconds integer,p_skip boolean)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $intro_open$
 BEGIN
@@ -2081,7 +2121,7 @@ CREATE TABLE public.qwiz_fixture_archived_rooms (
 );
 CREATE FUNCTION public.qwiz_fixture_prepare_context(p_build uuid,p_sub uuid,p_sid uuid,p_exp bigint)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $prepare_context$
-DECLARE at timestamptz:=clock_timestamp(); compiled public.qwiz_fixture_compiled_builds%rowtype;
+DECLARE at timestamptz:=clock_timestamp(); compiled public.qwiz_fixture_compiled_builds%rowtype; source jsonb;
 BEGIN
  IF at>=to_timestamp(p_exp::double precision) OR NOT public.qwiz_fixture_answer_session_valid(p_sid,p_sub,at)
  THEN RETURN jsonb_build_object('error','session'); END IF;
@@ -2089,7 +2129,11 @@ BEGIN
  THEN RETURN jsonb_build_object('error','denied'); END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('qwiz-room-owner:'||p_sub::text,0));
  SELECT * INTO compiled FROM public.qwiz_fixture_compiled_builds b WHERE b.build_id=p_build AND b.owner_id=p_sub FOR UPDATE;
- IF NOT FOUND THEN RETURN jsonb_build_object('error','denied'); END IF;
+ IF NOT FOUND THEN
+   IF to_regprocedure('public.qwiz_fixture_studio_source(uuid,uuid)') IS NULL THEN RETURN '{"error":"denied"}'; END IF;
+   source:=public.qwiz_fixture_studio_source(p_build,p_sub);
+   IF source ? 'error' THEN RETURN source; END IF;
+ END IF;
  IF jsonb_typeof(compiled.questions)<>'array' OR jsonb_array_length(compiled.questions)>100
     OR pg_column_size(compiled.questions)>262144 OR pg_column_size(compiled.timeline)>16384
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
@@ -2100,14 +2144,20 @@ BEGIN
            (r.phase<>'lobby' OR NOT EXISTS(SELECT FROM public.qwiz_fixture_prepared_rooms p WHERE p.room_id=r.id)))
        OR EXISTS(SELECT FROM public.qwiz_room_activity a WHERE a.room_id=r.id)))
  THEN RETURN jsonb_build_object('error','unsupported'); END IF;
+ IF source IS NOT NULL THEN RETURN jsonb_build_object('source',source);END IF;
  RETURN jsonb_build_object('title',compiled.title,'questions',compiled.questions,'timeline',compiled.timeline,'issues',compiled.issues);
 END
 $prepare_context$;
-CREATE FUNCTION public.qwiz_fixture_prepare_apply(p_build uuid,p_sub uuid,p_title text,p_teams integer,p_force_new boolean,p_captain jsonb,p_geo jsonb)
+CREATE FUNCTION public.qwiz_fixture_prepare_apply(p_build uuid,p_sub uuid,p_title text,p_teams integer,p_force_new boolean,p_captain jsonb,p_geo jsonb,p_native jsonb)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $prepare_apply$
 DECLARE compiled public.qwiz_fixture_compiled_builds%rowtype; v_quiz uuid; v_room uuid; v_code text; reused boolean:=false;
 BEGIN
- SELECT * INTO STRICT compiled FROM public.qwiz_fixture_compiled_builds b WHERE b.build_id=p_build AND b.owner_id=p_sub;
+ IF p_native IS NULL THEN
+   SELECT * INTO STRICT compiled FROM public.qwiz_fixture_compiled_builds b WHERE b.build_id=p_build AND b.owner_id=p_sub;
+ ELSE
+   -- Source row is locked and ownership was verified by prepare_context in this transaction.
+   compiled.questions:=p_native->'questions';compiled.timeline:=p_native->'timeline';compiled.issues:=p_native->'issues';
+ END IF;
  IF NOT p_force_new THEN
    SELECT r.id,r.code,r.quiz_id INTO v_room,v_code,v_quiz FROM public.org_next_rooms r
      JOIN public.qwiz_room_builds rb ON rb.room_id=r.id AND rb.build_id=p_build
@@ -2133,12 +2183,12 @@ BEGIN
    SELECT r.id INTO STRICT v_room FROM public.org_next_rooms r WHERE r.code=v_code AND r.owner_id=p_sub;
    INSERT INTO public.qwiz_room_builds(room_id,build_id,timeline) VALUES(v_room,p_build,compiled.timeline);
  END IF;
- INSERT INTO public.qwiz_fixture_prepared_rooms(room_id,captain_config,noise_config,roulette_config)
+ INSERT INTO public.qwiz_fixture_prepared_rooms(room_id,captain_config,noise_config,roulette_config,has_editor_intro)
  VALUES(v_room,CASE p_captain->>'mode' WHEN 'noise' THEN NULL WHEN 'roulette' THEN NULL
     WHEN 'roulette_then_tug' THEN p_captain->'tug' ELSE p_captain END,
   CASE WHEN p_captain->>'mode'='noise' THEN p_captain END,
-  CASE p_captain->>'mode' WHEN 'roulette' THEN p_captain WHEN 'roulette_then_tug' THEN p_captain->'roulette' END)
- ON CONFLICT(room_id) DO UPDATE SET captain_config=excluded.captain_config,noise_config=excluded.noise_config,roulette_config=excluded.roulette_config;
+  CASE p_captain->>'mode' WHEN 'roulette' THEN p_captain WHEN 'roulette_then_tug' THEN p_captain->'roulette' END,coalesce(compiled.timeline->0->>'type'='intro',false))
+ ON CONFLICT(room_id) DO UPDATE SET captain_config=excluded.captain_config,noise_config=excluded.noise_config,roulette_config=excluded.roulette_config,has_editor_intro=excluded.has_editor_intro;
  -- A reused room is still empty and has never opened any card.
  DELETE FROM public.qwiz_fixture_geo_cards WHERE room_id=v_room;
  INSERT INTO public.qwiz_fixture_geo_cards(room_id,card_position,config)
@@ -2149,9 +2199,9 @@ BEGIN
 END
 $prepare_apply$;
 REVOKE EXECUTE ON FUNCTION public.qwiz_fixture_prepare_context(uuid,uuid,uuid,bigint),
- public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
+ public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean,jsonb,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.qwiz_fixture_prepare_context(uuid,uuid,uuid,bigint),
- public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean,jsonb,jsonb) TO qwiz_fixture_answer_runtime;
+ public.qwiz_fixture_prepare_apply(uuid,uuid,text,integer,boolean,jsonb,jsonb,jsonb) TO qwiz_fixture_answer_runtime;
 
 CREATE FUNCTION public.qwiz_fixture_room_setup(p_room uuid,p_player uuid,p_team uuid,p_count integer)
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $setup$

@@ -15,6 +15,7 @@ import {attachSyntheticMic,auditNoiseWire,noiseMethods,playNoise} from './public
 import {auditRouletteWire,playRoulette} from './public-roulette-roles.mjs';
 import {auditTugWire,playTug} from './public-tug-roles.mjs';
 import {auditMixedWire,playRouletteTug} from './public-roulette-tug-roles.mjs';
+import {auditStudioWire,makeStudioBuild,playStudio} from './public-studio-roles.mjs';
 const fixture=JSON.parse(process.env.QWIZ_FULL_BROWSER_FIXTURE);
 delete process.env.QWIZ_FULL_BROWSER_FIXTURE;
 const {chromium}=createRequire(import.meta.url)(process.env.QWIZ_PLAYWRIGHT_MODULE||'playwright');
@@ -26,6 +27,7 @@ const imageFixture=await readFile(resolve(root,'pwa-icon.svg'));
 const secret=fixture.secretCode===true;
 const noise=fixture.noiseMode;
 if(noise)assert.ok(['hall','devices'].includes(noise)&&!secret&&!fixture.geography&&!fixture.mixed&&fixture.second_player);
+const realStudio=fixture.realStudio===true;
 const rouletteTug=fixture.rouletteTug===true;
 const roulette=fixture.roulette===true||rouletteTug;
 const tug=fixture.tug===true||rouletteTug;
@@ -33,7 +35,7 @@ const twoPlayers=!!noise||roulette||tug;
 if(tug)assert.ok(!noise&&!secret&&(!roulette||rouletteTug)&&!fixture.geography&&!fixture.mixed&&fixture.second_player);
 if(rouletteTug)assert.ok(fixture.third_player);
 if(roulette)assert.ok(!noise&&!secret&&!fixture.geography&&!fixture.mixed&&fixture.second_player);
-const editor=secret||noise||roulette||tug||fixture.geography||fixture.mixed;
+const editor=realStudio||secret||noise||roulette||tug||fixture.geography||fixture.mixed;
 if(secret)assert.ok(!fixture.geography&&!fixture.mixed);
 const captainFirst=fixture.captainFirst===true;
 const geoCaptain=fixture.geographyCaptain===true;
@@ -61,7 +63,7 @@ const geoAssets=mixedGeo?geoVisualAssets(fixture.regions,JSON.parse(await readFi
 let mapDelivery; // Held only by the loopback test driver, never by any role page.
 const geoPlayer=new Set(['qwiz_geo_read','qwiz_geo_play']);
 const game=new Set(['qwiz_geo_read','qwiz_geo_play','qwiz_geo_projection','org_next_join','qwiz_lobby_action','qwiz_party_state_read','qwiz_party_projection_read',
- 'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready','qwiz_my_question_result','qwiz_party_arcade_read','qwiz_arcade_play','qwiz_vote_boost','qwiz_prepare_room',...(secret?['qwiz_secret_code_state','qwiz_secret_code_submit']:[]),...(noise?noiseMethods:[]),...(roulette?["qwiz_roulette_pick"]:[]),...(tug?["qwiz_arcade_tap_once"]:[])]);
+ 'qwiz_party_control_checked','qwiz_submit_answer','qwiz_cinema_ready','qwiz_my_question_result','qwiz_party_arcade_read','qwiz_arcade_play','qwiz_vote_boost','qwiz_prepare_room',...(secret?['qwiz_secret_code_state','qwiz_secret_code_submit']:[]),...(noise?noiseMethods:[]),...(roulette?["qwiz_roulette_pick"]:[]),...(tug?["qwiz_arcade_tap_once"]:[]),...(realStudio?["qwiz_studio"]:[])]);
 const seen=[],bad=[],errors=[],external=[],stubs=[],unexpected=[],subscriptions=[],frames=[];
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
  '.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json',
@@ -90,6 +92,7 @@ const server=createServer(async(req,res)=>{
    if(roulette)Object.assign(seen.at(-1),auditRouletteWire(method,data,role==='player3'?'player2':role));
    if(tug)Object.assign(seen.at(-1),auditTugWire(method,data,role));
    if(rouletteTug)Object.assign(seen.at(-1),auditMixedWire(method,data));
+   if(realStudio)Object.assign(seen.at(-1),auditStudioWire(method,data));
    if((repeatedGeo||captainFirst)&&(method==='qwiz_party_state_read'||method==='qwiz_party_projection_read')){
     const row=seen.at(-1);
     row.activityTitle=data.activity?.title;
@@ -158,9 +161,10 @@ const sdk=String.raw`
    qwiz_host_rooms:[],qwiz_clear_finished_rooms:{count:0},
    qwiz_student_identity:null
  }));
+ if(window.__rustFixture.realStudio)boot.delete("qwiz_studio");
  let geoClient;
  const game=new Set(["qwiz_geo_projection","org_next_join","qwiz_lobby_action","qwiz_party_state_read","qwiz_party_projection_read",
-   "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready","qwiz_my_question_result","qwiz_party_arcade_read","qwiz_arcade_play","qwiz_vote_boost","qwiz_prepare_room",...(window.__rustFixture.secret?["qwiz_secret_code_state","qwiz_secret_code_submit"]:[]),...(window.__rustFixture.noise?["qwiz_noise_snapshot","qwiz_noise_claim","qwiz_noise_submit"]:[]),...(window.__rustFixture.roulette?["qwiz_roulette_pick"]:[]),...(window.__rustFixture.tug?["qwiz_arcade_tap_once"]:[])]);
+   "qwiz_party_control_checked","qwiz_submit_answer","qwiz_cinema_ready","qwiz_my_question_result","qwiz_party_arcade_read","qwiz_arcade_play","qwiz_vote_boost","qwiz_prepare_room",...(window.__rustFixture.secret?["qwiz_secret_code_state","qwiz_secret_code_submit"]:[]),...(window.__rustFixture.noise?["qwiz_noise_snapshot","qwiz_noise_claim","qwiz_noise_submit"]:[]),...(window.__rustFixture.roulette?["qwiz_roulette_pick"]:[]),...(window.__rustFixture.tug?["qwiz_arcade_tap_once"]:[]),...(window.__rustFixture.realStudio?["qwiz_studio"]:[])]);
  const channels=new Set();
  window.supabase={createClient:()=>({
   auth:{getSession:async()=>({data:{session},error:null})},
@@ -224,8 +228,8 @@ try{
    };
    window.__rustDropSocket=()=>{for(const ws of sockets)ws.close();};
    if(value.role==='host')window.open=url=>{window.__rustProjectedUrl=url;return null;};
-  },{role,token,user,room:fixture.room,code:fixture.code,geography:!!fixture.geography,secret,noise,roulette,tug,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
-    projector:role==='projector'?fixture.projector:null,catalog:role==='host'&&editor?{build:fixture.build,timeline:fixture.timeline,topics:fixture.topics}:null});
+  },{role,token,user,room:fixture.room,code:fixture.code,geography:!!fixture.geography,secret,noise,roulette,tug,realStudio,endpoint:'ws://'+upstream.host+'/stand/room-events/ws',
+    projector:role==='projector'?fixture.projector:null,catalog:role==='host'&&editor&&!realStudio?{build:fixture.build,timeline:fixture.timeline,topics:fixture.topics}:null});
   await c.exposeBinding('__rustStub',(_src,method)=>stubs.push({role,method}));
   await c.exposeBinding('__rustUnexpected',(_src,method)=>unexpected.push({role,method}));
   await c.route('**/*',r=>{
@@ -259,19 +263,11 @@ try{
     try{const p=JSON.parse(payload.toString());frames.push({role:roleLabel,next:p.next,events:p.events,reset:p.reset});}catch{}
    });
   });
-  const url=origin+'/next/'+href[role]+(role==='host'&&editor?'#rooms':'?room='+fixture.code+(role==='projector'&&fixture.cinema_key?'#cinema='+fixture.cinema_key:''));
+  const url=origin+'/next/'+href[role]+(role==='host'&&realStudio?'#builder':role==='host'&&editor?'#rooms':'?room='+fixture.code+(role==='projector'&&fixture.cinema_key?'#cinema='+fixture.cinema_key:''));
   const result=await page.goto(url,{waitUntil:'domcontentloaded'});
   assert.equal(result.status(),200);
   return page;
  }
- const [host,phone,screen]=await Promise.all([
-  open('host',fixture.host,fixture.host_user,{width:1366,height:840}),
-  open('player',fixture.player,fixture.player_user,{width:390,height:844}),
-  open('projector',null,null,{width:1440,height:900})
- ]);
- const other=twoPlayers?await open('player',fixture.second_player,fixture.second_user,{width:392,height:850},'player2'):null;
- const third=rouletteTug?await open('player',fixture.third_player,fixture.third_user,{width:394,height:852},'player3'):null;
- rolePages={host,phone,screen};
  const visible=(page,selector)=>page.locator(selector).first().waitFor({state:'visible',timeout:12000});
  const wait=async (check,message)=>{
   for(let n=0;n<100;n++){if(await check())return;await new Promise(r=>setTimeout(r,100));}
@@ -280,7 +276,22 @@ try{
  const control=action=>seen.filter(x=>x.method==='qwiz_party_control_checked'&&x.args.p_action===action&&x.status===200).length;
  const submissions=()=>seen.filter(x=>x.method==='qwiz_submit_answer'&&x.status===200);
  const phase=(page,expected)=>page.locator('#liveConsole[data-host-phase="'+expected+'"]').waitFor({state:'visible',timeout:12000});
- if(editor){
+ let host,phone,screen;
+ if(realStudio){
+  const studio=await makeStudioBuild({openHost:()=>open('host',fixture.host,fixture.host_user,{width:1366,height:840}),seen,wait,phase,fixture});
+  host=studio.host;Object.assign(fixture,{room:studio.room,code:studio.code,projector:studio.projector});
+  [phone,screen]=await Promise.all([open('player',fixture.player,fixture.player_user,{width:390,height:844}),open('projector',null,null,{width:1440,height:900})]);
+ }else{
+  [host,phone,screen]=await Promise.all([
+  open('host',fixture.host,fixture.host_user,{width:1366,height:840}),
+  open('player',fixture.player,fixture.player_user,{width:390,height:844}),
+  open('projector',null,null,{width:1440,height:900})
+ ]);
+ }
+ const other=twoPlayers?await open('player',fixture.second_player,fixture.second_user,{width:392,height:850},'player2'):null;
+ const third=rouletteTug?await open('player',fixture.third_player,fixture.third_user,{width:394,height:852},'player3'):null;
+ rolePages={host,phone,screen};
+ if(editor&&!realStudio){
   await host.locator('#launchBuild').selectOption(fixture.build);
   await host.locator('#launchPlanCards').getByText(fixture.geography?(mixedGeo?geoModeNames[geoModes[0]].editor:'Административный центр'):secret?'Секретный код':noise?'Шум и гам':roulette?'Русская рулетка':tug?'Тап-баттл':'Дуэль капитанов',{exact:false}).first().waitFor({state:'visible',timeout:8000});
   if(secret||noise||roulette||tug){
@@ -324,7 +335,7 @@ try{
  await wait(()=>seen.some(x=>x.method==='qwiz_lobby_action'&&x.args.p_action==='confirm'&&x.status===200),'host did not confirm teams');
  await host.locator('#liveStart').click();
  await wait(()=>control('start')===1,'host Start did not reach Rust');
- await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
+ if(!realStudio)await Promise.all([visible(phone,'#playerCountdown'),visible(screen,'#countdownNumber'),phase(host,'countdown')]);
  assert.equal(new URL(await host.evaluate(()=>window.__rustProjectedUrl)).searchParams.get('room'),fixture.code);
  let verifyPreviousMapDuringDuel,verifyPreviousDuelDuringMap;
  async function runGeography(){
@@ -766,6 +777,13 @@ try{
   const marker=await playRouletteTug({host,phone,other,third,screen,seen,control,submissions,phase,visible,wait,questions:ordinaryQuestions,subscriptions,frames});
   assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);
+  console.log(marker);
+ }
+ if(realStudio){
+  const marker=await playStudio({host,phone,screen,seen,phase,visible,wait,control,submissions,fixture});
+  assert.ok(frames.every(x=>typeof x.next==='number'&&x.events.every(e=>Object.keys(e).sort().join(',')==='kind,seq,source'&&e.kind==='state_changed')));
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(bad,[]);assert.deepEqual(unexpected,[]);
+  assert.ok(stubs.every(r=>r.method!=='qwiz_studio'));
   console.log(marker);
  }
  if(!editor){

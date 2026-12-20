@@ -245,6 +245,12 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
             || (!q["media_url"].is_null() && q["media_url"]!="")
             || (!q["illustration_url"].is_null() && q["illustration_url"]!="" && media_location(&q["illustration_url"]).is_none())
         {return None;}
+    } else if kind=="single" && q["card_type"]=="round" && q["task_key"].as_str().is_some_and(|k|k.len()==32&&k.bytes().all(|c|c.is_ascii_hexdigit())) {
+        // Original compiled plain single: optional media/flag fields are explicit
+        // null/empty, and round_sound is presentation metadata, not a game mode.
+        if ["flag_memory","flag_assembly","flag_visual"].iter().any(|k|!q[*k].is_null())
+            || q["media_url"]!="" || q["illustration_url"]!="" || q["solution"].as_object().is_none_or(|s|s.len()!=1)
+            || q["solution"]["correct"]!=q["correct"]{return None;}
     } else {
         if ["flag_memory","flag_assembly","flag_visual","round_sound"].iter().any(|field|q.get(*field).is_some()){
             return None;
@@ -350,6 +356,11 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec
         if card["first_question"].as_u64()!=Some(next as u64) {return Err(Error::Unsupported);}
         let mode=settings.get("arcade_mode").filter(|v|!v.is_null());
         match card["type"].as_str() {
+            Some("intro") if index==0 && mode.is_none() && timeline.len()==6 &&
+                timeline[1]["type"]=="round" && timeline[1]["settings"]["arcade_mode"].is_null() &&
+                timeline[2]["type"]=="bonus" && timeline[2]["settings"]["arcade_mode"]=="blitz" &&
+                timeline[3]["type"]=="bonus" && timeline[3]["settings"]["arcade_mode"]=="tug" &&
+                timeline[4]["type"]=="round" && timeline[4]["settings"]["arcade_mode"].is_null() && timeline[5]["type"]=="finale"=>{}
             Some("round") if mode.is_none() && (mixed||settings.is_empty())=>{
                 let start=next;
                 while let Some(question)=deck.get(next) {
@@ -471,7 +482,7 @@ impl PublicAnswer {
             create_context:db.prepare("SELECT public.qwiz_fixture_create_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             create_apply:db.prepare("SELECT public.qwiz_fixture_create_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer)")?,
             prepare_context:db.prepare("SELECT public.qwiz_fixture_prepare_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
-            prepare_apply:db.prepare("SELECT public.qwiz_fixture_prepare_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer,$5::boolean,$6::jsonb,$7::jsonb)")?,
+            prepare_apply:db.prepare("SELECT public.qwiz_fixture_prepare_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer,$5::boolean,$6::jsonb,$7::jsonb,$8::jsonb)")?,
             intro_start:db.prepare("SELECT public.qwiz_fixture_intro_start($1::text::uuid)")?,
             intro_open:db.prepare("SELECT public.qwiz_fixture_intro_open($1::text::uuid,$2::integer,$3::boolean)")?,
             prepared_tick:db.prepare("SELECT public.qwiz_fixture_prepared_tick($1::text::uuid,$2::text,$3::integer)")?,
@@ -509,7 +520,11 @@ impl PublicAnswer {
         let mut raw: Value=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
         // Existing clients already reread at the intro deadline. All roles see
         // the same guarded transition without adding a browser request or timer.
-        if raw["intro_due"]==true {
+        if raw["editor_intro_due"]==true {
+            let room=raw["room_id"].as_str().ok_or(Error::Database)?;
+            db.query_one("SELECT public.qwiz_fixture_editor_intro_open($1::text::uuid,false)",&[&room])?;
+            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+        } else if raw["intro_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             let seconds=bounded_seconds(&raw["intro_question_duration"])?;
             db.query_one(&self.intro_open,&[&room,&seconds,&false])?;
@@ -796,6 +811,8 @@ impl PublicAnswer {
         if let Some(error)=ctx["error"].as_str(){
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
+        let native=ctx.get("source").map(super::public_studio::compile).transpose()?;
+        let ctx=native.as_ref().unwrap_or(&ctx);
         let deck=ctx["questions"].as_array().ok_or(Error::Unsupported)?;
         if deck.is_empty() || !deck.iter().all(supported_question) {return Err(Error::Unsupported);}
         let code:String=tx.query_one(&self.create_apply,&[&quiz,&who.sub,&title,&teams])?.get(0);
@@ -810,6 +827,8 @@ impl PublicAnswer {
         if let Some(error)=ctx["error"].as_str(){
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
+        let native=ctx.get("source").map(super::public_studio::compile).transpose()?;
+        let ctx=native.as_ref().unwrap_or(&ctx);
         let deck=ctx["questions"].as_array().ok_or(Error::Unsupported)?;
         if deck.is_empty() || !deck.iter().all(supported_question) || ctx["issues"]!=json!([]) {
             return Err(Error::Unsupported);
@@ -820,7 +839,7 @@ impl PublicAnswer {
         let title=title.map(|t|t.trim_matches(' ')).filter(|t|!t.is_empty())
             .or_else(||ctx["title"].as_str()).ok_or(Error::Unsupported)?;
         let title:String=title.chars().take(140).collect();
-        let reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new,&special,&geo])?.get(0);
+        let reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new,&special,&geo,&native])?.get(0);
         tx.commit()?;
         Ok(reply)
     }
@@ -853,7 +872,7 @@ impl PublicAnswer {
         if current!="lobby" && !supported_question(&ctx["current"]) {return Err(Error::Unsupported);}
         let (action,expected)=match (current,requested,paused) {
             ("lobby","start",false) if supported_question(&ctx["first"]) && ctx["participants"].as_u64().unwrap_or(0)>0 && ctx["lobby_ready"]==true =>
-                if prepared {("intro_start","countdown")} else {("start","question")},
+                if ctx["editor_starts"]==true {("editor_intro_start","intermission")} else if prepared {("intro_start","countdown")} else {("start","question")},
             ("countdown","next",false) if prepared=>("intro_next","question"),
             ("countdown","pause"|"resume",_) if prepared=>(requested,current),
             ("question","next"|"reveal",false)=>("reveal","result"),
@@ -861,6 +880,7 @@ impl PublicAnswer {
             ("result","next",false) if supported_question(&ctx["successor"])=>("next","question"),
             ("result","next",false) if prepared && ctx["successor"].is_null()=>("next","intermission"),
             ("result","next",false) if !prepared && ctx["successor"].is_null()=>("next","finished"),
+            ("intermission","next",false) if ctx["editor_intro"]==true=>("editor_intro_next","countdown"),
             ("intermission","next",false) if ctx["roulette_active"]==true=>("roulette_next","intermission"),
             ("intermission","next",false) if ctx["noise_active"]==true=>("noise_next","countdown"),
             ("intermission","next",false) if ctx["tug_active"]==true=>("tug_next","intermission"),
@@ -869,7 +889,7 @@ impl PublicAnswer {
             ("intermission","next",false) if ctx["geo_active"]==true || ctx["geo_intro"]==true || (ctx["round_stats"]==true && (ctx["next_is_geo"]==true || ctx["next_is_captain"]==true || ctx["next_is_noise"]==true || ctx["next_is_roulette"]==true))=>("next","intermission"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true && ctx["successor"].is_object()=>("next","countdown"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true=>("next","finished"),
-            ("intermission","pause"|"resume",_) if prepared && (ctx["round_stats"]==true || ctx["geo_active"]==true || ctx["geo_intro"]==true || ctx["noise_active"]==true || ctx["roulette_active"]==true)=>(requested,current),
+            ("intermission","pause"|"resume",_) if prepared && (ctx["editor_intro"]==true || ctx["round_stats"]==true || ctx["geo_active"]==true || ctx["geo_intro"]==true || ctx["noise_active"]==true || ctx["roulette_active"]==true)=>(requested,current),
             ("question"|"result","finish",false) if !prepared=>("finish","finished"),
             ("question"|"result","pause"|"resume",_)=>(requested,current),
             _=>return Err(Error::Unsupported),
@@ -877,8 +897,13 @@ impl PublicAnswer {
         let phase:String=if action=="start" {
             let seconds=bounded_seconds(&ctx["first"]["duration"])?;
             tx.query_one(&self.host_start,&[&room,&seconds])?.get(0)
+        } else if action=="editor_intro_start" {
+            tx.query_one("SELECT public.qwiz_fixture_editor_intro_start($1::text::uuid)",&[&room])?.get(0)
         } else if action=="intro_start" {
             tx.query_one(&self.intro_start,&[&room])?.get(0)
+        } else if action=="editor_intro_next"{
+            if !tx.query_one("SELECT public.qwiz_fixture_editor_intro_open($1::text::uuid,true)",&[&room])?.get::<_,bool>(0){return Err(Error::StaleControl);}
+            "countdown".to_owned()
         } else if action=="roulette_next"{
             let card=i32::try_from(ctx["roulette_card"].as_i64().ok_or(Error::Database)?).map_err(|_|Error::Database)?;
             if !super::public_roulette::step(&mut tx,room,card,true)? {return Err(Error::StaleControl);}

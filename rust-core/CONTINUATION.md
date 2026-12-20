@@ -1,3 +1,45 @@
+# Real editor save, reopen, compile and Intro on the Rust stand
+
+Base 5428a3371cae605ea00d41732d8c721b29a1f7b9: that parent proves the
+prepared Roulette/Tap Battle pair, not the editor. Its original editor RPC
+returned HTTP 404. This slice runs the original editor's overview,
+build_save and build_get against persisted owner-scoped build and card rows.
+The Rust compiler reads real bank records at preparation, selects distinct
+least-used tasks, shuffles answers and remaps the correct index. It reuses
+the established SQL content key, catalog usage and common-settings policy.
+No compiled build or timeline is seeded for this path. The old precompiled
+fixtures still serve the earlier prepared lanes.
+
+A moderator built and saved six cards via the original UI: Intro, ordinary,
+Roulette, Tap Battle, ordinary, finale. A fresh browser context reopened
+the same saved build. Preparing its room produced two questions from the
+seeded source topics, with source-correct option text after shuffling and
+the real card positions. The original host, player and projector showed the
+separate nine-second Intro, then the ordinary countdown and bank question.
+One ordinary answer scored ten points; all three views reached Roulette.
+The previous prepared-path proof covers the bonus pair through finale, but
+this newly saved-deck browser proof stops at entry into Roulette.
+
+Functional gates: real PostgreSQL, HTTP, WebSocket and Chromium; one editor
+save, no new game polling, subscription or frontend changes. Synthetic
+direct requests verify that a participant and a different moderator cannot
+read/replace the saved build. An owner's invalid inherited setting after
+the attempted update returns 400 and preserves the previous title and all
+saved card rows. Native unit tests separately check content usage, correct
+answer remapping and refusal of unsupported bank entries. This is not a
+latency comparison, a full catalog compiler, an external pilot or a deployment.
+The native source compiler is limited to plain single-choice questions
+with two to six text options, 60 cards, 100 output questions and 400
+candidate bank rows (256 KiB of input); other shapes remain fail-closed.
+
+Next: extend only the existing closed local pilot to this saved build, using
+separate synthetic participant sessions and the existing per-role allowlist,
+then accept its complete route through finale over controlled HTTPS/WSS.
+Do not start a hosted pilot, switch production or claim public publication
+on the strength of the local test or a GitHub Pages build.
+
+---
+
 # Prepared editor: Roulette immediately followed by Tap Battle
 
 Base 3ea2948937f5c0fa59ec71210a7c2f0988ba9656 (standalone Tap Battle).

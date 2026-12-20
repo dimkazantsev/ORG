@@ -123,6 +123,7 @@ async fn bind_backend(verifier: Arc<KeyCache>, cfg: Config, port: u16, workers: 
             .route("/rest/v1/rpc/org_next_assign",post(assign_team))
             .route("/rest/v1/rpc/qwiz_team_admin",post(election_settings))
             .route("/rest/v1/rpc/org_next_create_room",post(create_room))
+            .route("/rest/v1/rpc/qwiz_studio",post(studio))
             .route("/rest/v1/rpc/qwiz_prepare_room",post(prepare_room))
             .route("/rest/v1/rpc/qwiz_prepare_room_mode",post(prepare_mode));
     }
@@ -568,6 +569,21 @@ struct PrepareRoom {p_build:String,p_title:Option<String>,#[serde(default="defau
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PrepareMode {p_build:String,p_title:Option<String>,p_teams:i32,p_force_new:Option<bool>}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StudioInput { p_action:String, #[serde(default="empty_studio_input")] p_input:serde_json::Value }
+fn empty_studio_input()->serde_json::Value{serde_json::json!({})}
+async fn studio(State(g):State<Gate>,r:Request)->Response{
+    let (parts,body)=r.into_parts();
+    if parts.uri.query().is_some(){return failure(Problem::Input);}
+    let who=match authenticate_with(&g.verifier,&parts.headers){Ok(w)=>w,Err(e)=>return failure(e)};
+    let p:StudioInput=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
+    if !matches!(p.p_action.as_str(),"overview"|"build_get"|"build_save"){return failure(Problem::Legacy);}
+    if !p.p_input.is_object(){return failure(Problem::Input);}
+    match enqueue_on(&g.queue,Call::StandStudio{action:p.p_action,input:p.p_input},Some(who)).await{
+        Ok(reply)=>response(StatusCode::OK,reply.value),Err(e)=>failure(e)
+    }
+}
 async fn prepare_room(State(g):State<Gate>,r:Request)->Response {prepare(g,r,false).await}
 async fn prepare_mode(State(g):State<Gate>,r:Request)->Response {prepare(g,r,true).await}
 async fn prepare(g:Gate,r:Request,mode:bool)->Response {
@@ -696,6 +712,11 @@ pub(super) fn dispatch_rust(adapter:&public_answer::PublicAnswer, conn:&mut Clie
     if let Call::StandCreate{ref quiz,ref title,teams}=call {
         let who=identity.ok_or(Problem::Token)?;
         let value=adapter.create_room(conn,who,quiz,title.as_deref(),teams).map_err(answer_problem)?;
+        return Ok(Reply{value,replayed:None,tag:None});
+    }
+    if let Call::StandStudio{ref action,ref input}=call{
+        let who=identity.ok_or(Problem::Token)?;
+        let value=super::public_studio::action(conn,who,action,input).map_err(answer_problem)?;
         return Ok(Reply{value,replayed:None,tag:None});
     }
     if let Call::StandPrepare{ref build,ref title,teams,force_new}=call {
