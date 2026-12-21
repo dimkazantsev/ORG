@@ -87,6 +87,21 @@ jobs:
           ! grep -Fq 'bderfrcfuhnutuoyudje.supabase.co' _site/next/app.js
           echo 'Pages artifact includes new QWIZ only; no old ORG game.'
 
+      - name: Add an isolated Rust entrance
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d _site
+          test ! -L _site
+          test -d rust
+          test ! -L rust
+          test -f rust/index.html
+          test ! -L rust/index.html
+          test ! -e _site/rust
+          test ! -L _site/rust
+          install -D -m 0644 -- rust/index.html _site/rust/index.html
+          cmp -- rust/index.html _site/rust/index.html
+
       - name: Assign a unique Pages artifact name
         if: github.event_name != 'pull_request'
         id: package_name
