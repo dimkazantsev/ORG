@@ -35,12 +35,22 @@ struct Claims {
     sub: String,
     session_id: String,
     role: String,
+    guest: Option<GuestScope>,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GuestScope {
+    pub room: String,
+    pub code: String,
+}
+
+#[derive(Clone)]
 pub struct Verified {
     pub(super) sub: String,
     pub(super) session_id: String,
     pub(super) exp: u64,
+    pub(super) guest: Option<GuestScope>,
 }
 pub struct JwtVerifier {
     keys: HashMap<String, DecodingKey>,
@@ -60,6 +70,10 @@ pub(super) fn uuid(s: &str) -> bool {
         })
         && s != "00000000-0000-0000-0000-000000000000"
 }
+pub(super) fn room_code(s: &str) -> bool {
+    s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'A'..=b'F'))
+}
+
 impl JwtVerifier {
     pub fn new(issuer: &str, jwks: &str) -> Result<Self, AuthError> {
         if issuer.len() > 200
@@ -134,6 +148,7 @@ impl JwtVerifier {
             || c.exp <= now
             || c.iat > now
             || c.iat >= c.exp
+            || c.guest.as_ref().is_some_and(|scope| !uuid(&scope.room) || !room_code(&scope.code))
         {
             return Err(AuthError::Invalid);
         }
@@ -141,6 +156,7 @@ impl JwtVerifier {
             sub: c.sub,
             session_id: c.session_id,
             exp: c.exp,
+            guest: c.guest,
         })
     }
 }

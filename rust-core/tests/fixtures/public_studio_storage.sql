@@ -6,7 +6,7 @@ ALTER TABLE public.qwiz_builds ADD COLUMN owner_id uuid REFERENCES auth.users(id
  ADD COLUMN description text NOT NULL DEFAULT '', ADD COLUMN common_settings jsonb NOT NULL DEFAULT '{}',
  ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE public.qwiz_topics ADD COLUMN owner_id uuid REFERENCES auth.users(id), ADD COLUMN category text NOT NULL DEFAULT '';
-ALTER TABLE public.qwiz_bank ADD COLUMN prompt text, ADD COLUMN explanation text NOT NULL DEFAULT '', ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE public.qwiz_bank ADD COLUMN difficulty integer NOT NULL DEFAULT 2, ADD COLUMN tags text[] NOT NULL DEFAULT '{}', ADD COLUMN prompt text, ADD COLUMN explanation text NOT NULL DEFAULT '', ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
 -- Existing editor indexes; the compiler's bank input is scoped to the owner's chosen topics.
 CREATE INDEX qwiz_bank_owner_topic_idx ON public.qwiz_bank(owner_id,topic_id,created_at DESC);
 CREATE INDEX qwiz_builds_owner_fk_idx ON public.qwiz_builds(owner_id);
@@ -70,6 +70,59 @@ BEGIN
  'topics',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',t.id,'name',t.name,'category',t.category) ORDER BY category,name),'[]') FROM public.qwiz_topics t WHERE t.owner_id=sub),
  'builds',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',b.id,'title',b.title,'description',b.description,'updated_at',b.updated_at) ORDER BY updated_at DESC),'[]') FROM public.qwiz_builds b WHERE b.owner_id=sub),
  'types','["single","boolean","multi","match","order","text","number","image","audio","video","flag","portrait","map","date","estimate","sequence","hotspot","puzzle","riddle","auction","blitz","poll"]'::jsonb);
+ ELSIF action='topic_save' THEN
+   IF id_in IS NULL THEN
+     INSERT INTO public.qwiz_topics(id,owner_id,name,category)
+     VALUES(gen_random_uuid(),sub,body->>'name',body->>'category') RETURNING id INTO target;
+   ELSE
+     UPDATE public.qwiz_topics t SET name=body->>'name',category=body->>'category'
+     WHERE t.id=id_in AND t.owner_id=sub RETURNING t.id INTO target;
+   END IF;
+   IF target IS NULL THEN RETURN '{"error":"denied"}'; END IF;
+   RETURN jsonb_build_object('id',target);
+ ELSIF action IN ('question_save','question_save_plain_v2','question_save_order_v3') THEN
+   IF (action='question_save' AND coalesce(body->>'kind','single')<>'single') OR
+      (action='question_save_plain_v2' AND coalesce(body->>'kind','') NOT IN ('multi','text','number')) OR
+      (action='question_save_order_v3' AND coalesce(body->>'kind','') NOT IN ('order','sequence','match'))
+   THEN RETURN '{"error":"invalid"}'; END IF;
+   IF body->>'topic_id' IS NOT NULL AND NOT EXISTS(SELECT FROM public.qwiz_topics t
+       WHERE t.id=(body->>'topic_id')::uuid AND t.owner_id=sub) THEN RETURN '{"error":"denied"}'; END IF;
+   IF id_in IS NULL THEN
+     INSERT INTO public.qwiz_bank(id,owner_id,topic_id,kind,prompt,options,solution,difficulty,explanation)
+     VALUES(gen_random_uuid(),sub,(body->>'topic_id')::uuid,coalesce(body->>'kind','single'),body->>'prompt',
+            body->'options',body->'solution',(body->>'difficulty')::int,body->>'explanation') RETURNING id INTO target;
+   ELSE
+     UPDATE public.qwiz_bank q SET topic_id=(body->>'topic_id')::uuid,prompt=body->>'prompt',options=body->'options',
+         solution=body->'solution',difficulty=(body->>'difficulty')::int,explanation=body->>'explanation',tags=array_remove(q.tags,'fw:published')
+     WHERE q.id=id_in AND q.owner_id=sub AND q.kind=coalesce(body->>'kind','single') AND CASE q.kind
+           WHEN 'single' THEN q.solution-'correct'='{}'::jsonb
+           WHEN 'multi' THEN q.solution-'correct_indices'='{}'::jsonb
+           WHEN 'text' THEN q.solution-'answer'-'alternatives'='{}'::jsonb
+           WHEN 'number' THEN q.solution-'answer'-'tolerance'='{}'::jsonb
+           WHEN 'order' THEN q.solution-'order'='{}'::jsonb
+           WHEN 'sequence' THEN q.solution-'order'='{}'::jsonb
+           WHEN 'match' THEN q.solution-'matches'='{}'::jsonb
+           ELSE false END RETURNING q.id INTO target;
+   END IF;
+   IF target IS NULL THEN RETURN '{"error":"denied"}'; END IF;
+   RETURN jsonb_build_object('id',target);
+ ELSIF action='questions' THEN
+   WITH eligible AS NOT MATERIALIZED (
+     SELECT q.* FROM public.qwiz_bank q WHERE q.owner_id=sub
+       AND (body->>'topic_id' IS NULL OR q.topic_id=(body->>'topic_id')::uuid)
+       AND (body->>'kind'='' OR q.kind=body->>'kind')
+       AND (body->>'search'='' OR q.prompt ILIKE '%'||(body->>'search')||'%')
+   ), page AS (
+     SELECT q.*,CASE WHEN body->>'sort'='oldest' THEN q.created_at END AS oldest,
+         CASE WHEN body->>'sort'='difficulty' THEN q.difficulty END AS diff
+       FROM eligible q ORDER BY oldest ASC NULLS LAST,diff DESC NULLS LAST,q.created_at DESC,q.id
+       LIMIT (body->>'limit')::int OFFSET (body->>'offset')::int
+   ) SELECT jsonb_build_object('total',(SELECT count(*) FROM eligible),'items',coalesce(
+       (SELECT jsonb_agg(jsonb_build_object('id',p.id,'prompt',p.prompt,'topic_id',p.topic_id,'kind',p.kind,
+           'difficulty',p.difficulty,'options',p.options,'explanation',p.explanation,'tags',p.tags,'solution',p.solution)
+         ORDER BY p.oldest ASC NULLS LAST,p.diff DESC NULLS LAST,p.created_at DESC,p.id) FROM page p),'[]'::jsonb)) INTO obj;
+   RETURN obj;
+
  ELSIF action='build_get' THEN
  SELECT jsonb_build_object('build',jsonb_build_object('id',b.id,'title',b.title,'description',b.description,'common_settings',b.common_settings),'cards',
  (SELECT coalesce(jsonb_agg(jsonb_build_object('id',c.id,'type',c.card_type,'title',c.title,'icon',c.icon,'topic_id',c.topic_id,'settings',c.settings) ORDER BY position),'[]')
@@ -179,7 +232,10 @@ BEGIN
  WITH rows AS MATERIALIZED(SELECT k.* FROM public.qwiz_bank k WHERE k.owner_id=sub
  AND k.topic_id IN(SELECT c.topic_id FROM public.qwiz_build_cards c WHERE c.build_id=bid AND c.card_type='round') LIMIT 401)
  SELECT jsonb_agg(jsonb_build_object('id',r.id,'topic_id',r.topic_id,'kind',r.kind,'prompt',r.prompt,'options',r.options,'solution',r.solution,
- 'explanation',r.explanation,'task_key',public.qwiz_task_key(r.kind,r.prompt,r.options,r.solution)) ORDER BY r.id) INTO bank FROM rows r;
+ 'explanation',r.explanation,'task_key',public.qwiz_task_key(r.kind,r.prompt,r.options,r.solution)) ||
+ CASE WHEN r.kind='portrait' THEN jsonb_build_object('reviewed_portrait',
+   r.tags @> ARRAY['portraits:historical:20261206','portraits:published']) ELSE '{}'::jsonb END
+ ORDER BY r.id) INTO bank FROM rows r;
  IF jsonb_array_length(bank)>400 OR pg_column_size(bank)>262144 THEN RETURN '{"error":"unsupported"}'; END IF;
  RETURN jsonb_build_object('title',b.title,'cards',cards,'bank',coalesce(bank,'[]'),'usage',public.qwiz_build_task_usage(bid));
 END $s$;

@@ -1,7 +1,7 @@
 'use strict';
 // КВИЗ-ПРИЗ Studio: server-owned sessions; no scoring/answer keys in public displays.
-const SUPABASE_URL='https://vwsoergltegncrretxnz.supabase.co';
-const SUPABASE_KEY='sb_publishable_7R9F_vBvgg2AsfgRJyRIsQ_j2nljGKI';
+const SUPABASE_URL='https://example.invalid';
+const SUPABASE_KEY='UNCONFIGURED_PUBLIC_BACKEND';
 const $=id=>document.getElementById(id);
 const all=(selector,root=document)=>Array.from(root.querySelectorAll(selector));
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

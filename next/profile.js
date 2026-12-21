@@ -1,5 +1,5 @@
 'use strict';
-const KEY='sb_publishable_7R9F_vBvgg2AsfgRJyRIsQ_j2nljGKI',PROFILE_SUPABASE_URL='https://vwsoergltegncrretxnz.supabase.co';
+const KEY='UNCONFIGURED_PUBLIC_BACKEND',PROFILE_SUPABASE_URL='https://example.invalid';
 const $=id=>document.getElementById(id);
 const animals=[['fox','🦊','Лиса'],['owl','🦉','Сова'],['cat','🐱','Кот'],['panda','🐼','Панда'],['otter','🦦','Выдра'],['raccoon','🦝','Енот'],['capybara','🦫','Капибара'],['penguin','🐧','Пингвин'],['koala','🐨','Коала'],['red-panda','🦊','Красная панда'],['rabbit','🐰','Кролик'],['bear','🐻','Медведь'],
  ['giraffe','🦒','Жираф'],['gorilla','🦍','Горилла'],['hyena','🐾','Гиена'],['kangaroo','🦘','Кенгуру'],

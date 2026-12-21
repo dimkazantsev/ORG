@@ -229,7 +229,7 @@ pub(super) async fn handle(
             .and_then(|(_,v)|jwt::hex::<32>(v))else{return failure(Problem::Token)};
         let p:RoomEvents=match body_json(&parts.headers,body).await{Ok(v)=>v,Err(e)=>return failure(e)};
         if !jwt::uuid(&p.p_room)||!(0..=9007199254740991).contains(&p.p_after){return failure(Problem::Input)}
-        return queue(&g,Call::ProjectorEvents{room:p.p_room,ticket,after:p.p_after},None).await;
+        return queue(&g,Call::ProjectorEvents{room:p.p_room,ticket,after:p.p_after,preview:false},None).await;
     }
     if method=="qwiz_room_events"{
         let identity=match authenticate(&g,&parts.headers){Ok(who)=>who,Err(e)=>return failure(e)};

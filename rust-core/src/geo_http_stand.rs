@@ -7,10 +7,18 @@ mod public_secret;
 mod public_noise;
 mod public_roulette;
 mod public_tug;
+mod public_stock_media;
 mod public_studio;
+mod public_wager_plan;
+mod public_catalog_media;
+mod teacher_slides;
 mod public_geography;
 mod rpc;
 mod realtime;
+#[cfg(feature="render-storage")]
+mod render_store;
+#[cfg(feature="render-storage")]
+pub use render_store::{read_private_classroom_bootstrap, RenderClassroomLease, RenderConnectError, RenderGroup, RenderPostgres, RenderStoreRole};
 use crate::geo_pg_stand::{Adapter, Error as DbError, QuestionContext, RpcPlay, Submission};
 use crate::ordinary_pg_stand::{Error as RoundError, Submission as RoundSubmission};
 use axum::{
@@ -34,6 +42,9 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
+
+#[derive(Clone,Copy)]
+enum ProjectorMode { Arcade, Secret, Noise, Geography }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum StartError {
@@ -59,7 +70,9 @@ enum Call {
     NoiseRead {code:String},
     RoomEvents {room:String,after:i64},
     ProjectorTicket {room:String},
-    ProjectorEvents {room:String,ticket:[u8;32],after:i64},
+    ProjectorEvents {room:String,ticket:[u8;32],after:i64,preview:bool},
+    PreviewProjectorView {code:String,ticket:[u8;32]},
+    ClassroomProjectorArcade {code:String,ticket:[u8;32],kind:ProjectorMode},
     NoiseClaim {attempt:String,instance:String},
     NoiseSubmit {attempt:String,slot:i32,quiet:i32,observed:i32,instance:Option<String>},
     SecretRead {code:String,arcade:bool},
@@ -91,11 +104,14 @@ enum Call {
     StandRoomSetup {room:String,player:Option<String>,team:Option<String>,count:Option<i32>},
     StandCreate {quiz:String,title:Option<String>,teams:i32},
     StandStudio {action:String,input:serde_json::Value},
+    NativeGeoEditor {catalog:bool,search:String,mode:String,sort:String,offset:i32,limit:i32},
+    StandRepeat {source:String},
     StandPrepare {build:String,title:Option<String>,teams:i32,force_new:bool},
     OrdinaryVerdict {room:String,index:i32},
     StudentIdentity {action:crate::student_identity::Action},
     AudienceActiveRoom,
     CinemaReady {code:String,index:i32,expected:String,mode:String,key:Option<String>},
+    ClassroomProjectorCinema {code:String,index:i32,expected:String,mode:String,ticket:[u8;32]},
     HostDirectory {archive_preview:bool},
     ProjectorPreferences {room:String,enabled:Option<bool>,volume:Option<i16>,music:Option<bool>,music_only:bool},
     OrdinaryView {
@@ -123,6 +139,7 @@ struct Gate {
     queue: mpsc::SyncSender<Job>,
     realtime:realtime::Hub,
     event_queue:mpsc::SyncSender<Job>,
+    preview_play:bool,
 }
 #[derive(Clone, Copy)]
 enum Problem {
@@ -218,23 +235,83 @@ enum WorkerMode {
     LegacyOracle,
 }
 
-fn start_workers(
-    mut cfg: Config,
+#[derive(Clone)]
+enum StoreTarget {
+    Local(Config),
+    #[cfg(feature="render-storage")]
+    Render(RenderPostgres),
+}
+impl StoreTarget {
+    fn worker_defaults(&mut self){
+        match self {
+            Self::Local(cfg)=>{cfg.connect_timeout(Duration::from_secs(5))
+                .options("-c statement_timeout=6000 -c lock_timeout=4000");},
+            #[cfg(feature="render-storage")]
+            Self::Render(_)=>{},
+        }
+    }
+    fn listener_defaults(&mut self,port:u16){
+        match self {
+            Self::Local(cfg)=>{cfg.application_name(&format!("qwiz-room-listen-{port}"))
+                .connect_timeout(Duration::from_secs(5)).options("-c statement_timeout=6000 -c lock_timeout=4000");},
+            #[cfg(feature="render-storage")]
+            Self::Render(store)=>store.listener_label(port),
+        }
+    }
+    fn connect(&self)->Result<postgres::Client,StartError>{
+        match self {
+            Self::Local(cfg)=>cfg.connect(NoTls).map_err(|_|StartError::Database),
+            #[cfg(feature="render-storage")]
+            Self::Render(store)=>store.connect().map_err(|_|StartError::Database),
+        }
+    }
+    fn render(&self)->bool{
+        match self {Self::Local(_)=>false,#[cfg(feature="render-storage")] Self::Render(_)=>true}
+    }
+    fn native_classroom_launch(&self)->bool{
+        match self {Self::Local(_)=>false,#[cfg(feature="render-storage")] Self::Render(store)=>store.native_classroom_launch()}
+    }
+    fn matches_worker(&self,_mode:WorkerMode)->bool{
+        match self {
+            Self::Local(cfg)=>cfg.get_dbname()==Some("qwiz_geo_stand")
+                &&matches!(cfg.get_hosts(),[postgres::config::Host::Tcp(s)] if s=="127.0.0.1")
+                &&cfg.get_hostaddrs().is_empty(),
+            #[cfg(feature="render-storage")]
+            Self::Render(store)=>store.is_game()&&matches!(_mode,WorkerMode::RustAnswer),
+        }
+    }
+}
+fn refresh_render_connection(target:&StoreTarget,db:&mut postgres::Client,adapter:&mut public_answer::PublicAnswer)->Result<(),Problem>{
+    if target.render()&&db.is_closed(){
+        let mut next=target.connect().map_err(|_|Problem::Database)?;
+        let mut rebuilt=public_answer::PublicAnswer::attach_preverified_render(&mut next).map_err(|_|Problem::Database)?;
+        rebuilt.set_classroom(&mut next,adapter.classroom.clone()).map_err(|_|Problem::Database)?;
+        rebuilt.set_native_classroom_launch(&mut next,target.native_classroom_launch()).map_err(|_|Problem::Database)?;
+        *db=next;
+        *adapter=rebuilt;
+    }
+    Ok(())
+}
+fn start_workers(cfg:Config,workers:usize,queue_slots:usize,started_reads:Option<Arc<AtomicU64>>,
+    mode:WorkerMode,profile:Option<public_answer_http::AnswerProfile>)->Result<mpsc::SyncSender<Job>,StartError>{
+    start_target_workers(StoreTarget::Local(cfg),workers,queue_slots,started_reads,mode,profile,None)
+}
+fn start_target_workers(
+    mut cfg: StoreTarget,
     workers: usize,
     queue_slots: usize,
     started_reads:Option<Arc<AtomicU64>>,
     mode: WorkerMode,
     profile: Option<public_answer_http::AnswerProfile>,
+    classroom: Option<public_answer::ClassroomCapacity>,
 ) -> Result<mpsc::SyncSender<Job>, StartError> {
     if !(1..=8).contains(&workers)
         || !(1..=MAX_QUEUE_SLOTS).contains(&queue_slots)
-        || cfg.get_dbname() != Some("qwiz_geo_stand")
-        || !matches!(cfg.get_hosts(),[postgres::config::Host::Tcp(s)] if s=="127.0.0.1")
+        || !cfg.matches_worker(mode)
     {
         return Err(StartError::Configuration);
     }
-    cfg.connect_timeout(Duration::from_secs(5))
-        .options("-c statement_timeout=6000 -c lock_timeout=4000");
+    cfg.worker_defaults();
     let (tx, rx) = mpsc::sync_channel::<Job>(queue_slots);
     let rx = Arc::new(Mutex::new(rx));
     let (ready, started) = mpsc::channel();
@@ -244,6 +321,7 @@ fn start_workers(
         let ready = ready.clone();
         let started_reads=started_reads.clone();
         let profile=profile.clone();
+        let classroom=classroom.clone();
         thread::Builder::new()
             .name("qwiz-local-pg".into())
             .spawn(move || {
@@ -252,13 +330,21 @@ fn start_workers(
                     Oracle(public_answer::LegacyOracle, &'a mut postgres::Client),
                     Stand(Adapter<'a>),
                 }
-                let Ok(mut conn) = cfg.connect(NoTls) else {
+                let Ok(mut conn) = cfg.connect() else {
                     let _ = ready.send(false);
                     return;
                 };
                 let mut backend = match mode {
-                    WorkerMode::RustAnswer => match public_answer::PublicAnswer::attach_sessions(&mut conn) {
-                        Ok(adapter) => Backend::Public(adapter, &mut conn),
+                    WorkerMode::RustAnswer => match if cfg.render() {
+                        public_answer::PublicAnswer::attach_preverified_render(&mut conn)
+                    } else { public_answer::PublicAnswer::attach_sessions(&mut conn) } {
+                        Ok(mut adapter) => {
+                            if adapter.set_classroom(&mut conn,classroom).is_err()||adapter.set_native_classroom_launch(&mut conn,cfg.native_classroom_launch()).is_err(){
+                                let _=ready.send(false);
+                                return;
+                            }
+                            Backend::Public(adapter, &mut conn)
+                        },
                         Err(_) => { let _ = ready.send(false); return; }
                     },
                     WorkerMode::LegacyOracle => match public_answer::LegacyOracle::attach(&mut conn) {
@@ -300,8 +386,12 @@ fn start_workers(
                     });
                     let r = match &mut backend {
                         Backend::Stand(api) => dispatch(api, job.identity.as_ref(), job.call),
-                        Backend::Public(adapter, conn) =>
-                            public_answer_http::dispatch_rust(adapter, conn, job.identity.as_ref(), job.call, sample.as_mut()),
+                        Backend::Public(adapter, conn) => {
+                            // Recover lazily for a later request. Never retry a mutation after a
+                            // lost database connection: its committed outcome may be unknown.
+                            refresh_render_connection(&cfg,conn,adapter).and_then(|()|
+                                public_answer_http::dispatch_rust(adapter,conn,job.identity.as_ref(),job.call,sample.as_mut()))
+                        },
                         Backend::Oracle(adapter, conn) =>
                             public_answer_http::dispatch(conn, job.identity.as_ref(), job.call,
                                 |conn, who, room, payload| adapter.submit(conn, who, room, payload)),
@@ -365,7 +455,7 @@ fn dispatch(
             tag: None,
         });
     }
-    if let Call::ProjectorEvents {ref room,ref ticket,after}=call{
+    if let Call::ProjectorEvents {ref room,ref ticket,after,..}=call{
         return Ok(Reply{value:api.projector_events_rpc(room,ticket,after)?,replayed:None,tag:None});
     }
     let who = identity.ok_or(Problem::Token)?;
@@ -447,7 +537,7 @@ fn dispatch(
                 tag: read.context.map(|c| rpc::tag(&room, c)),
             });
         }
-        Call::StandLobby {..} | Call::StandRoomSetup {..} | Call::StandCreate {..} | Call::StandPrepare {..} | Call::StandStudio {..} => return Err(Problem::Legacy),
+        Call::StandLobby {..} | Call::StandRoomSetup {..} | Call::StandCreate {..} | Call::StandRepeat {..} | Call::StandPrepare {..} | Call::StandStudio {..} | Call::NativeGeoEditor {..} => return Err(Problem::Legacy),
         Call::OrdinaryJoin {code,name,group,team,inviter} => return Ok(Reply{
             value:api.ordinary_join_rpc(crate::ordinary_view::Viewer{sid:&who.session_id,sub:&who.sub,expiry:who.exp},&code,&name,&group,team.as_deref(),inviter.as_deref())?,
             replayed:None,tag:None
@@ -508,6 +598,7 @@ fn dispatch(
             })
         }
         Call::Projection { .. } => unreachable!("handled before authentication"),
+        Call::PreviewProjectorView { .. } | Call::ClassroomProjectorArcade { .. } | Call::ClassroomProjectorCinema { .. } => return Err(Problem::Denied),
     };
     Ok(Reply {
         value: ok.response,
@@ -517,7 +608,9 @@ fn dispatch(
 }
 
 fn authenticate(g: &Gate, headers: &axum::http::HeaderMap) -> Result<jwt::Verified, Problem> {
-    authenticate_with(&g.verifier, headers)
+    let who=authenticate_with(&g.verifier, headers)?;
+    if who.guest.is_some()&&!g.preview_play{return Err(Problem::Denied);}
+    Ok(who)
 }
 
 fn authenticate_with(verifier: &KeyCache, headers: &axum::http::HeaderMap) -> Result<jwt::Verified, Problem> {
@@ -678,6 +771,6 @@ pub async fn bind_with_queue(
         .route("/stand/geography/answer", post(answer))
         .route("/rest/v1/rpc/{method}", post(rpc::handle))
         .route("/stand/room-events/ws",get(realtime::upgrade))
-        .with_state(Gate { verifier, queue, realtime, event_queue });
+        .with_state(Gate { verifier, queue, realtime, event_queue, preview_play:false });
     Ok(Bound { listener, router, stop,diagnostics })
 }

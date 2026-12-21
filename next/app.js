@@ -1,7 +1,7 @@
 'use strict';
 // КВИЗ-ПРИЗ 3 — no dependency on old app.js and no client-side answer checking.
-const URL_SUPABASE='https://vwsoergltegncrretxnz.supabase.co';
-const KEY_SUPABASE='sb_publishable_7R9F_vBvgg2AsfgRJyRIsQ_j2nljGKI';
+const URL_SUPABASE='https://example.invalid';
+const KEY_SUPABASE='UNCONFIGURED_PUBLIC_BACKEND';
 const $=id=>document.getElementById(id);
 const q=(selector,root=document)=>root.querySelector(selector);
 const qa=(selector,root=document)=>[...root.querySelectorAll(selector)];

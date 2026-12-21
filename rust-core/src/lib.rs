@@ -386,3 +386,13 @@ mod noise_lifecycle;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "http-stand"))]
 mod room_events;
+
+// Test-binary-only paths to exercise the two actual native process entrypoints.
+#[cfg(all(test,feature="render-storage"))]
+extern crate self as qwiz_core;
+#[cfg(all(test,feature="render-storage"))]
+#[path="../examples/durable_owner_auth.rs"]
+mod qa_render_auth;
+#[cfg(all(test,feature="render-storage"))]
+#[path="../examples/persistent_preview.rs"]
+mod qa_render_game;

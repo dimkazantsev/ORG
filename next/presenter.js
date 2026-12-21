@@ -1,8 +1,8 @@
 'use strict';
 // Public audience screen. Never asks for the teacher's login or answer keys.
 // The shared room code grants READ-ONLY projection, not administrative control.
-const SUPABASE_URL='https://vwsoergltegncrretxnz.supabase.co';
-const KEY='sb_publishable_7R9F_vBvgg2AsfgRJyRIsQ_j2nljGKI';
+const SUPABASE_URL='https://example.invalid';
+const KEY='UNCONFIGURED_PUBLIC_BACKEND';
 const query=new URLSearchParams(location.search);
 const cardPreview=window.parent!==window&&query.get('card-preview')==='1';
 let room=cardPreview?'':query.get('room')?.trim().toUpperCase()||'';

@@ -39,10 +39,46 @@ impl From<GradeError> for Error {
     }
 }
 
+enum LaunchRequest<'a> {
+    Prepare {build:&'a str,title:Option<&'a str>,teams:i32,force_new:bool},
+    Repeat {source:&'a str},
+}
+
+const LEGACY_ROOM_CAPACITY: i64 = 80;
+const MAX_CLASSROOM_CAPACITY: i64 = 100;
+
+/// Internal, checked policy for one dedicated room. An HTTP client cannot
+/// select the policy, override its cap or supply an alternate deadline.
+#[derive(Clone)]
+pub(super) struct ClassroomCapacity {
+    pub(super) room: String,
+    pub(super) code: String,
+    pub(super) cap: i64,
+    pub(super) deadline: u64,
+}
+
+impl ClassroomCapacity {
+    pub(super) fn checked(room:&str,code:&str,cap:i32,end:i64)->Option<Self> {
+        let deadline=u64::try_from(end).ok().filter(|end| *end>0)?;
+        let cap=i64::from(cap);
+        (jwt::uuid(room) && jwt::room_code(code) && (1..=MAX_CLASSROOM_CAPACITY).contains(&cap))
+            .then(|| Self {room:room.to_owned(),code:code.to_owned(),cap,deadline})
+    }
+
+    fn max_new_participants(&self,room:&str,code:&str,now:Option<u64>)->Result<i64,Error> {
+        match (self.room==room,self.code==code) {
+            (false,false)=>Ok(LEGACY_ROOM_CAPACITY),
+            (true,true) if now.is_some_and(|t|t<self.deadline)=>Ok(self.cap),
+            _=>Err(Error::Closed),
+        }
+    }
+}
+
 pub struct PublicAnswer {
     context: Statement,
     persist: Statement,
     view: Statement,
+    host_window_view:Option<Statement>,
     verdict: Statement,
     cinema_ready: Statement,
     host_context: Statement,
@@ -58,6 +94,7 @@ pub struct PublicAnswer {
     create_apply:Statement,
     prepare_context:Statement,
     prepare_apply:Statement,
+    native_launch:Option<(Statement,Statement)>,
     intro_start:Statement,
     intro_open:Statement,
     prepared_tick:Statement,
@@ -67,6 +104,8 @@ pub struct PublicAnswer {
     pub(super) geo:super::public_geography::Geography,
     grader: Grader,
     sessions_required: bool,
+    pub(super) classroom: Option<ClassroomCapacity>,
+    classroom_join_save: Option<Statement>,
 }
 
 // The fixture gets a fresh PostgreSQL snapshot after the room lock in a
@@ -190,6 +229,12 @@ fn valid_flag_history(q: &Value, options: &[Value]) -> bool {
 fn multi_flag(q: &Value) -> bool {
     q["kind"]=="multi" && q["solution"]["flag_mode"]=="multiple"
 }
+fn plain_compiled_bank(q:&Value)->bool{
+ let valid=q["card_type"]=="round" && q["task_key"].as_str().is_some_and(|k|k.len()==32&&k.bytes().all(|c|c.is_ascii_hexdigit()))
+  && ["flag_memory","flag_assembly","flag_visual"].iter().all(|k|q[*k].is_null())
+  && q["media_url"]=="" && q["illustration_url"]=="" && q["solution"]["correct"]==q["correct"];
+ valid && super::public_studio::plain_compiled_shape(q)
+}
 fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
     let options=q["options"].as_array()?;
     let kind=q["kind"].as_str()?;
@@ -245,12 +290,18 @@ fn choice_indices(q:&Value)->Option<([usize;6],usize)> {
             || (!q["media_url"].is_null() && q["media_url"]!="")
             || (!q["illustration_url"].is_null() && q["illustration_url"]!="" && media_location(&q["illustration_url"]).is_none())
         {return None;}
-    } else if kind=="single" && q["card_type"]=="round" && q["task_key"].as_str().is_some_and(|k|k.len()==32&&k.bytes().all(|c|c.is_ascii_hexdigit())) {
-        // Original compiled plain single: optional media/flag fields are explicit
-        // null/empty, and round_sound is presentation metadata, not a game mode.
-        if ["flag_memory","flag_assembly","flag_visual"].iter().any(|k|!q[*k].is_null())
-            || q["media_url"]!="" || q["illustration_url"]!="" || q["solution"].as_object().is_none_or(|s|s.len()!=1)
-            || q["solution"]["correct"]!=q["correct"]{return None;}
+    } else if q.get("catalog_media_ref").is_some() {
+        if !super::public_catalog_media::compiled(q){return None;}
+    } else if q.get("stock_media").is_some() {
+        if !super::public_stock_media::compiled(q){return None;}
+    } else if q.get("cinema_bank_id").is_some() {
+        if !super::public_studio::compiled_cinema(q){return None;}
+    } else if kind=="portrait" && q.get("portrait_asset").is_some() {
+        if !super::public_studio::compiled_curated_portrait(q){return None;}
+    } else if q.get("portrait_asset").is_some() {
+        return None;
+    } else if matches!(kind,"single"|"multi"|"boolean") && plain_compiled_bank(q) {
+        // Selected from an owner-compiled plain bank; supported shape checked above.
     } else {
         if ["flag_memory","flag_assembly","flag_visual","round_sound"].iter().any(|field|q.get(*field).is_some()){
             return None;
@@ -300,13 +351,14 @@ fn supported_question(q:&Value)->bool {
             && crate::ordinary_clock::assembly_view(q,kind).is_some();
     }
     if kind=="hotspot" {
+        if q.get("stock_media").is_some(){return super::public_stock_media::compiled(q);}
         return !["flag_memory","flag_assembly","flag_visual","round_sound"].iter().any(|field|q.get(*field).is_some())
             && q["solution"]["cinema"]!=true
             && media_location(&q["media_url"]).is_some()
             && crate::ordinary_clock::hotspot_values(q).is_some();
     }
     if !matches!(kind,"text"|"date"|"riddle"|"puzzle"|"blitz"|"number"|"estimate"|"order"|"sequence"|"match"|"poll") {return choice_indices(q).is_some();}
-    if ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()) {
+    if ["flag_memory","flag_assembly","media_url","round_sound"].iter().any(|field|q.get(*field).is_some()) && !plain_compiled_bank(q) {
         return false;
     }
     if kind=="poll" {
@@ -343,7 +395,184 @@ fn supported_question(q:&Value)->bool {
 // Each admitted special card must have an ordinary round on both sides.
 // One geography visit and one captain duel may run in either order.
 // Without a duel, at most two geography visits are supported.
+// Original editor's ordinary round + mandatory finale: admitted only for the native,
+// owner-verified source compiler, never for a caller-supplied precompiled snapshot.
+fn native_plain_settings(v:&Value)->bool {
+        let Some(settings)=v.as_object() else{return false};
+        settings.iter().all(|(k,v)|match k.as_str(){
+            "count"=> v.as_i64().is_some_and(|x|(1..=100).contains(&x)),
+            "seconds"=> v.as_i64().is_some_and(|x|(10..=120).contains(&x)),
+            "answer_seconds"=> v.as_i64().is_some_and(|x|(5..=30).contains(&x)),
+            "lead_seconds"=> v.as_i64().is_some_and(|x|(1..=5).contains(&x)),
+            "stats_seconds"=> v.as_i64().is_some_and(|x|(5..=10).contains(&x)),
+            "sound"=>super::public_studio::native_sound(v), "order"=>v=="random", "offset"=>v==0,
+            "team_cap"|"player_cap"=>super::public_studio::native_round_cap(k,v), "bonus_percent"=>v==70, "bonus_lead"=>v==15,
+            "flag_modes"|"geo_modes"=>v.as_array().is_some_and(Vec::is_empty),
+            _=>false,
+        })
+    }
+pub(super) fn native_source_settings(card:&Value)->bool {
+ if card["type"]=="round" && card["topic_name"]=="Флаги мира" && super::public_studio::stock_flag_modes(&card["settings"]["flag_modes"]){
+    let mut plain=card["settings"].clone();plain.as_object_mut().unwrap().remove("flag_modes");return native_plain_settings(&plain);
+ }
+ if card["type"]=="round" && card["topic_name"]=="География России" && super::public_studio::geo_bank_modes(&card["settings"]["geo_modes"]){
+    let mut plain=card["settings"].clone();plain.as_object_mut().unwrap().remove("geo_modes");return native_plain_settings(&plain);
+ }
+ if card["type"]=="round" && card["topic_name"]=="Кино и мультфильмы" && matches!(card["settings"]["cinema_mode"].as_str(),Some("clips"|"frames"|"")){
+    let mut plain=card["settings"].clone(); plain.as_object_mut().unwrap().remove("cinema_mode");native_plain_settings(&plain)
+ }else{native_plain_settings(&card["settings"])}
+}
+pub(super) fn native_source_question(q:&Value)->bool {plain_compiled_bank(q)||super::public_stock_media::compiled(q)||super::public_catalog_media::compiled(q)||super::public_studio::compiled_base_flag(q)||super::public_studio::compiled_extra_flag(q)||super::public_studio::compiled_curated_portrait(q)||super::public_studio::compiled_cinema(q)}
+fn native_plain_editor_timeline(deck:&[Value],timeline:&[Value])->bool {
+    let [round,finale]=timeline else{return false};
+    round["type"]=="round" && finale["type"]=="finale" && round["first_question"]==0 &&
+        finale["first_question"].as_u64()==Some(deck.len() as u64) &&
+        native_source_settings(round) && native_source_settings(finale) &&
+        !deck.is_empty() && deck.iter().all(|q|q["round_index"]==0 && native_source_question(q))
+}
+
+fn prepared_for_source(deck:&[Value],timeline:&[Value],native:bool)->Result<(Option<Value>,Vec<Value>),Error> {
+    if native && native_plain_editor_timeline(deck,timeline) {return Ok((None,Vec::new()))}
+    prepared_timeline_inner(deck,timeline,native)
+}
+
+#[cfg(test)]
 fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec<Value>),Error> {
+    prepared_timeline_inner(deck,timeline,false)
+}
+// The native store has separate Noise and Roulette columns, one shared
+// Captain/Secret/Tug column, and Geography keyed by room/card. Only schedule
+// combinations whose existing start/finish functions can follow safely.
+fn composed_native_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec<Value>),Error>{
+    if deck.is_empty() || timeline.len()>60 || timeline.len()<3 || !deck.iter().all(native_source_question){
+        return Err(Error::Unsupported);
+    }
+    let ordinary=|c:&Value|c["type"]=="round"&&c["settings"]["arcade_mode"].is_null();
+    let mut cursor=0;
+    let (mut slot,mut roulette)=(None,None);
+    let mut noise=serde_json::Map::new();
+    let mut noise_edge=false;
+    let mut shared=serde_json::Map::new();
+    let mut shared_edge=false;
+    let mut geo=Vec::new();
+    for (index,c) in timeline.iter().enumerate(){
+        let settings=c["settings"].as_object().ok_or(Error::Unsupported)?;
+        if c["first_question"].as_u64()!=Some(cursor as u64){return Err(Error::Unsupported);}
+        let mode=settings.get("arcade_mode").filter(|v|!v.is_null());
+        if mode.is_none(){
+            if !native_source_settings(c){return Err(Error::Unsupported);}
+            if ordinary(c){
+                let before=cursor;
+                while deck.get(cursor).is_some_and(|q|q["round_index"].as_u64()==Some(index as u64)){cursor+=1;}
+                if before==cursor{return Err(Error::Unsupported);}
+            }else if !(c["type"]=="intro"&&index==0&&timeline.get(1).is_some_and(|x|ordinary(x)||matches!(x["settings"]["arcade_mode"].as_str(),Some("noise"|"captain"|"sequence_memory")))
+             || c["type"]=="finale"&&index+1==timeline.len()&&cursor==deck.len()){
+                return Err(Error::Unsupported);
+            }
+            continue;
+        }
+        let noise_card=c["type"]=="bonus"&&mode.and_then(Value::as_str)==Some("noise");
+        let captain_card=matches!((c["type"].as_str(),mode.and_then(Value::as_str)),
+             (Some("bonus"),Some("sequence_memory"|"captain"))|(Some("duel"),Some("captain")));
+        let before=index>0&&ordinary(&timeline[index-1]);
+        let after=timeline.get(index+1).is_some_and(ordinary);
+        let leading=(noise_card||captain_card)&&cursor==0&&(index==0||index==1&&timeline[0]["type"]=="intro")&&after;
+        let trailing=(noise_card||captain_card)&&cursor==deck.len()&&before&&index+2==timeline.len()&&timeline[index+1]["type"]=="finale";
+        // Keep the new edge profiles narrow: strictly known mini-games
+        // with ordinary rounds around or next to them. No adjacent specials.
+        if !(leading||trailing||before&&after&&cursor>0&&cursor<deck.len()){return Err(Error::Unsupported);}
+        noise_edge|=noise_card&&(leading||trailing);
+        shared_edge|=captain_card&&(leading||trailing);
+        match (c["type"].as_str(),mode.and_then(Value::as_str)){
+            (Some("round"),Some("russia_map"))=>{
+                geo.push(super::public_geography::config(index,c)?);
+            }
+            (Some("bonus"),Some("blitz")) if roulette.is_none()=>{
+                let mut config=super::public_roulette::config(index,&c["settings"])?;
+                config["skip_card"]=json!(index+1);roulette=Some(config);
+            }
+            (Some("bonus"),Some("noise"))=>{noise.insert(index.to_string(),super::public_noise::config(index,settings));}
+            (Some("bonus"),Some("tug")) if slot.is_none()&&shared.is_empty()=>slot=Some(super::public_tug::config(index,&c["settings"])?),
+            (_, Some("captain"|"sequence_memory")) if captain_card && slot.is_none()=>{
+                let mut config=if mode.and_then(Value::as_str)==Some("captain"){
+                    captain_timeline_config(index,settings)?
+                }else{super::public_secret::config(index,settings)?};
+                if leading{config["_opening"]=json!(true);}
+                if trailing{config["_terminal"]=json!(true);}
+                shared.insert(index.to_string(),config);
+            }
+            _=>return Err(Error::Unsupported),
+        }
+    }
+    if cursor!=deck.len() || timeline.last().is_none_or(|c|c["type"]!="finale"){return Err(Error::Unsupported);}
+    let mut slots=serde_json::Map::new();
+    if shared.len()==1&&!shared_edge {slot=Some(shared.into_iter().next().unwrap().1);}
+    else if !shared.is_empty(){slots.insert("arcade_by_card".to_owned(),Value::Object(shared));}
+    for (name,c) in [("captain",slot),("roulette",roulette)] {
+        if let Some(c)=c{slots.insert(name.to_owned(),c);}
+    }
+    if noise.len()==1&&!noise_edge {
+        slots.insert("noise".to_owned(),noise.into_iter().next().unwrap().1);
+    }else if !noise.is_empty(){
+        slots.insert("noise_by_card".to_owned(),Value::Object(noise));
+    }
+    let special=if slots.is_empty(){None}else{
+        slots.insert("mode".to_owned(),json!("native_composed_v1"));Some(Value::Object(slots))
+    };
+    Ok((special,geo))
+}
+fn standalone_geo_timeline(timeline:&[Value])->Result<(Option<Value>,Vec<Value>),Error>{
+    let intro=timeline.first().is_some_and(|c|c["type"]=="intro");let i=usize::from(intro);
+    if timeline.len()!=i+2 || timeline.last().is_none_or(|c|c["type"]!="finale"||!native_source_settings(c))
+      || (intro&&!native_source_settings(&timeline[0])) || timeline.iter().any(|c|c["first_question"]!=0){
+        return Err(Error::Unsupported);
+    }
+    let c=&timeline[i];
+    if c["type"]!="round"||c["topic_name"]!="География России"||c["settings"]["arcade_mode"]!="russia_map"||
+      !c["settings"]["cinema_mode"].is_null(){return Err(Error::Unsupported);}
+    let mut cfg=super::public_geography::config(i,c)?;
+    cfg["_standalone"]=json!(true);
+    Ok((None,vec![cfg]))
+}
+fn standalone_arcade_timeline(timeline:&[Value])->Result<(Option<Value>,Vec<Value>),Error>{
+    let intro=timeline.first().is_some_and(|c|c["type"]=="intro");
+    let i=usize::from(intro);
+    if !(i+2..=60).contains(&timeline.len()) || timeline.last().is_none_or(|c|c["type"]!="finale"||!native_source_settings(c))
+        || (intro&&!native_source_settings(&timeline[0]))
+        || timeline.iter().any(|c|c["first_question"]!=0){return Err(Error::Unsupported);}
+    let last=timeline.len()-2;
+    let mut plan=serde_json::Map::new();
+    for (pos,c) in timeline.iter().enumerate().skip(i).take(last-i+1){
+        let settings=c["settings"].as_object().ok_or(Error::Unsupported)?;
+        let mut slot=match (c["type"].as_str(),c["settings"]["arcade_mode"].as_str()){
+            (Some("bonus"|"duel"),Some("captain"))=>captain_timeline_config(pos,settings)?,
+            (Some("bonus"),Some("sequence_memory"))=>super::public_secret::config(pos,settings)?,
+            _=>return Err(Error::Unsupported),
+        };
+        if i==last{
+            slot["_standalone"]=json!(true);
+            return Ok((Some(json!({"mode":"native_composed_v1","captain":slot})),Vec::new()));
+        }
+        slot["_zero_ordinary"]=json!(true);
+        if pos==i{slot["_opening"]=json!(true);}
+        if pos==last{slot["_terminal"]=json!(true);}
+        plan.insert(pos.to_string(),slot);
+    }
+    Ok((Some(json!({"mode":"native_composed_v1","arcade_by_card":plan})),Vec::new()))
+}
+fn captain_timeline_config(index:usize,settings:&serde_json::Map<String,Value>)->Result<Value,Error>{
+    let setting=|key,default,min,max|match settings.get(key){
+        None|Some(Value::Null)=>Ok(default),
+        Some(v)=>v.as_i64().filter(|n|(min..=max).contains(n)).ok_or(Error::Unsupported),
+    };
+    Ok(json!({"card":index,
+        "duration_seconds":setting("arcade_seconds",100,5,2147480000)?,
+        "rating_points":setting("arcade_score_points",15,0,200)?,
+        "bonus_gap":setting("bonus_lead",15,0,200)?,
+        "bonus_min_points":setting("bonus_min_points",1,1,200)?,
+        "bonus_vote_seconds":setting("bonus_vote_seconds",60,2,2147480000)?}))
+}
+fn prepared_timeline_inner(deck:&[Value],timeline:&[Value],native:bool)->Result<(Option<Value>,Vec<Value>),Error> {
     if timeline.is_empty() || timeline.len()>60 {return Err(Error::Unsupported);}
     let mixed=timeline.iter().any(|c|matches!(c["settings"]["arcade_mode"].as_str(),Some("captain"|"russia_map"|"sequence_memory"|"noise"|"blitz"|"tug")));
     let mut geo=Vec::with_capacity(2);
@@ -355,13 +584,16 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec
         let settings=card["settings"].as_object().ok_or(Error::Unsupported)?;
         if card["first_question"].as_u64()!=Some(next as u64) {return Err(Error::Unsupported);}
         let mode=settings.get("arcade_mode").filter(|v|!v.is_null());
+        if native && !mixed && !native_source_settings(card){return Err(Error::Unsupported);}
         match card["type"].as_str() {
+            Some("intro") if native && index==0 && mode.is_none() && timeline.len()>=3 && timeline[1]["type"]=="round"
+                && timeline[1]["settings"]["arcade_mode"].is_null()=>{},
             Some("intro") if index==0 && mode.is_none() && timeline.len()==6 &&
                 timeline[1]["type"]=="round" && timeline[1]["settings"]["arcade_mode"].is_null() &&
                 timeline[2]["type"]=="bonus" && timeline[2]["settings"]["arcade_mode"]=="blitz" &&
                 timeline[3]["type"]=="bonus" && timeline[3]["settings"]["arcade_mode"]=="tug" &&
                 timeline[4]["type"]=="round" && timeline[4]["settings"]["arcade_mode"].is_null() && timeline[5]["type"]=="finale"=>{}
-            Some("round") if mode.is_none() && (mixed||settings.is_empty())=>{
+            Some("round") if mode.is_none() && (native||mixed||settings.is_empty())=>{
                 let start=next;
                 while let Some(question)=deck.get(next) {
                     let round=&question["round_index"];
@@ -415,22 +647,17 @@ fn prepared_timeline(deck:&[Value],timeline:&[Value])->Result<(Option<Value>,Vec
                 if single_bonus.is_some() || captain.is_some() || geo.len()>1 || last_special_after_questions==Some(next) || next==0 || next>=deck.len() {
                     return Err(Error::Unsupported);
                 }
-                let setting=|key,default,min,max|match settings.get(key){
-                    None|Some(Value::Null)=>Ok(default),
-                    Some(v)=>v.as_i64().filter(|n|(min..=max).contains(n)).ok_or(Error::Unsupported),
-                };
-                captain=Some(json!({"card":index,
-                    "duration_seconds":setting("arcade_seconds",100,5,2147480000)?,
-                    "rating_points":setting("arcade_score_points",15,0,200)?,
-                    "bonus_gap":setting("bonus_lead",15,0,200)?,
-                    "bonus_min_points":setting("bonus_min_points",1,1,200)?,
-                    "bonus_vote_seconds":setting("bonus_vote_seconds",60,2,2147480000)?}));
+                captain=Some(captain_timeline_config(index,settings)?);
                 last_special_after_questions=Some(next);
             }
-            Some("finale") if mixed && mode.is_none() && index+1==timeline.len() && next==deck.len()=>{},
+            Some("finale") if (native||mixed) && mode.is_none() && index+1==timeline.len() && next==deck.len()=>{},
             _=>return Err(Error::Unsupported),
         }
     }
+    if native && !mixed && !deck.iter().all(native_source_question){
+        return Err(Error::Unsupported);
+    }
+    if native && (next==0 || timeline.last().is_none_or(|c|c["type"]!="finale")) {return Err(Error::Unsupported);}
     if next!=deck.len() || (mixed && ((single_bonus.is_none()&&captain.is_none()&&geo.is_empty())||timeline.last().is_none_or(|c|c["type"]!="finale"))) {
         return Err(Error::Unsupported);
     }
@@ -464,6 +691,34 @@ impl PublicAnswer {
           "SELECT current_database()='qwiz_geo_stand' AND inet_server_addr() IS NOT DISTINCT FROM '127.0.0.1'::inet AND to_regclass('public.qwiz_rust_public_answer_fixture') IS NOT NULL AND (NOT $1::bool OR current_user='qwiz_fixture_answer_runtime')", &[&sessions_required]
         )?.get(0);
         if !isolated { return Err(Error::NotIsolated); }
+        Self::prepare(db,sessions_required)
+    }
+    // Only the internal preverified StoreTarget branch may use this constructor.
+    pub(super) fn attach_preverified_render(db:&mut Client)->Result<Self,Error>{
+        Self::prepare(db,true)
+    }
+    pub(super) fn set_classroom(&mut self,db:&mut Client,policy:Option<ClassroomCapacity>)->Result<(),Error>{
+        // Preparing is the runtime's independent migration presence gate. A
+        // stale isolated database must not open the authorized classroom.
+        self.classroom_join_save=policy.as_ref().map(|_|db.prepare(
+            "SELECT qwiz_release.classroom_join_save($1::text::uuid,$2::text,$3::int,$4::bigint,$5::text::uuid,$6::text::uuid,$7::text::uuid,$8::text::uuid,$9::text,$10::text,$11::int)"
+        )).transpose()?;
+        self.classroom=policy;
+        Ok(())
+    }
+
+    pub(super) fn native_classroom_launch(&self)->bool { self.native_launch.is_some() }
+
+    pub(super) fn set_native_classroom_launch(&mut self,db:&mut Client,enabled:bool)->Result<(),Error>{
+        self.host_window_view=if enabled {Some(db.prepare("WITH lane AS MATERIALIZED(SELECT public.qwiz_fixture_role_lane($1::text,$2::bool,$3::text::uuid,$4::text::uuid,$5::bigint) v) SELECT CASE WHEN v->>'role'='host' THEN v||jsonb_build_object('host_window',qwiz_release.native_host_window($1,$3::text::uuid,$4::text::uuid,$5)) ELSE v END FROM lane")?)}else{None};
+        self.native_launch=if enabled { Some((
+            db.prepare("SELECT qwiz_release.native_launch_begin($1::text::uuid,$2::text::uuid,$3,$4::text::uuid,$5,$6,$7)")?,
+            db.prepare("SELECT qwiz_release.native_launch_arm($1::text::uuid,$2::text::uuid,$3,$4::text::uuid,$5::text::uuid,$6)")?,
+        )) } else {None};
+        Ok(())
+    }
+
+    fn prepare(db:&mut Client,sessions_required:bool)->Result<Self,Error>{
         Ok(Self {
             context: db.prepare(CONTEXT)?,
             persist: db.prepare(PERSIST)?,
@@ -483,6 +738,7 @@ impl PublicAnswer {
             create_apply:db.prepare("SELECT public.qwiz_fixture_create_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer)")?,
             prepare_context:db.prepare("SELECT public.qwiz_fixture_prepare_context($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::bigint)")?,
             prepare_apply:db.prepare("SELECT public.qwiz_fixture_prepare_apply($1::text::uuid,$2::text::uuid,$3::text,$4::integer,$5::boolean,$6::jsonb,$7::jsonb,$8::jsonb)")?,
+            native_launch:None,host_window_view:None,
             intro_start:db.prepare("SELECT public.qwiz_fixture_intro_start($1::text::uuid)")?,
             intro_open:db.prepare("SELECT public.qwiz_fixture_intro_open($1::text::uuid,$2::integer,$3::boolean)")?,
             prepared_tick:db.prepare("SELECT public.qwiz_fixture_prepared_tick($1::text::uuid,$2::text,$3::integer)")?,
@@ -492,6 +748,8 @@ impl PublicAnswer {
             geo:super::public_geography::Geography::attach(db)?,
             grader: Grader::attach(db, NORM, false)?,
             sessions_required,
+            classroom: None,
+            classroom_join_save: None,
         })
     }
 
@@ -512,23 +770,32 @@ impl PublicAnswer {
     }
 
     pub(super) fn role_view(&self, db: &mut Client, code: &str, projector: bool,
-        who: Option<&Verified>) -> Result<Value, Error> {
+        who: Option<&Verified>, ticket: Option<&[u8;32]>) -> Result<Value, Error> {
         let subject=who.map(|w|w.sub.as_str());
         let session=who.map(|w|w.session_id.as_str());
         let expiry=who.map(|w|i64::try_from(w.exp).map_err(|_|Error::Session)).transpose()?;
         if !projector && subject.is_none() { return Err(Error::Session); }
-        let mut raw: Value=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+        let read=|db:&mut Client|->Result<Value,Error>{
+            if let Some(ticket)=ticket {
+                db.query_one("SELECT qwiz_preview.projector_read($1,$2)",&[&code,&ticket.as_slice()])?
+                    .get::<_,Option<Value>>(0).ok_or(Error::Denied)
+            }else{
+                let stmt=if !projector && who.is_some_and(|x|x.guest.is_none()){self.host_window_view.as_ref().unwrap_or(&self.view)}else{&self.view};
+                Ok(db.query_one(stmt,&[&code,&projector,&subject,&session,&expiry])?.get(0))
+            }
+        };
+        let mut raw=read(db)?;
         // Existing clients already reread at the intro deadline. All roles see
         // the same guarded transition without adding a browser request or timer.
         if raw["editor_intro_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             db.query_one("SELECT public.qwiz_fixture_editor_intro_open($1::text::uuid,false)",&[&room])?;
-            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+            raw=read(db)?;
         } else if raw["intro_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             let seconds=bounded_seconds(&raw["intro_question_duration"])?;
             db.query_one(&self.intro_open,&[&room,&seconds,&false])?;
-            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+            raw=read(db)?;
         } else if raw["captain_intro_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             if raw["secret_intro"]==true {
@@ -536,24 +803,24 @@ impl PublicAnswer {
                 self.captain.open(&mut tx,room,false,true)?;
                 tx.commit()?;
             } else {self.captain.open(db,room,false,false)?;}
-            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+            raw=read(db)?;
         } else if raw["captain_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             self.captain.settle_due(db,room)?;
-            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+            raw=read(db)?;
         } else if raw["captain_vote_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             self.captain.vote_due(db,room)?;
-            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+            raw=read(db)?;
         } else if raw["roulette_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             let card=i32::try_from(raw["roulette_card"].as_i64().ok_or(Error::Database)?).map_err(|_|Error::Database)?;
             super::public_roulette::step_due(db,room,card)?;
-            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+            raw=read(db)?;
         } else if raw["noise_due"]==true {
             let room=raw["room_id"].as_str().ok_or(Error::Database)?;
             super::public_noise::next_due(db,room)?;
-            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+            raw=read(db)?;
         } else if raw["prepared_due"]==true {
             if matches!(raw["phase"].as_str(),Some("question"|"result")) && !supported_question(&raw["raw_question"]){
                 return Err(Error::Unsupported);
@@ -562,7 +829,7 @@ impl PublicAnswer {
             let phase=raw["phase"].as_str().ok_or(Error::Database)?;
             let index=i32::try_from(raw["index"].as_i64().ok_or(Error::Database)?).map_err(|_|Error::Database)?;
             db.query_one(&self.prepared_tick,&[&room,&phase,&index])?;
-            raw=db.query_one(&self.view,&[&code,&projector,&subject,&session,&expiry])?.get(0);
+            raw=read(db)?;
         }
         if let Some(error)=raw["error"].as_str() {
             return Err(match error {
@@ -575,7 +842,9 @@ impl PublicAnswer {
         let phase=raw["phase"].as_str().ok_or(Error::Database)?;
         let host=role=="host";
         let source=&raw["raw_question"];
+        let curated=source["kind"]=="portrait"&&source.get("portrait_asset").is_some();
         if !source.is_null() && !supported_question(source) {return Err(Error::Unsupported);}
+        let stock_media=source["stock_media"]==true;
         // Explicit allowlist: participants and projector never receive the
         // solution object, only the separately assembled revealed display.
         let prompt=source["prompt"].as_str().or_else(||source["text"].as_str()).unwrap_or("");
@@ -588,6 +857,13 @@ impl PublicAnswer {
                 "options":if matches!(source["kind"].as_str(),Some("text"|"date"|"riddle"|"puzzle"|"blitz"|"number"|"estimate"|"hotspot")) { json!([]) } else {source["options"].clone()},
                 "duration":raw["duration"]});
             if matches!(source["kind"].as_str(),Some("image"|"portrait"|"map"|"audio"|"hotspot")) {shown["media_url"]=source["media_url"].clone();}
+            if source.get("catalog_media_ref").is_some() {if let Some(u)=media_location(&source["illustration_url"]){shown["illustration_url"]=json!(u);}}
+            if curated {
+                shown["portrait_asset"]=source["portrait_asset"].clone();
+                shown["illustration_url"]=source["illustration_url"].clone();
+            } else if stock_media && source["kind"]!="video" {
+                if let Some(still)=media_location(&source["illustration_url"]){shown["illustration_url"]=json!(still);}
+            }
             if source["kind"]=="flag" || multi_flag(source) {
                 shown["media_url"]=source["media_url"].clone();
                 if masked_flag(source) {
@@ -597,6 +873,9 @@ impl PublicAnswer {
                 for field in ["topic","round_title","round_sound"] {
                     if let Some(value)=source[field].as_str() {shown[field]=json!(value);}
                 }
+            }
+            if source["kind"]=="single" && source.get("cinema_bank_id").is_some(){
+                if let Some(still)=media_location(&source["illustration_url"]){shown["illustration_url"]=json!(still);}
             }
             if source["kind"]=="video" {
                 if projector && media_location(&source["media_url"]).is_some() {shown["media_url"]=source["media_url"].clone();}
@@ -616,8 +895,10 @@ impl PublicAnswer {
             let explanation=source["explanation"].as_str().unwrap_or("");
             if source["kind"]=="hotspot" {
                 let key=&source["solution"];
+                let target=if !stock_media || host || projector { json!({"x":key["x"],"y":key["y"],"radius":key["radius"]}) } else {Value::Null};
+                let sources=if stock_media {key["source_urls"].as_array().cloned().unwrap_or_default()} else {Vec::new()};
                 json!({"indices":[],"text":"Правильная область отмечена на иллюстрации","explanation":explanation,
-                    "image_url":null,"sources":[],"hotspot":{"x":key["x"],"y":key["y"],"radius":key["radius"]}})
+                    "image_url":null,"sources":sources,"hotspot":target})
             }else if source["kind"]=="poll" {
                 json!({"indices":[],"text":"Голосование завершено","explanation":explanation,"image_url":null,"sources":[],"hotspot":null})
             }else if source["kind"]=="match" {
@@ -654,7 +935,7 @@ impl PublicAnswer {
                     } else {source["options"][i].as_str()}
                 }).collect::<Option<Vec<_>>>().ok_or(Error::Unsupported)?.join(" · ");
                 let image=if image_option_flag(source) || mislabeled_flag(source) {media_location(&source["options"][indices[0]]["image_url"])} else {None};
-                let sources=if geo_flag(source) || history_flag(source) || multi_flag(source) {
+                let sources=if curated || stock_media || source.get("catalog_media_ref").is_some() || geo_flag(source) || history_flag(source) || multi_flag(source) {
                     source["solution"]["source_urls"].as_array().into_iter().flatten().filter_map(media_location).collect::<Vec<_>>()
                 }else{Vec::new()};
                 json!({"indices":indices,"text":label,"explanation":explanation,"image_url":image,"sources":sources,"hotspot":null})
@@ -667,6 +948,8 @@ impl PublicAnswer {
             "answer":answer,"teams":raw["teams"],"paused":raw["paused"],"activity":raw["activity"],
             "question_stats":raw["question_stats"],"_transition":{"action":"none"}
         });
+        if raw["standalone_arcade"]==true {response["has_arcade_round"]=json!(true);}
+        if raw["standalone_geo"]==true {response["has_geo_round"]=json!(true);}
         if phase=="question" && source["kind"]=="video" && !raw["cinema_wait_until"].is_null() {
             response["cinema_wait_until"]=raw["cinema_wait_until"].clone();
             response["cinema_mode"]=raw["cinema_mode"].clone();
@@ -690,6 +973,9 @@ impl PublicAnswer {
             if host {
                 response["control_revision"]=raw["revision"].clone();
                 response["players"]=raw["players"].clone();
+                if let Some(window)=raw.get("host_window").filter(|v|v.is_object()){
+                    response["_native_teacher_slides"]=super::teacher_slides::deck(window);
+                }
             }
             if !host && phase=="question" {
                 response["question_generation"]=raw["generation"].clone();
@@ -728,10 +1014,30 @@ impl PublicAnswer {
         let player=ctx["player"].as_str();
         let team=if invited_team.is_some() {ctx["requested_team"].as_str()} else {ctx["team"].as_str()};
         if player.is_none() {
-            if ctx["count"].as_i64().ok_or(Error::Database)? >=80 {return Err(Error::Full);}
+            // join_context locks the room row and counts the committed roster in
+            // this same transaction. The 101st distinct actor cannot race a slot.
+            let cap=match &self.classroom {
+                Some(scope)=>scope.max_new_participants(room,code,jwt::clock())?,
+                None=>LEGACY_ROOM_CAPACITY,
+            };
+            if ctx["count"].as_i64().ok_or(Error::Database)? >=cap {return Err(Error::Full);}
             if team.is_none() && ctx["pending_lane"]!=true {return Err(Error::Unsupported);}
         }
-        let reply:Value=tx.query_one(&self.join_save,&[&room,&who.sub,&player,&team,&name,&group,&entry])?.get(0);
+        let reply:Value=match self.classroom.as_ref().filter(|scope| scope.room==room && scope.code==code) {
+            Some(scope)=>{
+                if invited_team.is_some() {return Err(Error::Denied);}
+                let cap=i32::try_from(scope.cap).map_err(|_|Error::Database)?;
+                let end=i64::try_from(scope.deadline).map_err(|_|Error::Database)?;
+                let save=self.classroom_join_save.as_ref().ok_or(Error::Database)?;
+                let result:Value=tx.query_one(save,&[&room,&code,&cap,&end,&who.sub,&who.session_id,
+                    &player,&team,&name,&group,&entry])?.get(0);
+                if let Some(error)=result["error"].as_str(){
+                    return Err(match error {"room_full"=>Error::Full,"denied"=>Error::Denied,_=>Error::Database});
+                }
+                result
+            },
+            None=>tx.query_one(&self.join_save,&[&room,&who.sub,&player,&team,&name,&group,&entry])?.get(0),
+        };
         tx.commit()?;
         Ok(reply)
     }
@@ -814,15 +1120,61 @@ impl PublicAnswer {
         let native=ctx.get("source").map(super::public_studio::compile).transpose()?;
         let ctx=native.as_ref().unwrap_or(&ctx);
         let deck=ctx["questions"].as_array().ok_or(Error::Unsupported)?;
-        if deck.is_empty() || !deck.iter().all(supported_question) {return Err(Error::Unsupported);}
+        if deck.is_empty() || !deck.iter().all(supported_question) || native.is_none() && deck.iter().any(|q|q.get("portrait_asset").is_some()||q.get("stock_media").is_some()||q.get("catalog_media_ref").is_some()) {return Err(Error::Unsupported);}
         let code:String=tx.query_one(&self.create_apply,&[&quiz,&who.sub,&title,&teams])?.get(0);
         tx.commit()?;
         Ok(json!(code))
     }
     pub(super) fn prepare_room(&self,db:&mut Client,who:&Verified,build:&str,title:Option<&str>,teams:i32,force_new:bool)->Result<Value,Error> {
-        if !(1..=15).contains(&teams) {return Err(Error::Invalid);}
+        self.prepare_or_repeat(db,who,LaunchRequest::Prepare{build,title,teams,force_new})
+    }
+    pub(super) fn repeat_finished(&self,db:&mut Client,who:&Verified,source:&str)->Result<Value,Error> {
+        if self.native_launch.is_none() || who.guest.is_some(){return Err(Error::Denied);}
+        self.prepare_or_repeat(db,who,LaunchRequest::Repeat{source})
+    }
+    fn prepare_or_repeat(&self,db:&mut Client,who:&Verified,request:LaunchRequest<'_>)->Result<Value,Error> {
         let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
         let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
+        let source_receipt:Value;
+        let (build,title,teams,force_new,base_claim,source_code)=match request {
+          LaunchRequest::Repeat{source}=>{
+            source_receipt=tx.query_one("SELECT qwiz_release.native_repeat_begin($1::text::uuid,$2::text::uuid,$3,$4::text::uuid)",
+                &[&who.sub,&who.session_id,&expiry,&source])?.get(0);
+            match source_receipt["error"].as_str(){
+                Some("session")=>return Err(Error::Session),Some("denied")=>return Err(Error::Denied),
+                Some("conflict")=>return Err(Error::RequestConflict),Some(_)=>return Err(Error::Database),None=>{}
+            }
+            if let Some(prior)=source_receipt.get("replay"){let reply=prior.clone();tx.commit()?;return Ok(reply);}
+            (source_receipt["build"].as_str().filter(|v|jwt::uuid(v)).ok_or(Error::Database)?,
+             Some(source_receipt["title"].as_str().ok_or(Error::Database)?),
+             i32::try_from(source_receipt["teams"].as_i64().ok_or(Error::Database)?).map_err(|_|Error::Database)?,
+             true,Some(source_receipt["claim"].as_str().filter(|v|jwt::uuid(v)).ok_or(Error::Database)?.to_owned()),
+             Some(source_receipt["source_room"].as_str().filter(|v|jwt::room_code(v)).ok_or(Error::Database)?))
+          },
+          LaunchRequest::Prepare{build,title,teams,force_new}=>(build,title,teams,force_new,None,None),
+        };
+        if !(1..=15).contains(&teams){return Err(Error::Invalid);}
+        let requested_title=title.map(|t|t.trim_matches(' ')).filter(|t|!t.is_empty()).map(|t|t.chars().take(140).collect::<String>());
+        let claim=if base_claim.is_some(){base_claim}else if let Some((begin,_))=&self.native_launch {
+            if who.guest.is_some(){return Err(Error::Denied);}
+            let value:Value=tx.query_one(begin,&[&who.sub,&who.session_id,&expiry,&build,&requested_title,&teams,&force_new])?.get(0);
+            match value["error"].as_str(){
+                Some("session")=>return Err(Error::Session),
+                Some("denied")=>return Err(Error::Denied),
+                Some("invalid")=>return Err(Error::Invalid),
+                Some("conflict")=>return Err(Error::RequestConflict),
+                Some(_)=>return Err(Error::Database),
+                None=>{}
+            }
+            if let Some(replay)=value.get("replay"){
+                if !replay["room_id"].as_str().is_some_and(jwt::uuid)
+                    ||!replay["code"].as_str().is_some_and(jwt::room_code){return Err(Error::Database);}
+                let reply=replay.clone();
+                tx.commit()?;
+                return Ok(reply);
+            }
+            Some(value["claim"].as_str().filter(|id|jwt::uuid(id)).ok_or(Error::Database)?.to_owned())
+        }else{None};
         let ctx:Value=tx.query_one(&self.prepare_context,&[&build,&who.sub,&who.session_id,&expiry])?.get(0);
         if let Some(error)=ctx["error"].as_str(){
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
@@ -830,16 +1182,46 @@ impl PublicAnswer {
         let native=ctx.get("source").map(super::public_studio::compile).transpose()?;
         let ctx=native.as_ref().unwrap_or(&ctx);
         let deck=ctx["questions"].as_array().ok_or(Error::Unsupported)?;
-        if deck.is_empty() || !deck.iter().all(supported_question) || ctx["issues"]!=json!([]) {
+        if !deck.iter().all(supported_question) || ctx["issues"]!=json!([])
+            || native.is_none() && deck.iter().any(|q|q.get("portrait_asset").is_some()||q.get("stock_media").is_some()||q.get("catalog_media_ref").is_some()) {
             return Err(Error::Unsupported);
         }
         let timeline=ctx["timeline"].as_array().ok_or(Error::Unsupported)?;
-        let (special,geo)=prepared_timeline(deck,timeline)?;
+        let (special,geo)=if deck.is_empty() {
+            if claim.is_none()||native.is_none(){return Err(Error::Unsupported);}
+            standalone_geo_timeline(timeline).or_else(|_|standalone_arcade_timeline(timeline))
+                .or_else(|_|super::public_wager_plan::prepare(deck,timeline))?
+        }else{match prepared_for_source(deck,timeline,native.is_some()) {
+            Ok(valid)=>valid,
+            Err(Error::Unsupported) if claim.is_some() && native.is_some() && super::public_wager_plan::requested(timeline)=>super::public_wager_plan::prepare(deck,timeline)?,
+            Err(Error::Unsupported) if claim.is_some() && native.is_some()=>composed_native_timeline(deck,timeline)?,
+            Err(e)=>return Err(e),
+        }};
         let geo=Value::Array(geo);
-        let title=title.map(|t|t.trim_matches(' ')).filter(|t|!t.is_empty())
-            .or_else(||ctx["title"].as_str()).ok_or(Error::Unsupported)?;
+        let title=requested_title.as_deref().or_else(||ctx["title"].as_str()).ok_or(Error::Unsupported)?;
         let title:String=title.chars().take(140).collect();
-        let reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new,&special,&geo,&native])?.get(0);
+        if claim.is_some() && native.is_none(){return Err(Error::Unsupported);}
+        let mut reply:Value=tx.query_one(&self.prepare_apply,&[&build,&who.sub,&title,&teams,&force_new,&special,&geo,&native])?.get(0);
+        if let (Some(claim),Some((_,arm)))=(claim.as_deref(),&self.native_launch){
+            let room=reply["room_id"].as_str().ok_or(Error::Database)?;
+            let reused=reply["reused"].as_bool().ok_or(Error::Database)?;
+            if !tx.query_one(arm,&[&who.sub,&who.session_id,&expiry,&claim,&room,&reused])?.get::<_,bool>(0){
+                return Err(Error::RequestConflict);
+            }
+        }
+        if let Some(code)=source_code {
+            if reply["reused"]!=false{return Err(Error::RequestConflict);}
+            reply=json!({"room_id":reply["room_id"],"code":reply["code"],"phase":"lobby","source_room":code,
+                "total_questions":reply["total_questions"],"teams":teams,"players":0,"reused":false});
+        }
+        // The private pilot host already owns the source. Supply the actual saved-deck
+        // preview on this existing owner-only response, never on a public room read.
+        // The pilot SDK removes this metadata before returning the original prepare ABI.
+        if std::env::var_os("QWIZ_PILOT_EDITOR").as_deref()==Some(std::ffi::OsStr::new("1")) {
+            if let Some(compiled)=native.as_ref(){
+                reply["_pilot_editor_deck"]=json!({"build":build,"title":compiled["title"],"timeline":compiled["timeline"],"questions":compiled["questions"]});
+            }
+        }
         tx.commit()?;
         Ok(reply)
     }
@@ -856,12 +1238,30 @@ impl PublicAnswer {
         let value:Option<Value>=db.query_one(&self.event_ticket,&[&room,&who.sub,&who.session_id,&expiry])?.get(0);
         value.ok_or(Error::Denied)
     }
+    fn finish_native_classroom(&self,tx:&mut postgres::Transaction<'_>,who:&Verified,room:&str,revision:&str,expiry:i64)->Result<(),Error>{
+        let scope=self.classroom.as_ref().filter(|x|x.room==room&&self.native_launch.is_some()&&who.guest.is_none()).ok_or(Error::Unsupported)?;
+        let cap=i32::try_from(scope.cap).map_err(|_|Error::Invalid)?;
+        let end=i64::try_from(scope.deadline).map_err(|_|Error::Invalid)?;
+        let done:bool=tx.query_one("SELECT qwiz_release.native_classroom_finish($1::text::uuid,$2::text::uuid,$3,$4::text::uuid,$5,$6,$7,$8)",
+            &[&who.sub,&who.session_id,&expiry,&room,&revision,&scope.code,&cap,&end])?.get(0);
+        if done{Ok(())}else{Err(Error::Unsupported)}
+    }
     pub(super) fn host_control(&self, db:&mut Client, who:&Verified, room:&str,
         revision:&str, requested:&str)->Result<Value,Error> {
         if !matches!(requested,"start"|"next"|"reveal"|"pause"|"resume"|"finish") {return Err(Error::Unsupported);}
         let expiry=i64::try_from(who.exp).map_err(|_|Error::Session)?;
         let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::ReadCommitted).start()?;
         let ctx: Value=tx.query_one(&self.host_context,&[&room,&who.sub,&who.session_id,&expiry])?.get(0);
+        // The general control context keeps unsettled Captain/Secret stages
+        // unsupported for legacy Next/Pause. It has already locked this room
+        // and authenticated its owner before returning "unsupported". Only
+        // the original checked Finish may then use the exact native scope;
+        // the DB rechecks phase, epoch, current revision and owner.
+        if requested=="finish" && ctx["error"]=="unsupported" {
+            self.finish_native_classroom(&mut tx,who,room,revision,expiry)?;
+            tx.commit()?;
+            return Ok(json!({"phase":"finished","paused":false}));
+        }
         if let Some(error)=ctx["error"].as_str() {
             return Err(match error {"session"=>Error::Session,"unsupported"=>Error::Unsupported,_=>Error::Denied});
         }
@@ -869,10 +1269,19 @@ impl PublicAnswer {
         let current=ctx["phase"].as_str().ok_or(Error::Unsupported)?;
         let paused=ctx["paused"].as_bool().ok_or(Error::Database)?;
         let prepared=ctx["prepared_intro"]==true;
-        if current!="lobby" && !supported_question(&ctx["current"]) {return Err(Error::Unsupported);}
+        // The authorized host may end exactly the enrolled classroom, even if a
+        // card is paused or the shorter guest admission window has elapsed.
+        let classroom_finish=requested=="finish" && prepared && self.native_launch.is_some()
+            && self.classroom.as_ref().is_some_and(|scope|scope.room==room)
+            && matches!(current,"question"|"result"|"countdown"|"intermission");
+        let standalone=ctx["standalone_arcade"]==true;
+        let geo_only=ctx["standalone_geo"]==true;
+        if !classroom_finish && current!="lobby" && !((standalone||geo_only)&&current=="intermission") && !supported_question(&ctx["current"]) {return Err(Error::Unsupported);}
         let (action,expected)=match (current,requested,paused) {
-            ("lobby","start",false) if supported_question(&ctx["first"]) && ctx["participants"].as_u64().unwrap_or(0)>0 && ctx["lobby_ready"]==true =>
-                if ctx["editor_starts"]==true {("editor_intro_start","intermission")} else if prepared {("intro_start","countdown")} else {("start","question")},
+            ("lobby","start",false) if (standalone||geo_only||supported_question(&ctx["first"])) && ctx["participants"].as_u64().unwrap_or(0)>0 && ctx["lobby_ready"]==true =>
+                if ctx["editor_starts"]==true {("editor_intro_start","intermission")}
+                else if standalone||geo_only||ctx["arcade_first"]==true||ctx["noise_first"]==true||ctx["wager_first"]==true {("intro_start","intermission")}
+                else if prepared {("intro_start","countdown")} else {("start","question")},
             ("countdown","next",false) if prepared=>("intro_next","question"),
             ("countdown","pause"|"resume",_) if prepared=>(requested,current),
             ("question","next"|"reveal",false)=>("reveal","result"),
@@ -880,16 +1289,17 @@ impl PublicAnswer {
             ("result","next",false) if supported_question(&ctx["successor"])=>("next","question"),
             ("result","next",false) if prepared && ctx["successor"].is_null()=>("next","intermission"),
             ("result","next",false) if !prepared && ctx["successor"].is_null()=>("next","finished"),
-            ("intermission","next",false) if ctx["editor_intro"]==true=>("editor_intro_next","countdown"),
+            ("intermission","next",false) if ctx["editor_intro"]==true=>("editor_intro_next",if standalone||geo_only||ctx["intro_to_arcade"]==true||ctx["intro_to_noise"]==true||ctx["intro_to_wager"]==true {"intermission"}else{"countdown"}),
             ("intermission","next",false) if ctx["roulette_active"]==true=>("roulette_next","intermission"),
-            ("intermission","next",false) if ctx["noise_active"]==true=>("noise_next","countdown"),
+            ("intermission","next",false) if ctx["noise_active"]==true=>("noise_next",if ctx["noise_to_finale"]==true {"finished"}else{"countdown"}),
             ("intermission","next",false) if ctx["tug_active"]==true=>("tug_next","intermission"),
-            ("intermission","next",false) if ctx["captain_settled"]==true=>("captain_next","countdown"),
+            ("intermission","next",false) if ctx["captain_settled"]==true=>("captain_next",if standalone||ctx["arcade_terminal"]==true {"intermission"}else{"countdown"}),
             ("intermission","next",false) if ctx["captain_intro"]==true=>("captain_open","intermission"),
             ("intermission","next",false) if ctx["geo_active"]==true || ctx["geo_intro"]==true || (ctx["round_stats"]==true && (ctx["next_is_geo"]==true || ctx["next_is_captain"]==true || ctx["next_is_noise"]==true || ctx["next_is_roulette"]==true))=>("next","intermission"),
-            ("intermission","next",false) if prepared && ctx["round_stats"]==true && ctx["successor"].is_object()=>("next","countdown"),
+            ("intermission","next",false) if prepared && ctx["round_stats"]==true && (ctx["wager_next_ordinary"]==true||ctx["successor"].is_object())=>("next","countdown"),
             ("intermission","next",false) if prepared && ctx["round_stats"]==true=>("next","finished"),
             ("intermission","pause"|"resume",_) if prepared && (ctx["editor_intro"]==true || ctx["round_stats"]==true || ctx["geo_active"]==true || ctx["geo_intro"]==true || ctx["noise_active"]==true || ctx["roulette_active"]==true)=>(requested,current),
+            (_,"finish",_) if classroom_finish=>("finish","finished"),
             ("question"|"result","finish",false) if !prepared=>("finish","finished"),
             ("question"|"result","pause"|"resume",_)=>(requested,current),
             _=>return Err(Error::Unsupported),
@@ -903,20 +1313,20 @@ impl PublicAnswer {
             tx.query_one(&self.intro_start,&[&room])?.get(0)
         } else if action=="editor_intro_next"{
             if !tx.query_one("SELECT public.qwiz_fixture_editor_intro_open($1::text::uuid,true)",&[&room])?.get::<_,bool>(0){return Err(Error::StaleControl);}
-            "countdown".to_owned()
+            expected.to_owned()
         } else if action=="roulette_next"{
             let card=i32::try_from(ctx["roulette_card"].as_i64().ok_or(Error::Database)?).map_err(|_|Error::Database)?;
             if !super::public_roulette::step(&mut tx,room,card,true)? {return Err(Error::StaleControl);}
             "intermission".to_owned()
         } else if action=="noise_next"{
             if !super::public_noise::next(&mut tx,room,true)? {return Err(Error::StaleControl);}
-            "countdown".to_owned()
+            expected.to_owned()
         } else if action=="tug_next"{
             self.captain.manual_tug_next(&mut tx,room)?;
             "intermission".to_string()
         } else if action=="captain_next"{
             if !self.captain.next(&mut tx,room)? {return Err(Error::Closed);}
-            "countdown".to_owned()
+            expected.to_owned()
         } else if action=="captain_open"{
             if !self.captain.open(&mut tx,room,true,ctx["secret_intro"]==true)? {return Err(Error::StaleControl);}
             "intermission".to_owned()
@@ -925,6 +1335,9 @@ impl PublicAnswer {
             let opened:bool=tx.query_one(&self.intro_open,&[&room,&seconds,&true])?.get(0);
             if !opened {return Err(Error::StaleControl);}
             "question".to_owned()
+        } else if classroom_finish {
+            self.finish_native_classroom(&mut tx,who,room,revision,expiry)?;
+            "finished".to_owned()
         } else {
             tx.query_one(&self.host_advance,&[&room,&action])?.get(0)
         };
@@ -1032,6 +1445,25 @@ mod editor_noise_timeline_tests {
     use super::*;
 
     #[test]
+    fn native_composition_preserves_position_checks_and_refuses_shared_slot_aliases(){
+        let round=|n|json!({"type":"round","settings":{"count":1},"first_question":n});
+        let special=|mode,n|json!({"type":"bonus","settings":{"arcade_mode":mode},"first_question":n});
+        let finale=json!({"type":"finale","settings":{},"first_question":3});
+        let timeline=vec![round(0),special("noise",1),round(1),special("sequence_memory",2),round(2),finale];
+        let deck=[0,2,4].map(|index|json!({"kind":"single","card_type":"round","options":["A","B"],"solution":{"correct":0},
+            "correct":0,"media_url":"","illustration_url":"","task_key":"00000000000000000000000000000000","round_index":index}));
+        assert!(prepared_timeline_inner(&deck,&timeline,true).is_err());
+        let (c,g)=composed_native_timeline(&deck,&timeline).unwrap();assert!(g.is_empty());let c=c.unwrap();
+        assert_eq!(c["noise"]["card"],1);assert_eq!(c["captain"]["card"],3);
+        let mut bad=timeline.clone();bad[3]["settings"]["arcade_mode"]=json!("unknown");assert!(composed_native_timeline(&deck,&bad).is_err());
+        let mut repeated=timeline.clone();
+        repeated[3]=json!({"type":"bonus","settings":{"arcade_mode":"noise","noise_mode":"devices","arcade_seconds":7},"first_question":2});
+        let (c,_)=composed_native_timeline(&deck,&repeated).unwrap();let slots=&c.unwrap()["noise_by_card"];
+        assert_eq!(slots["1"]["noise_mode"],"hall");assert_eq!(slots["3"]["noise_mode"],"devices");
+        assert_eq!(slots["3"]["duration_seconds"],7);
+        let mut bad=timeline.clone();bad[3]["first_question"]=json!(1);assert!(composed_native_timeline(&deck,&bad).is_err());
+    }
+    #[test]
     fn adjacent_roulette_then_tug_resolves_skip_to_the_bonus_not_the_following_question() {
         let q=json!([{"round_index":0},{"round_index":3}]);
         let mut cards=json!([{"type":"round","first_question":0,"settings":{}},
@@ -1044,6 +1476,39 @@ mod editor_noise_timeline_tests {
         cards[2]["settings"]["arcade_mode"]=json!("noise");
         assert!(matches!(prepared_timeline(q.as_array().unwrap(),cards.as_array().unwrap()),Err(Error::Unsupported)));
     }
+    #[test]
+    fn native_editor_plain_gate_preserves_imported_and_special_guards() {
+        // Use the real compiler format; the old three-field stub was not an
+        // authored bank question and was correctly rejected by plain_compiled_bank.
+        let source=json!({"title":"Build","cards":[{"type":"round","title":"Round","topic_id":"t","topic_name":"Topic","settings":{"count":5}},
+            {"type":"finale","title":"End","settings":{}}],
+            "bank":[{"topic_id":"t","kind":"single","task_key":"11111111111111111111111111111111","prompt":"Question",
+            "options":["A","B"],"solution":{"correct":0}}],"usage":{}});
+        let q=super::super::public_studio::compile(&source).unwrap()["questions"].clone();
+        let deck=q.as_array().unwrap();
+        let cards=json!([{"type":"round","settings":{"count":5},"first_question":0},{"type":"finale","settings":{},"first_question":1}]);
+        let timeline=cards.as_array().unwrap();
+        assert!(prepared_for_source(deck,timeline,true).is_ok());
+        for sound in ["fanfare","synth","funny","victory","sparkle","arcade","mystery","cosmic","retro",
+          "triumphant","heartbeat","bells","sprint","sunrise","jazz","suspense","none"] {
+            let mut configured=timeline.clone();
+            configured[0]["settings"]["sound"]=json!(sound);
+            configured[0]["settings"]["team_cap"]=json!(15);
+            configured[0]["settings"]["player_cap"]=json!(2147483647);
+            assert!(prepared_for_source(deck,&configured,true).is_ok(), "{sound}");
+        }
+        let stub=json!([{"round_index":0,"kind":"single","card_type":"round"}]);
+        assert!(prepared_for_source(stub.as_array().unwrap(),timeline,true).is_err());
+        assert!(matches!(prepared_for_source(deck,timeline,false),Err(Error::Unsupported)));
+        for (index,key,value) in [(0,"arcade_mode",json!("blitz")),(0,"cinema_mode",json!("clips")),(1,"geo_modes",json!(["district"])),(0,"team_cap",json!(16)),(0,"player_cap",json!(0)),(0,"player_cap",json!(2147483648u64)),(0,"sound",json!("unknown")), (0,"count",json!(101)),(0,"unknown",json!(true))] {
+            let mut bad=timeline.clone(); bad[index]["settings"][key]=value;
+            assert!(matches!(prepared_for_source(deck,&bad,true),Err(Error::Unsupported)));
+        }
+        let mut bad=timeline.clone(); bad.reverse();
+        assert!(matches!(prepared_for_source(deck,&bad,true),Err(Error::Unsupported)));
+        let mut bad=timeline.clone();bad[1]["first_question"]=json!(0);assert!(prepared_for_source(deck,&bad,true).is_err());
+    }
+
     #[test]
     fn single_prepared_tug_does_not_admit_mixed_or_repeated_bonuses() {
         let q=json!([{"round_index":0},{"round_index":2}]);
@@ -1082,5 +1547,26 @@ mod editor_noise_timeline_tests {
         assert!(matches!(prepared_timeline(later_question.as_array().unwrap(),&cards),Err(Error::Unsupported)));
         cards[2]["settings"]["arcade_mode"]=json!("sequence_memory");
         assert!(matches!(prepared_timeline(later_question.as_array().unwrap(),&cards),Err(Error::Unsupported)));
+    }
+}
+
+#[cfg(test)]
+mod classroom_capacity_tests {
+    use super::*;
+    #[test]
+    fn exact_pin_deadline_and_retained_legacy_limit() {
+        let room="a1111111-1111-4111-8111-111111111111";
+        let foreign="b2222222-2222-4222-8222-222222222222";
+        let code="CAB10022";
+        let cap=ClassroomCapacity::checked(room,code,100,1234).unwrap();
+        assert_eq!(cap.max_new_participants(room,code,Some(1233)),Ok(100));
+        assert_eq!(cap.max_new_participants(foreign,"F00D9999",Some(1233)),Ok(80));
+        assert_eq!(cap.max_new_participants(foreign,code,Some(1233)),Err(Error::Closed));
+        assert_eq!(cap.max_new_participants(room,"F00D9999",Some(1233)),Err(Error::Closed));
+        assert_eq!(cap.max_new_participants(room,code,Some(1234)),Err(Error::Closed));
+        assert_eq!(cap.max_new_participants(room,code,None),Err(Error::Closed));
+        assert!(ClassroomCapacity::checked(room,code,101,1234).is_none());
+        assert!(ClassroomCapacity::checked(room,code,0,1234).is_none());
+        assert!(ClassroomCapacity::checked(room,code,100,-1).is_none());
     }
 }

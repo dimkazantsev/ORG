@@ -68,7 +68,12 @@ impl Geography{
         let request=write.map(|(c,_,ans)|json!([c.generation,c.card,c.index,ans]));
         if let Some(v)=src.get("receipt").filter(|v|!v.is_null()){
             if Some(&v["request"])!=request.as_ref(){return Err(Error::RequestConflict);}
-            return Ok(Reply{value:v["response"].clone(),replayed:Some(true),tag:None});
+            let reply=v["response"].clone();
+            let tag=write.as_ref().and_then(|(prior,_,_)|
+                if reply["finished"]==false&&reply["open"]==true{
+                    reply["index"].as_i64().and_then(|ix|i32::try_from(ix).ok()).map(|index|rpc::tag(room,QuestionContext{index,..*prior}))
+                }else{None});
+            return Ok(Reply{value:reply,replayed:Some(true),tag});
         }
         let no_tag=|value|Ok(Reply{value,replayed:None,tag:None});
         if src["active"]!=true{
