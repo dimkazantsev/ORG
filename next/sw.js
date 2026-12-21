@@ -5,7 +5,18 @@ const VERSION='qwiz-pwa-shell-20261214-v1'+(PACKAGED_SHELL?'-'+PACKAGED_SHELL.re
 const STATIC=VERSION+'-static';
 const PAGES=VERSION+'-pages';
 const FRAMES=VERSION+'-frames';
-const SDK='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+const SDK='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1';
+const SDK_INTEGRITY='sha384-V+KTTH5qFQ2FKXkwDJbJkd5KhuoOBeWMCGwL6IS/ahG129RyLqS6OGJVfo2DPCyJ';
+const readableSdk=sdk=>sdk?.ok&&sdk.type==='cors'&&!sdk.redirected&&sdk.url===SDK;
+const fetchSdk=signal=>fetch(SDK,{mode:'cors',credentials:'omit',redirect:'error',integrity:SDK_INTEGRITY,signal});
+async function cachedSdk(cache){
+ try{
+  const hit=await cache?.match(SDK);
+  if(!readableSdk(hit)||!self.crypto?.subtle)return null;
+  const digest=await self.crypto.subtle.digest('SHA-384',await hit.clone().arrayBuffer());
+  return 'sha384-'+btoa(String.fromCharCode(...new Uint8Array(digest)))===SDK_INTEGRITY?hit:null;
+ }catch{return null;}
+}
 const ROOT=new URL('./',self.registration.scope);
 const SHELL=['./noise-score.js','./noise-mic.js','./noise-meter-worklet.js','./noise-capture.js','./noise-round.js','./noise-round.css','./','./index.html','./workspace.html','./presenter.html','./profile.html','./manifest.webmanifest','./pwa.js','./pwa-icon.svg','../favicon.svg','./assets/manrope-variable.woff2','./theme.css','./stage.css','./stage.js','./room-read.js','./app.js','./app.css','./arcade.js','./secret-code.js','./arcade.css','./qa-polish.css','./round-results.css','./card-sandbox.js','./card-geo-preview.js','./memory-challenges.plan.json','./player-layout.js','./player-layout.css','./russia-geo.js','./russia-geo.css','./lobby.css','./motion.css','./teams.js','./teams.css','./avatar-art.js','./workspace.js','./workspace.css','./workspace-teams.js','./team-lab.js','./team-lab-bonuses.js','./bonus-rules.js','./team-lab.css','./presenter.js','./presenter.css','./profile.js','./profile.css','./vendor/qrcode.min.js'];
 const assetPaths=new Set(SHELL.map(p=>new URL(p,ROOT).pathname));
@@ -53,7 +64,7 @@ self.addEventListener('install',event=>{
    await cache.addAll(SHELL.map(p=>new URL(p,ROOT).href));
   }
   // Only the public JS SDK (never Supabase API data) can be available offline.
-  try{const sdk=await fetch(SDK,{mode:'no-cors',signal:AbortSignal.timeout(4500)});await cache.put(SDK,sdk);}catch{ /* Optional CDN cache may fail without blocking PWA installation. */ }
+  try{const sdk=await fetchSdk(AbortSignal.timeout(4500));if(readableSdk(sdk))await cache.put(SDK,sdk);}catch{ /* Optional CDN cache may fail without blocking PWA installation. */ }
   // No skipWaiting: an active game must not swap worker versions mid-round.
  })());
 });
@@ -73,12 +84,16 @@ self.addEventListener('fetch',event=>{
  const req=event.request;
  if(req.method!=='GET')return;
  const url=new URL(req.url);
- if(url.href===SDK){
-  // Pin only the public SDK used by the HTML shell; never store network RPCs.
+ if(url.href===SDK&&req.destination==='script'&&req.mode==='cors'){
+  // Store only the integrity-checked readable response for this exact public SDK.
   event.respondWith((async()=>{
-   const c=await caches.open(STATIC);
-   try{const response=await fetch(req);if(response.ok||response.type==='opaque')await c.put(SDK,response.clone());return response;}
-   catch{return await c.match(SDK)||Response.error();}
+   let cache=null;try{cache=await caches.open(STATIC);}catch{}
+   try{
+    const response=await fetchSdk(req.signal);
+    if(!readableSdk(response))return await cachedSdk(cache)||Response.error();
+    if(cache)try{await cache.put(SDK,response.clone());}catch{}
+    return response;
+   }catch{return await cachedSdk(cache)||Response.error();}
   })());return;
  }
  if(url.origin!==self.location.origin)return; // all API/auth/other CDN traffic is network-only
