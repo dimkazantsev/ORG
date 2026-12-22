@@ -1,0 +1,412 @@
+{
+  "stored": [
+    {
+      "mode": "locate",
+      "region": "b",
+      "answer": "b",
+      "name": "Архивное «имя»",
+      "capital": "Старый центр",
+      "district": "Старый округ",
+      "region_type": "область",
+      "flag": "flag-a",
+      "options": [
+        {
+          "id": "a",
+          "text": "Ответ \"А\""
+        },
+        {
+          "id": "b",
+          "text": "Ответ Б"
+        }
+      ]
+    },
+    {
+      "mode": "identify",
+      "region": "a",
+      "answer": "00000000000000000000000000000004",
+      "name": "Архивное «имя»",
+      "capital": "Старый центр",
+      "district": "Старый округ",
+      "region_type": "область",
+      "flag": "flag-a",
+      "options": [
+        {
+          "id": "00000000000000000000000000000003",
+          "text": "Ответ \"А\""
+        },
+        {
+          "id": "00000000000000000000000000000004",
+          "text": "Ответ Б"
+        }
+      ]
+    },
+    {
+      "mode": "capital",
+      "region": "a",
+      "answer": "00000000000000000000000000000006",
+      "name": "Архивное «имя»",
+      "capital": "Старый центр",
+      "district": "Старый округ",
+      "region_type": "область",
+      "flag": "flag-a",
+      "options": [
+        {
+          "id": "00000000000000000000000000000005",
+          "text": "Ответ \"А\""
+        },
+        {
+          "id": "00000000000000000000000000000006",
+          "text": "Ответ Б"
+        }
+      ]
+    },
+    {
+      "mode": "flag",
+      "region": "a",
+      "answer": "00000000000000000000000000000008",
+      "name": "Архивное «имя»",
+      "capital": "Старый центр",
+      "district": "Старый округ",
+      "region_type": "область",
+      "flag": "flag-a",
+      "options": [
+        {
+          "id": "00000000000000000000000000000007",
+          "text": "Ответ \"А\""
+        },
+        {
+          "id": "00000000000000000000000000000008",
+          "text": "Ответ Б"
+        }
+      ]
+    },
+    {
+      "mode": "silhouette",
+      "region": "a",
+      "answer": "0000000000000000000000000000000a",
+      "name": "Архивное «имя»",
+      "capital": "Старый центр",
+      "district": "Старый округ",
+      "region_type": "область",
+      "flag": "flag-a",
+      "options": [
+        {
+          "id": "00000000000000000000000000000009",
+          "text": "Ответ \"А\""
+        },
+        {
+          "id": "0000000000000000000000000000000a",
+          "text": "Ответ Б"
+        }
+      ]
+    },
+    {
+      "mode": "neighbour",
+      "region": "a",
+      "answer": "0000000000000000000000000000000c",
+      "name": "Архивное «имя»",
+      "capital": "Старый центр",
+      "district": "Старый округ",
+      "region_type": "область",
+      "flag": "flag-a",
+      "options": [
+        {
+          "id": "0000000000000000000000000000000b",
+          "text": "Ответ \"А\""
+        },
+        {
+          "id": "0000000000000000000000000000000c",
+          "text": "Ответ Б"
+        }
+      ]
+    },
+    {
+      "mode": "detective",
+      "region": "a",
+      "answer": "0000000000000000000000000000000e",
+      "name": "Архивное «имя»",
+      "capital": "Старый центр",
+      "district": "Старый округ",
+      "region_type": "область",
+      "flag": "flag-a",
+      "options": [
+        {
+          "id": "0000000000000000000000000000000d",
+          "text": "Ответ \"А\""
+        },
+        {
+          "id": "0000000000000000000000000000000e",
+          "text": "Ответ Б"
+        }
+      ]
+    },
+    {
+      "mode": "district",
+      "region": "a",
+      "answer": "00000000000000000000000000000010",
+      "name": "Архивное «имя»",
+      "capital": "Старый центр",
+      "district": "Старый округ",
+      "region_type": "область",
+      "flag": "flag-a",
+      "options": [
+        {
+          "id": "0000000000000000000000000000000f",
+          "text": "Ответ \"А\""
+        },
+        {
+          "id": "00000000000000000000000000000010",
+          "text": "Ответ Б"
+        }
+      ]
+    },
+    {
+      "mode": "flag",
+      "region": "a",
+      "answer": "00000000000000000000000000000012",
+      "name": "Архивное «имя»",
+      "capital": "Старый центр",
+      "district": "Старый округ",
+      "region_type": "область",
+      "flag": null,
+      "options": [
+        {
+          "id": "00000000000000000000000000000011",
+          "text": "Ответ \"А\""
+        },
+        {
+          "id": "00000000000000000000000000000012",
+          "text": "Ответ Б"
+        }
+      ]
+    }
+  ],
+  "snapshots": [
+    {
+      "question": {
+        "mode": "locate",
+        "name": "Архивное «имя»"
+      },
+      "score": 30,
+      "correct": 3,
+      "remaining": 5,
+      "points": 10,
+      "last_answer": {
+        "correct": true,
+        "correct_text": "Nameb",
+        "correct_region_id": "b",
+        "selected_region_id": "b"
+      }
+    },
+    {
+      "question": {
+        "mode": "identify",
+        "region": "a",
+        "options": [
+          {
+            "id": "00000000000000000000000000000003",
+            "text": "Ответ \"А\""
+          },
+          {
+            "id": "00000000000000000000000000000004",
+            "text": "Ответ Б"
+          }
+        ]
+      },
+      "score": 30,
+      "correct": 3,
+      "remaining": 5,
+      "points": 10,
+      "last_answer": {
+        "correct": true,
+        "correct_text": "Ответ Б",
+        "correct_region_id": null,
+        "selected_region_id": null
+      }
+    },
+    {
+      "question": {
+        "mode": "capital",
+        "name": "Архивное «имя»",
+        "options": [
+          {
+            "id": "00000000000000000000000000000005",
+            "text": "Ответ \"А\""
+          },
+          {
+            "id": "00000000000000000000000000000006",
+            "text": "Ответ Б"
+          }
+        ]
+      },
+      "score": 30,
+      "correct": 3,
+      "remaining": 5,
+      "points": 10,
+      "last_answer": {
+        "correct": true,
+        "correct_text": "Ответ Б",
+        "correct_region_id": null,
+        "selected_region_id": null
+      }
+    },
+    {
+      "question": {
+        "flag": "flag-a",
+        "mode": "flag",
+        "options": [
+          {
+            "id": "00000000000000000000000000000007",
+            "text": "Ответ \"А\""
+          },
+          {
+            "id": "00000000000000000000000000000008",
+            "text": "Ответ Б"
+          }
+        ]
+      },
+      "score": 30,
+      "correct": 3,
+      "remaining": 5,
+      "points": 10,
+      "last_answer": {
+        "correct": true,
+        "correct_text": "Ответ Б",
+        "correct_region_id": null,
+        "selected_region_id": null
+      }
+    },
+    {
+      "question": {
+        "mode": "silhouette",
+        "region": "a",
+        "options": [
+          {
+            "id": "00000000000000000000000000000009",
+            "text": "Ответ \"А\""
+          },
+          {
+            "id": "0000000000000000000000000000000a",
+            "text": "Ответ Б"
+          }
+        ]
+      },
+      "score": 30,
+      "correct": 3,
+      "remaining": 5,
+      "points": 10,
+      "last_answer": {
+        "correct": true,
+        "correct_text": "Ответ Б",
+        "correct_region_id": null,
+        "selected_region_id": null
+      }
+    },
+    {
+      "question": {
+        "mode": "neighbour",
+        "name": "Архивное «имя»",
+        "options": [
+          {
+            "id": "0000000000000000000000000000000b",
+            "text": "Ответ \"А\""
+          },
+          {
+            "id": "0000000000000000000000000000000c",
+            "text": "Ответ Б"
+          }
+        ]
+      },
+      "score": 30,
+      "correct": 3,
+      "remaining": 5,
+      "points": 10,
+      "last_answer": {
+        "correct": true,
+        "correct_text": "Ответ Б",
+        "correct_region_id": null,
+        "selected_region_id": null
+      }
+    },
+    {
+      "question": {
+        "mode": "detective",
+        "capital": "Старый центр",
+        "options": [
+          {
+            "id": "0000000000000000000000000000000d",
+            "text": "Ответ \"А\""
+          },
+          {
+            "id": "0000000000000000000000000000000e",
+            "text": "Ответ Б"
+          }
+        ],
+        "district": "Старый округ",
+        "region_type": "область"
+      },
+      "score": 30,
+      "correct": 3,
+      "remaining": 5,
+      "points": 10,
+      "last_answer": {
+        "correct": true,
+        "correct_text": "Ответ Б",
+        "correct_region_id": null,
+        "selected_region_id": null
+      }
+    },
+    {
+      "question": {
+        "mode": "district",
+        "name": "Архивное «имя»",
+        "options": [
+          {
+            "id": "0000000000000000000000000000000f",
+            "text": "Ответ \"А\""
+          },
+          {
+            "id": "00000000000000000000000000000010",
+            "text": "Ответ Б"
+          }
+        ]
+      },
+      "score": 30,
+      "correct": 3,
+      "remaining": 5,
+      "points": 10,
+      "last_answer": {
+        "correct": true,
+        "correct_text": "Ответ Б",
+        "correct_region_id": null,
+        "selected_region_id": null
+      }
+    },
+    {
+      "question": {
+        "flag": null,
+        "mode": "flag",
+        "options": [
+          {
+            "id": "00000000000000000000000000000011",
+            "text": "Ответ \"А\""
+          },
+          {
+            "id": "00000000000000000000000000000012",
+            "text": "Ответ Б"
+          }
+        ]
+      },
+      "score": 30,
+      "correct": 3,
+      "remaining": 5,
+      "points": 10,
+      "last_answer": {
+        "correct": true,
+        "correct_text": "Ответ Б",
+        "correct_region_id": null,
+        "selected_region_id": null
+      }
+    }
+  ]
+}

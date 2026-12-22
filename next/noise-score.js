@@ -63,5 +63,43 @@ globalThis.QwizNoiseScore=(()=>{
    return {...row,place};
   });
  }
- return Object.freeze({frameMs,timeline,phaseAt,power,calibrate,personal,standings});
+ // One independent clock instance per view. Only pure public calculations
+ // cross the ABI; DOM, labels and authoritative server snapshots stay intact.
+ function createClock(start,mode,teamIds,seconds,serverSettle,module){
+  const fallback=()=>{const schedule=timeline(start,mode,teamIds,seconds,serverSettle);return {schedule,phaseAt:now=>phaseAt(schedule,now)};};
+  if(!module)return fallback();
+  try{
+   if(!(module instanceof WebAssembly.Module)||!['devices','hall'].includes(mode))return fallback();
+   const teams=mode==='hall'?[...new Set(teamIds)]:[null];
+   if(teams.length>15)return fallback();
+   const w=new WebAssembly.Instance(module,{}).exports;
+   if(w.qwiz_noise_clock_init(start,mode==='hall'?1:0,teams.length,Number.isFinite(seconds)?seconds:NaN,Number.isFinite(serverSettle)?serverSettle:NaN)!==1)return fallback();
+   const ptr=w.qwiz_frame_ptr();
+   const f=new Float64Array(w.memory.buffer,ptr,6+teams.length*3);
+   const [permission,calibration,measurement,settle,results,done]=f;
+   const slots=teams.map((team,index)=>({team,index,start:f[6+index*3],end:f[7+index*3],expected:f[8+index*3]}));
+   const schedule={start,mode,permission,calibration,measurement,slots,settle,results,done};
+   const phases=['waiting','rules','permission','calibration','change','measure','settle','results','done'];
+   // Cache only a proven half-open interval. A clock correction before the
+   // last sampled lower bound, NaN, or a boundary crossing must re-enter WASM.
+   let active=true,lower=Infinity,end=-Infinity,phase,index=-1,frame=f;
+   const result=()=>index<0?{phase,end}:{phase,end,slot:slots[index]};
+   return {schedule,rustModule:module,phaseAt(now){
+    if(active)try{
+     if(now>=lower&&now<end)return result();
+     const packed=w.qwiz_noise_clock_phase(now)>>>0;
+     phase=phases[packed&15];index=(packed>>>4)-1;
+     if(frame.buffer!==w.memory.buffer)frame=new Float64Array(w.memory.buffer,ptr,1);
+     end=frame[0];
+     if(!phase||!Number.isFinite(end)||index>=slots.length||((phase==='change'||phase==='measure')!==(index>=0)))throw Error('clock ABI');
+     lower=Number.isFinite(now)?now:Infinity;
+     return result();
+    }catch{active=false;}
+    // Clock is stateless relative to the frozen schedule, so switching back
+    // cannot duplicate a measurement or change the authoritative timer.
+    return phaseAt(schedule,now);
+   }};
+  }catch{return fallback()}
+ }
+ return Object.freeze({frameMs,timeline,phaseAt,power,calibrate,personal,standings,createClock});
 })();

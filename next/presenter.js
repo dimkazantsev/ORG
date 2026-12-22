@@ -684,7 +684,7 @@ function leaveUnavailableProjection(code,message){
  clearTimeout(ctx.finalTimer);ctx.finalTimer=null;
  ctx.local?.close();ctx.local=null;
  const channel=ctx.channel;ctx.channel=null;
- if(channel){try{const closing=ctx.client?.removeChannel?.(channel);closing?.catch?.(()=>{});}catch{}}
+ if(channel){try{const closing=globalThis.QwizRoomEvents?QwizRoomEvents.remove(ctx.client,channel):ctx.client?.removeChannel?.(channel);closing?.catch?.(()=>{});}catch{}}
  latestCinemaProjectionState=null;questionAudioState=null;
  questionAudioNode?.pause();questionAudioNode=null;
  QwizStage.audio.stop();
@@ -792,8 +792,8 @@ function refreshProjectionDeadline(s){
   ctx.deadlineReadKey=key;
   refresh();
  }
- function subscribe(){if(ctx.channel?.topic==='realtime:org-next-'+room)return;if(ctx.channel)ctx.client.removeChannel(ctx.channel);if(ctx.local){ctx.local.close();ctx.local=null;}
- ctx.channel=ctx.client.channel('org-next-'+room,{config:{broadcast:{ack:false}}});
+ function subscribe(){if(ctx.channel?.topic==='realtime:org-next-'+room)return;if(ctx.channel)(globalThis.QwizRoomEvents?QwizRoomEvents.remove(ctx.client,ctx.channel):ctx.client.removeChannel(ctx.channel));if(ctx.local){ctx.local.close();ctx.local=null;}
+ ctx.channel=(globalThis.QwizRoomEvents?.channel(ctx.client,room,null,'projector')??ctx.client.channel('org-next-'+room,{config:{broadcast:{ack:false}}}));
  for(const event of ['phase','team'])ctx.channel.on('broadcast',{event},scheduleProjectionRefresh);
  ctx.channel.subscribe(status=>{
   if(status==='SUBSCRIBED')scheduleProjectionRefresh();

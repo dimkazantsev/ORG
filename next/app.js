@@ -166,7 +166,7 @@ async function selectPlayerClient(primary,create=false,readSession=authSession){
  }
  return {client,session};
 }
-function usePlayerClient(client){if(ctx.client!==client){clearAnswerClaim();ctx.answerAck=null;ctx.pickedAnswer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.roomReader=null;ctx.client=client}}
+function usePlayerClient(client){if(ctx.client!==client){clearAnswerClaim();ctx.answerAck=null;ctx.pickedAnswer=null;if(ctx.channel){(globalThis.QwizRoomEvents?QwizRoomEvents.remove(ctx.client,ctx.channel):ctx.client?.removeChannel(ctx.channel));ctx.channel=null}ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.roomReader=null;ctx.client=client}}
 async function ensureAuth(){const primary=await authSession(ctx.teacherClient);const {client,session}=await selectPlayerClient(primary,true);usePlayerClient(client);return session}
 function questionGeneration(room){
  const generation=room?.question_generation;
@@ -181,15 +181,16 @@ function dataState(room,answerCheck=null){
  // The answer RPC already returned accepted:true. A slower, pre-commit state
  // snapshot must not make that confirmed answer appear unsent on this phone.
  const ack=ctx.answerAck;
- if(room?.phase==='question'&&ctx.room?.phase==='question'&&room.room_id===ctx.room.room_id&&room.index===ctx.room.index&&questionGeneration(room)!==questionGeneration(ctx.room)){
+ const flags=globalThis.QwizStage?.roomReconcileFlags?.(ctx.room,room,ack,questionGeneration);
+ if(flags===undefined?(room?.phase==='question'&&ctx.room?.phase==='question'&&room.room_id===ctx.room.room_id&&room.index===ctx.room.index&&questionGeneration(room)!==questionGeneration(ctx.room)):(flags&1)){
   ctx.answerAck=null;ctx.pickedAnswer=null;ctx.hotspotPoint=null;ctx.hotspotQuestion=null;ctx.gameRenderKey='';
  }
- if(room&&ctx.room&&room.room_id===ctx.room.room_id&&(Number(room.index)<Number(ctx.room.index)||(room.phase==='countdown'&&ctx.room.phase!=='countdown'))){ctx.answerAck=null;ctx.pickedAnswer=null;ctx.gameRenderKey='';}
+ if(flags===undefined?(room&&ctx.room&&room.room_id===ctx.room.room_id&&(Number(room.index)<Number(ctx.room.index)||(room.phase==='countdown'&&ctx.room.phase!=='countdown'))):(flags&2)){ctx.answerAck=null;ctx.pickedAnswer=null;ctx.gameRenderKey='';}
  if(ctx.answerAck&&ack?.scope&&!matchesAnswerQuestion(ack.scope,room))ctx.answerAck=null;
  if(ctx.answerAck&&room&&ack){
-  if(room.room_id===ack.room_id&&room.index===ack.index&&room.phase==='question')
+  if(flags===undefined?(room.room_id===ack.room_id&&room.index===ack.index&&room.phase==='question'):(flags&4))
    room={...room,has_answer:true};
-  else if(room.room_id!==ack.room_id||room.index!==ack.index||room.phase!=='question')
+  else
    ctx.answerAck=null;
  }
  const claim=ctx.answerClaim;
@@ -258,11 +259,11 @@ function updateConnectionHealth(connected){
   delete input.dataset.connectionHold;
  }
 }
-function cleanupRoom(){ctx.assemblyVerdictRead=null;clearAnswerClaim();window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){ctx.client?.removeChannel(ctx.channel);ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
+function cleanupRoom(){ctx.assemblyVerdictRead=null;clearAnswerClaim();window.QwizArcade?.stop('player');window.QwizGeo?.stop('player');window.QwizNoiseRound?.stop('player');ctx.connectionEpoch=(ctx.connectionEpoch||0)+1;ctx.roomSnapshotController?.abort();ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;ctx.deadlineRefreshKey=null;ctx.lastRefreshCode=null;ctx.lastRealtimeStatus=null;if(ctx.refreshTimer)clearTimeout(ctx.refreshTimer);ctx.refreshTimer=null;if(ctx.releaseTimer)clearTimeout(ctx.releaseTimer);ctx.releaseTimer=null;if(ctx.channel){(globalThis.QwizRoomEvents?QwizRoomEvents.remove(ctx.client,ctx.channel):ctx.client?.removeChannel(ctx.channel));ctx.channel=null}if(ctx.reconnectRetryTimer)clearTimeout(ctx.reconnectRetryTimer);ctx.reconnectRetryTimer=null;ctx.connectionStale=false;ctx.connectionNotice=false;ctx.reconnectRequiresState=false;ctx.reconnectDelay=2000;ctx.answerAck=null;ctx.pickedAnswer=null;forgetPlayerRoom(ctx.roomCode);ctx.playerRoomUser=null;ctx.resumePlayer=false;ctx.room=null;ctx.roomCode=null;renderQrPanels();}
 function connectRoom(code){if(!ctx.client||!code)return;if(ctx.channel&&ctx.channel.topic==='realtime:org-next-'+code)return;ctx.lastRealtimeStatus=null;const generation=ctx.roomChannelGeneration=(ctx.roomChannelGeneration||0)+1;
  const current=()=>ctx.roomCode===code&&ctx.roomChannelGeneration===generation;
- if(ctx.channel)ctx.client.removeChannel(ctx.channel);
- ctx.channel=ctx.client.channel('org-next-'+code,{config:{broadcast:{ack:false}}})
+ if(ctx.channel)(globalThis.QwizRoomEvents?QwizRoomEvents.remove(ctx.client,ctx.channel):ctx.client.removeChannel(ctx.channel));
+ ctx.channel=(globalThis.QwizRoomEvents?.channel(ctx.client,code,ctx.room?.room_id,ctx.mode==='studio'?'host':'player')??ctx.client.channel('org-next-'+code,{config:{broadcast:{ack:false}}}))
  .on('broadcast',{event:'phase'},()=>{if(current())scheduleRefresh(350+Math.floor(Math.random()*850))})
  .on('broadcast',{event:'team'},message=>{
   if(!current())return;
@@ -442,7 +443,7 @@ async function createRoom(event){event.preventDefault();busy($('createRoomButton
  }catch(error){notice('createRoomNotice',error.message,'error')}finally{busy($('createRoomButton'),false)}}
 function phaseText(phase){return QwizStage.phaseLabel(phase)}
 function cinemaAnswerOpen(s){return s?.phase==='question'&&s.question?.kind==='video'&&!!s.cinema_wait_until&&!s.ends_at&&Date.parse(s.cinema_wait_until)>Date.now()+ctx.clockOffset}
-function remaining(date){if(!date)return 0;return Math.max(0,Math.ceil((Date.parse(date)-Date.now()-ctx.clockOffset)/1000))}
+function remaining(date){return QwizStage.remainingSeconds(date,ctx.clockOffset)}
 function teamMarkup(teams){return (teams||[]).slice().sort((a,b)=>b.score-a.score).map((t,i)=>'<div class="team-row"><div><span class="team-flag">'+(i+1)+'</span> <strong>'+esc(t.name)+'</strong> <small>· '+esc(t.players)+' чел.</small></div><b>'+esc(t.score)+'</b></div>').join('')||'<p class="muted">Команд пока нет.</p>'}
 function renderRoom(){if(ctx.mode!=='studio')return;const s=ctx.room;const has=!!(s&&ctx.roomCode);
  $('createRoomPanel').hidden=has;$('activeRoomPanel').hidden=!has;
